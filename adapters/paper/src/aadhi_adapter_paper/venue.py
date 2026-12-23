@@ -253,7 +253,10 @@ class PaperVenue:
     async def _match(self, book: _Book, *, first: bool) -> None:
         intent = book.order.intent
         kind, tif, buy = intent.type.value, intent.time_in_force.value, intent.side.value == "BUY"
-        quote = await self._quotes(book.tenant_id, intent.instrument_id)
+        try:
+            quote = await self._quotes(book.tenant_id, intent.instrument_id)
+        except Exception:  # prices out of reach are no prices: nothing fills
+            quote = None
         usable = quote is not None and not quote.stale
         slices: list[tuple[Decimal, Decimal]] = []
         if usable and quote is not None:

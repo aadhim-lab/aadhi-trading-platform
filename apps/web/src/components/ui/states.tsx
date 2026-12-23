@@ -3,7 +3,7 @@
 import { CircleAlert, Inbox } from "lucide-react";
 import type { ReactNode } from "react";
 import { isProblem } from "@/lib/api";
-import { problemText } from "@/lib/copy";
+import { problemText, reasonText } from "@/lib/copy";
 import { cn } from "@/lib/cn";
 import { Button } from "./button";
 
@@ -84,7 +84,7 @@ export function FormError({ error, labels }: { error: unknown; labels?: Readonly
         </ul>
       ) : null}
       {problem?.problem.reason_codes?.length ? (
-        <p className="mt-1 text-xs">Reason: {problem.problem.reason_codes.join(", ")}</p>
+        <p className="mt-1 text-xs">Reason: {problem.problem.reason_codes.map(reasonText).join(", ")}</p>
       ) : null}
     </div>
   );

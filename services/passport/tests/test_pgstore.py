@@ -341,3 +341,22 @@ async def test_the_stand_in_store_refuses_everything() -> None:
         await stand_in.events("t", "d")
     with pytest.raises(StoreUnavailable):
         await stand_in.append("t", "d", idempotency_key="k", request_hash="h", build=builder("d"))
+
+
+def test_a_nul_character_in_an_id_is_the_callers_mistake_not_a_store_fault(
+    make_world: Any,
+) -> None:
+    world = make_world(postgres=True)
+    for path in ("passport", "timeline"):
+        response = world.client.get(
+            f"/v1/decisions/{new_id('decision')}%00/{path}", headers=world.headers("trader")
+        )
+        assert response.status_code == 422, response.text
+    # The store is still in service for the next caller.
+    decision_id, _ = world.admitted()
+    assert (
+        world.client.get(
+            f"/v1/decisions/{decision_id}/passport", headers=world.headers("trader")
+        ).status_code
+        == 200
+    )

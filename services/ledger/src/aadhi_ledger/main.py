@@ -7,7 +7,9 @@ from contextlib import AbstractAsyncContextManager
 
 import httpx
 from aadhi_sdk.auth import TokenVerifier
+from aadhi_sdk.config import secret
 from aadhi_sdk.errors import ApiError
+from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
@@ -35,7 +37,7 @@ def _default_store() -> LedgerStore:
     """PostgreSQL when configured. Without it: memory in development, and in production a
     store that refuses everything, because a ledger that forgets on restart is worse than
     none."""
-    url = os.environ.get("AADHI_LEDGER_DATABASE_URL")
+    url = secret("AADHI_DATABASE_URL") or secret("AADHI_LEDGER_DATABASE_URL")
     if url:
         from aadhi_ledger.pg import PostgresStore
 
@@ -73,6 +75,10 @@ def create_app(
     if opener is not None and closer is not None:
         app.router.on_startup.append(opener)
         app.router.on_shutdown.append(closer)
+    database = getattr(store, "database", None)
+    if database is not None:
+        # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
+        attach_relay(app, relay_from_env(SERVICE, database, table=OutboxTable(order_by="seq")))
     return app
 
 

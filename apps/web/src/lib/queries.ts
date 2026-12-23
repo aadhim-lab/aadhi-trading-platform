@@ -1,8 +1,9 @@
 "use client";
 
-import { unwrap, type Schemas } from "@aadhi/contracts";
+import { newIdempotencyKey, unwrap, type Schemas } from "@aadhi/contracts";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isProblem, useApi } from "./api";
+import { OPEN_ORDER_STATES } from "./copy";
 
 /** How often live figures are re-read until the stream is connected. */
 const LIVE_MS = 10_000;
@@ -157,6 +158,7 @@ export function useInstrument(instrumentId: string) {
   const api = useApi();
   return useQuery({
     queryKey: ["instrument", instrumentId] as const,
+    enabled: instrumentId !== "",
     staleTime: 3_600_000,
     retry: false,
     queryFn: async ({ signal }) =>
@@ -496,5 +498,112 @@ export function useDecideMandate() {
         : unwrap(await api.POST("/v1/mandates/{mandate_id}/revoke", { params }));
     },
     onSettled: () => queries.invalidateQueries({ queryKey: ["mandates"] }),
+  });
+}
+
+/** An order's cost and risk preview. It reserves nothing and sends nothing. */
+export function usePreviewOrder() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async (body: Schemas["OrderRequest"]) =>
+      // The contract asks for no key here, but the order service refuses a request without
+      // one. A new key each time, so a repeat reads today's price and not a stored answer.
+      unwrap(await api.POST("/v1/orders/preview", { headers: { "Idempotency-Key": newIdempotencyKey() }, body })),
+  });
+}
+
+/** Everything that shows orders reads again after one is placed, changed or cancelled. */
+function useOrdersChanged(): (order?: Schemas["Order"]) => Promise<void> {
+  const queries = useQueryClient();
+  return async (order) => {
+    if (order) queries.setQueryData(["order", order.order_id], order);
+    await queries.invalidateQueries();
+  };
+}
+
+/**
+ * Place an order. The client order ID is also the idempotency key, so sending the same order
+ * again can only ever find the first one.
+ */
+export function useSubmitOrder() {
+  const api = useApi();
+  const changed = useOrdersChanged();
+  return useMutation({
+    mutationFn: async (body: Schemas["OrderRequest"]) =>
+      unwrap(await api.POST("/v1/orders", { params: { header: { "Idempotency-Key": body.client_order_id } }, body })),
+    onSettled: (order) => void changed(order),
+  });
+}
+
+/** Look for an order by the ID this client gave it. Null when the order manager has none. */
+export function useFindOrder() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ accountId, clientOrderId }: { accountId: string; clientOrderId: string }) => {
+      const page = unwrap(await api.GET("/v1/orders", { params: { query: { account_id: accountId, limit: 200 } } }));
+      return page.items.find((order) => order.intent.client_order_id === clientOrderId) ?? null;
+    },
+  });
+}
+
+export function useOrder(orderId: string) {
+  const api = useApi();
+  return useQuery<Schemas["Order"]>({
+    queryKey: ["order", orderId],
+    // An open order is followed closely; a finished one no longer changes.
+    refetchInterval: (query) => (query.state.data && !OPEN_ORDER_STATES.has(query.state.data.state) ? false : 2_000),
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/orders/{order_id}", { params: { path: { order_id: orderId } }, signal })),
+  });
+}
+
+export function useOrderHistory(accountId: string, state: Schemas["OrderState"] | "") {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["order-history", accountId, state] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["OrderPage"]) => page.next_cursor ?? null,
+    // Followed closely while anything is open, so a cancel or an emergency stop shows quickly.
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((page) => page.items.some((order) => OPEN_ORDER_STATES.has(order.state))) ? 2_000 : LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/orders", {
+          params: {
+            query: { account_id: accountId, limit: 25, ...(state ? { state } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useCancelOrder() {
+  const api = useApi();
+  const changed = useOrdersChanged();
+  return useMutation({
+    mutationFn: async ({ orderId, key }: { orderId: string; key: string }) =>
+      unwrap(
+        await api.POST("/v1/orders/{order_id}/cancel", {
+          params: { path: { order_id: orderId }, header: { "Idempotency-Key": key } },
+        }),
+      ),
+    onSettled: (order) => void changed(order),
+  });
+}
+
+/** Change an open order. The answer is a new order with its own risk check. */
+export function useReplaceOrder() {
+  const api = useApi();
+  const changed = useOrdersChanged();
+  return useMutation({
+    mutationFn: async ({ orderId, body, key }: { orderId: string; body: Schemas["OrderReplace"]; key: string }) =>
+      unwrap(
+        await api.POST("/v1/orders/{order_id}/replace", {
+          params: { path: { order_id: orderId }, header: { "Idempotency-Key": key } },
+          body,
+        }),
+      ),
+    onSettled: (order) => void changed(order),
   });
 }

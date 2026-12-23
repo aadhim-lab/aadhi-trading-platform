@@ -1,0 +1,420 @@
+"""The typed strategy specification and its static checks.
+
+Everything the builder, the plain-language drafter or a client sends is parsed into
+``StrategySpec`` before it is stored or run. Unknown fields, floats, oversized rule trees
+and references to indicators that do not exist are refused here, with the path of each
+problem, so that nothing unchecked reaches the backtester or a bot.
+"""
+
+from __future__ import annotations
+
+import itertools
+import re
+from collections.abc import Iterator, Mapping
+from decimal import Decimal
+from typing import Annotated, Any, Final, Literal
+
+from aadhi_contracts import models
+from aadhi_contracts.base import format_decimal, parse_decimal
+from aadhi_sdk.canonical import sha256_hex
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    ValidationError,
+    model_validator,
+)
+
+__all__ = [
+    "MAX_TUNING_COMBINATIONS",
+    "RULE_KINDS",
+    "SUPPORTED_KINDS",
+    "Comparison",
+    "Condition",
+    "DcaParams",
+    "GridParams",
+    "IndicatorSpec",
+    "Issue",
+    "Operand",
+    "RebalanceParams",
+    "Risk",
+    "RulesParams",
+    "SpecError",
+    "StrategySpec",
+    "parse_spec",
+    "spec_hash",
+    "tuning_combinations",
+    "with_parameters",
+]
+
+Kind = models.StrategyKind
+
+RULE_KINDS: Final = frozenset(
+    {Kind.MOMENTUM, Kind.TREND_FOLLOWING, Kind.MEAN_REVERSION, Kind.BREAKOUT, Kind.CUSTOM_RULES}
+)
+SUPPORTED_KINDS: Final = RULE_KINDS | {Kind.GRID, Kind.DCA, Kind.REBALANCING}
+MAX_TUNING_COMBINATIONS: Final = 60
+_MAX_CONDITION_NODES: Final = 40
+_MAX_CONDITION_DEPTH: Final = 5
+_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+_ID = re.compile(r"^[a-z]{2,5}_[0-9a-hjkmnp-tv-z]{26}$")
+
+
+def _normalise(value: Decimal) -> Decimal:
+    # "2", "2.0" and "2.00" are the same rule and must give the same hash.
+    return value.normalize() if value else Decimal(0)
+
+
+Dec = Annotated[
+    Decimal,
+    BeforeValidator(parse_decimal),
+    AfterValidator(_normalise),
+    PlainSerializer(format_decimal, return_type=str),
+]
+"""An exact decimal, written as a string. A JSON float is refused."""
+
+
+def _positive(value: Decimal) -> Decimal:
+    if value <= 0:
+        raise ValueError("must be greater than zero")
+    return value
+
+
+def _percent(value: Decimal) -> Decimal:
+    if not 0 < value <= 100:
+        raise ValueError("must be above 0 and at most 100")
+    return value
+
+
+Positive = Annotated[Dec, AfterValidator(_positive)]
+Percent = Annotated[Dec, AfterValidator(_percent)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Risk(_Strict):
+    """Protective exits, applied by the runtime to every position the strategy opens."""
+
+    stop_loss_pct: Percent | None = None
+    take_profit_pct: Positive | None = None
+    trailing_stop_pct: Percent | None = None
+
+    @model_validator(mode="after")
+    def _bounds(self) -> Risk:
+        if self.stop_loss_pct is not None and self.stop_loss_pct >= 100:
+            raise ValueError("stop_loss_pct must be below 100")
+        if self.trailing_stop_pct is not None and self.trailing_stop_pct >= 100:
+            raise ValueError("trailing_stop_pct must be below 100")
+        if self.take_profit_pct is not None and self.take_profit_pct > 1000:
+            raise ValueError("take_profit_pct must be at most 1000")
+        return self
+
+
+IndicatorType = Literal[
+    "SMA", "EMA", "RSI", "ROC", "HIGHEST", "LOWEST", "ATR", "BOLLINGER_UPPER", "BOLLINGER_LOWER"
+]
+PriceField = Literal["open", "high", "low", "close", "volume"]
+
+
+class IndicatorSpec(_Strict):
+    type: IndicatorType
+    period: int = Field(ge=2, le=500)
+    source: Literal["open", "high", "low", "close"] = "close"
+    width: Positive = Decimal(2)
+    """Band width in standard deviations. Used by the Bollinger bands only."""
+
+
+class Operand(_Strict):
+    """One side of a comparison: an indicator, a price field of the bar, or a fixed number."""
+
+    indicator: str | None = None
+    price: PriceField | None = None
+    value: Dec | None = None
+    offset: int = Field(default=0, ge=0, le=500)
+    """Bars back from the bar being decided on. Never negative: the future is not readable."""
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> Operand:
+        given = [x for x in (self.indicator, self.price, self.value) if x is not None]
+        if len(given) != 1:
+            raise ValueError("give exactly one of indicator, price or value")
+        if self.value is not None and self.offset:
+            raise ValueError("a fixed value has no offset")
+        return self
+
+
+class Comparison(_Strict):
+    left: Operand
+    op: Literal["GT", "GTE", "LT", "LTE", "CROSSES_ABOVE", "CROSSES_BELOW"]
+    right: Operand
+
+
+class All(_Strict):
+    all: list[Condition] = Field(min_length=1, max_length=10)
+
+
+class AnyOf(_Strict):
+    any: list[Condition] = Field(min_length=1, max_length=10)
+
+
+class Not(_Strict):
+    not_: Condition = Field(alias="not")
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+
+Condition = Comparison | All | AnyOf | Not
+All.model_rebuild()
+AnyOf.model_rebuild()
+Not.model_rebuild()
+
+
+def _walk(condition: Condition, depth: int = 1) -> Iterator[tuple[Condition, int]]:
+    yield condition, depth
+    children: list[Condition] = []
+    if isinstance(condition, All):
+        children = condition.all
+    elif isinstance(condition, AnyOf):
+        children = condition.any
+    elif isinstance(condition, Not):
+        children = [condition.not_]
+    for child in children:
+        yield from _walk(child, depth + 1)
+
+
+class RulesParams(_Strict):
+    """Enter when ``entry`` holds, leave when ``exit`` holds. Long only."""
+
+    indicators: dict[str, IndicatorSpec] = Field(default_factory=dict, max_length=20)
+    entry: Condition
+    exit: Condition | None = None
+    allocation_pct: Percent = Decimal(100)
+    """Share of the account put to work when every instrument is held, split equally."""
+
+    @model_validator(mode="after")
+    def _references(self) -> RulesParams:
+        for name in self.indicators:
+            if not _NAME.match(name):
+                raise ValueError(f"indicator name {name!r} must be lower case letters, digits or _")
+        nodes = 0
+        for condition in filter(None, (self.entry, self.exit)):
+            for node, depth in _walk(condition):
+                nodes += 1
+                if depth > _MAX_CONDITION_DEPTH:
+                    raise ValueError(f"rules are nested deeper than {_MAX_CONDITION_DEPTH} levels")
+                if isinstance(node, Comparison):
+                    for operand in (node.left, node.right):
+                        if (
+                            operand.indicator is not None
+                            and operand.indicator not in self.indicators
+                        ):
+                            raise ValueError(f"indicator {operand.indicator!r} is not defined")
+        if nodes > _MAX_CONDITION_NODES:
+            raise ValueError(f"more than {_MAX_CONDITION_NODES} rule parts")
+        return self
+
+
+class GridParams(_Strict):
+    """Buy one step lower, sell one step higher, between two fixed prices."""
+
+    lower: Positive
+    upper: Positive
+    levels: int = Field(ge=2, le=200)
+    order_amount: Positive
+    """Money committed at each level, in the account currency."""
+
+    @model_validator(mode="after")
+    def _range(self) -> GridParams:
+        if self.upper <= self.lower:
+            raise ValueError("upper must be above lower")
+        return self
+
+
+class DcaParams(_Strict):
+    """Buy a fixed amount at a fixed rhythm, whatever the price."""
+
+    amount: Positive
+    every_bars: int = Field(ge=1, le=10_000)
+    max_buys: int | None = Field(default=None, ge=1, le=100_000)
+    take_profit_pct: Positive | None = None
+
+
+class RebalanceParams(_Strict):
+    """Hold fixed shares of the account and trade back to them when they drift."""
+
+    weights: dict[str, Percent] = Field(min_length=1, max_length=20)
+    threshold_pct: Percent = Decimal(5)
+    every_bars: int | None = Field(default=None, ge=1, le=10_000)
+
+    @model_validator(mode="after")
+    def _weights(self) -> RebalanceParams:
+        for instrument_id in self.weights:
+            if not _ID.match(instrument_id):
+                raise ValueError(f"{instrument_id!r} is not an instrument ID")
+        if sum(self.weights.values()) > 100:
+            raise ValueError("weights add up to more than 100")
+        return self
+
+
+_PARAMS: Final[dict[Kind, type[_Strict]]] = {
+    **dict.fromkeys(RULE_KINDS, RulesParams),
+    Kind.GRID: GridParams,
+    Kind.DCA: DcaParams,
+    Kind.REBALANCING: RebalanceParams,
+}
+
+Scalar = int | str
+
+
+class StrategySpec(_Strict):
+    spec_version: Literal[1] = 1
+    kind: Kind
+    interval: models.CandleInterval = models.CandleInterval.field_1d
+    """Candle size the rules are written for."""
+    params: RulesParams | GridParams | DcaParams | RebalanceParams
+    risk: Risk = Risk()
+    tunable: dict[str, list[Scalar]] = Field(default_factory=dict, max_length=4)
+    """Values a walk-forward test may choose between, by path, for example
+    ``{"params.indicators.fast.period": [10, 20]}``. Chosen on training data only."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _params_by_kind(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return data
+        try:
+            kind = Kind(str(data.get("kind")))
+        except ValueError:
+            return data
+        params_type = _PARAMS.get(kind)
+        if params_type is None:
+            raise ValueError(f"{kind.value} strategies are not available in this release")
+        raw = data.get("params")
+        if isinstance(raw, Mapping):
+            # Validated here so that an error names the right parameter set, not a union.
+            return {**data, "params": params_type.model_validate(raw)}
+        return data
+
+    @model_validator(mode="after")
+    def _tunable(self) -> StrategySpec:
+        if not isinstance(self.params, _PARAMS[self.kind]):
+            raise ValueError(f"params do not belong to a {self.kind.value} strategy")
+        count = 1
+        for path, values in self.tunable.items():
+            if not path.startswith(("params.", "risk.")):
+                raise ValueError(f"tunable path {path!r} must start with params. or risk.")
+            if not 1 <= len(values) <= 20 or len(set(map(str, values))) != len(values):
+                raise ValueError(f"tunable {path!r} needs 1 to 20 different values")
+            count *= len(values)
+        if count > MAX_TUNING_COMBINATIONS:
+            raise ValueError(f"more than {MAX_TUNING_COMBINATIONS} parameter combinations to try")
+        return self
+
+    def to_wire(self) -> dict[str, Any]:
+        """The specification with every default filled in, as stored and hashed."""
+        return self.model_dump(mode="json", by_alias=True)
+
+
+class Issue(BaseModel):
+    path: str
+    message: str
+    code: str
+
+
+class SpecError(Exception):
+    """The specification failed its static checks."""
+
+    def __init__(self, issues: list[Issue]) -> None:
+        super().__init__("; ".join(f"{i.path}: {i.message}" for i in issues))
+        self.issues = issues
+
+
+def _issues(error: ValidationError) -> list[Issue]:
+    found = []
+    for item in error.errors():
+        path = ".".join(str(part) for part in item.get("loc", ()))
+        message = str(item.get("msg", "not valid")).removeprefix("Value error, ")
+        found.append(Issue(path=path or "spec", message=message, code=str(item.get("type", ""))))
+    return found
+
+
+def _set_path(tree: dict[str, Any], path: str, value: Scalar) -> None:
+    node: Any = tree
+    parts = path.split(".")
+    for part in parts[:-1]:
+        if not isinstance(node, dict) or part not in node:
+            raise KeyError(path)
+        node = node[part]
+    if not isinstance(node, dict) or parts[-1] not in node:
+        raise KeyError(path)
+    node[parts[-1]] = value
+
+
+def with_parameters(spec: StrategySpec, chosen: Mapping[str, Scalar]) -> StrategySpec:
+    """The same strategy with some tunable values replaced. Checked like any other spec."""
+    if not chosen:
+        return spec
+    tree = spec.to_wire()
+    for path, value in chosen.items():
+        _set_path(tree, path, value)
+    return StrategySpec.model_validate(tree)
+
+
+def tuning_combinations(spec: StrategySpec) -> list[dict[str, Scalar]]:
+    """Every combination of the tunable values, in a fixed order. ``[{}]`` when none."""
+    paths = sorted(spec.tunable)
+    return [
+        dict(zip(paths, values, strict=True))
+        for values in itertools.product(*(spec.tunable[path] for path in paths))
+    ]
+
+
+def parse_spec(raw: Any, *, kind: Kind | None = None) -> StrategySpec:
+    """Parse and check a specification. Raises ``SpecError`` listing every problem."""
+    if not isinstance(raw, Mapping):
+        raise SpecError([Issue(path="spec", message="must be an object", code="type")])
+    data = dict(raw)
+    if kind is not None:
+        if "kind" in data and data["kind"] != kind.value:
+            raise SpecError(
+                [Issue(path="kind", message=f"the strategy is {kind.value}", code="kind_mismatch")]
+            )
+        data["kind"] = kind.value
+    try:
+        params_type = _PARAMS.get(Kind(str(data.get("kind"))))
+    except ValueError:
+        params_type = None
+    if params_type is not None and isinstance(data.get("params"), Mapping):
+        try:
+            params_type.model_validate(data["params"])
+        except ValidationError as error:
+            issues = _issues(error)
+            for issue in issues:
+                issue.path = "params" if issue.path == "spec" else f"params.{issue.path}"
+            raise SpecError(issues) from None
+    try:
+        spec = StrategySpec.model_validate(data)
+    except ValidationError as error:
+        raise SpecError(_issues(error)) from None
+    for combination in tuning_combinations(spec):
+        try:
+            with_parameters(spec, combination)
+        except KeyError as error:
+            raise SpecError(
+                [Issue(path="tunable", message=f"{error.args[0]} is not in the specification",
+                       code="unknown_path")]
+            ) from None  # fmt: skip
+        except ValidationError as error:
+            issues = _issues(error)
+            for issue in issues:
+                issue.path = f"tunable {combination}: {issue.path}"
+            raise SpecError(issues) from None
+    return spec
+
+
+def spec_hash(spec: StrategySpec) -> str:
+    return sha256_hex(spec.to_wire())

@@ -1,0 +1,327 @@
+"""Backtests as jobs: accept, queue, run, keep.
+
+A request is checked and stored at once and answered with ``QUEUED``. The run happens
+afterwards on a small pool of worker threads, so a long backtest never blocks the service
+and a tenant cannot crowd out others (Version 3.0 section 6: backtests cannot starve
+trading). Every attempt is kept, including the failed ones, and each one records how many
+came before it for the same strategy: tuning until it looks good stays visible.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Final
+
+from aadhi_contracts import models
+from aadhi_sdk.auth import Principal
+from aadhi_sdk.errors import ApiError
+from aadhi_sdk.events import new_event
+from aadhi_sdk.ids import new_id
+
+from aadhi_research.backtest import ENGINE_VERSION
+from aadhi_research.backtest.costs import COST_MODELS, CostModel, get_cost_model
+from aadhi_research.backtest.data import MarketData
+from aadhi_research.backtest.runner import (
+    BacktestError,
+    Inputs,
+    Outcome,
+    dataset_hash,
+    execute,
+    fingerprint,
+    planned_work,
+)
+from aadhi_research.strategy.access import page, request_hash, require_read, require_write
+from aadhi_research.strategy.sdk import Bar, InstrumentRules
+from aadhi_research.strategy.service import StrategyService
+from aadhi_research.strategy.spec import StrategySpec
+from aadhi_research.strategy.store import IdempotencyMismatch, ResearchStore
+
+__all__ = ["MAX_ACTIVE_PER_TENANT", "BacktestService"]
+
+log = logging.getLogger("aadhi.research.backtest")
+
+SERVICE: Final = "research"
+MAX_ACTIVE_PER_TENANT: Final = 3
+MAX_INSTRUMENTS: Final = 20
+MAX_BARS: Final = 150_000
+MAX_WORK: Final = 1_500_000
+MAX_POINTS: Final = 2_000
+MAX_FILLS: Final = 5_000
+_SECONDS: Final = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
+_ACTIVE: Final = ("QUEUED", "RUNNING")
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _rules(instrument: models.Instrument) -> InstrumentRules:
+    return InstrumentRules(
+        instrument_id=instrument.instrument_id,
+        tick_size=instrument.tick_size,
+        lot_size=instrument.lot_size,
+        min_quantity=instrument.min_quantity if instrument.min_quantity is not None else instrument.lot_size,
+        min_notional=instrument.min_notional.amount if instrument.min_notional is not None else None,
+        asset_class=instrument.asset_class,
+        currency=instrument.quote_currency,
+    )  # fmt: skip
+
+
+def _bars(candles: list[models.Candle]) -> list[Bar]:
+    """Candles as bars, in time order, refusing anything a simulation cannot trust."""
+    out: list[Bar] = []
+    for candle in sorted(candles, key=lambda c: c.start):
+        start = candle.start.astimezone(UTC)
+        if out and start == out[-1].start:
+            raise BacktestError("The price history holds the same candle twice.")
+        if candle.low <= 0 or candle.high < max(candle.open, candle.close) or candle.low > min(candle.open, candle.close) or candle.volume < 0:  # fmt: skip
+            raise BacktestError("The price history holds a candle whose prices contradict each other.")  # fmt: skip
+        out.append(Bar(start, candle.open, candle.high, candle.low, candle.close, candle.volume))
+    return out
+
+
+class BacktestService:
+    def __init__(
+        self,
+        store: ResearchStore,
+        strategies: StrategyService,
+        market: MarketData,
+        *,
+        clock: Callable[[], datetime] = _utc_now,
+        workers: int = 2,
+    ) -> None:
+        self._store = store
+        self._strategies = strategies
+        self._market = market
+        self._clock = clock
+        self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="backtest")
+        self._sequence = 0
+
+    def cost_models(self, principal: Principal) -> models.CostModelList:
+        require_read(principal)
+        return models.CostModelList(items=[model.to_contract() for model in COST_MODELS.values()])
+
+    # -- accept -------------------------------------------------------------------------
+
+    async def create(
+        self, principal: Principal, token: str, body: models.BacktestRequest, key: str
+    ) -> tuple[models.Backtest, bool]:
+        """Check and queue a backtest. The flag is False when the key was seen before."""
+        require_write(principal)
+        tenant = principal.tenant_id
+        digest = request_hash("createBacktest", body.to_wire())
+        try:
+            existing = await self._store.seen(tenant, key, digest)
+        except IdempotencyMismatch:
+            raise ApiError.idempotency_conflict() from None
+        if existing:
+            return await self.get(principal, existing), False
+
+        strategy, version, spec = await self._strategies.version(
+            principal, body.strategy_version_id
+        )
+        cost = get_cost_model(body.cost_model_version)
+        if cost is None:
+            raise ApiError.validation(
+                f"Unknown cost model. Choose one of: {', '.join(sorted(COST_MODELS))}."
+            )
+        now = self._clock()
+        start, end = body.from_.astimezone(UTC), body.to.astimezone(UTC)
+        if end <= start:
+            raise ApiError.validation("'to' must be after 'from'.")
+        if end > now:
+            raise ApiError.validation("'to' is in the future. A backtest reads history only.")
+        if body.initial_capital.amount <= 0:
+            raise ApiError.validation("The starting capital must be above zero.")
+        if len(set(body.instrument_ids)) != len(body.instrument_ids) or len(body.instrument_ids) > MAX_INSTRUMENTS:  # fmt: skip
+            raise ApiError.validation(f"Give 1 to {MAX_INSTRUMENTS} different instruments.")
+        walk_forward = body.mode.value == "WALK_FORWARD"
+        if walk_forward and body.walk_forward_folds is None:
+            raise ApiError.validation("A walk-forward test needs walk_forward_folds.")
+        if not walk_forward and body.walk_forward_folds is not None:
+            raise ApiError.validation("walk_forward_folds belongs to a walk-forward test only.")
+        interval = spec.interval  # the candle size is part of the strategy
+        estimate = int((end - start).total_seconds()) // _SECONDS[interval.value] * len(body.instrument_ids)  # fmt: skip
+        if estimate > MAX_BARS or planned_work(spec, body.mode.value, body.walk_forward_folds, estimate) > MAX_WORK * 4:  # fmt: skip
+            raise ApiError.validation("The test is too large. Use larger candles, a shorter period, fewer folds or fewer tunable values.")  # fmt: skip
+
+        # The locked held-out period: nothing at or after it is read, by this or any later run.
+        lock = strategy.holdout_from
+        if body.holdout_from is not None:
+            if body.holdout_from.astimezone(UTC) <= start:
+                raise ApiError.validation("holdout_from must be after 'from'.")
+            lock = await self._strategies.lock_holdout(tenant, strategy.strategy_id, body.holdout_from.astimezone(UTC))  # fmt: skip
+        effective_to = min(end, lock.astimezone(UTC)) if lock is not None else end
+        if effective_to <= start:
+            raise ApiError.validation("The whole period lies inside the locked held-out data of this strategy.")  # fmt: skip
+
+        currency = body.initial_capital.currency
+        for instrument_id in body.instrument_ids:
+            instrument = await self._market.instrument(token, instrument_id)
+            if instrument.quote_currency != currency:
+                raise ApiError.validation(f"{instrument.symbol} is priced in {instrument.quote_currency}, not {currency}.")  # fmt: skip
+            if not cost.accepts(instrument.asset_class, currency):
+                raise ApiError.validation(f"Cost model {cost.version} does not cover {instrument.symbol}.")  # fmt: skip
+
+        earlier = await self._store.list_backtests(tenant, strategy.strategy_id)
+        active = [b for b in await self._store.list_backtests(tenant) if b.status.value in _ACTIVE]
+        if len(active) >= MAX_ACTIVE_PER_TENANT:
+            raise ApiError.rate_limited(30)
+        backtest = models.Backtest(
+            backtest_id=new_id("backtest"),
+            status="QUEUED",
+            request=body,
+            attempts_before_this=len(earlier),
+            strategy_id=strategy.strategy_id,
+            spec_hash=version.spec_hash,
+            engine_version=ENGINE_VERSION,
+            interval=interval,
+            effective_to=effective_to,
+            cost_model=cost.to_contract(),
+            folds=[],
+            created_at=now,
+            simulated=True,
+        )
+        await self._store.put_backtest(tenant, backtest)
+        await self._store.remember(tenant, key, digest, backtest.backtest_id)
+        return backtest, True
+
+    # -- run ----------------------------------------------------------------------------
+
+    async def run_job(self, principal: Principal, token: str, backtest_id: str) -> None:
+        tenant = principal.tenant_id
+        backtest = await self._store.get_backtest(tenant, backtest_id)
+        if backtest is None or backtest.status.value != "QUEUED":
+            return
+        backtest.status = type(backtest.status)("RUNNING")
+        await self._store.put_backtest(tenant, backtest)
+        curve = None
+        try:
+            outcome, data_hash, print_, source = await self._simulate(principal, token, backtest)
+        except (BacktestError, ApiError) as error:
+            backtest.status = type(backtest.status)("FAILED")
+            backtest.failure_reason = (error.detail or error.title) if isinstance(error, ApiError) else str(error)  # fmt: skip
+        except Exception:
+            log.exception("backtest failed", extra={"fields": {"backtest_id": backtest_id}})
+            backtest.status = type(backtest.status)("FAILED")
+            backtest.failure_reason = "The backtest stopped on an internal error, which was logged."
+        else:
+            backtest.status = type(backtest.status)("SUCCEEDED")
+            backtest.dataset_hash = data_hash
+            backtest.fingerprint = print_
+            backtest.data_source = source
+            backtest.in_sample = outcome.in_sample
+            backtest.out_of_sample = outcome.out_of_sample
+            backtest.folds = outcome.folds
+            backtest.assessment = outcome.assessment
+            backtest.result_hash = outcome.result_hash(print_)
+            backtest.equity_curve_url = f"/v1/backtests/{backtest_id}/equity-curve"
+            curve = {"segment": outcome.segment, "points": outcome.points, "fills": outcome.fills}
+        backtest.finished_at = self._clock()
+        await self._store.put_backtest(tenant, backtest, curve)
+        if backtest.assessment is not None and backtest.assessment.verdict is models.BacktestVerdict.PASSES_RESEARCH_GATE:  # fmt: skip
+            assert backtest.strategy_id is not None
+            await self._strategies.mark_validated(tenant, backtest.strategy_id, backtest.request.strategy_version_id)  # fmt: skip
+        self._sequence += 1
+        await self._store.add_event(
+            new_event("backtest.completed/v1", backtest, producer=SERVICE, correlation_id=backtest_id,
+                      sequence=self._sequence, tenant_id=tenant, event_time=backtest.finished_at)
+        )  # fmt: skip
+
+    async def _simulate(
+        self, principal: Principal, token: str, backtest: models.Backtest
+    ) -> tuple[Outcome, str, str, models.DataSource]:
+        request = backtest.request
+        _, version, spec = await self._strategies.version(principal, request.strategy_version_id)
+        cost = get_cost_model(request.cost_model_version)
+        assert cost is not None and backtest.interval is not None and backtest.effective_to is not None  # fmt: skip
+        start, end = request.from_.astimezone(UTC), backtest.effective_to.astimezone(UTC)
+        rules: dict[str, InstrumentRules] = {}
+        bars: dict[str, list[Bar]] = {}
+        sources: dict[str, str] = {}
+        for instrument_id in request.instrument_ids:
+            rules[instrument_id] = _rules(await self._market.instrument(token, instrument_id))
+            source, candles = await self._market.candles(token, instrument_id, backtest.interval, start, end)  # fmt: skip
+            # Whatever the source sent, nothing outside the allowed period goes any further.
+            bars[instrument_id] = _bars([c for c in candles if start <= c.start.astimezone(UTC) < end])  # fmt: skip
+            sources[instrument_id] = source.value
+            if not bars[instrument_id]:
+                raise BacktestError("There is no price history for one of the instruments in this period.")  # fmt: skip
+        total = sum(len(series) for series in bars.values())
+        if planned_work(spec, request.mode.value, request.walk_forward_folds, total) > MAX_WORK:
+            raise BacktestError("The test is too large. Use larger candles, a shorter period, fewer folds or fewer tunable values.")  # fmt: skip
+        inputs = Inputs(
+            spec=spec, rules=rules, bars=bars, currency=request.initial_capital.currency,
+            initial_capital=request.initial_capital.amount, cost=cost, mode=request.mode.value,
+            folds=request.walk_forward_folds, seed=request.seed or 0, start=start, end=end,
+        )  # fmt: skip
+        data_hash = dataset_hash(bars, backtest.interval.value, sources)
+        print_ = self._fingerprint(version.spec_hash, data_hash, backtest, cost, spec)
+        outcome = await asyncio.get_running_loop().run_in_executor(self._pool, execute, inputs)
+        # One label for the run: synthetic if any price was synthetic.
+        seen = sorted(set(sources.values()))
+        label = "SYNTHETIC" if "SYNTHETIC" in seen else seen[0]
+        return outcome, data_hash, print_, models.DataSource(label)
+
+    @staticmethod
+    def _fingerprint(spec_digest: str, data_hash: str, backtest: models.Backtest, cost: CostModel, spec: StrategySpec) -> str:  # fmt: skip
+        request = backtest.request
+        assert backtest.interval is not None and backtest.effective_to is not None
+        return fingerprint(
+            spec_hash=spec_digest,
+            data_hash=data_hash,
+            settings={
+                "instrument_ids": list(request.instrument_ids),
+                "from": request.from_.astimezone(UTC).isoformat(),
+                "to": backtest.effective_to.astimezone(UTC).isoformat(),
+                "initial_capital": request.initial_capital,
+                "mode": request.mode.value,
+                "walk_forward_folds": request.walk_forward_folds,
+                "seed": request.seed or 0,
+                "interval": backtest.interval.value,
+            },
+            cost_model_hash=cost.to_contract().model_hash,
+        )
+
+    # -- read ---------------------------------------------------------------------------
+
+    async def get(self, principal: Principal, backtest_id: str) -> models.Backtest:
+        require_read(principal)
+        backtest = await self._store.get_backtest(principal.tenant_id, backtest_id)
+        if backtest is None:
+            raise ApiError.not_found("Backtest")
+        return backtest
+
+    async def list(
+        self, principal: Principal, strategy_id: str | None, cursor: str | None, limit: int
+    ) -> models.BacktestPage:
+        require_read(principal)
+        found = await self._store.list_backtests(principal.tenant_id, strategy_id)
+        items, following = page(found, [b.backtest_id for b in found], cursor, limit)
+        return models.BacktestPage(items=items, next_cursor=following, simulated=True)
+
+    async def equity_curve(self, principal: Principal, backtest_id: str) -> models.BacktestEquityCurve:  # fmt: skip
+        backtest = await self.get(principal, backtest_id)
+        curve = await self._store.get_curve(principal.tenant_id, backtest_id)
+        if curve is None:
+            raise ApiError.conflict("The backtest has no result yet.")
+        points: list[models.EquityPoint] = curve["points"]
+        if len(points) > MAX_POINTS:
+            # Thin the curve evenly for display, always keeping the first and the last point.
+            stride = Decimal(len(points) - 1) / Decimal(MAX_POINTS - 1)
+            points = [points[int(stride * n)] for n in range(MAX_POINTS - 1)] + [points[-1]]
+        fills: list[models.BacktestFill] = curve["fills"]
+        return models.BacktestEquityCurve(
+            backtest_id=backtest_id,
+            currency=backtest.request.initial_capital.currency,
+            segment=curve["segment"],
+            points=points,
+            fills=fills[:MAX_FILLS],
+            fills_truncated=len(fills) > MAX_FILLS,
+            simulated=True,
+        )

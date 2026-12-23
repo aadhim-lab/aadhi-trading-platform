@@ -20,6 +20,7 @@ __all__ = [
     "IdempotencyMismatch",
     "InMemoryPassportStore",
     "PassportStore",
+    "SigningKeyNotActive",
     "StoreUnavailable",
     "StoredExport",
     "UnavailableStore",
@@ -32,6 +33,11 @@ BuildEvent = Callable[[Sequence[Event]], tuple[Event, dict[str, Any]]]
 
 class StoreUnavailable(Exception):
     """The store could not be read or written. Nothing was signed or saved."""
+
+
+class SigningKeyNotActive(StoreUnavailable):
+    """The stored key history says this service's signing key has been retired or revoked.
+    Nothing was signed or saved: an event signed now could never be verified."""
 
 
 class IdempotencyMismatch(Exception):

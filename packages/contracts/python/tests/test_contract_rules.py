@@ -155,7 +155,7 @@ def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[st
             assert "tenant_id" not in params, where
             assert "#/components/parameters/RequestId" in params, where
             if method in ("post", "put", "patch", "delete") and op["operationId"] not in {
-                "previewOrder", "verifyPassportManifest", *SIGN_IN_OPERATIONS,
+                "previewOrder", "previewStrategy", "verifyPassportManifest", *SIGN_IN_OPERATIONS,
             }:  # fmt: skip
                 assert "#/components/parameters/IdempotencyKey" in params, where
             assert "default" in op["responses"], where

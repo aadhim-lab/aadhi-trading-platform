@@ -340,3 +340,47 @@ def test_the_ledger_balances_after_any_mix_of_trades_late_arrivals_and_correctio
     portfolio = platform.read(f"/v1/accounts/{PAPER}/portfolio")
     assert -accounts["realized_pnl:INR"] == money(portfolio["realized_pnl"])
     assert accounts["cash:INR"] == money(portfolio["cash"][0])
+
+
+@pytest.mark.scenario("AT-07.03")
+@pytest.mark.req("V3-12.01", "V3-13.04")
+def test_a_share_outside_the_instrument_list_is_booked_at_cost_with_no_price(
+    platform: Platform,
+) -> None:
+    """A tradebook row for a share that is not in the instrument list (IRCTC, identified by its ISIN) is booked like any other: 6 bought at 780.40 and 2 sold at 801.15 leave 4 at a cost of 3121.60 with 41.50 realized; no market value is shown, the result is not labelled simulated, and another customer who quotes the same instrument ID gets nothing booked."""
+    book = f"""{HEADER}
+IRCTC,INE335Y01020,2026-11-10,NSE,EQ,EQ,buy,false,6,780.4,81000001,1100000012400001,2026-11-10T09:31:00
+IRCTC,INE335Y01020,2026-11-12,NSE,EQ,EQ,sell,false,2,801.15,81000002,1100000012400002,2026-11-12T13:05:00
+""".encode()
+    assert platform.import_tradebook(book)["applied"] == 3
+    (position,) = platform.read(f"/v1/accounts/{IMPORTED}/positions")["items"]
+    assert position["quantity"] == "4"
+    assert money(position["cost_basis"]) == D("3121.60")
+    assert money(position["realized_pnl"]) == D("41.50")
+    assert position["market_value"] is None and position["unrealized_pnl"] is None
+    assert position["simulated"] is False and position["source_confidence"] == "USER_IMPORTED"
+    portfolio = platform.read(f"/v1/accounts/{IMPORTED}/portfolio")
+    assert portfolio["valuation_complete"] is False and portfolio["simulated"] is False
+    assert money(portfolio["positions_cost"]) == D("3121.60")
+
+    # The record belongs to the customer who uploaded it. The same events delivered under
+    # another customer's identity find no such instrument: nothing is booked for them.
+    async def read() -> list[models.EventEnvelope]:
+        async with platform.import_store.transaction(TENANT) as tx:
+            return await tx.list_events()
+
+    other = new_id("tenant")
+    trades = [
+        new_event(
+            topics.IMPORT_TRADE_V1, models.ImportedTrade.model_validate(e.payload),
+            producer="ingress", tenant_id=other, correlation_id=e.correlation_id, sequence=n + 1,
+        )
+        for n, e in enumerate(x for x in asyncio.run(read()) if x.event_type == "import.trade/v1")
+    ]  # fmt: skip
+    token = platform.tokens.token(tenant_id=other, actor_type="SERVICE", scopes=["service:ingress"])
+    response = platform.ledger.post(
+        "/internal/v1/ledger/events", json={"events": [e.to_wire() for e in trades]},
+        headers={"Authorization": f"Bearer {token}"} | platform.key(),
+    )  # fmt: skip
+    assert response.status_code == 200, response.text
+    assert response.json()["parked"] == 2 and response.json()["posting_groups"] == 0

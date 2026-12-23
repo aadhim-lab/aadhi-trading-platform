@@ -384,3 +384,16 @@ def test_an_approval_that_cannot_be_signed_is_a_refusal_and_holds_nothing(world:
     assert nameless["outcome"] == "REJECTED" and nameless["reason_codes"] == ["INCOMPLETE_EVIDENCE"]
     # Nothing is held by either: the full limit is still there for a signed approval.
     assert world.reserve(quantity="10")["outcome"] == "APPROVED"
+
+
+@pytest.mark.req("V3-10.01")
+def test_an_approved_intent_replayed_with_changed_terms_is_refused(world: World) -> None:
+    world.set_policy()
+    intent = world.intent(quantity="10")
+    assert world.reserve(intent)["outcome"] == "APPROVED"
+    for change in ({"mode": "ASSISTED"}, {"quantity": "40"}):
+        altered = intent.to_wire() | change  # the old hash is left in place
+        replay = world.client.post("/internal/v1/risk/reservations", headers=world.oms | world.key(), json=altered)  # fmt: skip
+        assert replay.status_code == 409, replay.text
+    same = world.client.post("/internal/v1/risk/reservations", headers=world.oms | world.key(), json=intent.to_wire())  # fmt: skip
+    assert same.status_code == 200 and same.json()["outcome"] == "APPROVED"

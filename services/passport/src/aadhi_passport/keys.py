@@ -21,7 +21,7 @@ import os
 import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -134,6 +134,24 @@ class KeyRing:
     def get(self, key_id: str) -> PublicKeyRecord | None:
         return self._records.get(key_id)
 
+    def add(self, record: PublicKeyRecord) -> None:
+        """Add a key from the stored history. It can verify; it can never be the signer."""
+        if record.key_id in self._records:
+            raise ValueError(f"key {record.key_id} is listed twice")
+        if record.status == ACTIVE:
+            raise ValueError("a key added from the stored history may not be active")
+        self._records[record.key_id] = record
+
+    def end(self, key_id: str, valid_to: datetime) -> None:
+        """Take the end of a retired key's period from the stored history, which knows
+        when the service really stopped signing with it."""
+        record = self._records[key_id]
+        if record.status == ACTIVE:
+            raise ValueError("an active key has no end")
+        self._records[key_id] = PublicKeyRecord(
+            record.key_id, record.public_key, record.valid_from, valid_to, record.status
+        )
+
     def records(self) -> list[PublicKeyRecord]:
         return sorted(self._records.values(), key=lambda r: (r.valid_from, r.key_id))
 
@@ -194,14 +212,23 @@ def new_key_file(now: datetime | None = None) -> dict[str, Any]:
 
 
 def rotate_key_file(document: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
-    """Retire the active key (its private half is dropped) and add a new active key."""
-    moment = (now or datetime.now(UTC)).replace(microsecond=0)
+    """Retire the active key (its private half is dropped) and add a new active key.
+
+    The file cannot know when the running service stops signing with the old key: that is
+    the moment it restarts with this file. With a database the service records that moment
+    itself (``keyhistory``) and it replaces the end written here. Without one, stop the
+    service before rotating. The end written here is rounded up to the whole second, so an
+    event signed earlier in the same second is still covered.
+    """
+    current = now or datetime.now(UTC)
+    moment = current.replace(microsecond=0)
+    ended = moment if moment == current else moment + timedelta(seconds=1)
     entries: list[dict[str, Any]] = []
     for entry in document.get("keys", []):
         kept = {k: v for k, v in entry.items() if k != "private_key"}
         if kept.get("status") == ACTIVE:
             kept["status"] = RETIRED
-            kept["valid_to"] = wire_time(moment)
+            kept["valid_to"] = wire_time(ended)
         entries.append(kept)
     entries.append(_private_entry(generate_signing_key(moment)))
     return {"keys": entries}
