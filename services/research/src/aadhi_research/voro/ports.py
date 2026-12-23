@@ -124,7 +124,9 @@ class CandidateStore(Protocol):
         """Newest first. ``account_ids`` of ``None`` means every account in the tenant."""
         ...
 
-    async def outbox(self) -> list[Record]: ...
+    async def outbox(self, tenant_id: str) -> list[Record]:
+        """The tenant's events, stored with their evidence and not yet handed to the bus."""
+        ...
 
 
 def _encode_cursor(candidate_id: str) -> str:
@@ -150,7 +152,7 @@ class InMemoryCandidateStore:
         self._lock = asyncio.Lock()
         self._drafts: dict[tuple[str, str], tuple[str, Record]] = {}
         self._records: dict[tuple[str, str], Record] = {}
-        self._outbox: list[Record] = []
+        self._outbox: list[tuple[str, Record]] = []
 
     async def begin(
         self, tenant_id: str, idempotency_key: str, request_hash: str, draft: Record
@@ -171,7 +173,7 @@ class InMemoryCandidateStore:
             request_hash, draft = self._drafts[(tenant_id, idempotency_key)]
             self._drafts[(tenant_id, idempotency_key)] = (request_hash, {**draft, "record": record})
             self._records[(tenant_id, str(record["candidate"]["candidate_id"]))] = record
-            self._outbox.extend(envelopes)
+            self._outbox.extend((tenant_id, envelope) for envelope in envelopes)
 
     async def get(self, tenant_id: str, candidate_id: str) -> Record | None:
         return self._records.get((tenant_id, candidate_id))
@@ -202,5 +204,5 @@ class InMemoryCandidateStore:
         more = len(matching) > limit
         return items, _encode_cursor(str(items[-1]["candidate"]["candidate_id"])) if more else None
 
-    async def outbox(self) -> list[Record]:
-        return list(self._outbox)
+    async def outbox(self, tenant_id: str) -> list[Record]:
+        return [envelope for owner, envelope in self._outbox if owner == tenant_id]
