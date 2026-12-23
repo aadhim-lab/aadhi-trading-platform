@@ -22,7 +22,11 @@ from aadhi_passport.verifier import verify_manifest
 from aadhi_sdk.ids import new_id
 from fastapi.testclient import TestClient
 
-pytestmark = [pytest.mark.at("AT-19"), pytest.mark.req("V3-27.01", "V3-09.23", "V3-28.08")]
+# AT-19.01 is not claimed here: "before any intent is released" needs the order manager.
+pytestmark = [
+    pytest.mark.scenario("AT-19.02", "AT-19.03", "AT-19.04", "AT-19.08"),
+    pytest.mark.req("V3-27.01", "V3-09.23", "V3-28.08"),
+]
 
 TENANT, ACCOUNT = new_id("tenant"), new_id("account")
 
