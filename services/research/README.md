@@ -43,6 +43,14 @@ it gets from the control service (`AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET`). 
 three is missing it refuses every submission. Only the strategy runtime's token
 (`service:research`) may submit. 
 
+With that identity VORO also reads the quote for every candidate from the market data
+service (`AADHI_DATA_SERVICE_URL`, default `http://data:8000`) and ignores any quote sent
+with the candidate. The quote it used, with the service's source and stale mark, is part of
+the recorded candidate, so replay sees the same numbers. A quote the service marks stale
+gives `STALE_DATA`; an instrument it does not serve has no quote and gives
+`INCOMPLETE_EVIDENCE`; if the service cannot be reached the submission is refused with 503
+and nothing is recorded. 
+
 With `AADHI_DATABASE_URL` set, candidates, the drafts that let a retry continue, and the
 events owed to the bus are kept in PostgreSQL (`voro/pgstore.py`, `migrations/0001_voro.sql`),
 every statement scoped to the caller's tenant. Apply the schema with
@@ -52,7 +60,7 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
 ## Strategies and backtests (WP-14)
 
 `aadhi_research.strategy` and `aadhi_research.backtest`
-([ADR 0018](../../docs/adr/0018-strategies-as-data-backtest-realism-and-the-research-gate.md)).
+([ADR 0019](../../docs/adr/0019-strategies-as-data-backtest-realism-and-the-research-gate.md)).
 
 - **Specification** (`strategy/spec.py`): a strategy is typed data, never code. Rule
   strategies (trend, momentum, mean reversion, breakout, custom), grid, regular buying and
@@ -70,7 +78,7 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   range; a verdict that only `PASSES_RESEARCH_GATE` when every check holds.
 - **Jobs** (`backtest/service.py`): 202 then run; three waiting per tenant; every attempt
   kept and counted; `backtest.completed/v1` on finish. Prices come from the data service
-  named by `AADHI_DATA_URL`, with the caller's token.
+  named by `AADHI_DATA_SERVICE_URL`, with the caller's token.
 
 Open: the PostgreSQL store (records are in memory until then), the message-bus sink for the
 outbox, and promotion and evaluations (Phase 2 operations). VORO's fee schedule and the

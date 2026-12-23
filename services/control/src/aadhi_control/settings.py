@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from aadhi_sdk import tokens
+from aadhi_sdk.config import secret
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as Signer
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
@@ -27,15 +28,6 @@ __all__ = ["Settings"]
 
 _DEVELOPMENT = {"development", "test"}
 MFA_AUDIENCE = "aadhi-control-mfa"
-
-
-def _secret(name: str) -> str | None:
-    """Value of ``name``, or the content of the file named by ``name_FILE``."""
-    file = os.environ.get(f"{name}_FILE", "").strip()
-    if file:
-        return Path(file).read_text(encoding="utf-8").strip()
-    value = os.environ.get(name, "").strip()
-    return value or None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +58,7 @@ class Settings:
         environment = os.environ.get("AADHI_ENV", "development")
         development = environment in _DEVELOPMENT
 
-        pem = _secret("AADHI_CONTROL_SIGNING_KEY")
+        pem = secret("AADHI_CONTROL_SIGNING_KEY")
         if pem:
             signing_key: Signer | None
             loaded = load_pem_private_key(pem.encode("utf-8"), password=None)
@@ -79,7 +71,7 @@ class Settings:
             signing_key = Signer.generate() if development else None
 
         data_key: bytes | None = None
-        encoded = _secret("AADHI_CONTROL_DATA_KEY")
+        encoded = secret("AADHI_CONTROL_DATA_KEY")
         if encoded:
             decoded = base64.b64decode(encoded, validate=True)
             if len(decoded) != 32:
@@ -89,12 +81,12 @@ class Settings:
             data_key = hashlib.sha256(b"aadhi control development data key").digest()
 
         retired: tuple[Ed25519PublicKey, ...] = ()
-        retired_jwks = _secret("AADHI_CONTROL_RETIRED_KEYS")
+        retired_jwks = secret("AADHI_CONTROL_RETIRED_KEYS")
         if retired_jwks:
             retired = tuple(tokens.keys_from_jwks(json.loads(retired_jwks)).values())
 
         hashes: dict[str, str] = {}
-        raw_hashes = _secret("AADHI_CONTROL_SERVICE_SECRET_HASHES")
+        raw_hashes = secret("AADHI_CONTROL_SERVICE_SECRET_HASHES")
         if raw_hashes:
             for service, digest in json.loads(raw_hashes).items():
                 if len(str(digest)) != 64:
@@ -106,7 +98,7 @@ class Settings:
             signing_key=signing_key,
             data_key=data_key,
             environment=environment,
-            database_url=os.environ.get("AADHI_DATABASE_URL", "").strip() or None,
+            database_url=secret("AADHI_DATABASE_URL"),
             issuer=os.environ.get("AADHI_AUTH_ISSUER", tokens.DEFAULT_ISSUER),
             retired_keys=retired,
             service_secret_hashes=hashes,

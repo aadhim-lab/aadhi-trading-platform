@@ -2,11 +2,12 @@
 
 import type { Schemas } from "@aadhi/contracts";
 import { CURRENCY_EXPONENTS } from "@aadhi/sdk";
-import { Plus } from "lucide-react";
+import { Plus, Upload } from "lucide-react";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DataList, type Column } from "@/components/ui/data-list";
 import { Dialog } from "@/components/ui/dialog";
@@ -69,9 +70,15 @@ export function AccountsScreen() {
       <PageHeader
         title={copy.accounts}
         actions={
-          <Button variant="primary" onClick={() => setCreating(true)} icon={<Plus aria-hidden="true" className="size-4" />}>
-            New paper account
-          </Button>
+          <>
+            <Link href="/import" className={buttonClass()}>
+              <Upload aria-hidden="true" className="size-4" />
+              {copy.importTrades}
+            </Link>
+            <Button variant="primary" onClick={() => setCreating(true)} icon={<Plus aria-hidden="true" className="size-4" />}>
+              New paper account
+            </Button>
+          </>
         }
       >
         Paper accounts trade on the simulated venue. Imported accounts hold read-only history from your files.

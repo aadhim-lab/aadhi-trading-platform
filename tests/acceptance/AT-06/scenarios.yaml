@@ -8,6 +8,7 @@ scenarios:
     proves: "Concurrent budget reservations never overspend the budget"
     evidence: automated
     due: beta
+    closes: [V3-11.11]
   - id: AT-06.02
     proves: "Hard limits on order size, position and exposure deny what exceeds them"
     evidence: automated

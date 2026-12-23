@@ -1,0 +1,59 @@
+# 0018. Risk engine: pure rules, reservations under one lock, halts that persist
+
+Status: Accepted, 23 December 2026
+
+## Context
+
+Version 3.0 section 11 requires a deterministic risk engine that runs apart from AI, fails
+closed, never lets concurrent orders overspend a budget, and has a kill switch that is
+signed, idempotent and lifted only by a person. Execution plan rule 2: every order intent
+passes the risk service, and if risk cannot answer, the answer is no.
+
+## Decision
+
+- **The rules are a pure function** (`aadhi_risk.engine.evaluate`). It reads no clock,
+  database, network or model. Everything it may use is an argument, and it returns every
+  check it made. A fact it needs and does not have is a failed check, never an assumption.
+- **One lock per account.** Every decision for an account runs in one PostgreSQL
+  transaction that first locks the account's row. The check and the reservation are one
+  step, so two orders cannot both be approved against the same remaining budget.
+- **Exposure is worst case.** Per instrument it is
+  `max(|position + pending buys|, |position - pending sells|)`. An order that does not raise
+  that figure adds no exposure, so exposure, loss and drawdown limits never trap an account
+  in a position it is reducing. A halt is different: it refuses every new order.
+- **Risk keeps its own exposure book.** Positions are built from the fills the order manager
+  reports when it releases a reservation, in the same transaction that reduces the
+  reservation. The ledger stays the book of record; risk asks it only for the account's
+  equity. Prices and instrument terms come from the data service. Both are asked through
+  their APIs with the risk service's own token. If either cannot answer, the decision is a
+  recorded rejection.
+- **Reservation states.** `HELD` is a short approval (30 seconds). The order manager
+  confirms it just before sending; the confirmation rechecks the intent hash, the expiry and
+  halts, and marks it confirmed (stored as `WORKING`, sent as `HELD` with `confirmed: true`). An ambiguous submission makes it `LOCKED_UNKNOWN`: its
+  exposure stays held, the account takes on no new exposure, and only reconciliation
+  evidence or a fill settles it. A fill is applied once per venue execution ID and always
+  moves the position, even after a cancel.
+- **Limits belong to people.** Only a person with the administrator or risk officer role
+  changes a policy, approves a mandate or lifts a halt. No service token can, so no AI,
+  strategy or plan can raise a limit. Platform ceilings apply on top of every policy, and a
+  limit a policy leaves out takes the platform default.
+- **Halts** are rows in the database, signed with the risk service's Ed25519 key, one active
+  halt per scope, each with the next kill epoch. Anyone who can act in a scope can halt it,
+  services included. Lifting one needs a person with authority, a note, confirmed
+  reconciliation and no unknown orders in scope. A halt does not close positions; forced
+  liquidation is a separate procedure.
+- **The risk day** for the daily loss limit starts at midnight Asia/Kolkata. The opening
+  mark is the last equity risk saw before the day began; the peak is the highest it has seen.
+
+## Consequences
+
+- Until the ledger serves `getPortfolio`, a deployed risk service rejects every intent with
+  the check `account_state`. That is the intended fail-closed behaviour, not a fault.
+- Instruments priced in a currency other than the account's are rejected: there is no
+  conversion rate source yet.
+- A replace reserves the new order while the old reservation is still held, which is
+  conservative: near a limit a replace can be refused although the net change is small.
+- The order manager, not risk, cancels resting orders on a halt, from the `risk.halt/v1`
+  event. Risk reports what is still open in the halt's scope as unresolved exposure.
+- The equity marks move only when a decision is made. A dedicated day-open mark from the
+  ledger would be more exact and can replace them without changing the engine.

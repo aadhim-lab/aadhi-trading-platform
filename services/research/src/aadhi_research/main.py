@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 from aadhi_sdk.auth import TokenVerifier
 from aadhi_sdk.db import database_from_env
+from aadhi_sdk.outbox import attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from aadhi_sdk.tokens import ServiceTokenClient, verifier_from_env
 from fastapi import FastAPI
@@ -25,17 +26,20 @@ from aadhi_research.voro.api import build_router as build_voro_router
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import (
     CandidateStore,
+    HttpMarketPort,
     HttpPassportPort,
     InMemoryCandidateStore,
+    MarketPort,
     PassportPort,
     UnconfiguredPassport,
 )
 from aadhi_research.voro.service import VoroService
 
 SERVICE = "research"
-DATA_URL_ENV = "AADHI_DATA_URL"
 _LOCAL_ENVIRONMENTS = {"development", "test"}
 PASSPORT_URL_ENV = "AADHI_PASSPORT_URL"
+DATA_URL_ENV = "AADHI_DATA_SERVICE_URL"
+DEFAULT_DATA_URL = "http://data:8000"
 
 
 def store_from_env() -> CandidateStore | None:
@@ -62,6 +66,30 @@ def passport_from_env() -> tuple[PassportPort, httpx.AsyncClient | None]:
     return HttpPassportPort(client, tokens.token_for), client
 
 
+def market_from_env() -> tuple[MarketPort | None, httpx.AsyncClient | None]:
+    """The market data service, read with this service's own token. It is connected
+    whenever this service has an identity (``AADHI_CONTROL_URL``, ``AADHI_SERVICE_SECRET``),
+    at ``AADHI_DATA_SERVICE_URL`` or the default address. VORO then prices every candidate
+    against the quote served there. Without an identity, as in a unit test, VORO uses the
+    quote sent with the candidate."""
+    tokens = ServiceTokenClient.from_env(SERVICE)
+    if tokens is None:
+        return None, None
+    url = os.environ.get(DATA_URL_ENV, "").strip() or DEFAULT_DATA_URL
+    client = httpx.AsyncClient(base_url=url, timeout=3.0)
+    return HttpMarketPort(client, tokens.token_for), client
+
+
+def backtest_market_from_env() -> MarketData:
+    """Prices for backtests, read from the data service with the caller's own token. The
+    address is ``AADHI_DATA_SERVICE_URL``. Without it a deployed service uses the default
+    address; in development and tests there is no data service and a backtest fails closed."""
+    url = os.environ.get(DATA_URL_ENV, "").strip()
+    if not url and os.environ.get("AADHI_ENV", "development") not in _LOCAL_ENVIRONMENTS:
+        url = DEFAULT_DATA_URL
+    return HttpMarketData(url) if url else UnavailableMarketData()
+
+
 def create_app(
     *,
     voro: VoroService | None = None,
@@ -79,8 +107,9 @@ def create_app(
 
     Without a ``store`` strategies and backtests are kept in memory, which suits development
     only. Without a ``market`` prices are read from the data service named by
-    ``AADHI_DATA_URL``; when that is not set, a backtest fails closed."""
+    ``AADHI_DATA_SERVICE_URL`` (``backtest_market_from_env``)."""
     client: httpx.AsyncClient | None = None
+    market_client: httpx.AsyncClient | None = None
     candidate_store: CandidateStore | None = None
     configured = voro is not None
     if voro is None:
@@ -88,7 +117,10 @@ def create_app(
         passport, client = passport_from_env()
         if candidate_store is None:
             passport = UnconfiguredPassport()
-        voro = VoroService(candidate_store or InMemoryCandidateStore(), passport)
+        voro_market, market_client = market_from_env()
+        voro = VoroService(
+            candidate_store or InMemoryCandidateStore(), passport, market=voro_market
+        )
     voro_service = voro
 
     async def voro_store_ready() -> bool:
@@ -99,8 +131,7 @@ def create_app(
 
     research_store = store or InMemoryResearchStore()
     if market is None:
-        url = os.environ.get(DATA_URL_ENV, "").strip()
-        market = HttpMarketData(url) if url else UnavailableMarketData()
+        market = backtest_market_from_env()
     options: dict[str, Any] = {"clock": clock} if clock is not None else {}
     strategies = StrategyService(research_store, **options)
     backtests = BacktestService(research_store, strategies, market, **options)
@@ -119,8 +150,12 @@ def create_app(
     app.state.voro = voro_service
     app.state.strategies = strategies
     app.state.backtests = backtests
-    if client is not None:
-        app.router.on_shutdown.append(client.aclose)
+    for opened in (client, market_client):
+        if opened is not None:
+            app.router.on_shutdown.append(opened.aclose)
+    if isinstance(candidate_store, PostgresCandidateStore):
+        # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
+        attach_relay(app, relay_from_env(SERVICE, candidate_store.database))
     close = getattr(candidate_store, "close", None)
     if close is not None:
         app.router.on_shutdown.append(close)

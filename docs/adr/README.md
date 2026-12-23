@@ -20,7 +20,10 @@ supersedes them and says so.
 | [0012](0012-sign-in-sessions-and-service-identity.md) | Sign-in, sessions, roles, audit trail and service identity |
 | [0015](0015-market-data-sources-and-the-synthetic-market.md) | Market data sources and the synthetic market |
 | [0016](0016-instruments-registered-from-a-users-own-records.md) | Instruments registered from a user's own records |
-| [0018](0018-strategies-as-data-backtest-realism-and-the-research-gate.md) | Strategies as data, backtest realism and the research gate |
+| [0017](0017-beta-server.md) | The beta server: one machine, prepared in the repository, deployed by a person |
+| [0018](0018-risk-engine-reservations-and-halts.md) | Risk engine: pure rules, reservations under one lock, halts that persist |
+| [0019](0019-strategies-as-data-backtest-realism-and-the-research-gate.md) | Strategies as data, backtest realism and the research gate |
 | [0020](0020-ledger-booking-by-replay.md) | The ledger books by replaying trades, and never infers cash or prices |
+| [0023](0023-outbox-relay-and-direct-delivery.md) | Outbox relay and direct delivery of events for the beta |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.

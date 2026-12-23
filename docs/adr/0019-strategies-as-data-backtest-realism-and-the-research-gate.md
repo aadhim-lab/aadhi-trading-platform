@@ -1,4 +1,4 @@
-# 0018. Strategies as data, backtest realism and the research gate
+# 0019. Strategies as data, backtest realism and the research gate
 
 Status: Accepted, 23 December 2026
 

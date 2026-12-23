@@ -1,0 +1,201 @@
+"""The shared outbox relay on VORO's real outbox in PostgreSQL: what reaches the bus, in
+which order, and what happens when the bus refuses."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+from aadhi_research import cli
+from aadhi_research.voro.pgstore import PostgresCandidateStore
+from aadhi_sdk import testing
+from aadhi_sdk.db import Database, migrate
+from aadhi_sdk.ids import new_id
+from aadhi_sdk.outbox import RELAY_ACCESS_SQL, OutboxRelay, OutboxTable
+
+pytestmark = [pytest.mark.req("V3-13.15", "V3-09.23"), pytest.mark.at("AT-13")]
+
+
+class Bus:
+    """Stands in for the event bus and records what it accepted."""
+
+    def __init__(self) -> None:
+        self.accepted: list[dict[str, Any]] = []
+        self.refuse_keys: set[str] = set()
+
+    async def publish(
+        self, *, topic: str, key: str, value: bytes, event_id: str, tenant_id: str | None
+    ) -> None:
+        if key in self.refuse_keys:
+            raise ConnectionError("the bus refused")
+        self.accepted.append(
+            {"topic": topic, "key": key, "value": value, "event_id": event_id, "tenant": tenant_id}
+        )
+
+
+@pytest.fixture(scope="module")
+def database() -> testing.TestDatabase:
+    db = testing.postgres().create_database()
+    asyncio.run(
+        migrate(db.service_dsn("research"), service="research", directory=cli.migrations_directory())
+    )  # fmt: skip
+    return db
+
+
+@pytest.fixture
+async def db(database: testing.TestDatabase) -> AsyncIterator[Database]:
+    with psycopg.connect(database.admin_dsn, autocommit=True) as conn:
+        # Each test starts with an empty outbox; only the test database's owner can do this.
+        conn.execute("TRUNCATE research.outbox, research.voro_candidates, research.voro_requests")
+    pool = Database(database.service_dsn("research"), service="research")
+    yield pool
+    await pool.close()
+
+
+async def write(
+    store: PostgresCandidateStore, tenant: str, decision: str, count: int = 1
+) -> list[str]:
+    """Store one finished candidate with ``count`` events for ``decision``; returns event IDs."""
+    key = f"relay-key-{new_id('event')}"
+    candidate = {
+        "candidate_id": new_id("candidate"), "decision_id": decision,
+        "account_scope": new_id("account"), "decision_code": "NO_TRADE",
+    }  # fmt: skip
+    await store.begin(
+        tenant, key, "hash", {"candidate": candidate, "final": candidate, "record": None}
+    )
+    envelopes = [
+        {"event_id": new_id("event"), "event_type": "decision.abstained/v1",
+         "partition_key": decision, "sequence": n, "tenant_id": tenant, "payload": candidate}
+        for n in range(count)
+    ]  # fmt: skip
+    await store.complete(tenant, key, {"candidate": candidate}, envelopes)
+    return [e["event_id"] for e in envelopes]
+
+
+async def test_events_of_every_tenant_reach_the_bus_once_and_in_order(db: Database) -> None:
+    store, bus = PostgresCandidateStore(db), Bus()
+    written: list[str] = []
+    for _ in range(3):
+        tenant = new_id("tenant")
+        for _ in range(2):
+            written += await write(store, tenant, new_id("decision"), count=3)
+    relay = OutboxRelay(db, bus, batch_size=7)
+
+    result = await relay.drain()
+    assert (result.published, result.failed, result.waiting) == (18, 0, 0)
+    assert [event["event_id"] for event in bus.accepted] == written, "in the order written"
+    first = bus.accepted[0]
+    assert first["topic"] == "decision.abstained/v1" and first["value"].startswith(b"{")
+    # Nothing is sent a second time.
+    assert (await relay.drain()).published == 0 and len(bus.accepted) == 18
+
+
+async def test_a_refused_event_stays_and_holds_back_only_its_own_key(db: Database) -> None:
+    store, bus = PostgresCandidateStore(db), Bus()
+    tenant, stuck, fine = new_id("tenant"), new_id("decision"), new_id("decision")
+    stuck_ids = await write(store, tenant, stuck, count=3)
+    fine_ids = await write(store, tenant, fine, count=2)
+    bus.refuse_keys = {stuck}
+    relay = OutboxRelay(db, bus)
+
+    result = await relay.run_once()
+    assert (result.published, result.failed, result.waiting) == (2, 1, 2)
+    assert [e["event_id"] for e in bus.accepted] == fine_ids
+    assert len(await store.outbox(tenant)) == 3, "the refused events are still owed"
+
+    bus.refuse_keys = set()
+    assert (await relay.run_once()).published == 3
+    assert [e["event_id"] for e in bus.accepted][2:] == stuck_ids, "and arrive in order"
+    assert await store.outbox(tenant) == []
+
+
+async def test_relays_running_side_by_side_never_send_an_event_twice(db: Database) -> None:
+    store, bus = PostgresCandidateStore(db), Bus()
+    tenant = new_id("tenant")
+    written = []
+    for _ in range(30):
+        written += await write(store, tenant, new_id("decision"))
+    relays = [OutboxRelay(db, bus, batch_size=5) for _ in range(4)]
+    for _ in range(10):
+        await asyncio.gather(*(relay.run_once() for relay in relays))
+    sent = [e["event_id"] for e in bus.accepted]
+    assert sorted(sent) == sorted(written) and len(set(sent)) == 30
+
+
+async def test_an_event_written_while_the_relay_runs_is_not_lost(db: Database) -> None:
+    store, bus = PostgresCandidateStore(db), Bus()
+    tenant = new_id("tenant")
+    relay = OutboxRelay(db, bus)
+    task = asyncio.create_task(relay.run_forever(idle_seconds=0.01, error_seconds=0.01))
+    try:
+        written = []
+        for _ in range(5):
+            written += await write(store, tenant, new_id("decision"))
+            await asyncio.sleep(0.02)
+        for _ in range(200):
+            if len(bus.accepted) == 5:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert [e["event_id"] for e in bus.accepted] == written
+
+
+async def test_only_the_relay_reads_across_tenants_and_only_marks(
+    db: Database, database: testing.TestDatabase
+) -> None:
+    store = PostgresCandidateStore(db)
+    tenant = new_id("tenant")
+    (event_id,) = await write(store, tenant, new_id("decision"))
+    with psycopg.connect(database.service_dsn("research"), autocommit=True) as conn:
+        assert conn.execute("SELECT count(*) FROM outbox").fetchone() == (0,), "no tenant, no rows"
+        conn.execute("SELECT set_config('app.outbox_relay', 'on', false)")
+        assert conn.execute("SELECT count(*) FROM outbox").fetchone() == (1,)
+        # The setting opens the outbox and nothing else.
+        assert conn.execute("SELECT count(*) FROM voro_candidates").fetchone() == (0,)
+        for statement in (
+            "UPDATE outbox SET envelope = '{}' WHERE event_id = %s",
+            "UPDATE outbox SET tenant_id = 'x', published_at = now() WHERE event_id = %s",
+            "UPDATE outbox SET topic = 'other' WHERE event_id = %s",
+        ):
+            with pytest.raises(psycopg.Error, match="only to be marked published"):
+                conn.execute(statement, [event_id])
+        with pytest.raises(psycopg.Error, match="row-level security"):
+            conn.execute(
+                "INSERT INTO outbox (event_id, tenant_id, topic, envelope) VALUES ('e', %s, 't', '{}')",
+                [tenant],
+            )
+        assert conn.execute("DELETE FROM outbox").rowcount == 0, "the relay cannot delete"
+        conn.execute("UPDATE outbox SET published_at = now() WHERE event_id = %s", [event_id])
+        with pytest.raises(psycopg.Error, match="only to be marked published"):
+            conn.execute("UPDATE outbox SET published_at = now() WHERE event_id = %s", [event_id])
+
+
+async def test_a_relay_sends_only_the_topics_it_is_given(db: Database) -> None:
+    store, bus = PostgresCandidateStore(db), Bus()
+    tenant = new_id("tenant")
+    await write(store, tenant, new_id("decision"), count=2)
+    assert (await OutboxRelay(db, bus, topics=["opportunity.candidate/v1"]).drain()).published == 0
+    assert len(await store.outbox(tenant)) == 2, "events nobody subscribed to stay in the outbox"
+    assert (await OutboxRelay(db, bus, topics=["decision.abstained/v1"]).drain()).published == 2
+    assert {event["tenant"] for event in bus.accepted} == {tenant}
+
+
+def test_every_relayed_service_carries_the_shared_access_rules() -> None:
+    services = Path(__file__).resolve().parents[2]
+    for service in ("passport", "research", "replay"):
+        migration = (services / service / "migrations" / "0002_outbox_relay.sql").read_text()
+        assert RELAY_ACCESS_SQL.strip() in migration, service
+
+
+def test_column_names_are_checked() -> None:
+    with pytest.raises(ValueError, match="column name"):
+        OutboxTable(order_by="position; DROP TABLE outbox")
+    with pytest.raises(ValueError, match="batch_size"):
+        OutboxRelay(None, Bus(), batch_size=0)  # type: ignore[arg-type]

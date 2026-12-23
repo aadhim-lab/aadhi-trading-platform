@@ -29,6 +29,10 @@ class PostgresCandidateStore:
     def __init__(self, database: Database) -> None:
         self._db = database
 
+    @property
+    def database(self) -> Database:
+        return self._db
+
     async def close(self) -> None:
         await self._db.close()
 

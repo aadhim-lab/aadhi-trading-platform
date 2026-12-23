@@ -1,0 +1,116 @@
+"""The server's secret setup, run for real in a scratch folder.
+
+It must make what the services actually accept: the checks below load the generated files
+with the same code the control service uses in production.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from aadhi_control.settings import Settings
+
+from .conftest import PLATFORM, missing, tool
+
+pytestmark = [pytest.mark.req("V3-15.01"), pytest.mark.at("AT-09")]
+
+SCRIPT = PLATFORM / "server" / "init-secrets.sh"
+SERVICES = sorted(p.name for p in (PLATFORM.parent / "services").iterdir() if p.is_dir())
+
+
+def _as_root(*command: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """The script sets file owners, so it needs root, as it has on the server."""
+    if os.geteuid() == 0:
+        return subprocess.run(command, env=os.environ | env, capture_output=True, text=True)
+    if shutil.which("sudo") is None:
+        missing("root or sudo")
+    assignments = [f"{k}={v}" for k, v in env.items()] + [f"PATH={os.environ['PATH']}"]
+    return subprocess.run(
+        ["sudo", "-n", "env", *assignments, *command], capture_output=True, text=True
+    )
+
+
+@pytest.fixture(scope="module")
+def etc(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    for name in ["age-keygen", "openssl"]:
+        tool(name)
+    root = tmp_path_factory.mktemp("etc")
+    (root / "secrets").mkdir()
+    # The passport keys come from the passport image on the server; here they exist already.
+    (root / "secrets" / "passport_keys").write_text('{"not-a-secret": "stand-in"}\n')
+    first = _as_root("bash", str(SCRIPT), env={"AADHI_ETC": str(root)})
+    assert first.returncode == 0, first.stderr + first.stdout
+    _as_root("chmod", "-R", "a+rX", str(root), env={})
+    return root
+
+
+def test_every_file_is_private_and_made_once(etc: Path) -> None:
+    secrets_dir = etc / "secrets"
+    names = {p.name for p in secrets_dir.iterdir()}
+    expected = {
+        "postgres_admin_password", "postgres_monitor_password", "redis_password",
+        "control_signing_key", "control_data_key", "control_service_secret_hashes", "passport_keys",
+        "risk_signing_key",
+        *(f"database_url_{s}" for s in SERVICES),
+        *(f"service_secret_{s}" for s in SERVICES),
+    }  # fmt: skip
+    assert names == expected
+    before = {p.name: p.read_bytes() for p in secrets_dir.iterdir()}
+    again = _as_root("bash", str(SCRIPT), env={"AADHI_ETC": str(etc)})
+    assert again.returncode == 0, again.stderr
+    assert "(0 new)" in again.stdout
+    _as_root("chmod", "-R", "a+rX", str(etc), env={})
+    assert {p.name: p.read_bytes() for p in secrets_dir.iterdir()} == before
+    assert (
+        len({v for k, v in before.items() if k.startswith(("database_url_", "service_secret_"))})
+        == 20
+    )
+
+
+def test_the_control_service_accepts_what_was_made(
+    etc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secrets_dir = etc / "secrets"
+    monkeypatch.setenv("AADHI_ENV", "production")
+    for variable, file in {
+        "AADHI_CONTROL_SIGNING_KEY": "control_signing_key",
+        "AADHI_CONTROL_DATA_KEY": "control_data_key",
+        "AADHI_CONTROL_SERVICE_SECRET_HASHES": "control_service_secret_hashes",
+        "AADHI_DATABASE_URL": "database_url_control",
+    }.items():
+        monkeypatch.delenv(variable, raising=False)
+        monkeypatch.setenv(f"{variable}_FILE", str(secrets_dir / file))
+    settings = Settings.from_env()
+    assert settings.missing_secrets == []
+    assert settings.database_url and settings.database_url.startswith("postgresql://svc_control:")
+    assert set(settings.service_secret_hashes) == set(SERVICES)
+    for service, digest in settings.service_secret_hashes.items():
+        value = (secrets_dir / f"service_secret_{service}").read_text().strip()
+        assert hashlib.sha256(value.encode()).hexdigest() == digest
+    json.loads((secrets_dir / "control_service_secret_hashes").read_text())
+
+
+def test_the_risk_service_accepts_its_signing_key(etc: Path) -> None:
+    from aadhi_risk.signing import HaltSigner
+
+    HaltSigner.from_pem((etc / "secrets" / "risk_signing_key").read_text())
+
+
+def test_each_service_signs_in_to_the_database_as_itself(etc: Path) -> None:
+    for service in SERVICES:
+        url = (etc / "secrets" / f"database_url_{service}").read_text().strip()
+        assert url.startswith(f"postgresql://svc_{service}:") and url.endswith(
+            "@postgres:5432/aadhi_quant"
+        )
+
+
+def test_the_server_becomes_a_reader_of_backups_without_replacing_the_owner(etc: Path) -> None:
+    recipients = (etc / "backup-recipients.txt").read_text()
+    assert recipients.count("age1") == 1
+    assert (etc / "restore-test.agekey").read_text().count("AGE-SECRET-KEY-") == 1

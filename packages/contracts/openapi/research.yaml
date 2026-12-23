@@ -483,6 +483,8 @@ components:
         bid_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         ask_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         snapshot_id: { type: string, nullable: true }
+        stale: { type: boolean, nullable: true, description: True when the market data service marked the quote older than its freshness limit. VORO then answers STALE_DATA whatever the timestamps say. }
+        data_source: { type: string, nullable: true, description: 'Where the quote came from, as the market data service names it. Absent when the submitter supplied the quote.' }
     OpportunitySubmission:
       type: object
       description: One candidate from a strategy, bot or signal. Prices and forecasts are per unit of the instrument, in `currency`.

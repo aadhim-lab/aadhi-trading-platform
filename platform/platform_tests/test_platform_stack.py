@@ -1,0 +1,319 @@
+"""The server stack, monitoring and scripts, checked as files.
+
+These are the rules a reviewer would check by eye on every change: nothing but the edge is
+reachable, every container is locked down and gets only its own secrets, everything that
+runs is watched, and every alert tells the owner what to do.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from .conftest import PLATFORM, REPO
+
+pytestmark = [pytest.mark.req("V3-05.07", "V3-15.01"), pytest.mark.at("AT-09", "AT-10")]
+
+STACK: dict[str, Any] = yaml.safe_load(
+    (PLATFORM / "compose" / "docker-compose.server.yml").read_text()
+)
+CONTAINERS: dict[str, dict[str, Any]] = STACK["services"]
+SERVICES = sorted(p.name for p in (REPO / "services").iterdir() if (p / "pyproject.toml").is_file())
+OURS = [*SERVICES, "web", "edge"]
+SCRIPTS = sorted([*(PLATFORM / "server").glob("*.sh"), *(PLATFORM / "backup").glob("*.sh")])
+
+
+def networks(name: str) -> set[str]:
+    declared = CONTAINERS[name].get("networks", [])
+    return set(declared)
+
+
+def secrets_of(name: str) -> set[str]:
+    return {s["source"] if isinstance(s, dict) else s for s in CONTAINERS[name].get("secrets", [])}
+
+
+def test_every_service_of_the_repository_runs_in_the_stack() -> None:
+    assert set(OURS) <= set(CONTAINERS)
+    library = (PLATFORM / "server" / "lib.sh").read_text()
+    listed = re.search(r'^AADHI_SERVICES="([^"]+)"', library, re.M)
+    assert listed and listed.group(1).split() == SERVICES
+
+
+@pytest.mark.req("V3-05.02")
+def test_only_the_edge_is_reachable_from_outside() -> None:
+    published = {name: c["ports"] for name, c in CONTAINERS.items() if c.get("ports")}
+    assert set(published) == {"edge", "prometheus"}
+    assert sorted(published["edge"]) == ["443:443", "443:443/udp", "80:80"]
+    assert all(str(p).startswith("127.0.0.1:") for p in published["prometheus"])
+    assert STACK["networks"]["backend"] == {"internal": True}
+    assert STACK["networks"]["monitoring"] == {"internal": True}
+    assert not any(c.get("network_mode") for c in CONTAINERS.values())
+    # Only what must fetch or send something has a route out.
+    with_route_out = {n for n in CONTAINERS if networks(n) & {"public", "egress"}}
+    assert with_route_out == {"edge", "data", "alertmanager", "blackbox"}
+    for name in ["postgres", "redis", "redpanda", "risk", "oms", "ledger", "passport", "control"]:
+        assert networks(name) == {"backend"}, name
+
+
+def test_images_are_addressed_by_commit_or_pinned_version() -> None:
+    for name, container in CONTAINERS.items():
+        image = container["image"]
+        if name in OURS:
+            assert image == f"${{AADHI_REGISTRY:?}}/{name}:${{AADHI_RELEASE:?}}", name
+        else:
+            assert re.search(r":v?\d+\.\d+\.\d+", image), f"{name}: pin {image} to a version"
+        assert not image.endswith(":latest")
+
+
+def test_every_container_is_locked_down() -> None:
+    for name, container in CONTAINERS.items():
+        assert "no-new-privileges:true" in container.get("security_opt", []), name
+        assert not container.get("privileged"), name
+        assert container.get("restart") == "unless-stopped", name
+        assert container.get("mem_limit"), name
+        assert "/var/run/docker.sock" not in json.dumps(container), name
+    for name in [
+        *OURS,
+        "redis",
+        "prometheus",
+        "alertmanager",
+        "blackbox",
+        "node-exporter",
+        "postgres-exporter",
+    ]:
+        container = CONTAINERS[name]
+        assert container.get("read_only") is True, name
+        assert container.get("cap_drop") == ["ALL"], name
+    assert CONTAINERS["edge"].get("cap_add") == ["NET_BIND_SERVICE"]
+    assert not any(c.get("cap_add") for n, c in CONTAINERS.items() if n != "edge")
+
+
+def test_each_container_gets_only_its_own_secrets() -> None:
+    for service in SERVICES:
+        expected = {f"database_url_{service}", f"service_secret_{service}"}
+        if service == "control":
+            expected |= {"control_signing_key", "control_data_key", "control_service_secret_hashes"}
+        if service == "risk":
+            expected.add("risk_signing_key")
+        if service == "passport":
+            expected.add("passport_keys")
+        assert secrets_of(service) == expected, service
+    assert secrets_of("edge") == set() and secrets_of("web") == set()
+    assert secrets_of("postgres") == {"postgres_admin_password"}
+    used = set().union(*(secrets_of(n) for n in CONTAINERS))
+    assert used == set(STACK["secrets"])
+    for name, secret in STACK["secrets"].items():
+        assert secret == {"file": f"${{AADHI_SECRETS_DIR:-/etc/aadhi/secrets}}/{name}"}
+    # No secret value is written into the stack file or passed as a plain variable.
+    for name, container in CONTAINERS.items():
+        for key, value in (container.get("environment") or {}).items():
+            if re.search(r"PASSWORD|SECRET|KEY|TOKEN|DATABASE_URL", key) and not key.endswith(
+                "_FILE"
+            ):
+                pytest.fail(f"{name}: {key}={value} must come from a secret file")
+
+
+def test_secrets_setup_makes_every_secret_the_stack_mounts() -> None:
+    script = (PLATFORM / "server" / "init-secrets.sh").read_text()
+    for name in STACK["secrets"]:
+        generic = re.sub("_(" + "|".join(SERVICES) + ")$", "_$service", name)
+        assert name in script or generic in script, f"init-secrets.sh does not make {name}"
+
+
+@pytest.mark.req("V3-19.01")
+def test_nothing_in_the_stack_can_turn_live_trading_on() -> None:
+    text = (PLATFORM / "compose" / "docker-compose.server.yml").read_text()
+    for script in SCRIPTS:
+        text += script.read_text()
+    assert not re.search(r"LIVE_TRADING|AADHI_LIVE|BROKER_|EXCHANGE_API", text)
+    for service in SERVICES:
+        assert CONTAINERS[service]["environment"]["AADHI_ENV"] == "production"
+
+
+@pytest.mark.req("V3-05.12")
+def test_no_address_is_hard_coded_and_the_domain_comes_from_the_brand_file() -> None:
+    domain = json.loads((REPO / "packages/brand/brand.json").read_text())["domain"]
+    for path in PLATFORM.rglob("*"):
+        if path.is_file() and path.suffix in {
+            ".yml",
+            ".yaml",
+            ".sh",
+            ".Dockerfile",
+            ".service",
+            ".timer",
+        }:
+            text = path.read_text()
+            assert domain not in text, path
+            assert not re.search(
+                r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b",
+                text.replace("127.0.0.1", "").replace("0.0.0.0", ""),
+            ), path
+    assert "brand.json" in (PLATFORM / "server" / "lib.sh").read_text()
+    edge = CONTAINERS["edge"]["environment"]
+    assert edge["AADHI_SITE_ADDRESS"] == "${AADHI_DOMAIN:?}"
+    assert edge["AADHI_API_ADDRESS"] == "api.${AADHI_DOMAIN:?}"
+
+
+def test_everything_that_runs_is_watched() -> None:
+    prometheus = yaml.safe_load((PLATFORM / "monitoring" / "prometheus.yml").read_text())
+    jobs = {job["job_name"]: job for job in prometheus["scrape_configs"]}
+    probed = {
+        re.match(r"http://([^:/]+)", target).group(1)  # type: ignore[union-attr]
+        for target in jobs["service-ready"]["static_configs"][0]["targets"]
+    }
+    assert probed == set(SERVICES)
+    for target in jobs["service-ready"]["static_configs"][0]["targets"]:
+        assert target.endswith(":8000/readyz")
+    reached = set()
+    for job in jobs.values():
+        for config in job.get("static_configs", []):
+            for target in config["targets"]:
+                reached.add(re.sub(r"^https?://", "", target).split(":")[0].split("/")[0])
+    reached.discard("localhost")
+    known = set(CONTAINERS) | {"gateway"}
+    assert reached <= known, f"monitoring names containers that do not exist: {reached - known}"
+    assert {"web", "gateway", "node-exporter", "postgres-exporter"} <= reached
+
+
+def test_every_alert_says_what_it_means_and_what_to_do() -> None:
+    rules = yaml.safe_load((PLATFORM / "monitoring" / "alerts.yml").read_text())
+    runbook = (REPO / "docs" / "runbooks" / "alerts.md").read_text()
+    anchors = {
+        re.sub(r"[^a-z0-9-]", "", h.lower().replace(" ", "-"))
+        for h in re.findall(r"^## (.+)$", runbook, re.M)
+    }
+    names = []
+    for group in rules["groups"]:
+        for rule in group["rules"]:
+            names.append(rule["alert"])
+            assert rule["labels"]["severity"] in {"critical", "warning"}
+            assert rule["annotations"]["summary"]
+            file, _, anchor = rule["annotations"]["runbook"].partition("#")
+            assert file == "docs/runbooks/alerts.md" and anchor in anchors, rule["alert"]
+    assert len(names) == len(set(names))
+    assert {
+        "ServiceNotReady",
+        "DatabaseDown",
+        "BackupTooOld",
+        "RestoreTestTooOld",
+        "CertificateExpiresSoon",
+        "DiskAlmostFull",
+    } <= set(names)
+    # The timestamps the backup alerts read are the ones the scripts write.
+    scripts = (PLATFORM / "backup" / "backup.sh").read_text() + (
+        PLATFORM / "backup" / "restore-test.sh"
+    ).read_text()
+    for metric in re.findall(r"aadhi_[a-z_]+_seconds", json.dumps(rules)):
+        assert metric in scripts, metric
+
+
+def test_scripts_parse_stop_on_errors_and_are_executable() -> None:
+    assert len(SCRIPTS) >= 9
+    for script in SCRIPTS:
+        subprocess.run(["bash", "-n", str(script)], check=True)
+        if script.name == "lib.sh":
+            continue
+        text = script.read_text()
+        assert text.startswith("#!/usr/bin/env bash\n"), script
+        assert "set -euo pipefail" in text, script
+        assert script.stat().st_mode & 0o111, f"{script} is not executable"
+
+
+@pytest.mark.req("V3-05.12")
+def test_server_preparation_refuses_a_machine_that_already_hosts_something() -> None:
+    script = (PLATFORM / "server" / "bootstrap.sh").read_text()
+    check = script.index("Checking that this server is empty")
+    assert check < script.index("apt-get"), "the empty-server check must come before any change"
+    assert "--new-server" in script and "nothing was changed" in script
+    result = subprocess.run(
+        ["bash", str(PLATFORM / "server" / "bootstrap.sh")], capture_output=True, text=True
+    )
+    assert result.returncode != 0 and "usage" in result.stderr
+
+
+@pytest.mark.req("V3-16.03")
+def test_a_deployment_takes_a_commit_on_main_backs_up_first_and_checks_readiness() -> None:
+    script = (PLATFORM / "server" / "deploy.sh").read_text()
+    assert "merge-base --is-ancestor" in script and "origin/main" in script
+    order = [
+        script.index(step)
+        for step in [
+            "backup.sh",
+            "checkout --quiet --detach",
+            "compose pull",
+            "aadhi_sdk.db migrate",
+            "compose up -d --remove-orphans",
+            "/readyz",
+            '>> "$RELEASES"',
+        ]
+    ]
+    assert order == sorted(order)
+    for bad in ["not-a-commit", "main", "abc123"]:
+        result = subprocess.run(
+            ["bash", str(PLATFORM / "server" / "deploy.sh"), bad], capture_output=True, text=True
+        )
+        assert result.returncode != 0 and "usage" in result.stderr
+
+
+def test_service_image_runs_as_an_unprivileged_user_with_brand_and_migrations() -> None:
+    recipe = (PLATFORM / "docker" / "service.Dockerfile").read_text()
+    assert "USER 10001:10001" in recipe
+    assert (
+        "AADHI_BRAND_FILE=/app/brand/brand.json" in recipe
+        and "AADHI_MIGRATIONS_DIR=/app/migrations" in recipe
+    )
+    for name in ["web.Dockerfile", "edge.Dockerfile"]:
+        text = (PLATFORM / "docker" / name).read_text()
+        assert "HEALTHCHECK" in text and ":latest" not in text
+    assert "USER 10001:10001" in (PLATFORM / "docker" / "web.Dockerfile").read_text()
+
+
+def test_migrations_command_reads_the_image_folder_and_a_secret_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aadhi_sdk import config, db
+
+    secret_file = tmp_path / "database_url"
+    secret_file.write_text("postgresql://svc_x:pw@db/x\n")
+    monkeypatch.delenv("AADHI_DATABASE_URL", raising=False)
+    monkeypatch.setenv("AADHI_DATABASE_URL_FILE", str(secret_file))
+    assert config.secret("AADHI_DATABASE_URL") == "postgresql://svc_x:pw@db/x"
+    monkeypatch.setenv("AADHI_MIGRATIONS_DIR", str(tmp_path / "migrations"))
+    assert db.migrations_directory("control") == tmp_path / "migrations"
+    assert db.main(["migrate", "control"]) == 2  # the folder does not exist: refuse, do not guess
+    assert db.main(["migrate", "../etc"]) == 2
+
+
+@pytest.mark.req("V3-05.06")
+def test_event_routes_reach_an_internal_operation_of_a_service_in_the_stack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aadhi_contracts import operations
+    from aadhi_sdk.outbox import routes_from_env
+
+    declared: set[str] = set()
+    for file in (REPO / "packages/contracts/openapi").glob("*.yaml"):
+        declared |= set((yaml.safe_load(file.read_text()) or {}).get("x-events") or {})
+    intakes = {
+        f"http://{op.owner}:8000{op.path}"
+        for op in operations.OPERATIONS
+        if op.internal and op.method == "POST"
+    }
+    for service in SERVICES:
+        value = CONTAINERS[service]["environment"]["AADHI_EVENT_ROUTES"]
+        monkeypatch.setenv("AADHI_EVENT_ROUTES", value)
+        routes = routes_from_env()  # the relay's own parser
+        assert {
+            "import.trade/v1",
+            "import.applied/v1",
+            "trade.fill/v1",
+            "account.opened/v1",
+        } <= set(routes)
+        assert set(routes) <= declared
+        assert {url for urls in routes.values() for url in urls} <= intakes

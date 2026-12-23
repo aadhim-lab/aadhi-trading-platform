@@ -40,7 +40,12 @@ export function Empty({ title, children, action }: { title: string; children?: R
  */
 export function Failure({ error, onRetry, what }: { error: unknown; onRetry?: () => void; what: string }) {
   const problem = isProblem(error) ? error : null;
-  const text = problem ? problemText(problem.code, problem.problem.detail) : "The connection was lost.";
+  // Nothing answers at this address: the service behind this panel is not running yet.
+  const text = !problem
+    ? "The connection was lost."
+    : problem.code === "NOT_FOUND"
+      ? "This part of the platform is not available yet."
+      : problemText(problem.code, problem.problem.detail);
   const reference = problem?.problem.request_id ?? problem?.problem.trace_id;
   return (
     <div role="alert" className="flex flex-col items-start gap-2 p-4">
