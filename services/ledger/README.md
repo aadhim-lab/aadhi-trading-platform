@@ -8,18 +8,46 @@ Immutable double-entry ledger, positions, portfolio, P&L and report exports.
 | Lane | Money |
 | Contract | [`packages/contracts/openapi/ledger.yaml`](../../packages/contracts/openapi/ledger.yaml) |
 | Database schema | `ledger` (own role `svc_ledger`; no other service reads or writes it) |
-| Tables it will own | posting_groups, ledger_entries, positions, reports, reconciliation_cases |
+| Tables | accounts, inbox, trades, ledger_entries, trade_bookings, positions, reconciliation_cases, event_sequences, outbox, reports |
 | Events it produces | ledger.posted/v1, reconcile.exception/v1 |
-| Events it consumes | trade.fill/v1, import.trade/v1 |
+| Events it takes | import.trade/v1, import.applied/v1, trade.fill/v1, account.opened/v1 |
 
 ## Failure behaviour
 
-Entries are never edited; corrections are new entries. An open reconciliation exception blocks new exposure on the account.
+Entries are never edited; corrections are new entries. An event that cannot be booked is
+kept and reported, and the account says `EXCEPTION` until it can be.
 
 ## Status
 
-Foundation only: the service starts, answers `/healthz`, `/readyz` and `/version`, and
-serves nothing else. `make conformance` lists the contract operations still to build.
+Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-booking-by-replay.md).
+
+- **Booking** (`book.py`, `service.py`): lots, FIFO or average cost, long and short,
+  contract multipliers, fees, realized P&L, and one balanced posting group per trade. A
+  late or corrected trade reverses and rebooks exactly what it changes.
+- **Reading**: `getPortfolio`, `listPositions`, `listLedgerEntries`. Market value comes
+  from the data service when asked; a figure with no basis is absent with its reason.
+- **Reports**: `createReport`, `listReports`, `getReport`, `downloadReport`. Kinds `PNL`
+  (gains and losses by closed lot), `TRADES`, `JOURNAL`, `LEDGER`; formats CSV and JSON.
+- **Events in**: `POST /internal/v1/ledger/events` (`applyLedgerEvents`), from the service
+  that owns each topic.
+- **Storage** (`pg.py`, `migrations/`): PostgreSQL with forced row-level security,
+  append-only triggers on trades and entries, and a balance check at commit. `store.py`
+  has the in-memory store used in development.
+
+Not built yet: settlement dates, corporate actions, currency conversion, deposits and
+withdrawals beyond the paper opening balance, reconciliation against a venue statement,
+PDF reports, publishing the outbox to the bus.
+
+## Configuration
+
+| Variable | Meaning |
+|---|---|
+| `AADHI_LEDGER_DATABASE_URL` | PostgreSQL URL for role `svc_ledger`. Required in production. |
+| `AADHI_DATA_SERVICE_URL` | Base URL of the data service. Default `http://data:8000`. |
+| `AADHI_LEDGER_COST_BASIS` | `FIFO` (default) or `AVERAGE`, for accounts the ledger has not seen yet. |
+| `AADHI_AUTH_JWKS_URL`, `AADHI_AUTH_ISSUER` | Where to get the control service's public keys. Without them every request is answered 401. |
+
+Apply migrations with `aadhi_ledger.pg.migrate(url)`.
 
 ## Run
 

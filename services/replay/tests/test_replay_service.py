@@ -136,7 +136,7 @@ async def test_a_replay_is_created_once_kept_and_announced(
     )
     assert fetched.json() == job
 
-    (raw,) = await store.outbox()
+    (raw,) = await store.outbox(TENANT)
     envelope, payload = parse_event(raw)
     assert (envelope.event_type, envelope.producer, envelope.tenant_id) == (
         "replay.completed/v1",

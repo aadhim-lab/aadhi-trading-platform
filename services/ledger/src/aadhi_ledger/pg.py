@@ -1,0 +1,354 @@
+"""PostgreSQL store for the ledger.
+
+Every transaction is opened through ``aadhi_sdk.db.Database``, which sets the tenant for
+that transaction; row-level security on every table then limits it to that tenant's rows
+(see ``migrations/``). SQL here passes the tenant for inserts and never filters by it on
+its own authority: the database enforces it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from decimal import Decimal
+from pathlib import Path
+
+from aadhi_contracts import models
+from aadhi_sdk import db
+from psycopg.types.json import Jsonb
+
+from aadhi_ledger.store import (
+    AccountRecord,
+    BookingRef,
+    InboxRow,
+    PositionRecord,
+    ReportRecord,
+    TradeRecord,
+    Tx,
+)
+
+__all__ = ["MIGRATIONS", "PostgresStore", "migrate"]
+
+SERVICE = "ledger"
+MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
+
+
+async def migrate(dsn: str) -> list[str]:
+    """Apply the ledger's migrations. Run as ``svc_ledger`` so the service owns its tables."""
+    return await db.migrate(dsn, service=SERVICE, directory=MIGRATIONS)
+
+
+class _PgTx:
+    def __init__(self, conn: db.Connection, tenant_id: str) -> None:
+        self._c = conn
+        self._t = tenant_id
+
+    async def lock_account(self, account_id: str) -> None:
+        await self._c.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            [f"ledger|{self._t}|{account_id}"],
+        )
+
+    async def get_account(self, account_id: str) -> AccountRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.accounts WHERE account_id = %s", [account_id]
+            )
+        ).fetchone()
+        return AccountRecord.model_validate(row["record"]) if row else None
+
+    async def put_account(self, account: AccountRecord) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.accounts (tenant_id, account_id, record) VALUES (%s, %s, %s) "
+            "ON CONFLICT (tenant_id, account_id) DO UPDATE SET record = EXCLUDED.record",
+            [self._t, account.account_id, Jsonb(account.model_dump(mode="json"))],
+        )
+
+    async def inbox_known(self, event_ids: Sequence[str]) -> set[str]:
+        if not event_ids:
+            return set()
+        rows = await (
+            await self._c.execute(
+                "SELECT event_id FROM ledger.inbox WHERE event_id = ANY(%s) AND status <> 'PARKED'",
+                [list(event_ids)],
+            )
+        ).fetchall()
+        return {row["event_id"] for row in rows}
+
+    async def inbox_add(self, rows: Sequence[InboxRow]) -> None:
+        if not rows:
+            return
+        async with self._c.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO ledger.inbox (tenant_id, event_id, event_type, account_id, status, "
+                "reason, envelope, received_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (tenant_id, event_id) DO UPDATE SET status = EXCLUDED.status, "
+                "reason = EXCLUDED.reason, received_at = EXCLUDED.received_at",
+                [
+                    (self._t, r.event_id, r.event_type, r.account_id, r.status, r.reason,
+                     Jsonb(r.envelope), r.received_at)
+                    for r in rows
+                ],
+            )  # fmt: skip
+
+    async def known_trades(
+        self, account_id: str, trade_ids: Sequence[str], natural_keys: Sequence[str]
+    ) -> tuple[dict[str, str], set[str]]:
+        ids: dict[str, str] = {}
+        keys: set[str] = set()
+        if trade_ids:
+            rows = await (
+                await self._c.execute(
+                    "SELECT trade_id, instrument_id FROM ledger.trades "
+                    "WHERE account_id = %s AND trade_id = ANY(%s)",
+                    [account_id, list(trade_ids)],
+                )
+            ).fetchall()
+            ids = {row["trade_id"]: row["instrument_id"] for row in rows}
+        if natural_keys:
+            rows = await (
+                await self._c.execute(
+                    "SELECT natural_key FROM ledger.trades "
+                    "WHERE account_id = %s AND natural_key = ANY(%s)",
+                    [account_id, list(natural_keys)],
+                )
+            ).fetchall()
+            keys = {row["natural_key"] for row in rows}
+        return ids, keys
+
+    async def insert_trades(self, trades: Sequence[TradeRecord]) -> None:
+        if not trades:
+            return
+        async with self._c.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO ledger.trades (tenant_id, trade_id, account_id, instrument_id, "
+                "natural_key, executed_at, record) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                [
+                    (self._t, t.trade_id, t.account_id, t.instrument_id, t.natural_key,
+                     t.executed_at, Jsonb(t.model_dump(mode="json")))
+                    for t in trades
+                ],
+            )  # fmt: skip
+
+    async def trades(self, account_id: str, instrument_id: str | None = None) -> list[TradeRecord]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.trades WHERE account_id = %s "
+                "AND (%s::text IS NULL OR instrument_id = %s) ORDER BY seq",
+                [account_id, instrument_id, instrument_id],
+            )
+        ).fetchall()
+        return [TradeRecord.model_validate(row["record"]) for row in rows]
+
+    async def bookings(self, account_id: str, instrument_id: str) -> dict[str, BookingRef]:
+        rows = await (
+            await self._c.execute(
+                "SELECT trade_id, posting_group_id, digest FROM ledger.trade_bookings "
+                "WHERE account_id = %s AND instrument_id = %s",
+                [account_id, instrument_id],
+            )
+        ).fetchall()
+        return {r["trade_id"]: BookingRef(r["posting_group_id"], r["digest"]) for r in rows}
+
+    async def set_booking(
+        self, account_id: str, instrument_id: str, trade_id: str, ref: BookingRef | None
+    ) -> None:
+        if ref is None:
+            await self._c.execute(
+                "DELETE FROM ledger.trade_bookings WHERE trade_id = %s", [trade_id]
+            )
+            return
+        await self._c.execute(
+            "INSERT INTO ledger.trade_bookings (tenant_id, account_id, instrument_id, trade_id, "
+            "posting_group_id, digest) VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (tenant_id, trade_id) DO UPDATE SET "
+            "posting_group_id = EXCLUDED.posting_group_id, digest = EXCLUDED.digest",
+            [self._t, account_id, instrument_id, trade_id, ref.posting_group_id, ref.digest],
+        )
+
+    async def insert_groups(self, groups: Sequence[models.PostingGroup]) -> None:
+        rows = [
+            (self._t, e.entry_id, e.posting_group_id, e.account_id, e.ledger_account,
+             e.direction.value, e.amount.amount, e.amount.currency, Jsonb(e.to_wire()))
+            for group in groups
+            for e in group.entries
+        ]  # fmt: skip
+        if not rows:
+            return
+        async with self._c.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO ledger.ledger_entries (tenant_id, entry_id, posting_group_id, "
+                "account_id, ledger_account, direction, amount, currency, entry) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                rows,
+            )
+
+    async def group_entries(self, posting_group_id: str) -> list[models.LedgerEntry]:
+        rows = await (
+            await self._c.execute(
+                "SELECT entry FROM ledger.ledger_entries WHERE posting_group_id = %s ORDER BY seq",
+                [posting_group_id],
+            )
+        ).fetchall()
+        return [models.LedgerEntry.model_validate(row["entry"]) for row in rows]
+
+    async def list_entries(
+        self, account_id: str, before: int | None, limit: int
+    ) -> list[tuple[int, models.LedgerEntry]]:
+        rows = await (
+            await self._c.execute(
+                "SELECT seq, entry FROM ledger.ledger_entries WHERE account_id = %s "
+                "AND (%s::bigint IS NULL OR seq < %s) ORDER BY seq DESC LIMIT %s",
+                [account_id, before, before, limit],
+            )
+        ).fetchall()
+        return [(int(r["seq"]), models.LedgerEntry.model_validate(r["entry"])) for r in rows]
+
+    async def all_entries(self, account_id: str) -> list[models.LedgerEntry]:
+        rows = await (
+            await self._c.execute(
+                "SELECT entry FROM ledger.ledger_entries WHERE account_id = %s ORDER BY seq",
+                [account_id],
+            )
+        ).fetchall()
+        return [models.LedgerEntry.model_validate(row["entry"]) for row in rows]
+
+    async def put_position(self, position: PositionRecord) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.positions (tenant_id, account_id, instrument_id, record) "
+            "VALUES (%s, %s, %s, %s) ON CONFLICT (tenant_id, account_id, instrument_id) "
+            "DO UPDATE SET record = EXCLUDED.record",
+            [self._t, position.account_id, position.instrument_id,
+             Jsonb(position.model_dump(mode="json"))],
+        )  # fmt: skip
+
+    async def positions(self, account_id: str) -> list[PositionRecord]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.positions WHERE account_id = %s ORDER BY instrument_id",
+                [account_id],
+            )
+        ).fetchall()
+        return [PositionRecord.model_validate(row["record"]) for row in rows]
+
+    async def add_case(self, case: models.ReconciliationCase) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.reconciliation_cases (tenant_id, case_id, account_id, status, "
+            "source_event_id, opened_at, record) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            [self._t, case.case_id, case.account_id, case.status.value, case.source_event_id,
+             case.opened_at, Jsonb(case.to_wire())],
+        )  # fmt: skip
+
+    async def open_cases(self, account_id: str) -> list[models.ReconciliationCase]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.reconciliation_cases "
+                "WHERE account_id = %s AND status = 'OPEN' ORDER BY opened_at, case_id",
+                [account_id],
+            )
+        ).fetchall()
+        return [models.ReconciliationCase.model_validate(row["record"]) for row in rows]
+
+    async def resolve_cases(self, source_event_id: str) -> None:
+        await self._c.execute(
+            "UPDATE ledger.reconciliation_cases SET status = 'RESOLVED', "
+            "record = jsonb_set(record, '{status}', '\"RESOLVED\"') "
+            "WHERE source_event_id = %s AND status = 'OPEN'",
+            [source_event_id],
+        )
+
+    async def balances(self, account_id: str) -> dict[str, Decimal]:
+        rows = await (
+            await self._c.execute(
+                "SELECT ledger_account, "
+                "sum(CASE WHEN direction = 'DEBIT' THEN amount ELSE -amount END) AS balance "
+                "FROM ledger.ledger_entries WHERE account_id = %s GROUP BY ledger_account",
+                [account_id],
+            )
+        ).fetchall()
+        return {row["ledger_account"]: Decimal(row["balance"]) for row in rows}
+
+    async def reserve_sequences(self, partition_key: str, count: int) -> int:
+        if count == 0:
+            return 0
+        row = await (
+            await self._c.execute(
+                "INSERT INTO ledger.event_sequences (tenant_id, partition_key, last) "
+                "VALUES (%s, %s, %s) ON CONFLICT (tenant_id, partition_key) "
+                "DO UPDATE SET last = ledger.event_sequences.last + %s RETURNING last",
+                [self._t, partition_key, count, count],
+            )
+        ).fetchone()
+        assert row is not None
+        return int(row["last"]) - count + 1
+
+    async def add_events(self, events: Sequence[models.EventEnvelope]) -> None:
+        if not events:
+            return
+        async with self._c.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO ledger.outbox (tenant_id, event_id, envelope) VALUES (%s, %s, %s)",
+                [(self._t, e.event_id, Jsonb(e.to_wire())) for e in events],
+            )
+
+    async def list_events(self) -> list[models.EventEnvelope]:
+        rows = await (
+            await self._c.execute("SELECT envelope FROM ledger.outbox ORDER BY seq")
+        ).fetchall()
+        return [models.EventEnvelope.model_validate(row["envelope"]) for row in rows]
+
+    async def report_by_key(self, idempotency_key: str) -> ReportRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.reports WHERE idempotency_key = %s", [idempotency_key]
+            )
+        ).fetchone()
+        return ReportRecord.model_validate(row["record"]) if row else None
+
+    async def insert_report(self, record: ReportRecord, content: bytes) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.reports (tenant_id, report_id, idempotency_key, created_at, "
+            "record, content) VALUES (%s, %s, %s, %s, %s, %s)",
+            [self._t, record.report.report_id, record.idempotency_key, record.report.created_at,
+             Jsonb(record.model_dump(mode="json", by_alias=True)), content],
+        )  # fmt: skip
+
+    async def get_report(self, report_id: str) -> tuple[ReportRecord, bytes] | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record, content FROM ledger.reports WHERE report_id = %s", [report_id]
+            )
+        ).fetchone()
+        if row is None:
+            return None
+        return ReportRecord.model_validate(row["record"]), bytes(row["content"])
+
+    async def list_reports(self) -> list[ReportRecord]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.reports ORDER BY report_id DESC LIMIT 1000"
+            )
+        ).fetchall()
+        return [ReportRecord.model_validate(row["record"]) for row in rows]
+
+
+class PostgresStore:
+    def __init__(self, dsn: str) -> None:
+        self._db = db.Database(dsn, service=SERVICE)
+
+    async def open(self) -> None:
+        await self._db.open()
+
+    async def close(self) -> None:
+        await self._db.close()
+
+    @asynccontextmanager
+    async def transaction(self, tenant_id: str) -> AsyncIterator[Tx]:
+        async with self._db.tenant(tenant_id) as conn:
+            yield _PgTx(conn, tenant_id)
+
+    async def ready(self) -> bool:
+        try:
+            return await self._db.ping()
+        except Exception:
+            return False

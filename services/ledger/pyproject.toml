@@ -8,6 +8,8 @@ dependencies = [
   "aadhi-contracts",
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.32",
+  "httpx>=0.27",
+  "psycopg[binary,pool]>=3.2,<4",
 ]
 
 [build-system]
