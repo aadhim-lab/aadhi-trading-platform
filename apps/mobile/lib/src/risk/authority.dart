@@ -7,6 +7,18 @@ extension RiskAuthority on api.Me {
   bool get canSetLimits =>
       membership.roles.contains(api.Role.TENANT_ADMIN) || membership.roles.contains(api.Role.RISK_OFFICER);
 
+  /// Who may write and test strategies. The research service enforces this.
+  bool get buildsStrategies => membership.roles.any(
+    const {
+      api.Role.RESEARCHER,
+      api.Role.RETAIL_TRADER,
+      api.Role.PORTFOLIO_MANAGER,
+      api.Role.TRADER_OPERATOR,
+      api.Role.TENANT_ADMIN,
+      api.Role.STRATEGY_PUBLISHER,
+    }.contains,
+  );
+
   /// The control service enforces both of these.
   bool get managesPeople => membership.roles.contains(api.Role.TENANT_ADMIN);
 

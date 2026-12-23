@@ -372,8 +372,8 @@ class Backend {
   Future<api.TcaReportPage> costReports(String accountId, {int limit = 50}) =>
       _signedIn(() => _tca.listOrderTca(accountId, limit: limit));
 
-  // Strategies and their tests on past prices. The app reads them and can stop one; writing
-  // rules and starting tests is done in the web app.
+  // Strategies and their tests on past prices. The research service reads and checks the rules
+  // and runs the tests; the app sends what was typed and shows the answer.
 
   Future<api.StrategyPage> strategies({int limit = 50}) => _signedIn(() => _research.listStrategies(limit: limit));
 
@@ -381,6 +381,31 @@ class Backend {
 
   Future<api.Strategy> suspendStrategy(String strategyId, {required String key}) =>
       _signedIn(() => _research.suspendStrategy(strategyId, key));
+
+  Future<List<api.StrategyTemplate>> strategyTemplates() async =>
+      (await _signedIn(_research.listStrategyTemplates)).items;
+
+  /// Reads the rules back as the server understands them. Saves nothing.
+  Future<api.StrategyPreview> previewRules(api.StrategyKind kind, Map<String, Object> spec) =>
+      _signedIn(() => _research.previewStrategy(api.StrategyPreviewRequest(kind: kind, spec: spec)));
+
+  Future<api.StrategyPreview> previewWords(String words) =>
+      _signedIn(() => _research.previewStrategy(_WordsPreview(words)));
+
+  Future<api.Strategy> createStrategy(api.StrategyCreate strategy, {required String key}) =>
+      _signedIn(() => _research.createStrategy(key, strategy));
+
+  /// Saves rules as a version, which never changes afterwards.
+  Future<api.StrategyVersion> createStrategyVersion(
+    String strategyId,
+    Map<String, Object> spec, {
+    required String key,
+  }) => _signedIn(() => _research.createStrategyVersion(strategyId, key, api.StrategyVersionCreate(spec: spec)));
+
+  Future<List<api.CostModel>> costModels() async => (await _signedIn(_research.listCostModels)).items;
+
+  Future<api.Backtest> createBacktest(api.BacktestRequest request, {required String key}) =>
+      _signedIn(() => _research.createBacktest(key, request));
 
   Future<api.BacktestPage> backtests(String strategyId, {int limit = 25}) =>
       _signedIn(() => _research.listBacktests(strategyId: strategyId, limit: limit));
@@ -512,4 +537,15 @@ class Backend {
       ],
     );
   }
+}
+
+/// A description on its own. The generated request always sends a specification as well, and an
+/// empty one would be read in place of the words.
+class _WordsPreview extends api.StrategyPreviewRequest {
+  _WordsPreview(this.words);
+
+  final String words;
+
+  @override
+  Map<String, dynamic> toJson() => {'natural_language': words};
 }
