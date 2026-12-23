@@ -110,6 +110,7 @@ components:
         price: { $ref: '#/components/schemas/Money' }
         executed_at: { $ref: '#/components/schemas/Timestamp' }
         source_confidence: { $ref: '#/components/schemas/SourceConfidence' }
+        supersedes: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: Earlier trade that this one corrects. The earlier trade no longer counts; a consumer reverses it and books this one. }
     SignalEnvelope:
       type: object
       description: Signed inbound signal (Version 3.0 section 28.1).
