@@ -101,6 +101,15 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   and after costs, its walk-forward step and whether it was out of sample; `GET
   /v1/backtests/{id}/trades` serves them. `BacktestService.trade_evidence` gives code inside
   this service the trades of the newest walk-forward run that passed the gate, or nothing.
+- **Locked evaluations** (`backtest/evaluation.py`, `migrations/0005_evaluations.sql`): a plan
+  (version, held-out period, baseline, deciding figure, least days) is registered and hashed
+  before its single run. The period must be data no backtest of the strategy has read, and is
+  locked against later backtests. Instruments, capital and cost model come from the version's
+  newest successful backtest. Nothing is tuned. Fixed criteria (`evaluation-rules@1`) give
+  `FAILED` or `AWAITING_SIGN_OFF`; nothing becomes `PASSED` without a second person, which is
+  phase 2. Every evaluation is kept and counted, also the failed ones. The plan is locked by
+  its hash and the registering person; a cryptographic signature through the Passport is not
+  built yet.
 - **Jobs** (`backtest/service.py`): 202 then run; three waiting per tenant; every attempt
   kept and counted; `backtest.completed/v1` on finish. Prices come from the data service
   named by `AADHI_DATA_SERVICE_URL`, with the caller's token.

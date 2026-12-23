@@ -85,6 +85,7 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         "listStrategyTemplates", "listCostModels", "previewStrategy", "listStrategies",
         "getStrategy", "getStrategyVersion", "listBacktests", "getBacktest",
         "getBacktestEquityCurve", "getBacktestTrades",
+        "listEvaluations", "getEvaluation",
         # Bots are listed for the accounts the person may see.
         "listBots",
     }  # fmt: skip
@@ -96,6 +97,7 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         "createAccount": trader, "updateRiskPolicy": trader, "createMandate": officer,
         "createStrategy": officer, "createStrategyVersion": officer,
         "createBacktest": officer,
+        "createEvaluation": officer,
     }  # fmt: skip
     allowed = set()
     for sent in replayable(busy):
