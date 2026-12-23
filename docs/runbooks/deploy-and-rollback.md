@@ -3,8 +3,10 @@
 ## Deploy
 
 1. The change is merged to `main` and every check passed.
-2. The **Images** workflow of that commit has finished (it builds, signs and stores one image
-   per service, the web app and the edge, tagged with the commit).
+2. Build the images of that commit: on GitHub open Actions, **Images**, **Run workflow**,
+   branch `main`. It builds, signs and stores one image per service, the web app and the edge,
+   tagged with the newest commit on `main`. Wait until it has finished and use the commit
+   shown on that run. A roll back needs no new build: those images are already stored.
 3. On the server:
 
    ```

@@ -1,0 +1,287 @@
+"use client";
+
+import type { Schemas } from "@aadhi/contracts";
+import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
+import { useState, type ReactNode } from "react";
+import { useAccount } from "@/components/shell/account-context";
+import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { DataList, type Column } from "@/components/ui/data-list";
+import { SelectField } from "@/components/ui/field";
+import { MoneyText } from "@/components/ui/money";
+import { PageHeader } from "@/components/ui/page";
+import { Empty, Failure, Loading } from "@/components/ui/states";
+import { ABSENCE, COST_COMPONENT, DECISION, SIDE, copy, humanize, reasonText } from "@/lib/copy";
+import { formatDateTime, formatQuantity } from "@/lib/format";
+import { useOpportunities, useOpportunity } from "@/lib/queries";
+import { InstrumentName } from "./instrument-name";
+import { BackToStrategies } from "./strategy-builder";
+
+type Candidate = Schemas["OpportunityCandidate"];
+type DecisionCode = Schemas["DecisionCode"];
+
+const TONE: Partial<Record<DecisionCode, Tone>> = { REJECTED: "negative", EXPIRED: "warning", REVIEW: "warning" };
+/** The outcomes an evaluated idea can have. A proposal is not an approval: risk decides later. */
+const OUTCOMES = ["PROPOSED", "NO_TRADE", "REJECTED", "EXPIRED"] as const satisfies readonly DecisionCode[];
+
+function Estimate({ value }: { value: Schemas["Money"] | null | undefined }) {
+  return value ? <MoneyText value={value} /> : <span className="text-fg-muted">Not worked out</span>;
+}
+
+function Instruments({ candidate }: { candidate: Candidate }) {
+  return (
+    <span className="flex flex-wrap gap-x-2">
+      {candidate.instrument_ids.map((id) => (
+        <InstrumentName key={id} id={id} />
+      ))}
+    </span>
+  );
+}
+
+const COLUMNS: ReadonlyArray<Column<Candidate>> = [
+  {
+    key: "when",
+    header: "When",
+    primary: true,
+    cell: (item) => (
+      <Link href={`/strategies/opportunities/${item.candidate_id}`} className="num font-semibold text-accent-text hover:underline">
+        {formatDateTime(item.observation_time)}
+      </Link>
+    ),
+  },
+  { key: "instrument", header: "Instrument", cell: (item) => <Instruments candidate={item} /> },
+  { key: "side", header: "Side", cell: (item) => (item.side ? SIDE[item.side] : "Not given") },
+  {
+    key: "decision",
+    header: "Decision",
+    cell: (item) => <Badge tone={TONE[item.decision_code] ?? "neutral"}>{DECISION[item.decision_code]}</Badge>,
+  },
+  {
+    key: "reason",
+    header: "Reason",
+    cell: (item) => (item.decision_code === "PROPOSED" ? "Sent to the risk check" : reasonText(item.decision_reason)),
+  },
+  { key: "edge", header: "Cautious estimate after costs", numeric: true, cell: (item) => <Estimate value={item.conservative_net_edge} /> },
+];
+
+export function OpportunitiesScreen() {
+  const { account, isLoading, error, retry } = useAccount();
+  return (
+    <>
+      <BackToStrategies />
+      <PageHeader title={copy.opportunities}>
+        <span>Trades that strategies put forward and what the checks decided, including every one declined.</span>
+        <SimulatedBadge />
+      </PageHeader>
+      {isLoading ? (
+        <Loading rows={6} label="Loading the account" />
+      ) : error ? (
+        <Failure error={error} onRetry={retry} what="accounts" />
+      ) : account ? (
+        <OpportunityList key={account.account_id} accountId={account.account_id} />
+      ) : (
+        <Card>
+          <Empty title="You have no account yet">Opportunities belong to an account.</Empty>
+        </Card>
+      )}
+    </>
+  );
+}
+
+function OpportunityList({ accountId }: { accountId: string }) {
+  const [decision, setDecision] = useState<DecisionCode | "">("");
+  const list = useOpportunities(accountId, decision);
+  const rows = list.data?.pages.flatMap((page) => page.items) ?? [];
+  return (
+    <div className="space-y-4">
+      <div className="max-w-xs">
+        <SelectField label="Decision" value={decision} onChange={(event) => setDecision(OUTCOMES.find((code) => code === event.target.value) ?? "")}>
+          <option value="">All</option>
+          {OUTCOMES.map((code) => (
+            <option key={code} value={code}>
+              {DECISION[code]}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+      <Card flush>
+        {list.isPending ? (
+          <Loading label="Loading opportunities" />
+        ) : list.isError ? (
+          <Failure error={list.error} onRetry={() => void list.refetch()} what="opportunities" />
+        ) : rows.length === 0 ? (
+          <Empty title={decision ? "Nothing with this decision" : "Nothing put forward yet"}>
+            {decision ? "Choose another decision to see more." : "They appear here once a strategy runs on this account."}
+          </Empty>
+        ) : (
+          <DataList caption="Opportunities" columns={COLUMNS} rows={rows} rowKey={(row) => row.candidate_id} />
+        )}
+      </Card>
+      {rows.length > 0 ? (
+        <p className="text-xs text-fg-muted">The amounts are estimates made before any trade. They are not results and not a promise.</p>
+      ) : null}
+      {list.hasNextPage ? (
+        <div className="flex justify-center">
+          <Button busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+            Show more
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function OpportunityScreen({ candidateId }: { candidateId: string }) {
+  const query = useOpportunity(candidateId);
+  const back = (
+    <Link
+      href="/strategies/opportunities"
+      className="mb-3 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-text hover:underline sm:min-h-0"
+    >
+      <ArrowLeft aria-hidden="true" className="size-4" />
+      {copy.opportunities}
+    </Link>
+  );
+  if (query.isPending) {
+    return (
+      <>
+        {back}
+        <Loading rows={6} label="Loading the opportunity" />
+      </>
+    );
+  }
+  if (query.isError) {
+    return (
+      <>
+        {back}
+        <Failure error={query.error} onRetry={() => void query.refetch()} what="this opportunity" />
+      </>
+    );
+  }
+  const { candidate, attestation, plain_reason: reason, simulated } = query.data;
+  const reasons = (candidate.reason_codes ?? []).filter((code) => code !== "OK");
+  const absences = candidate.absences ?? [];
+  return (
+    <>
+      {back}
+      <PageHeader title="Opportunity">
+        <Instruments candidate={candidate} />
+        <Badge tone={TONE[candidate.decision_code] ?? "neutral"}>{DECISION[candidate.decision_code]}</Badge>
+        {simulated ? <SimulatedBadge /> : null}
+      </PageHeader>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <Card title="What was decided">
+          <div className="space-y-3 text-sm">
+            <p>{candidate.decision_code === "PROPOSED" ? reason : `${DECISION[candidate.decision_code]}.`}</p>
+            {reasons.length > 0 ? (
+              <ul className="list-disc space-y-1 pl-5">
+                {reasons.map((code) => (
+                  <li key={code}>{reasonText(code)}</li>
+                ))}
+              </ul>
+            ) : null}
+            {absences.length > 0 ? (
+              <div className="rounded-lg bg-warning-soft px-3 py-2 text-warning">
+                <p className="font-medium">Missing when it was decided</p>
+                <ul className="list-disc pl-5">
+                  {absences.map((absence) => (
+                    <li key={absence.field}>
+                      {humanize(absence.field)}: {ABSENCE[absence.reason]}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <Link href={`/decisions/${candidate.decision_id}`} className="inline-block font-medium text-accent-text hover:underline">
+              See the signed decision record
+            </Link>
+          </div>
+        </Card>
+        <Card title="Estimate before the trade">
+          <dl className="space-y-2 text-sm">
+            <Row label="Expected before costs">
+              <Estimate value={candidate.gross_edge} />
+            </Row>
+            <Costs breakdown={candidate.cost_breakdown} />
+            <Row label="Expected after costs">
+              <Estimate value={candidate.net_edge} />
+            </Row>
+            <Row label="After allowing for uncertainty">
+              <Estimate value={candidate.conservative_net_edge} />
+            </Row>
+            <Row label="Least that is accepted">
+              <Estimate value={candidate.threshold} />
+            </Row>
+          </dl>
+          <p className="mt-3 text-xs text-fg-muted">An estimate, not a result and not a promise.</p>
+        </Card>
+        <Card title="What it was based on">
+          <dl className="space-y-2 text-sm">
+            <Row label="Side">{candidate.side ? SIDE[candidate.side] : "Not given"}</Row>
+            <Row label="Quantity">{candidate.quantity ? formatQuantity(candidate.quantity) : "Not given"}</Row>
+            <Row label="Middle price">{candidate.reference_price ? formatQuantity(candidate.reference_price) : "Not known"}</Row>
+            {candidate.forecast_range ? (
+              <Row label="Forecast price">
+                {`${formatQuantity(candidate.forecast_range.expected)} (${formatQuantity(candidate.forecast_range.low)} to ${formatQuantity(candidate.forecast_range.high)})`}
+              </Row>
+            ) : null}
+            <Row label="Confidence, from 0 to 1">{candidate.confidence ? formatQuantity(candidate.confidence) : "Not given"}</Row>
+            <Row label="Seen at">{formatDateTime(candidate.observation_time)}</Row>
+            <Row label="Valid until">{formatDateTime(candidate.expiry_time)}</Row>
+            <Row label="Strategy version">
+              <span className="break-all">{candidate.strategy_version}</span>
+            </Row>
+          </dl>
+        </Card>
+        <Card title="Second check">
+          {attestation ? (
+            <div className="space-y-2 text-sm">
+              <p>
+                {attestation.result === "ATTESTED"
+                  ? "A separate check went through the same evidence and agreed with the decision."
+                  : "A separate check did not agree with the decision."}
+              </p>
+              <p className="text-xs text-fg-muted">
+                Checked <span className="num">{formatDateTime(attestation.attested_at)}</span>. This does not approve the trade; the risk check decides that.
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm">No second check was recorded.</p>
+          )}
+        </Card>
+      </div>
+    </>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 border-b border-line pb-2 last:border-0">
+      <dt className="text-fg-muted">{label}</dt>
+      <dd className="num text-right font-medium">{children}</dd>
+    </div>
+  );
+}
+
+/** Each charge that was estimated, then their total. A charge that was not sent is not shown as zero. */
+function Costs({ breakdown }: { breakdown: Schemas["CostBreakdown"] | null | undefined }) {
+  if (!breakdown) return <Row label="Costs">Not worked out</Row>;
+  const { currency } = breakdown;
+  return (
+    <>
+      {(Object.keys(COST_COMPONENT) as Array<keyof typeof COST_COMPONENT>).map((name) => {
+        const amount = breakdown[name];
+        return amount ? (
+          <Row key={name} label={COST_COMPONENT[name]}>
+            <MoneyText value={{ amount, currency }} />
+          </Row>
+        ) : null;
+      })}
+      <Row label="All costs">
+        <MoneyText value={{ amount: breakdown.total, currency }} />
+      </Row>
+    </>
+  );
+}

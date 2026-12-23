@@ -12,6 +12,8 @@ export const copy = {
   trade: "Trade",
   portfolio: "Portfolio",
   strategies: "Strategies",
+  opportunities: "Opportunities",
+  reports: "Reports",
   importTrades: "Import trades",
   costs: "Costs",
   more: "More",
@@ -378,4 +380,19 @@ export const VERDICT: Record<Schemas["BacktestVerdict"], string> = {
   BASELINE_STRONGER: "Buy and hold did as well or better",
   COST_FRAGILE: "Fails when costs are higher",
   LIKELY_OVERFIT: "Probably fitted to the past",
+};
+
+export const REPORT_KIND: Record<Schemas["ReportKind"], string> = {
+  PNL: "Gains and losses",
+  TRADES: "Trades",
+  JOURNAL: "Accounting journal",
+  LEDGER: "Ledger",
+  TCA_SUMMARY: "Costs",
+};
+
+export const REPORT_STATUS: Record<Schemas["ReportStatus"], string> = {
+  QUEUED: "Waiting to start",
+  RUNNING: "Being made",
+  READY: "Ready",
+  FAILED: "Could not be made",
 };
