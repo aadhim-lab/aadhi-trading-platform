@@ -91,6 +91,8 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         "getBacktestEquityCurve", "getBacktestTrades",
         # Bots are listed for the accounts the person may see.
         "listBots",
+        # A description of market data the person may already see.
+        "getMarketContext",
     }  # fmt: skip
     researcher = await platform.member(busy.admin, R.RESEARCHER)
     trader = await platform.member(busy.admin, R.TRADER_OPERATOR)

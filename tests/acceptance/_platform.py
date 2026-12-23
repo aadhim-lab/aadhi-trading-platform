@@ -907,6 +907,11 @@ class Workspace:
             params={"instrument_id": self.instrument, "interval": "1m",
                     "from": (until - timedelta(minutes=30)).isoformat(), "to": until.isoformat()},
         )  # fmt: skip
+        described = await p.call(
+            "getMarketContext", who,
+            params={"instrument_ids": self.instrument, "interval": "1m", "bars": 31},
+        )  # fmt: skip
+        assert described["instruments"][0]["data_version"], described
 
     async def _keep_watch(self) -> None:
         """Watchlists and price alerts. One of each is kept, so there is something for the

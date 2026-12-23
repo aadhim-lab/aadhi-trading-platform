@@ -35,6 +35,8 @@ from aadhi_research.voro.calibration import (
     PostgresCalibrationStore,
 )
 from aadhi_research.voro.calibration import build_router as build_calibration_router
+from aadhi_research.voro.context_api import MarketContextService
+from aadhi_research.voro.context_api import build_router as build_context_router
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import (
     CandidateStore,
@@ -186,6 +188,7 @@ def create_app(
         routers=[
             build_voro_router(voro_service),
             build_calibration_router(calibrations),
+            build_context_router(MarketContextService(market, **options)),
             strategy_api.build_router(strategies),
             backtest_api.build_router(backtests),
         ],

@@ -218,6 +218,22 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibrationDecision' } } } }
       responses:
         '200': { description: Decided., content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibration' } } } }
+  /v1/market-context:
+    get:
+      operationId: getMarketContext
+      summary: The regime of each instrument and how the instruments move together, with model and data versions and uncertainty.
+      description: >-
+        A description of past bars by fixed rules, not a forecast. Prices are read with the caller's own
+        market data access. A feed that is stale, comes from a different kind of source or does not line up
+        in time is blocked from a correlation, with the reason, and no figure is given for it.
+      x-phase: beta
+      x-req: [V3-07.06, V3-09.15]
+      parameters:
+        - { name: instrument_ids, in: query, required: true, style: form, explode: false, schema: { type: array, minItems: 1, maxItems: 8, items: { $ref: '#/components/schemas/Id' } } }
+        - { name: interval, in: query, required: true, schema: { $ref: '#/components/schemas/CandleInterval' } }
+        - { name: bars, in: query, schema: { type: integer, minimum: 31, maximum: 500, default: 120 } }
+      responses:
+        '200': { description: Market context., content: { application/json: { schema: { $ref: '#/components/schemas/MarketContext' } } } }
   /v1/research/evaluations:
     post:
       operationId: createEvaluation
@@ -795,6 +811,54 @@ components:
       properties:
         decision: { type: string, enum: [APPROVE, REJECT] }
         note: { type: string, maxLength: 1000 }
+    MarketContext:
+      type: object
+      required: [model_version, interval, as_of, instruments, correlations, statement]
+      properties:
+        model_version: { type: string, description: The version of the rules that produced every figure here. }
+        interval: { $ref: '#/components/schemas/CandleInterval' }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        instruments: { type: array, items: { $ref: '#/components/schemas/InstrumentRegime' } }
+        correlations: { type: array, items: { $ref: '#/components/schemas/PairCorrelation' } }
+        statement: { type: string }
+    InstrumentRegime:
+      type: object
+      description: Trend and volatility of one instrument over the bars named. A figure that could not be worked out is null and `reasons` says why.
+      required: [instrument_id, data_source, data_version, bars, stale, reasons]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        data_version: { type: string, description: A hash of exactly the bars used. }
+        bars: { type: integer }
+        first_bar: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        last_bar: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        stale: { type: boolean, description: The latest bar is too old to describe the present. }
+        trend: { type: string, nullable: true, enum: [UP, DOWN, SIDEWAYS, null] }
+        mean_return: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Average return per bar. }
+        mean_return_low: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Lower end of its 90% range. }
+        mean_return_high: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        volatility: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Standard deviation of the return per bar. }
+        volatility_regime: { type: string, nullable: true, enum: [HIGH, NORMAL, LOW, null] }
+        volatility_ratio: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Recent volatility over the volatility of the whole window: the drift measure.' }
+        reasons: { type: array, items: { type: string, enum: [STALE_FEED, NOT_ENOUGH_DATA, NO_VARIATION] } }
+    PairCorrelation:
+      type: object
+      description: How two instruments moved together over the bars both have at the same times.
+      required: [instrument_ids, aligned_bars, blocked, reasons]
+      properties:
+        instrument_ids: { type: array, minItems: 2, maxItems: 2, items: { $ref: '#/components/schemas/Id' } }
+        aligned_bars: { type: integer }
+        first_bar: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        last_bar: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        correlation: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        low: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Lower end of its 90% range. }
+        high: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        earlier: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Correlation over the earlier half of the window. }
+        recent: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Correlation over the recent half. }
+        change: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        drift: { type: string, nullable: true, enum: [STABLE, DRIFT, NOT_ENOUGH_DATA, null] }
+        blocked: { type: boolean, description: The two feeds cannot be compared. No figure is given. }
+        reasons: { type: array, items: { type: string, enum: [STALE_FEED, MISMATCHED_SOURCE, MISALIGNED_FEEDS, NOT_ENOUGH_DATA, NO_VARIATION] } }
     ExperimentProtocol:
       type: object
       description: Evaluation plan fixed before the run (Version 3.0 sections 8.2 and 25.1).
