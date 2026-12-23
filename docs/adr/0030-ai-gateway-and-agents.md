@@ -1,4 +1,4 @@
-# 0029. The AI gateway: agents without tools, answers that are checked, and no outside call without a key and a budget
+# 0030. The AI gateway: agents without tools, answers that are checked, and no outside call without a key and a budget
 
 Status: Accepted, 23 December 2026
 

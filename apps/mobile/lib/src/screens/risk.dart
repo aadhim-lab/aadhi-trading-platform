@@ -37,6 +37,7 @@ class _RiskSectionState extends State<RiskSection> {
 
   /// Read again when the app comes back: someone else may have stopped or resumed trading.
   late final AppLifecycleListener _lifecycle;
+  late final VoidCallback _stopListening;
   final _account = GlobalKey<_AccountRiskState>();
   String? _accountId;
 
@@ -44,12 +45,14 @@ class _RiskSectionState extends State<RiskSection> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _refresh);
+    _stopListening = widget.session.live.listen({api.StreamTopic.risk}, _refresh);
     widget.session.backend.haltAttempts.addListener(_halts.load);
     _refresh();
   }
 
   @override
   void dispose() {
+    _stopListening();
     _lifecycle.dispose();
     widget.session.backend.haltAttempts.removeListener(_halts.load);
     _halts.dispose();
