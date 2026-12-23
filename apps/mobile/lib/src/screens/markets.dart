@@ -11,6 +11,7 @@ import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/price_history.dart';
+import 'corporate_actions.dart';
 import 'emergency_stop.dart';
 import 'price_alerts.dart';
 import 'watchlists.dart';
@@ -383,6 +384,7 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
               ] else if (!_loading && _failure == null)
                 Text(Strings.noPrice, style: theme.textTheme.titleMedium),
               PriceHistory(key: _history, session: widget.session, instrument: instrument),
+              CorporateActionsCard(session: widget.session, instrument: instrument),
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
                 child: Text(Strings.tradingRules, style: theme.textTheme.titleSmall),

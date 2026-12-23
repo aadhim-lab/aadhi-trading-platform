@@ -67,10 +67,12 @@ async def test_guessing_is_limited(platform: Any) -> None:
     )  # fmt: skip
     assert right.status_code == 429, "the right code no longer helps"
 
+    # The data service is guessed at because it asks for no token of its own here: the
+    # lock-out that follows would stop the deliveries of a service that does.
     secrets = [
         await platform.ask(
             "issueServiceToken", None,
-            json={"service": "tca", "service_secret": f"guess-{n}-{'x' * 30}", "tenant_id": person.tenant_id},
+            json={"service": "data", "service_secret": f"guess-{n}-{'x' * 30}", "tenant_id": person.tenant_id},
         )
         for n in range(8)
     ]  # fmt: skip
