@@ -146,7 +146,10 @@ class FakeServer {
   static const password = 'correct horse battery';
   static const totpCode = '123456';
   static const recoveryCode = 'rc-aaaa-bbbb';
+  static const invitation = 'inv.ten_01jg2m4t6y8a0c2e4g6j8m0p2r.inv_1.secret';
   bool enrolled = true;
+  bool steppedUp = false;
+  String? newPassword;
 
   /// The access token the server currently accepts, and the refresh token that renews it.
   String validAccess = 'access-1';
@@ -214,6 +217,34 @@ class FakeServer {
           'tokens': _issue(),
           'recovery_codes': ['rc-aaaa-bbbb', 'rc-cccc-dddd'],
         });
+      case '/v1/auth/invitations/accept':
+        if (body['invitation_token'] != invitation) {
+          return _problem(
+            422,
+            code: 'VALIDATION_FAILED',
+            detail: 'This invitation is not valid any more. Ask for a new one.',
+          );
+        }
+        if (loseAnswerOnce.remove(path)) throw http.ClientException('connection closed');
+        return _json(201, {
+          'user_id': 'usr_01jg2m4t6y8a0c2e4g6j8m0p2r',
+          'display_name': body['display_name'],
+          'mfa_enrolled': false,
+        });
+      case '/v1/auth/step-up':
+        if (!authorised) return _problem(401);
+        if (body['code'] != totpCode) return _problem(401, detail: 'That code is not correct.');
+        steppedUp = true;
+        return _json(200, {'step_up_expires_in': 300});
+      case '/v1/auth/password':
+        if (!authorised) return _problem(401);
+        if (!steppedUp) return _problem(401, code: 'MFA_REQUIRED');
+        if (body['current_password'] != password) {
+          return _problem(401, detail: 'Your current password is not correct.');
+        }
+        newPassword = body['new_password'] as String;
+        if (loseAnswerOnce.remove(path)) throw http.ClientException('connection closed');
+        return http.Response('', 204);
       case '/v1/auth/refresh':
         if (body['refresh_token'] != validRefresh) {
           // Reuse of a single-use token: the real service revokes the whole session.

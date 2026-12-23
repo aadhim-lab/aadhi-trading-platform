@@ -180,6 +180,29 @@ abstract final class Strings {
   static const totalQuantity = 'Total quantity';
   static const changeNotConfirmed =
       'No answer came back, so the change may or may not have been made. Go back and look at your orders before changing anything again.';
+  static const haveInvitation = 'I have an invitation';
+  static const acceptTitle = 'Accept your invitation';
+  static const invitationLink = 'Invitation link';
+  static const invitationLinkHint = 'Paste the whole link you were sent.';
+  static const invitationLinkIncomplete = 'This link is incomplete. Copy it from your invitation again.';
+  static const yourName = 'Your name';
+  static const choosePassword = 'Choose a password';
+  static const passwordHint = 'At least 12 characters. A few unrelated words work well.';
+  static const passwordTooShort = 'Use at least 12 characters.';
+  static const passwordAgain = 'Type the password again';
+  static const passwordsDiffer = 'The two passwords do not match.';
+  static const createMyAccount = 'Create my account';
+  static const acceptUnknown =
+      'No answer came back, so your account may already be there. Try to sign in before you use the link again.';
+  static String accountReady(String name) => 'Your account is ready, $name. Sign in to set up two-step sign-in.';
+  static const changePassword = 'Change password';
+  static const changePasswordIntro = 'Your other phones and browsers are signed out when the password changes.';
+  static const currentPassword = 'Current password';
+  static const newPassword = 'New password';
+  static const freshCode = 'Confirm it is you. This change needs a fresh code from your authenticator app.';
+  static const passwordChanged = 'Your password is changed. Your other phones and browsers are signed out.';
+  static const passwordUnknown =
+      'No answer came back, so the password may or may not have changed. If the old one is refused next time, use the new one.';
   static const decision = 'Decision record';
   static const openDecision = 'See the signed decision record';
   static const why = 'Why';

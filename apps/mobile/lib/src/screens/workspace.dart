@@ -9,6 +9,7 @@ import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../imports/tradebook_picker.dart';
+import 'change_password.dart';
 import 'emergency_stop.dart';
 import 'import_trades.dart';
 import 'markets.dart';
@@ -480,6 +481,14 @@ class _SettingsSectionState extends State<SettingsSection> {
                   leading: const Icon(Icons.badge_outlined),
                   title: const Text(Strings.roles),
                   subtitle: Text(me.membership.roles.map((role) => Strings.role(role)).join(', ')),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.password),
+                  title: const Text(Strings.changePassword),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () =>
+                      Navigator.of(context)
+                          .push(MaterialPageRoute<void>(builder: (_) => ChangePasswordScreen(session: session))),
                 ),
               ],
             ),

@@ -71,8 +71,7 @@ signing outside the repository (`android/key.properties` for Android, which is i
 
 ## Not done yet
 
-- Accepting an invitation and changing a password in the app. Sign-in itself is built:
-  email and password, authenticator code or recovery code, first-time authenticator setup,
-  renewal with single-use refresh tokens, and sign-out that revokes the session on the server.
+- Opening an invitation link straight into the app, which needs the final app identifiers. For
+  now the link opens the web app, or is pasted into the app.
 - Signed store builds, which wait for the Google and Apple developer accounts.
 - Charts and strategy sections. Copies of a decision record and checking their signatures; the web app has them.
