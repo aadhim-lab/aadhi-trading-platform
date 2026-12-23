@@ -1,5 +1,5 @@
 import 'package:aadhi_contracts/api.dart' as api;
-import 'package:aadhi_sdk/aadhi_sdk.dart' show Decimal;
+import 'package:aadhi_sdk/aadhi_sdk.dart' show Decimal, Rounding;
 
 import 'api/backend.dart';
 
@@ -456,6 +456,82 @@ abstract final class Strings {
   static String alertEnded(DateTime at) => 'Ended ${moment(at)}';
   static String alertSeen(DateTime at) => 'Seen ${moment(at)}';
   static const seeTheOrder = 'See the order';
+  static const bots = 'Bots';
+  static const bot = 'Bot';
+  static const botsIntro =
+      'A bot follows one saved version of a strategy with simulated money. It runs on the server and keeps running '
+      'when this app is closed.';
+  static const noBots = 'No bots on this account';
+  static const newBot = 'New bot';
+  static const newBotIntro =
+      'A bot works inside a permission: which rules, on which instruments, how much and until when.';
+  static const noPermissionYet = 'No approved permission yet';
+  static const noPermissionYetDetail = 'Propose one here. Once it is approved, the bot can be made.';
+  static const botPermission = 'Bot permission';
+  static const capitalAtMost = 'Capital, at most';
+  static const botCapitalHint = 'The most the bot may have invested. It never uses anything else on the account.';
+  static const capitalWithinPermission = 'Enter a number above zero, and not more than the permission allows.';
+  static const makeBot = 'Make the bot';
+  static const makeBotDetail = 'It does nothing until you start it.';
+  static const whenItLooks = 'When it looks for new prices';
+  static const marketHours = 'NSE and BSE hours';
+  static const allTheTime = 'All the time';
+  static const startBot = 'Start';
+  static const startBotDetail =
+      'It then places simulated orders inside its permission, without asking each time. Any result can be a loss.';
+  static const resumeBot = 'Resume';
+  static const resumeBotDetail = 'It carries on from the next prices. It stays as it is while trading is halted.';
+  static const pauseBot = 'Pause';
+  static const pauseBotDetail = 'It decides nothing new. Orders already waiting stay in the market.';
+  static const stopBot = 'Stop';
+  static const stopBotDetail = 'Its waiting orders are cancelled. What it holds is kept, not sold.';
+  static const nextLook = 'Looks again';
+  static const lastDecision = 'Last decision';
+  static const botMoney = 'The bot’s own money';
+  static const botMoneyDetail =
+      'The realised result is after every cost charged on its trades. What the bot still holds is not in it.';
+  static const costsPaid = 'Costs paid';
+  static const botActivity = 'What it did, and why';
+  static const noBotActivity = 'Nothing yet.';
+  static const howItRuns = 'How it runs';
+  static const stateTitle = 'State';
+  static const waitingOrders = 'Orders waiting';
+  static const madeAt = 'Made';
+  static const botRunsOnServer = 'It runs on the server and keeps running when this app is closed.';
+  static String holds(String symbol) => 'Holds $symbol';
+
+  /// An average is a division and may never end, so past four decimals it is rounded and says so.
+  static String holdingAt(String quantity, api.Money average) {
+    final exact = Decimal.tryParse(average.amount);
+    final rounded = exact?.quantizeToStep(Decimal.parse('0.0001'), Rounding.halfEven);
+    final about = exact != rounded;
+    return '${amount(quantity)} at ${about ? 'about ' : ''}'
+        '${money(about ? api.Money(amount: '$rounded', currency: average.currency) : average)} each';
+  }
+
+  static String needsAttention(String summary) => 'Needs attention: $summary';
+  static String botState(api.BotState state) => switch (state) {
+    api.BotState.STOPPED => 'Stopped',
+    api.BotState.STARTING => 'Starting',
+    api.BotState.RUNNING => 'Running',
+    api.BotState.PAUSED => 'Paused',
+    api.BotState.HALTED => 'Halted',
+    api.BotState.ERROR => 'Error',
+  };
+  static String botOutcome(api.BotActivityOutcomeEnum outcome) => switch (outcome) {
+    api.BotActivityOutcomeEnum.ORDERED => 'Order placed',
+    api.BotActivityOutcomeEnum.NO_ACTION => 'Nothing to do',
+    api.BotActivityOutcomeEnum.SKIPPED => 'Skipped',
+    api.BotActivityOutcomeEnum.HALTED => 'Halted',
+    api.BotActivityOutcomeEnum.FAILED => 'Failed',
+    api.BotActivityOutcomeEnum.CONTROL => 'State changed',
+  };
+  static String botSchedule(api.BotSchedule schedule) => switch (schedule.kind) {
+    api.BotScheduleKindEnum.CONTINUOUS => allTheTime,
+    api.BotScheduleKindEnum.MARKET_HOURS => marketHours,
+    api.BotScheduleKindEnum.INTERVAL => 'Every ${schedule.intervalSeconds} seconds',
+    api.BotScheduleKindEnum.CRON => 'At set times: ${schedule.cron} (${schedule.timezone})',
+  };
   static const newBotPermission = 'New bot permission';
   static const botPermissionIntro =
       'This says what a bot may do on this account, and until when. It allows nothing until it is approved. '
