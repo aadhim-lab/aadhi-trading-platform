@@ -20,7 +20,7 @@ from aadhi_sdk.safety import assert_execution_venue_allowed, assert_simulated_mo
 from fastapi import APIRouter, Query, Request, Response
 from psycopg.types.json import Jsonb
 
-from aadhi_risk import engine
+from aadhi_risk import audit, engine
 from aadhi_risk.context import (
     LIMIT_SETTERS,
     OVERSEERS,
@@ -103,6 +103,19 @@ def _validate(body: models.MandateCreate, now: datetime, max_days: int) -> None:
             engine.parse_time_window(window)
         except ValueError as exc:
             raise ApiError.validation(f"Time window {window!r}: {exc}.") from exc
+
+
+def _audited(row: dict[str, Any]) -> dict[str, Any]:
+    """A mandate as the audit trail keeps it: its state, its terms and who acted on it."""
+    return {
+        "status": row["status"],
+        "account_id": row["account_id"],
+        "terms": row["terms"],
+        "terms_hash": row["terms_hash"],
+        "proposed_by": row["proposed_by"],
+        "approved_by": row.get("approved_by"),
+        "revoked_by": row.get("revoked_by"),
+    }
 
 
 async def _load(conn: Connection, mandate_id: str, *, lock: bool = False) -> dict[str, Any]:
@@ -202,6 +215,10 @@ async def create_mandate(
         ).fetchone()
         if row is None:
             raise RuntimeError("the mandate was not stored")
+        await audit.note(
+            conn, risk, principal, action="risk.mandate.proposed", resource_type="mandate",
+            resource_id=row["mandate_id"], before=None, after=_audited(row),
+        )  # fmt: skip
         return await idempotency.complete(conn, tenant, key, 201, mandate_model(row, now))
 
 
@@ -242,6 +259,10 @@ async def approve_mandate(
         ).fetchone()
         if approved is None:
             raise RuntimeError("the mandate was not updated")
+        await audit.note(
+            conn, risk, principal, action="risk.mandate.approved", resource_type="mandate",
+            resource_id=mandate_id, before=_audited(row), after=_audited(approved),
+        )  # fmt: skip
         return await idempotency.complete(conn, tenant, key, 200, mandate_model(approved, now))
 
 
@@ -267,5 +288,9 @@ async def revoke_mandate(
             ).fetchone()
             if revoked is None:
                 raise RuntimeError("the mandate was not updated")
+            await audit.note(
+                conn, risk, principal, action="risk.mandate.revoked", resource_type="mandate",
+                resource_id=mandate_id, before=_audited(row), after=_audited(revoked),
+            )  # fmt: skip
             row = revoked
     return mandate_model(row, now)
