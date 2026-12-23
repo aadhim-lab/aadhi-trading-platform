@@ -44,6 +44,8 @@ x-service-env: &service-env
     {"import.trade/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events"],
     "import.applied/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events"],
     "trade.fill/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events", "http://control:8000/internal/v1/alerts/events"],
+    "market.alert.triggered/v1": ["http://control:8000/internal/v1/alerts/events"],
+    "market.alert.expired/v1": ["http://control:8000/internal/v1/alerts/events"],
     "bot.state/v1": ["http://control:8000/internal/v1/alerts/events"],
     "ledger.posted/v1": ["http://control:8000/internal/v1/alerts/events"],
     "order.state/v1": ["http://tca:8000/internal/v1/tca/events", "http://control:8000/internal/v1/alerts/events"],

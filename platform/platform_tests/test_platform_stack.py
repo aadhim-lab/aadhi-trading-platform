@@ -243,6 +243,16 @@ def test_the_database_hands_over_its_log_often_enough_for_the_recovery_target() 
             assert (REPO / script).stat().st_mode & 0o111, script
 
 
+def test_every_event_routed_to_the_control_service_is_one_it_takes() -> None:
+    from aadhi_contracts import topics
+    from aadhi_control.alerts import SOURCES
+
+    routes = json.loads(CONTAINERS["control"]["environment"]["AADHI_EVENT_ROUTES"])
+    routed = {topic for topic, urls in routes.items() if any("//control:" in u for u in urls)}
+    assert routed == set(SOURCES)
+    assert {topic: topics.TOPICS[topic].owner for topic in routed} == SOURCES
+
+
 # Settings a service reads that the stack leaves out on purpose, and why that is right.
 LEFT_OUT = {
     "AADHI_AUTH_ISSUER": "the default is the same in every service",

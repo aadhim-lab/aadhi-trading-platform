@@ -250,7 +250,7 @@ paths:
       summary: Record that a person has seen an alert.
       description: >-
         A halt or an order with an unknown outcome stays open until the condition itself ends.
-        A refused order has no later end, so acknowledging it also closes it. Acknowledging an
+        A refused order and a price alert have no later end, so acknowledging one also closes it. Acknowledging an
         alert again returns it unchanged.
       x-phase: beta
       x-req: [V3-06.13]
@@ -274,8 +274,8 @@ paths:
       operationId: applyAlertEvents
       summary: Deliver events that can raise or end an alert, or that open apps should hear of. Service callers only; the tenant comes from the token.
       description: >-
-        Accepts `risk.decision/v1`, `risk.halt/v1`, `order.state/v1`, `trade.fill/v1`, `bot.state/v1`
-        and `ledger.posted/v1` envelopes, each from the service that owns the topic. Delivery is
+        Accepts `risk.decision/v1`, `risk.halt/v1`, `order.state/v1`, `trade.fill/v1`, `bot.state/v1`,
+        `ledger.posted/v1`, `market.alert.triggered/v1` and `market.alert.expired/v1` envelopes, each from the service that owns the topic. Delivery is
         idempotent by event ID.
       x-internal: true
       x-phase: beta
@@ -755,10 +755,11 @@ components:
         HALT: trading is stopped for the workspace, an account, a strategy or a bot.
         UNKNOWN_ORDER: the outcome of an order is not known and is being reconciled.
         RISK_REJECTED: the risk engine refused an order. STALE_DATA: it refused because the price was too old.
-      enum: [HALT, UNKNOWN_ORDER, RISK_REJECTED, STALE_DATA]
+        PRICE_ALERT: a price a person asked to watch was reached. Only that person sees it.
+      enum: [HALT, UNKNOWN_ORDER, RISK_REJECTED, STALE_DATA, PRICE_ALERT]
     AlertSeverity:
       type: string
-      enum: [WARNING, CRITICAL]
+      enum: [INFO, WARNING, CRITICAL]
     AlertStatus:
       type: string
       enum: [OPEN, RESOLVED]
@@ -775,8 +776,8 @@ components:
         detail: { type: string, description: One or two plain sentences. May quote the reason a person typed for a halt. }
         reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
         account_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: Null when the alert is about more than one account. }
-        subject_type: { type: string, enum: [HALT, ORDER, RISK_DECISION], description: What subject_id names. }
-        subject_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'The latest halt, order or risk decision behind the alert.' }
+        subject_type: { type: string, enum: [HALT, ORDER, RISK_DECISION, INSTRUMENT], description: What subject_id names. }
+        subject_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'The latest halt, order or risk decision behind the alert, or the instrument of a price alert.' }
         occurrences: { type: integer, minimum: 1, description: Repeats of the same refusal are counted here instead of raising a new alert each time. }
         first_at: { $ref: '#/components/schemas/Timestamp' }
         last_at: { $ref: '#/components/schemas/Timestamp' }

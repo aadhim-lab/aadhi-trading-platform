@@ -16,7 +16,7 @@ import json
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Final, NamedTuple
 
 import psycopg
 from aadhi_contracts import models
@@ -42,6 +42,8 @@ SOURCES: Final = {
     "ledger.posted/v1": "ledger",
     "risk.decision/v1": "risk",
     "risk.halt/v1": "risk",
+    "market.alert.triggered/v1": "data",
+    "market.alert.expired/v1": "data",
 }
 """Events that change something an app shows, and the service that publishes each."""
 
@@ -50,38 +52,46 @@ CLOSE_TOO_MANY: Final = 4429
 CLOSE_NO_INPUT: Final = 1003
 CLOSE_TRY_LATER: Final = 1013
 
-Hint = tuple[models.StreamTopic, str | None]
+
+class Hint(NamedTuple):
+    """What changed, and who may hear of it."""
+
+    topic: models.StreamTopic
+    account_id: str | None = None
+    """People who may see this account. None for the whole workspace."""
+    user_id: str | None = None
+    """This person only."""
 
 
 def hints_of(payload: ContractModel) -> list[Hint]:
     """What an event changed, as topics and the account concerned."""
     match payload:
         case models.Order():
-            return [(T.orders, payload.account_id)]
+            return [Hint(T.orders, payload.account_id)]
         case models.Fill():
-            return [(T.fills, payload.account_id)]
+            return [Hint(T.fills, payload.account_id)]
         case models.Bot():
-            return [(T.bots, payload.account_id)]
+            return [Hint(T.bots, payload.account_id)]
         case models.PostingGroup():
-            return [(T.portfolio, payload.account_id)]
+            return [Hint(T.portfolio, payload.account_id)]
         case models.RiskDecision():
-            return [(T.risk, payload.account_id)]
+            return [Hint(T.risk, payload.account_id)]
         case models.Halt():
             account = payload.scope_id if payload.scope is models.HaltScope.ACCOUNT else None
-            return [(T.risk, account)]
+            return [Hint(T.risk, account)]
+        case models.PriceAlert():
+            return [Hint(T.alerts, user_id=payload.user_id)]
     return []
 
 
 async def hint(conn: Connection, tenant_id: str, hints: Iterable[Hint]) -> None:
     """Send hints when the caller's transaction commits. Repeats are sent once."""
-    for topic, account_id in dict.fromkeys(hints):
+    for found in dict.fromkeys(hints):
         await conn.execute(
             "SELECT pg_notify(%s, %s)",
             [
                 CHANNEL,
-                json.dumps(
-                    {"tenant_id": tenant_id, "topic": topic.value, "account_id": account_id}
-                ),
+                json.dumps({"tenant_id": tenant_id} | found._asdict()),
             ],
         )
 
@@ -102,8 +112,10 @@ class Client:
     close_code: int | None = None
     wake: asyncio.Event = field(default_factory=asyncio.Event)
 
-    def may_hear(self, account_id: str | None) -> bool:
-        return account_id is None or self.sees_all or account_id in self.accounts
+    def may_hear(self, hint: Hint) -> bool:
+        if hint.user_id is not None:
+            return hint.user_id == self.user_id
+        return hint.account_id is None or self.sees_all or hint.account_id in self.accounts
 
 
 class Hub:
@@ -181,7 +193,7 @@ class Hub:
                     client.recheck = True
                     client.wake.set()
             return
-        found = (T(str(notice["topic"])), notice["account_id"])
+        found = Hint(T(str(notice["topic"])), notice["account_id"], notice["user_id"])
         for client in about:
             # What a person may hear is decided when it is sent, after any recheck.
             client.pending[found] = None
@@ -244,11 +256,9 @@ class Hub:
                 await self._send(client, models.StreamMessageKind.READY)
             pending = list(client.pending)
             client.pending.clear()
-            for topic, account_id in pending:
-                if client.ready and client.may_hear(account_id):
-                    await self._send(
-                        client, models.StreamMessageKind.CHANGED, topic=topic, account_id=account_id
-                    )
+            for found in pending:
+                if client.ready and client.may_hear(found):
+                    await self._send(client, models.StreamMessageKind.CHANGED, found)
             if pending:
                 # Gather what follows, so a burst becomes one hint per topic and account.
                 await asyncio.sleep(self.gather_seconds)
@@ -265,12 +275,14 @@ class Hub:
         self,
         client: Client,
         kind: models.StreamMessageKind,
-        *,
-        topic: models.StreamTopic | None = None,
-        account_id: str | None = None,
+        about: Hint | None = None,
     ) -> None:
         message = models.StreamMessage(
-            kind=kind, topic=topic, account_id=account_id, at=now_utc(), simulated=True
+            kind=kind,
+            topic=about.topic if about else None,
+            account_id=about.account_id if about else None,
+            at=now_utc(),
+            simulated=True,
         )
         async with asyncio.timeout(self.send_timeout_seconds):
             await client.socket.send_text(message.model_dump_json())
