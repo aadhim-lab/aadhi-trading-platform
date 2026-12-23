@@ -76,6 +76,8 @@ export interface FakeState {
   positions: Record<string, S["Position"][]>;
   ledger: Record<string, S["LedgerEntry"][]>;
   imports: S["ImportJob"][];
+  policies: Record<string, S["RiskPolicy"]>;
+  mandates: S["Mandate"][];
   /** What the next uploaded file is said to contain. */
   nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues">;
   mfaEnrolled: boolean;
@@ -255,6 +257,26 @@ export function seed(): FakeState {
       ],
     },
     imports: [],
+    policies: {},
+    mandates: [
+      {
+        mandate_id: "mdt_01jg2m4t6y8a0c2e4g6j8m0p2r",
+        account_id: IDS.paper,
+        version: 1,
+        status: "PROPOSED",
+        proposed_by: "usr_01jg2m4t6y8a0c2e4g6j8m0p3s",
+        created_at: T0,
+        terms: {
+          account_id: IDS.paper,
+          strategy_version_ids: ["stv_01jg2m4t6y8a0c2e4g6j8m0p2r"],
+          instrument_ids: [IDS.instrument],
+          mode: "PAPER",
+          max_capital: money("50000"),
+          max_loss: money("2500"),
+          expires_at: "2027-01-31T10:00:00Z",
+        },
+      },
+    ],
     nextImport: {
       status: "NEEDS_MAPPING",
       counts: { rows_total: 12, rows_new: 8, rows_amended: 1, rows_duplicate: 2, rows_unmapped: 1, rows_invalid: 0 },
@@ -630,6 +652,33 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if (path === "/v1/bots" && method === "GET") {
         const account = url.searchParams.get("account_id");
         return json({ items: state.bots.filter((item) => !account || item.account_id === account) } satisfies S["BotPage"]);
+      }
+      if ((found = match(/^\/v1\/risk\/policies\/([^/]+)$/))) {
+        const current = state.policies[found[1]!];
+        if (method === "GET") return current ? json(current) : problem(404, "NOT_FOUND", "Risk policy not found");
+        if (request.headers.get("if-match") !== `"${current?.version ?? 0}"`) {
+          return problem(412, "PRECONDITION_FAILED", "Changed", { detail: "Someone else changed this first. Read it again." });
+        }
+        const policy: S["RiskPolicy"] = {
+          policy_id: id("rpl"),
+          account_id: found[1]!,
+          version: (current?.version ?? 0) + 1,
+          limits: body as S["RiskLimits"],
+          effective_from: new Date().toISOString(),
+          created_by: IDS.user,
+        };
+        state.policies[found[1]!] = policy;
+        return remember(policy, 200);
+      }
+      if (path === "/v1/mandates" && method === "GET") {
+        const account = url.searchParams.get("account_id");
+        return json({ items: state.mandates.filter((item) => !account || item.account_id === account) } satisfies S["MandatePage"]);
+      }
+      if ((found = match(/^\/v1\/mandates\/([^/]+)\/(approve|revoke)$/)) && method === "POST") {
+        const mandate = state.mandates.find((item) => item.mandate_id === found![1]);
+        if (!mandate) return problem(404, "NOT_FOUND", "Mandate not found");
+        mandate.status = found[2] === "approve" ? "APPROVED" : "REVOKED";
+        return remember({ ...mandate }, 200);
       }
       if (path === "/v1/risk/halts" && method === "GET") return json({ items: state.halts } satisfies S["HaltPage"]);
       if (path === "/v1/risk/halts" && method === "POST") {

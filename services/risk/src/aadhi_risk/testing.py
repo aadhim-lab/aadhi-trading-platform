@@ -9,6 +9,7 @@ used outside tests.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import secrets
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -23,12 +24,13 @@ from fastapi import FastAPI
 
 from aadhi_risk.context import Risk, Settings
 from aadhi_risk.main import create_app, migrations_directory
-from aadhi_risk.ports import AccountValue, Unavailable
+from aadhi_risk.ports import AccountValue, DecisionRecord, Unavailable
 from aadhi_risk.signing import HaltSigner
 
 __all__ = [
     "FakeMarket",
     "FakePortfolio",
+    "FakeRecord",
     "RiskHarness",
     "TestClock",
     "limits",
@@ -149,6 +151,25 @@ class FakePortfolio:
         return self.values.get(account_id)
 
 
+class FakeRecord:
+    """Stands in for the Passport: keeps what it was asked to sign, or refuses."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+        self.fail = False
+
+    async def append(self, tenant_id: str, **event: Any) -> dict[str, Any]:
+        if self.fail:
+            raise Unavailable("the Passport is not answering")
+        event_hash = hashlib.sha256(repr(sorted(event.items())).encode()).hexdigest()
+        signed = {"tenant_id": tenant_id, **event, "event_hash": event_hash, "signature": "test"}
+        self.events.append(signed)
+        return signed
+
+    def of(self, decision_id: str) -> list[tuple[str, dict[str, Any]]]:
+        return [(e["event_type"], e["payload"]) for e in self.events if e["decision_id"] == decision_id]  # fmt: skip
+
+
 def migrated_database() -> testing.TestDatabase:
     """A fresh database with the risk service's tables, on the test run's PostgreSQL."""
     database = testing.postgres().create_database()
@@ -208,6 +229,7 @@ def make_intent(
         "client_order_id": f"cli-{secrets.token_hex(8)}",
         "source": "MANUAL",
         "mode": "PAPER",
+        "decision_id": new_id("decision"),
         "decision_time": now,
         "expires_at": now + timedelta(minutes=5),
         "intent_hash": "0" * 64,
@@ -220,13 +242,20 @@ def make_intent(
 class RiskHarness:
     """The risk application with everything around it: build one per test."""
 
-    def __init__(self, database: testing.TestDatabase, *, approval_ttl_seconds: int = 30) -> None:
+    def __init__(
+        self,
+        database: testing.TestDatabase,
+        *,
+        approval_ttl_seconds: int = 30,
+        record: DecisionRecord | None = None,
+    ) -> None:
         self.database = database
         self.tokens = testing.TokenFactory()
         self.clock = TestClock()
         self.market = FakeMarket(self.clock)
         self.portfolio = FakePortfolio()
         self.signer = HaltSigner.ephemeral()
+        self.record = FakeRecord()
         self.db = Database(database.service_dsn("risk"), service="risk", max_size=10)
         self.risk = Risk(
             database=self.db,
@@ -234,6 +263,7 @@ class RiskHarness:
             portfolio=self.portfolio,
             signer=self.signer,
             verifier=self.tokens.verifier(),
+            record=record or self.record,
             clock=self.clock,
             settings=Settings(approval_ttl_seconds=approval_ttl_seconds),
         )

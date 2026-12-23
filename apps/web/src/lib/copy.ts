@@ -181,3 +181,10 @@ export const ENTRY_SOURCE: Record<Schemas["EntrySourceType"], string> = {
   ADJUSTMENT: "Adjustment",
   CORRECTION: "Correction",
 };
+
+export const MANDATE_STATUS: Record<Schemas["Mandate"]["status"], string> = {
+  PROPOSED: "Waiting for approval",
+  APPROVED: "Approved",
+  REVOKED: "Withdrawn",
+  EXPIRED: "Expired",
+};

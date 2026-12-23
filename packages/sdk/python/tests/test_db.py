@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import psycopg
@@ -12,6 +13,9 @@ from aadhi_sdk import idempotency, testing
 from aadhi_sdk.db import Database, migrate
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
+from aadhi_sdk.service import create_service
+from fastapi import APIRouter
+from fastapi.testclient import TestClient
 
 pytestmark = [pytest.mark.req("V3-13.13", "V3-13.01"), pytest.mark.at("AT-01", "AT-09")]
 
@@ -199,3 +203,42 @@ def test_the_same_key_replays_the_result_and_a_different_request_conflicts(ledge
             assert await idempotency.begin(conn, a, "key-0000000000000003", "pay", money) is None
 
     run(database, work)
+
+
+@pytest.mark.req("V3-13.01")
+def test_a_nul_character_from_a_caller_is_a_validation_error_and_not_a_server_error(
+    ledger: tuple[testing.TestDatabase, Path],
+) -> None:
+    """In a path, a query and a JSON body. Another data error is still a server error."""
+    db = Database(ledger[0].service_dsn("ledger"), service="ledger")
+    router = APIRouter()
+
+    async def query(sql: str, value: str) -> dict[str, bool]:
+        async with db.tenant(new_id("tenant")) as conn:
+            await conn.execute(sql, [value])
+        return {"ok": True}
+
+    @router.get("/v1/notes/{name}")
+    async def by_name(name: str, q: str = "") -> dict[str, bool]:
+        return await query("SELECT 1 FROM notes WHERE body = %s", name + q)
+
+    @router.post("/v1/notes")
+    async def store(body: dict[str, str]) -> dict[str, bool]:
+        return await query("SELECT %s::text::jsonb", json.dumps(body))
+
+    @router.get("/v1/number/{value}")
+    async def number(value: str) -> dict[str, bool]:
+        return await query("SELECT %s::text::integer", value)
+
+    with TestClient(create_service("ledger", routers=[router], configure_logging=False)) as client:
+        assert client.get("/v1/notes/plain").status_code == 200
+        key = {"Idempotency-Key": "nul-character-test-1"}
+        for answer in (
+            client.get("/v1/notes/a%00b"),
+            client.get("/v1/notes/a", params={"q": "b\x00"}),
+            client.post("/v1/notes", json={"text": "a\x00b"}, headers=key),
+        ):
+            assert answer.status_code == 422, answer.text
+            assert models.Problem.model_validate(answer.json()).code.value == "VALIDATION_FAILED"
+        ours = client.get("/v1/number/abc")
+        assert ours.status_code == 500 and "integer" not in ours.text

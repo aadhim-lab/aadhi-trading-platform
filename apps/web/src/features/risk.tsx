@@ -14,15 +14,20 @@ import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { HALT_SCOPE, copy } from "@/lib/copy";
 import { formatDateTime, shorten } from "@/lib/format";
-import { useHalts, useResumeHalt, useRiskEvents } from "@/lib/queries";
+import { useHalts, useMe, useResumeHalt, useRiskEvents } from "@/lib/queries";
+import { canSetLimits } from "@/lib/roles";
 import { EmergencyStopButton } from "./emergency-stop";
 import { RISK_COLUMNS } from "./home";
+import { MandatesCard } from "./mandates";
+import { LimitsCard } from "./risk-limits";
 
 type Halt = Schemas["Halt"];
 
 export function RiskScreen() {
   const { account } = useAccount();
   const halts = useHalts();
+  const roles = useMe().data?.membership.roles ?? [];
+  const mayResume = (halt: Halt) => (halt.scope === "PLATFORM" ? roles.includes("PLATFORM_SUPPORT") : canSetLimits(roles));
   const [resuming, setResuming] = useState<Halt | null>(null);
 
   const columns: ReadonlyArray<Column<Halt>> = [
@@ -55,10 +60,14 @@ export function RiskScreen() {
       cell: (halt) =>
         halt.resumed_at ? (
           <span className="num">{formatDateTime(halt.resumed_at)}</span>
-        ) : (
+        ) : mayResume(halt) ? (
           <Button size="sm" onClick={() => setResuming(halt)}>
             Resume
           </Button>
+        ) : (
+          <span className="text-fg-muted">
+            {halt.scope === "PLATFORM" ? "Platform support must resume" : "An administrator or risk officer must resume"}
+          </span>
         ),
     },
   ];
@@ -82,7 +91,13 @@ export function RiskScreen() {
             <DataList caption="Emergency stops" columns={columns} rows={halts.data} rowKey={(halt) => halt.halt_id} />
           )}
         </Card>
-        {account ? <DecisionsCard accountId={account.account_id} name={account.name} /> : null}
+        {account?.kind === "PAPER" ? (
+          <>
+            <LimitsCard key={account.account_id} account={account} />
+            <MandatesCard accountId={account.account_id} name={account.name} />
+            <DecisionsCard accountId={account.account_id} name={account.name} />
+          </>
+        ) : null}
       </div>
       <Dialog open={resuming !== null} onClose={() => setResuming(null)} title="Resume trading">
         {resuming ? <ResumeForm halt={resuming} onDone={() => setResuming(null)} /> : null}
