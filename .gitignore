@@ -50,3 +50,6 @@ secrets/
 .idea/
 .vscode/
 *.swp
+
+# The edge routing table: generated from the contract (make edge-routes)
+platform/edge/routes.caddy
