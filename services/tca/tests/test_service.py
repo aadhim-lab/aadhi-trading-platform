@@ -205,6 +205,14 @@ def test_where_no_fee_schedule_applies_costs_are_absent_not_zero(world: World) -
     summary = world.summary()
     assert summary["cohorts"][0]["explicit_cost_bps"] is None
     assert summary["totals"][0]["explicit_cost_bps"] is None
+    assert summary["totals"][0]["orders_without_costs"] == 1
+    assert summary["cohorts"][0]["orders_without_costs"] == 1
+    world.apply(world.imported(RELIANCE, "BUY", "10", "2331.50"))
+    (total,) = world.summary()["totals"]
+    assert total["orders_without_costs"] == 1 and D(total["explicit_costs"]["total"]) == D("27.69")
+    assert D(total["explicit_cost_bps"]) == D("11.8765"), (
+        "only turnover with known costs is divided"
+    )
 
 
 # -- paper orders -----------------------------------------------------------------------

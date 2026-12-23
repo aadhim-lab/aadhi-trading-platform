@@ -729,6 +729,7 @@ def _cohort(name: str, reports: Sequence[models.TcaReport]) -> dict[str, Any]:
         "turnover": _money(turnover, currency),
         "explicit_cost_bps": _bps(cost, costed_turnover) if costed else None,
         "orders_with_shortfall": len(measured),
+        "orders_without_costs": len(reports) - len(costed),
         "average_shortfall_bps": divide(shortfall, len(measured), BPS_PLACES, Rounding.HALF_EVEN) if measured else None,
         "total_explicit_costs": _money(cost, currency),
     }  # fmt: skip
@@ -755,4 +756,5 @@ def _total(currency: str, reports: Sequence[models.TcaReport]) -> dict[str, Any]
         "explicit_costs": {"currency": currency, **parts, "total": cost},
         "explicit_cost_bps": _bps(cost, costed_turnover) if costed else None,
         "estimated_costs": estimated,
+        "orders_without_costs": len(reports) - len(costed),
     }  # fmt: skip

@@ -165,6 +165,7 @@ components:
         turnover: { $ref: '#/components/schemas/Money' }
         explicit_cost_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         orders_with_shortfall: { type: integer, description: Orders whose shortfall could be measured and is in the average. }
+        orders_without_costs: { type: integer, description: 'Orders whose explicit costs are not known (cost_source NONE). They are left out of the cost figures here.' }
         average_shortfall_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         total_explicit_costs: { $ref: '#/components/schemas/Money' }
     TcaTotal:
@@ -176,6 +177,7 @@ components:
         explicit_costs: { $ref: '#/components/schemas/CostBreakdown' }
         explicit_cost_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         estimated_costs: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: The part of the total that comes from a fee schedule and not from recorded fees. }
+        orders_without_costs: { type: integer, description: 'Orders whose explicit costs are not known (cost_source NONE). They are left out of the cost figures here.' }
     TcaSummary:
       type: object
       x-carries-results: true
