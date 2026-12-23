@@ -19,17 +19,16 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 
-from aadhi_passport import chain, exports, projection, rules
+from aadhi_passport import access, chain, exports, projection, rules
 from aadhi_passport.keys import KeyRing
 from aadhi_passport.signer import Signer
 from aadhi_passport.store import IdempotencyMismatch, PassportStore, StoredExport, StoreUnavailable
 from aadhi_passport.verifier import verify_manifest
 
-__all__ = ["APPEND_SCOPE", "PRODUCER", "PassportService"]
+__all__ = ["PRODUCER", "PassportService"]
 
 PRODUCER: Final = "passport"
 TOPIC: Final = "passport.event/v1"
-APPEND_SCOPE: Final = "passport:append"
 EXPORT_TTL: Final = timedelta(hours=24)
 _OVERSIGHT: Final = frozenset(
     {models.Role.RISK_OFFICER, models.Role.COMPLIANCE_OFFICER, models.Role.TENANT_ADMIN}
@@ -94,8 +93,8 @@ class PassportService:
     async def append(
         self, principal: Principal, body: models.PassportEventAppend, idempotency_key: str
     ) -> Event:
-        if principal.actor_type != "SERVICE" or APPEND_SCOPE not in principal.scopes:
-            raise ApiError.forbidden("Only a service with the Passport append scope may do this.")
+        if not access.services_of(principal):
+            raise ApiError.forbidden("Only a platform service may record Passport events.")
         signer = self._require_signer()
         payload = dict(body.payload)
         try:
@@ -108,6 +107,9 @@ class PassportService:
 
         def build(existing: Sequence[Event]) -> tuple[Event, dict[str, Any]]:
             now = self._clock()
+            access.check_writer(
+                principal, body.event_type, payload, body.supersedes_sequence, existing
+            )
             rules.check_append(
                 tenant_id=principal.tenant_id,
                 decision_id=body.decision_id,

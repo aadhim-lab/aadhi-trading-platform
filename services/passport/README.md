@@ -16,8 +16,14 @@ Trade Decision Passport: hash-chained signed events, verification and export.
 
 - **Signs.** `POST /internal/v1/passport/events` checks an event against the decision's
   chain, hashes it, links it to the previous event, signs it (Ed25519) and stores it, in that
-  order, and only then answers with the signed event. Only a service token with the
-  `passport:append` scope may call it; the tenant comes from the token.
+  order, and only then answers with the signed event. Only a platform
+  service's own token (`service:<name>`, issued by the control service) may call it, and
+  each service records only its own part (`access.py`): research the candidate, attestation,
+  eligibility, proposal and a decision not to trade; risk the risk decision and the final
+  decision, including an approval; the order manager order states and fills, and the candidate of an order a person
+  placed by hand (strategy version `manual-order@<n>`, with no model, signal, edge or
+  confidence); the ledger
+  reconciliation. The tenant comes from the token.
 - **Refuses.** It will not sign a live-mode candidate, a float, an event dated in the
   future, an approval without a current risk approval, an approval over an expired candidate
   or attestation, an order event before an approval, or anything after a final decision. A
