@@ -111,11 +111,15 @@ async def list_orders(
                 ORDER BY order_id DESC LIMIT %(limit)s
                 """,
                 {
-                    "account": account_id, "all": everything, "mine": sorted(principal.account_ids),
-                    "state": state.value if state else None, "bot": bot_id,
-                    "before": _cursor(cursor), "limit": limit + 1,
+                    "account": account_id,
+                    "all": everything,
+                    "mine": sorted(principal.account_ids),
+                    "state": state.value if state else None,
+                    "bot": bot_id,
+                    "before": _cursor(cursor),
+                    "limit": limit + 1,
                 },
-            )  # fmt: skip
+            )
         ).fetchall()
         page = rows[:limit]
         items = [await oms.view(conn, row) for row in page]

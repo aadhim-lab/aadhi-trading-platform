@@ -65,7 +65,9 @@ def test_an_order_risk_refuses_goes_nowhere_and_the_refusal_is_on_record(world: 
 def test_risk_or_the_record_out_of_reach_means_no(world: World) -> None:
     world.h.to_risk.down = True
     no_risk = world.submit(type="MARKET")
-    assert no_risk["state"] == "RISK_REJECTED" and no_risk["reason_codes"] == ["INCOMPLETE_EVIDENCE"]
+    assert no_risk["state"] == "RISK_REJECTED" and no_risk["reason_codes"] == [
+        "INCOMPLETE_EVIDENCE"
+    ]
     world.h.to_risk.down = False
     world.h.to_passport.down = True
     no_record = world.submit(type="MARKET")
@@ -219,7 +221,9 @@ def test_a_halt_refuses_new_orders_and_cancels_resting_ones(world: World) -> Non
 
 
 @pytest.mark.req("V3-10.05")
-def test_after_a_restart_resting_orders_work_on_and_a_send_in_flight_is_unknown(world: World) -> None:
+def test_after_a_restart_resting_orders_work_on_and_a_send_in_flight_is_unknown(
+    world: World,
+) -> None:
     from aadhi_adapter_paper.venue import PaperVenue
     from aadhi_oms.orders import worker
 
@@ -244,7 +248,9 @@ def test_a_preview_estimates_cost_and_keeps_nothing(world: World) -> None:
     preview = world.h.client.post("/v1/orders/preview", headers=world.trader | world.h.key(), json=body)  # fmt: skip
     assert preview.status_code == 200, preview.text
     seen = preview.json()
-    assert seen["would_be_accepted"] is True and seen["simulated"] is True and seen["mode"] == "PAPER"
+    assert (
+        seen["would_be_accepted"] is True and seen["simulated"] is True and seen["mode"] == "PAPER"
+    )
     assert seen["estimated_notional"]["currency"] == "INR"
     assert seen["estimated_costs"]["fee_schedule_version"] == "paper-v1"
     big = world.h.client.post("/v1/orders/preview", headers=world.trader | world.h.key(), json=body | {"quantity": "1000000"}).json()  # fmt: skip
@@ -271,7 +277,9 @@ def test_orders_are_seen_only_by_their_tenant_and_by_those_with_the_account(worl
     body = world.h.request(world.account, world.instrument)
     assert world.h.client.post("/v1/orders", headers=colleague | world.h.key(), json=body).status_code == 403  # fmt: skip
     assert world.h.client.post("/v1/orders", headers=officer | world.h.key(), json=body).status_code == 403  # fmt: skip
-    assert world.h.client.post(f"{path}/cancel", headers=stranger | world.h.key()).status_code == 404
+    assert (
+        world.h.client.post(f"{path}/cancel", headers=stranger | world.h.key()).status_code == 404
+    )
     listed = world.h.client.get("/v1/orders", headers=world.trader, params={"state": "FILLED", "limit": 1}).json()  # fmt: skip
     assert len(listed["items"]) == 1 and listed["next_cursor"] is None
 

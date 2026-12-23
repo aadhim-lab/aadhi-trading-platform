@@ -177,4 +177,3 @@ class OmsHarness:
     def close(self) -> None:
         asyncio.run(self.db.close())
         asyncio.run(self.risk.db.close())
-

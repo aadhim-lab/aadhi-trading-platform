@@ -127,10 +127,12 @@ def _covers(halt: models.Halt, row: Row) -> bool:
     if scope in ("PLATFORM", "TENANT"):
         return True
     if scope == "ACCOUNT":
-        return halt.scope_id == row["account_id"]
+        return bool(halt.scope_id == row["account_id"])
     if scope == "STRATEGY":
         return halt.scope_id is not None and halt.scope_id == intent.get("strategy_version_id")
-    return scope == "BOT" and halt.scope_id is not None and halt.scope_id == intent.get("bot_id")
+    return bool(
+        scope == "BOT" and halt.scope_id is not None and halt.scope_id == intent.get("bot_id")
+    )
 
 
 async def enforce_halts(oms: Oms, tenant_id: str) -> int:
@@ -145,10 +147,10 @@ async def enforce_halts(oms: Oms, tenant_id: str) -> int:
         return 0
     asked = 0
     for row in await _open_orders(oms, tenant_id):
-        if row["state"] in (*AT_VENUE, "UNKNOWN") and row["state"] != "CANCEL_PENDING" and not row["cancel_requested"]:  # fmt: skip
-            if any(_covers(h, row) for h in halts):
-                await oms.cancel(tenant_id, row["order_id"])
-                asked += 1
+        waiting = row["state"] == "CANCEL_PENDING" or row["cancel_requested"]
+        if row["state"] in (*AT_VENUE, "UNKNOWN") and not waiting and any(_covers(h, row) for h in halts):  # fmt: skip
+            await oms.cancel(tenant_id, row["order_id"])
+            asked += 1
     return asked
 
 

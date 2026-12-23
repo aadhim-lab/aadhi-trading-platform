@@ -138,8 +138,11 @@ class Oms:
     # Reading ---------------------------------------------------------------------------
 
     async def _row(self, conn: Connection, order_id: str, *, lock: bool = False) -> Row | None:
-        query = "SELECT * FROM orders WHERE order_id = %s" + (" FOR UPDATE" if lock else "")
-        return await (await conn.execute(query, [order_id])).fetchone()
+        if lock:
+            cursor = await conn.execute("SELECT * FROM orders WHERE order_id = %s FOR UPDATE", [order_id])  # fmt: skip
+        else:
+            cursor = await conn.execute("SELECT * FROM orders WHERE order_id = %s", [order_id])
+        return await cursor.fetchone()
 
     async def _fills(self, conn: Connection, order_id: str) -> list[Row]:
         cursor = await conn.execute(
@@ -255,10 +258,22 @@ class Oms:
                     ON CONFLICT (tenant_id, account_id, client_order_id) DO NOTHING
                     RETURNING *
                     """,
-                    [tenant_id, new_id("order"), request.account_id, request.client_order_id,
-                     request_hash, Jsonb(intent.to_wire()), intent.intent_hash, intent.decision_id,
-                     request.quantity, VENUE, replaces, now, now],
-                )  # fmt: skip
+                    [
+                        tenant_id,
+                        new_id("order"),
+                        request.account_id,
+                        request.client_order_id,
+                        request_hash,
+                        Jsonb(intent.to_wire()),
+                        intent.intent_hash,
+                        intent.decision_id,
+                        request.quantity,
+                        VENUE,
+                        replaces,
+                        now,
+                        now,
+                    ],
+                )
             ).fetchone()
             if row is not None:
                 await self._publish(conn, row, "order.state/v1", order_model(row, []), 0)
@@ -400,10 +415,19 @@ class Oms:
                         ON CONFLICT (tenant_id, venue, account_id, venue_execution_id) DO NOTHING
                         RETURNING fill_id
                         """,
-                        [tenant_id, stored.fill_id, order_id, row["account_id"], stored.venue,
-                         stored.venue_execution_id, stored.quantity, stored.price.amount,
-                         Jsonb(stored.to_wire()), stored.executed_at],
-                    )  # fmt: skip
+                        [
+                            tenant_id,
+                            stored.fill_id,
+                            order_id,
+                            row["account_id"],
+                            stored.venue,
+                            stored.venue_execution_id,
+                            stored.quantity,
+                            stored.price.amount,
+                            Jsonb(stored.to_wire()),
+                            stored.executed_at,
+                        ],
+                    )
                 ).fetchone()
                 if inserted is None:
                     continue  # delivered before
@@ -417,7 +441,12 @@ class Oms:
                         UPDATE orders SET filled_quantity = %s, filled_value = filled_value + %s,
                                           currency = %s WHERE order_id = %s RETURNING *
                         """,
-                        [total, stored.quantity * stored.price.amount, stored.price.currency, order_id],
+                        [
+                            total,
+                            stored.quantity * stored.price.amount,
+                            stored.price.currency,
+                            order_id,
+                        ],
                     )
                 ).fetchone()
                 assert row is not None
@@ -537,8 +566,12 @@ class Oms:
                 "side": intent["side"],
                 "type": intent["type"],
                 "quantity": total - filled_before,
-                "limit_price": change.limit_price if change.limit_price is not None else intent.get("limit_price"),  # fmt: skip
-                "stop_price": change.stop_price if change.stop_price is not None else intent.get("stop_price"),  # fmt: skip
+                "limit_price": change.limit_price
+                if change.limit_price is not None
+                else intent.get("limit_price"),
+                "stop_price": change.stop_price
+                if change.stop_price is not None
+                else intent.get("stop_price"),
                 "time_in_force": intent["time_in_force"],
                 "client_order_id": f"{old['client_order_id'][:52]}-r{suffix}",
             }

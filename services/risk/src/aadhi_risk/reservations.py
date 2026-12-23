@@ -508,7 +508,8 @@ async def reserve_risk(
         if approved and event_hash is None:
             if reservation is not None:
                 await conn.execute(
-                    "DELETE FROM reservations WHERE reservation_id = %s", [reservation.reservation_id]
+                    "DELETE FROM reservations WHERE reservation_id = %s",
+                    [reservation.reservation_id],
                 )
             approved, reasons = False, ["INCOMPLETE_EVIDENCE"]
             checks = [*checks, {"check": "decision_recorded", "passed": False, "limit": None, "observed": None}]  # fmt: skip
@@ -539,7 +540,11 @@ async def reserve_risk(
 
 
 async def _record(
-    risk: Risk, tenant: str, intent: models.OrderIntent, decision: models.RiskDecision, now: datetime
+    risk: Risk,
+    tenant: str,
+    intent: models.OrderIntent,
+    decision: models.RiskDecision,
+    now: datetime,
 ) -> str | None:
     """Have the Passport sign the risk decision and the final decision that follows from it.
     Returns the hash of the final event, or None if the record could not be made."""

@@ -300,7 +300,8 @@ class PaperVenue:
             return [(min(remaining, size), top)] if crosses else []
         out: list[tuple[Decimal, Decimal]] = []
         step = self._config.impact_bps / Decimal(10000)
-        places = max(-top.as_tuple().exponent, 0) if isinstance(top.as_tuple().exponent, int) else 2
+        exponent = top.as_tuple().exponent
+        places = max(-exponent, 0) if isinstance(exponent, int) else 2
         tick = Decimal(1).scaleb(-places)
         for level in range(self._config.max_slices):
             if remaining <= 0:

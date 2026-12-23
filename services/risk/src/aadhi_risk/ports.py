@@ -12,8 +12,8 @@ Fail closed: an answer that does not arrive, arrives late or cannot be read rais
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
@@ -188,7 +188,10 @@ class HttpDecisionRecord(_ServiceClient):
                         "event_time": event_time.isoformat().replace("+00:00", "Z"),
                         "payload": payload,
                     },
-                    headers={"Authorization": f"Bearer {token}", "Idempotency-Key": idempotency_key},
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Idempotency-Key": idempotency_key,
+                    },
                 )
         except (httpx.HTTPError, ApiError) as exc:
             raise Unavailable(path) from exc
