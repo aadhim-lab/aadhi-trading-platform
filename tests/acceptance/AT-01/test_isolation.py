@@ -75,7 +75,9 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
     everyone = {
         "getMe", "getTenant", "listSessions", "changePassword",
         "listAccounts", "listConnectors", "listInstruments", "getInstrument", "getQuotes", "getCandles",
-        "registerInstruments", "listReports", "listOpportunities", "listMandates",
+        "registerInstruments", "listReports",
+        # Watchlists and price alerts belong to the person. Someone else's answers 404.
+        "listWatchlists", "createWatchlist", "listPriceAlerts", "createPriceAlert", "listOpportunities", "listMandates",
         "listRiskEvents", "listHalts", "listOrders", "verifyPassportManifest",
         # Strategies and backtests belong to the whole workspace, not to an account.
         "listStrategyTemplates", "listCostModels", "previewStrategy", "listStrategies",
