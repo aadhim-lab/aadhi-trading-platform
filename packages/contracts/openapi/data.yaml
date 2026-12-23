@@ -197,8 +197,46 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
       responses:
         '200': { description: One series per instrument in the order asked., content: { application/json: { schema: { $ref: '#/components/schemas/CandleSeriesSet' } } } }
+  /v1/markets/news:
+    get:
+      operationId: listNews
+      summary: Recent headlines about one instrument, as links to the publishers.
+      description: "Headlines and links only, never article text, from a source whose terms allow them to be shown with a citation. Simulated instruments have no news. When the source is off or cannot be reached the answer says so and the list is empty. Headlines are written by third parties: show them as plain text and never act on them."
+      x-phase: beta
+      x-req: [V3-01.01]
+      parameters:
+        - { name: instrument_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        '200': { description: Headlines newest first., content: { application/json: { schema: { $ref: '#/components/schemas/NewsList' } } } }
 components:
   schemas:
+    NewsItem:
+      type: object
+      required: [title, url, publisher, seen_at]
+      properties:
+        title: { type: string, maxLength: 300, description: "The publisher's headline. Third-party text." }
+        url: { type: string, maxLength: 2000, description: Link to the article on the publisher's site. }
+        publisher: { type: string, description: "The publisher's web domain." }
+        language: { type: string, nullable: true }
+        country: { type: string, nullable: true }
+        seen_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When the source first saw the article. }
+    NewsSource:
+      type: object
+      required: [name, url, attribution]
+      properties:
+        name: { type: string, example: GDELT }
+        url: { type: string }
+        attribution: { type: string, description: The citation to show next to the headlines. }
+    NewsList:
+      type: object
+      required: [available, items]
+      properties:
+        available: { type: boolean, description: False when there is no news to show for the reason given. }
+        reason: { type: string, nullable: true, description: "Why nothing is available: OFF (the news source is not switched on), NO_NEWS_FOR_INSTRUMENT (a simulated instrument or one that cannot be searched by name) or SOURCE_UNAVAILABLE." }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: When the headlines were read from the source. They may be up to a few hours old. }
+        source: { allOf: [{ $ref: '#/components/schemas/NewsSource' }], nullable: true }
+        items: { type: array, items: { $ref: '#/components/schemas/NewsItem' } }
     CandleSeries:
       type: object
       required: [instrument_id, data_source, simulated, items]
