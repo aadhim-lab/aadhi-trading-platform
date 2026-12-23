@@ -494,7 +494,7 @@ class FakeServer {
       );
 }
 
-const testBaseUrl = 'https://api.test/api';
+const testBaseUrl = 'https://api.test';
 
 ({SessionController session, FakeServer server, MemorySessionStore store, FakeDeviceAuth auth}) buildSession({
   bool signedIn = false,
