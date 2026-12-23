@@ -1,0 +1,33 @@
+# What AT-26 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-26
+scenarios:
+  - id: AT-26.01
+    proves: "A control evidence map is produced from the running system"
+    evidence: automated
+    due: later
+  - id: AT-26.02
+    proves: "Data residency is enforced"
+    evidence: automated
+    due: later
+  - id: AT-26.03
+    proves: "Vendor controls reviewed"
+    evidence: external
+    due: later
+    needs: "Vendor assurance reports"
+  - id: AT-26.04
+    proves: "Response to a top-severity incident"
+    evidence: external
+    due: later
+    needs: "Staffed on-call"
+  - id: AT-26.05
+    proves: "Disaster recovery fences accounts and venues and reconciles exactly"
+    evidence: automated
+    due: later
+  - id: AT-26.06
+    proves: "Independent audit"
+    evidence: external
+    due: later
+    needs: "An independent audit"

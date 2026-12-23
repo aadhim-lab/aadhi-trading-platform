@@ -1,0 +1,21 @@
+# What AT-30 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-30
+scenarios:
+  - id: AT-30.01
+    proves: "A comparison plan fixed in advance against at least two direct alternatives and the existing workflow"
+    evidence: external
+    due: later
+    needs: "Competitor products and an independent reviewer"
+  - id: AT-30.02
+    proves: "Benchmark completeness"
+    evidence: external
+    due: later
+    needs: "Competitor products"
+  - id: AT-30.03
+    proves: "Task time, errors, cost and comprehension measured"
+    evidence: external
+    due: later
+    needs: "Real users"

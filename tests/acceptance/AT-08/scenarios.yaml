@@ -1,0 +1,28 @@
+# What AT-08 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-08
+scenarios:
+  - id: AT-08.01
+    proves: "The live-trading lock is a constant in code, and every service reports live trading as disabled"
+    evidence: automated
+    due: beta
+    closes: [V3-34.18]
+  - id: AT-08.02
+    proves: "A live mode or a venue other than the paper venue is refused by the API whichever client sends it"
+    evidence: automated
+    due: beta
+  - id: AT-08.03
+    proves: "No code path reaches a real broker or exchange order endpoint"
+    evidence: automated
+    due: beta
+  - id: AT-08.04
+    proves: "Every country, product, account and strategy combination is allowed or denied by a recorded rule, and a denied one cannot be used"
+    evidence: automated
+    due: later
+  - id: AT-08.05
+    proves: "Each allowed combination confirmed as lawful"
+    evidence: external
+    due: later
+    needs: "Counsel and broker approvals"

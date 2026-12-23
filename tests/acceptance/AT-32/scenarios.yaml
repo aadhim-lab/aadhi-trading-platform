@@ -1,0 +1,38 @@
+# What AT-32 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-32
+scenarios:
+  - id: AT-32.01
+    proves: "Each test result records its requirement, build, environment, expected and actual result, reviewer and hash, and a later change to it is detected"
+    evidence: automated
+    due: beta
+    closes: [V3-33.10]
+  - id: AT-32.02
+    proves: "No false claim of passed evidence: the tracker never shows more than the tests of the build prove, and PASS needs a named independent reviewer"
+    evidence: automated
+    due: beta
+  - id: AT-32.03
+    proves: "Every acceptance group has its scenario list, every evidence link is checked, and every gate starts as SPECIFIED"
+    evidence: automated
+    due: beta
+    closes: [V3-34.18]
+  - id: AT-32.04
+    proves: "The disabled scope is explicit: every service reports that live trading is off, and only simulated modes and the paper venue are accepted"
+    evidence: automated
+    due: beta
+  - id: AT-32.05
+    proves: "A deployment is rolled back in a tested drill"
+    evidence: automated
+    due: beta
+  - id: AT-32.06
+    proves: "Support coverage"
+    evidence: external
+    due: later
+    needs: "Staffed support"
+  - id: AT-32.07
+    proves: "Decision ownership"
+    evidence: external
+    due: later
+    needs: "A release board of named people"

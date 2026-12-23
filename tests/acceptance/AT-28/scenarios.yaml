@@ -1,0 +1,27 @@
+# What AT-28 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-28
+scenarios:
+  - id: AT-28.01
+    proves: "Models are calibrated on held-out data"
+    evidence: automated
+    due: later
+  - id: AT-28.02
+    proves: "Every model version needs a recorded approval"
+    evidence: automated
+    due: later
+  - id: AT-28.03
+    proves: "Drift is detected and a model can be rolled back"
+    evidence: automated
+    due: later
+  - id: AT-28.04
+    proves: "No model updates itself in live use without review"
+    evidence: automated
+    due: later
+  - id: AT-28.05
+    proves: "Calibration on real cost data"
+    evidence: external
+    due: later
+    needs: "Real cost data"

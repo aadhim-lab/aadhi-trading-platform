@@ -1,0 +1,38 @@
+# What AT-19 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-19
+scenarios:
+  - id: AT-19.01
+    proves: "Every admitted candidate, rejections and no-trades included, has a signed Passport before any intent is released"
+    evidence: automated
+    due: beta
+  - id: AT-19.02
+    proves: "The verifier detects an omitted event"
+    evidence: automated
+    due: beta
+  - id: AT-19.03
+    proves: "The verifier detects a tampered event"
+    evidence: automated
+    due: beta
+  - id: AT-19.04
+    proves: "The verifier detects reordered events"
+    evidence: automated
+    due: beta
+  - id: AT-19.05
+    proves: "After key rotation old Passports still verify and new ones use the new key"
+    evidence: automated
+    due: beta
+  - id: AT-19.06
+    proves: "A stale input is recorded as stale in the Passport"
+    evidence: automated
+    due: beta
+  - id: AT-19.07
+    proves: "When the Passport cannot be stored no intent is released"
+    evidence: automated
+    due: beta
+  - id: AT-19.08
+    proves: "An exported Passport verifies offline with the public key alone"
+    evidence: automated
+    due: beta

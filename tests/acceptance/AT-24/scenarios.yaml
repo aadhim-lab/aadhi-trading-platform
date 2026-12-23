@@ -1,0 +1,23 @@
+# What AT-24 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-24
+scenarios:
+  - id: AT-24.01
+    proves: "FIX or drop-copy connection certified by the partner, or another eligible adapter"
+    evidence: external
+    due: later
+    needs: "A certified institutional partner"
+  - id: AT-24.02
+    proves: "Sequence gaps are recovered on a simulated session"
+    evidence: automated
+    due: later
+  - id: AT-24.03
+    proves: "A basket needs approval and is allocated fairly"
+    evidence: automated
+    due: later
+  - id: AT-24.04
+    proves: "Reconciliation shows no duplicate exposure"
+    evidence: automated
+    due: later
