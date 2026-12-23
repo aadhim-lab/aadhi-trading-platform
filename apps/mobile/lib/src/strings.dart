@@ -392,6 +392,26 @@ abstract final class Strings {
   static const positiveNumber = 'Enter a number above zero.';
   static const noBot = 'No bot may trade this account';
   static const noBotDetail = 'A bot needs an approved mandate with a capital limit, a loss limit and an end date.';
+  static const alerts = 'Alerts';
+  static const alertsUnknown = 'Alerts could not be read';
+  static String alertsUnseen(int count) => count == 0 ? alerts : 'Alerts, $count not seen yet';
+  static const alertsIntro =
+      'Halts, orders whose outcome is not known, and refused orders. A halt or an unknown order stays open until it '
+      'ends, even after someone has seen it.';
+  static const alertsOpen = 'Open';
+  static const alertsAll = 'All';
+  static const noOpenAlerts = 'Nothing needs attention';
+  static const noAlertsAtAll = 'No alerts yet';
+  static const critical = 'Critical';
+  static const warning = 'Warning';
+  static const alertOver = 'Over';
+  static const markSeen = 'Mark as seen';
+  static const seeRisk = 'See risk';
+  static String alertRepeated(int times, DateTime first, DateTime last) =>
+      '$times times, from ${moment(first)} to ${moment(last)}';
+  static String alertEnded(DateTime at) => 'Ended ${moment(at)}';
+  static String alertSeen(DateTime at) => 'Seen ${moment(at)}';
+  static const seeTheOrder = 'See the order';
   static const newBotPermission = 'New bot permission';
   static const botPermissionIntro =
       'This says what a bot may do on this account, and until when. It allows nothing until it is approved. '
