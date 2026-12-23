@@ -205,6 +205,22 @@ def intent_hash(intent: models.OrderIntent) -> str:
     return canonical.hash_excluding(intent, "intent_hash")
 
 
+def day_loss(account: AccountFacts) -> Decimal:
+    """What the account has lost since the day began; below zero when the day is up. New
+    exposure is refused once this reaches the daily loss limit."""
+    return account.day_start_equity - account.equity
+
+
+def drawdown_pct(account: AccountFacts) -> Decimal:
+    """The fall from the highest equity seen, in percent, rounded up. New exposure is
+    refused once this reaches the drawdown limit."""
+    if account.peak_equity > 0:
+        return divide(
+            (account.peak_equity - account.equity) * _HUNDRED, account.peak_equity, 4, Rounding.UP
+        )
+    return _HUNDRED
+
+
 def worst_case(exposure: Exposure) -> Decimal:
     return max(
         abs(exposure.position + exposure.pending_buys),
@@ -468,15 +484,10 @@ def evaluate(inputs: Inputs) -> Verdict:
         run.add("max_leverage",
                 not adds_exposure or (leverage is not None and leverage <= limits.max_leverage),
                 R.RISK_LIMIT, limit=limits.max_leverage, observed=leverage)  # fmt: skip
-        day_loss = account.day_start_equity - equity
-        run.add("max_daily_loss", not adds_exposure or day_loss < limits.max_daily_loss,
-                R.RISK_LIMIT, limit=limits.max_daily_loss, observed=day_loss)  # fmt: skip
-        if account.peak_equity > 0:
-            drawdown = divide(
-                (account.peak_equity - equity) * _HUNDRED, account.peak_equity, 4, Rounding.UP
-            )
-        else:
-            drawdown = _HUNDRED
+        lost = day_loss(account)
+        run.add("max_daily_loss", not adds_exposure or lost < limits.max_daily_loss,
+                R.RISK_LIMIT, limit=limits.max_daily_loss, observed=lost)  # fmt: skip
+        drawdown = drawdown_pct(account)
         run.add("max_drawdown_pct", not adds_exposure or drawdown < limits.max_drawdown_pct,
                 R.RISK_LIMIT, limit=limits.max_drawdown_pct, observed=drawdown)  # fmt: skip
         if inputs.mandate is not None:

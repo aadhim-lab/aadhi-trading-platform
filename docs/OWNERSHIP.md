@@ -18,7 +18,7 @@ separate pull request that touches only that folder.
 | `services/replay/` | WP-11 | Decisions | No order access |
 | `services/risk/` | WP-12 | Trading | Limits, reservations, mandates, kill switch |
 | `services/oms/` | WP-13 (orders), WP-15 and WP-16 (bots) | Trading | WP-13 owns `orders/`, WP-15 and WP-16 own `bots/` inside the package |
-| `services/assistant/` | WP-21 | Intelligence | AI gateway and agents. Reads as the caller; no order access, no service identity of its own ([ADR 0026](adr/0026-ai-gateway-and-agents.md)) |
+| `services/assistant/` | WP-21 | Intelligence | AI gateway and agents. Reads as the caller; no order access, no service identity of its own ([ADR 0029](adr/0029-ai-gateway-and-agents.md)) |
 | `adapters/paper/` | WP-13 | Trading | The only adapter that accepts orders |
 | `adapters/coindcx/` | WP-06 | Data | Prices only |
 | `adapters/zerodha/` | WP-05 | Data | File formats only |

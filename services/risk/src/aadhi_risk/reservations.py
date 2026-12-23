@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
 
@@ -218,13 +219,11 @@ async def _exposures(
     }
 
 
-async def _account_facts(
-    conn: Connection, book: dict[str, Any], value: AccountValue | None, now: datetime
-) -> engine.AccountFacts | None:
-    """Equity now, with the marks losses are measured from. The day's opening mark is the
-    last equity seen before the day began; the peak is the highest equity ever seen."""
-    if value is None:
-        return None
+def account_marks(
+    book: Mapping[str, Any], value: AccountValue, now: datetime
+) -> tuple[date, Decimal, Decimal]:
+    """The risk day, the equity the day's loss is measured from, and the peak. The one place
+    these are worked out: a decision and the status a person reads use the same figures."""
     today = now.astimezone(RISK_DAY_ZONE).date()
     if book["risk_day"] == today and book["day_start_equity"] is not None:
         day_start = book["day_start_equity"]
@@ -233,6 +232,17 @@ async def _account_facts(
     peak = max(
         book["peak_equity"] if book["peak_equity"] is not None else value.equity, value.equity
     )
+    return today, day_start, peak
+
+
+async def _account_facts(
+    conn: Connection, book: dict[str, Any], value: AccountValue | None, now: datetime
+) -> engine.AccountFacts | None:
+    """Equity now, with the marks losses are measured from. The day's opening mark is the
+    last equity seen before the day began; the peak is the highest equity ever seen."""
+    if value is None:
+        return None
+    today, day_start, peak = account_marks(book, value, now)
     await conn.execute(
         """
         UPDATE account_books SET currency = %s, risk_day = %s, day_start_equity = %s,

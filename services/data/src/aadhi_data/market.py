@@ -80,6 +80,37 @@ class MarketService:
             raise ApiError.not_found("Instrument")
         return instrument
 
+    @property
+    def capabilities(self) -> CapabilityTable:
+        return self._capabilities
+
+    @property
+    def master(self) -> InstrumentMaster:
+        return self._master
+
+    async def visible_instrument(
+        self, principal: Principal, instrument_id: str
+    ) -> models.Instrument:
+        """The instrument, or 404 when it does not exist or is not the caller's to see."""
+        return await self._visible(principal, instrument_id)
+
+    async def fresh_quotes(
+        self, instruments: Sequence[models.Instrument]
+    ) -> dict[str, models.Quote]:
+        """Quotes that may be acted on now: from a switched-on connector, with a last price,
+        not stale, and from a market that is open. Anything else is left out."""
+        priced = [i for i in instruments if self._capabilities.serves_prices(i)]
+        await self.refresh(priced)
+        now = self._clock()
+        fresh: dict[str, models.Quote] = {}
+        for instrument in priced:
+            if not get_calendar(instrument.calendar or "24x7").is_open(now):
+                continue
+            quote = self._monitor.latest(instrument.instrument_id, now=now, market_open=True)
+            if quote is not None and not quote.stale and quote.last is not None:
+                fresh[instrument.instrument_id] = quote
+        return fresh
+
     def list_connectors(self, principal: Principal) -> models.ConnectorList:
         return self._capabilities.visible(principal)
 

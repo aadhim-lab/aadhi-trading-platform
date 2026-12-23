@@ -839,6 +839,7 @@ class Workspace:
         try:
             await self._administer()
             await self._look_at_markets()
+            await self._keep_watch()
             await self._import_history()
             await self._research()
             await self._decide()
@@ -924,6 +925,34 @@ class Workspace:
             params={"instrument_id": self.instrument, "interval": "1m",
                     "from": (until - timedelta(minutes=30)).isoformat(), "to": until.isoformat()},
         )  # fmt: skip
+
+    async def _keep_watch(self) -> None:
+        """Watchlists and price alerts. One of each is kept, so there is something for the
+        isolation tests to fail to reach. The alert's level is far from the market: it must
+        not fire while those tests compare what is stored."""
+        p, who = self.platform, self.manager
+        for name in ("Morning", "Spare"):
+            watchlist = await p.call(
+                "createWatchlist", who, json={"name": name, "instrument_ids": [self.instrument]}
+            )
+        self._own(watchlist["watchlist_id"], account=False)
+        await p.call("deleteWatchlist", who, watchlist_id=watchlist["watchlist_id"])
+        kept = (await p.call("listWatchlists", who))["items"][0]["watchlist_id"]
+        self._own(kept, account=False)
+        await p.call("getWatchlist", who, watchlist_id=kept)
+        await p.call(
+            "replaceWatchlist", who, watchlist_id=kept,
+            json={"name": "Evening", "instrument_ids": []}, headers={"If-Match": '"1"'},
+        )  # fmt: skip
+        level = {"instrument_id": self.instrument, "condition": "ABOVE", "price": "900000000000"}
+        for _ in range(2):
+            alert = await p.call("createPriceAlert", who, json=level)
+        self._own(alert["price_alert_id"], account=False)
+        await p.call("deletePriceAlert", who, price_alert_id=alert["price_alert_id"])
+        kept = (await p.call("listPriceAlerts", who))["items"][0]["price_alert_id"]
+        self._own(kept, account=False)
+        await p.call("getPriceAlert", who, price_alert_id=kept)
+        await p.call("rearmPriceAlert", who, price_alert_id=kept)
 
     async def _import_history(self) -> None:
         p, who = self.platform, self.manager
@@ -1104,6 +1133,8 @@ class Workspace:
         p, who, officer = self.platform, self.manager, self.officer
         oms = await p.service("oms", self.tenant_id)
         await p.call("getRiskPolicy", who, account_id=self.account)
+        standing = await p.call("getRiskStatus", who, account_id=self.account)
+        assert standing["simulated"] is True and standing["state"] in ("OK", "NEAR_LIMIT", "REACHED", "UNKNOWN")  # fmt: skip
         await p.call(
             "updateRiskPolicy", officer, account_id=self.account, headers={"If-Match": '"1"'},
             json=limits(),

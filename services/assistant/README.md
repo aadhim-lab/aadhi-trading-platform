@@ -12,7 +12,7 @@ changes nothing.
 | Tables | runs, tenant_usage, platform_spend |
 | Events it produces | none |
 | Events it consumes | none |
-| Decision record | [ADR 0026](../../docs/adr/0026-ai-gateway-and-agents.md) |
+| Decision record | [ADR 0029](../../docs/adr/0029-ai-gateway-and-agents.md) |
 
 ## What it does
 
