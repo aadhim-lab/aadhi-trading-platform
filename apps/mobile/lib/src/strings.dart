@@ -658,7 +658,7 @@ abstract final class Strings {
     api.BacktestStatusEnum.CANCELED => 'Cancelled',
   };
 
-  /// What the evidence supports. None of these says a strategy will make money.
+  /// What the evidence supports, never a forecast.
   static String verdict(api.BacktestVerdict verdict) => switch (verdict) {
     api.BacktestVerdict.PASSES_RESEARCH_GATE => 'Passes the research check',
     api.BacktestVerdict.NOT_ENOUGH_EVIDENCE => 'Not enough evidence',
