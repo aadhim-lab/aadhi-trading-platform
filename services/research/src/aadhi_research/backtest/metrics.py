@@ -19,7 +19,7 @@ from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
 from aadhi_research.backtest.engine import RunResult
 from aadhi_research.strategy.indicators import CONTEXT
 
-__all__ = ["MIN_DAYS_FOR_STATISTICS", "Segment", "build_metrics", "daily_returns"]
+__all__ = ["MIN_DAYS_FOR_STATISTICS", "Segment", "build_metrics", "daily_returns", "round_trips"]
 
 MIN_DAYS_FOR_STATISTICS = 20
 _RESAMPLES = 400
@@ -29,6 +29,7 @@ _ZERO = Decimal(0)
 _ONE = Decimal(1)
 _HUNDRED = Decimal(100)
 _RATIO = Decimal("0.0001")
+_RETURN_STEP = Decimal("0.00000001")
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +93,115 @@ def _sharpe(returns: Sequence[Decimal], periods_per_year: int) -> Decimal | None
     return _ratio(mean / variance.sqrt(CONTEXT) * Decimal(periods_per_year).sqrt(CONTEXT))
 
 
+def _volatility_pct(returns: Sequence[Decimal], periods_per_year: int) -> Decimal | None:
+    if len(returns) < MIN_DAYS_FOR_STATISTICS:
+        return None
+    n = Decimal(len(returns))
+    mean = CONTEXT.divide(sum(returns, _ZERO), n)
+    variance = CONTEXT.divide(sum(((r - mean) * (r - mean) for r in returns), _ZERO), n - 1)
+    return _ratio(variance.sqrt(CONTEXT) * Decimal(periods_per_year).sqrt(CONTEXT) * _HUNDRED)
+
+
+def _sortino(returns: Sequence[Decimal], periods_per_year: int) -> Decimal | None:
+    """Mean daily return over the deviation of the losing days only, annualised, against a
+    zero target. Every day counts in the divisor, so a few bad days are not hidden."""
+    if len(returns) < MIN_DAYS_FOR_STATISTICS:
+        return None
+    n = Decimal(len(returns))
+    mean = CONTEXT.divide(sum(returns, _ZERO), n)
+    downside = CONTEXT.divide(sum((r * r for r in returns if r < 0), _ZERO), n)
+    if downside <= 0:
+        return None
+    return _ratio(mean / downside.sqrt(CONTEXT) * Decimal(periods_per_year).sqrt(CONTEXT))
+
+
+def _profit_factor(closed: Sequence[Decimal]) -> Decimal | None:
+    lost = -sum((r for r in closed if r < 0), _ZERO)
+    if lost <= 0:
+        return None
+    return _ratio(CONTEXT.divide(sum((r for r in closed if r > 0), _ZERO), lost))
+
+
+def _turnover(segment: Segment) -> Decimal | None:
+    equity = segment.equity
+    if not equity:
+        return None
+    average = CONTEXT.divide(sum((value for _, value in equity), _ZERO), Decimal(len(equity)))
+    if average <= 0:
+        return None
+    traded = sum((f.quantity * f.price for run in segment.runs for f in run.fills), _ZERO)
+    return _ratio(CONTEXT.divide(traded, average))
+
+
+def _capacity(segment: Segment, cap_pct: Decimal) -> tuple[Decimal | None, Decimal | None]:
+    """Peak share of a bar's volume taken, in percent, and the capital at which that share
+    would reach ``cap_pct`` if every order grew with the capital."""
+    peak = max((run.peak_participation for run in segment.runs), default=_ZERO)
+    if peak <= 0:
+        return None, None
+    room = min(
+        CONTEXT.divide(run.initial_cash * cap_pct / _HUNDRED, run.peak_participation)
+        for run in segment.runs
+        if run.peak_participation > 0
+    )
+    return _ratio(peak * _HUNDRED), room
+
+
+def round_trips(run: RunResult, *, fold: int | None, sample: str) -> list[models.BacktestTrade]:
+    """The completed trades of one run: each sale matched with the oldest units still held.
+
+    A purchase sold in two parts gives two trades. Units still held when the run ends give
+    none. The gross return compares the prices before spread and slippage; the net return
+    uses the prices paid and received and takes off each side's share of the fees.
+    """
+    lots: dict[str, list[list[Decimal | datetime]]] = {}
+    trades: list[models.BacktestTrade] = []
+    with decimal.localcontext(CONTEXT):
+        for fill in run.fills:
+            fee_per_unit = (
+                fill.costs - abs(fill.price - fill.reference_price) * fill.quantity
+            ) / fill.quantity
+            held = lots.setdefault(fill.instrument_id, [])
+            if fill.side == "BUY":
+                held.append(
+                    [fill.quantity, fill.price, fill.reference_price, fee_per_unit, fill.at]
+                )
+                continue
+            left = fill.quantity
+            while left > 0 and held:
+                lot = held[0]
+                size, paid, reference, fee, at = lot
+                assert isinstance(size, Decimal) and isinstance(paid, Decimal)
+                assert isinstance(reference, Decimal) and isinstance(fee, Decimal)
+                quantity = min(size, left)
+                entry_value = quantity * reference
+                gross = quantity * (fill.reference_price - reference)
+                net = quantity * (fill.price - paid) - quantity * (fee + fee_per_unit)
+                trades.append(
+                    models.BacktestTrade.model_validate(
+                        {
+                            "instrument_id": fill.instrument_id,
+                            "side": "BUY",
+                            "entry_time": at,
+                            "exit_time": fill.at,
+                            "entry_price": paid,
+                            "exit_price": fill.price,
+                            "quantity": quantity,
+                            "net_return": (net / entry_value).quantize(_RETURN_STEP),
+                            "gross_return": (gross / entry_value).quantize(_RETURN_STEP),
+                            "fold": fold,
+                            "sample": sample,
+                        }
+                    )
+                )
+                left -= quantity
+                if quantity == size:
+                    held.pop(0)
+                else:
+                    lot[0] = size - quantity
+    return trades
+
+
 def _draw(seed: int, counter: int, modulus: int) -> int:
     # A hash, not a library generator, so the draw is the same on every platform and version.
     digest = hashlib.sha256(f"{seed}:{counter}".encode()).digest()
@@ -140,6 +250,7 @@ def build_metrics(
     benchmark: Segment | None,
     stressed: Segment | None,
     fee_schedule_version: str,
+    participation_cap_pct: Decimal | None = None,
 ) -> models.BacktestMetrics:
     with decimal.localcontext(CONTEXT):
         equity = segment.equity
@@ -156,6 +267,14 @@ def build_metrics(
         bars = sum(run.bars for run in segment.runs)
         exposed = sum(run.bars_exposed for run in segment.runs)
         benchmark_returns = daily_returns(benchmark.equity, benchmark.initial) if benchmark else []
+
+        peak_pct, room = (
+            _capacity(segment, participation_cap_pct) if participation_cap_pct else (None, None)
+        )
+        return_pct = _pct(net, segment.initial)
+        benchmark_pct = (
+            _pct(benchmark.final - benchmark.initial, benchmark.initial) if benchmark else None
+        )
 
         def part(bucket: str) -> Decimal:
             return _money(costs.get(bucket, _ZERO), currency).amount
@@ -204,5 +323,15 @@ def build_metrics(
                     _money(stressed.final - stressed.initial, currency) if stressed else None
                 ),
                 "exposure_pct": _pct(Decimal(exposed), Decimal(bars)) if bars else None,
+                "volatility_pct": _volatility_pct(returns, periods_per_year),
+                "sortino": _sortino(returns, periods_per_year),
+                "profit_factor": _profit_factor(closed),
+                "turnover": _turnover(segment),
+                "cost_burden_pct": _pct(total_costs, segment.initial),
+                "benchmark_excess_pct": (
+                    return_pct - benchmark_pct if benchmark_pct is not None else None
+                ),
+                "peak_participation_pct": peak_pct,
+                "capacity_estimate": _money(room, currency) if room is not None else None,
             }
         )  # fmt: skip

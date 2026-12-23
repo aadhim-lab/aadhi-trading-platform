@@ -4,6 +4,6 @@ Results are research estimates in simulation. Nothing here places an order, and 
 here says a strategy will make money.
 """
 
-ENGINE_VERSION = "backtest-engine@1.0.0"
+ENGINE_VERSION = "backtest-engine@1.1.0"
 
 __all__ = ["ENGINE_VERSION"]

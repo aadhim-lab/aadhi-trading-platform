@@ -94,6 +94,13 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
 - **Walk-forward and gate** (`backtest/runner.py`, `gate.py`): parameters chosen on training
   windows only; out-of-sample result, buy-and-hold baseline, doubled-cost stress run, 90%
   range; a verdict that only `PASSES_RESEARCH_GATE` when every check holds.
+- **Figures and trades** (`backtest/metrics.py`): everything after costs. Sharpe, Sortino,
+  volatility, drawdown, profit factor, turnover, cost burden, excess over buy and hold, and a
+  rough capacity estimate from the largest share of a bar's volume that was taken. Each
+  completed trade (a sale matched with the oldest units held) is kept with its return before
+  and after costs, its walk-forward step and whether it was out of sample; `GET
+  /v1/backtests/{id}/trades` serves them. `BacktestService.trade_evidence` gives code inside
+  this service the trades of the newest walk-forward run that passed the gate, or nothing.
 - **Jobs** (`backtest/service.py`): 202 then run; three waiting per tenant; every attempt
   kept and counted; `backtest.completed/v1` on finish. Prices come from the data service
   named by `AADHI_DATA_SERVICE_URL`, with the caller's token.
