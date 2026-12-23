@@ -99,6 +99,8 @@ def test_each_container_gets_only_its_own_secrets() -> None:
         expected = {f"database_url_{service}", f"service_secret_{service}"}
         if service == "control":
             expected |= {"control_signing_key", "control_data_key", "control_service_secret_hashes"}
+        if service == "risk":
+            expected.add("risk_signing_key")
         if service == "passport":
             expected.add("passport_keys")
         assert secrets_of(service) == expected, service
@@ -286,3 +288,32 @@ def test_migrations_command_reads_the_image_folder_and_a_secret_file(
     assert db.migrations_directory("control") == tmp_path / "migrations"
     assert db.main(["migrate", "control"]) == 2  # the folder does not exist: refuse, do not guess
     assert db.main(["migrate", "../etc"]) == 2
+
+
+@pytest.mark.req("V3-05.06")
+def test_event_routes_reach_an_internal_operation_of_a_service_in_the_stack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aadhi_contracts import operations
+    from aadhi_sdk.outbox import routes_from_env
+
+    declared: set[str] = set()
+    for file in (REPO / "packages/contracts/openapi").glob("*.yaml"):
+        declared |= set((yaml.safe_load(file.read_text()) or {}).get("x-events") or {})
+    intakes = {
+        f"http://{op.owner}:8000{op.path}"
+        for op in operations.OPERATIONS
+        if op.internal and op.method == "POST"
+    }
+    for service in SERVICES:
+        value = CONTAINERS[service]["environment"]["AADHI_EVENT_ROUTES"]
+        monkeypatch.setenv("AADHI_EVENT_ROUTES", value)
+        routes = routes_from_env()  # the relay's own parser
+        assert {
+            "import.trade/v1",
+            "import.applied/v1",
+            "trade.fill/v1",
+            "account.opened/v1",
+        } <= set(routes)
+        assert set(routes) <= declared
+        assert {url for urls in routes.values() for url in urls} <= intakes

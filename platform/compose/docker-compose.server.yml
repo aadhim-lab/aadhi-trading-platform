@@ -35,6 +35,15 @@ x-service-env: &service-env
   AADHI_CONTROL_URL: http://control:8000
   AADHI_DATA_SERVICE_URL: http://data:8000
   AADHI_PASSPORT_URL: http://passport:8000
+  AADHI_DATA_URL: http://data:8000 # the risk service's name for the address above, until it reads that one
+  AADHI_LEDGER_URL: http://ledger:8000
+  # Which service receives which event (ADR 0023). Every service gets the whole table and
+  # sends only the events in its own outbox. A topic with no route waits in the outbox.
+  AADHI_EVENT_ROUTES: >-
+    {"import.trade/v1": ["http://ledger:8000/internal/v1/ledger/events"],
+    "import.applied/v1": ["http://ledger:8000/internal/v1/ledger/events"],
+    "trade.fill/v1": ["http://ledger:8000/internal/v1/ledger/events"],
+    "account.opened/v1": ["http://ledger:8000/internal/v1/ledger/events"]}
   AADHI_DATABASE_URL_FILE: /run/secrets/database_url
   AADHI_SERVICE_SECRET_FILE: /run/secrets/service_secret
 
@@ -198,9 +207,11 @@ services:
     image: ${AADHI_REGISTRY:?}/risk:${AADHI_RELEASE:?}
     environment:
       <<: *service-env
+      AADHI_RISK_SIGNING_KEY_FILE: /run/secrets/risk_signing_key
     secrets:
       - { source: database_url_risk, target: database_url }
       - { source: service_secret_risk, target: service_secret }
+      - risk_signing_key
     networks: [backend]
     mem_limit: 384m
     depends_on:
@@ -385,6 +396,7 @@ secrets:
   control_signing_key: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/control_signing_key" }
   control_data_key: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/control_data_key" }
   control_service_secret_hashes: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/control_service_secret_hashes" }
+  risk_signing_key: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/risk_signing_key" }
   passport_keys: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/passport_keys" }
   database_url_control: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_control" }
   database_url_data: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_data" }

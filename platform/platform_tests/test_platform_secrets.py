@@ -56,6 +56,7 @@ def test_every_file_is_private_and_made_once(etc: Path) -> None:
     expected = {
         "postgres_admin_password", "postgres_monitor_password", "redis_password",
         "control_signing_key", "control_data_key", "control_service_secret_hashes", "passport_keys",
+        "risk_signing_key",
         *(f"database_url_{s}" for s in SERVICES),
         *(f"service_secret_{s}" for s in SERVICES),
     }  # fmt: skip
@@ -93,6 +94,12 @@ def test_the_control_service_accepts_what_was_made(
         value = (secrets_dir / f"service_secret_{service}").read_text().strip()
         assert hashlib.sha256(value.encode()).hexdigest() == digest
     json.loads((secrets_dir / "control_service_secret_hashes").read_text())
+
+
+def test_the_risk_service_accepts_its_signing_key(etc: Path) -> None:
+    from aadhi_risk.signing import HaltSigner
+
+    HaltSigner.from_pem((etc / "secrets" / "risk_signing_key").read_text())
 
 
 def test_each_service_signs_in_to_the_database_as_itself(etc: Path) -> None:
