@@ -1,0 +1,273 @@
+"""Test support for the risk service: the real application on a real PostgreSQL, with the
+two things it asks other services for (prices, account value) under the test's control.
+
+Used by this service's tests, by the acceptance tests and by services that call risk (the
+order manager tests run against this application, not a stand-in for it). Nothing here is
+used outside tests.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import secrets
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from aadhi_contracts import models
+from aadhi_sdk import canonical, testing, tokens
+from aadhi_sdk.db import Database, migrate
+from aadhi_sdk.ids import new_id
+from fastapi import FastAPI
+
+from aadhi_risk.context import Risk, Settings
+from aadhi_risk.main import create_app, migrations_directory
+from aadhi_risk.ports import AccountValue, Unavailable
+from aadhi_risk.signing import HaltSigner
+
+__all__ = [
+    "FakeMarket",
+    "FakePortfolio",
+    "RiskHarness",
+    "TestClock",
+    "limits",
+    "make_intent",
+    "migrated_database",
+]
+
+
+class TestClock:
+    """The service's clock, movable by the test."""
+
+    __test__ = False
+
+    def __init__(self) -> None:
+        self.offset = timedelta(0)
+
+    def __call__(self) -> datetime:
+        return datetime.now(UTC) + self.offset
+
+    def advance(self, **delta: float) -> None:
+        self.offset += timedelta(**delta)
+
+
+class FakeMarket:
+    """Instruments and quotes as the data service would serve them."""
+
+    def __init__(self, clock: TestClock) -> None:
+        self.clock = clock
+        self.instruments: dict[str, models.Instrument] = {}
+        self.prices: dict[str, tuple[Decimal, Decimal]] = {}
+        self.stale: set[str] = set()
+        self.quote_age = timedelta(0)
+        self.down = False
+
+    def add(
+        self,
+        symbol: str = "TEST",
+        *,
+        bid: str = "99.95",
+        ask: str = "100.05",
+        currency: str = "INR",
+        tick_size: str = "0.05",
+        lot_size: str = "1",
+        min_quantity: str = "1",
+        min_notional: str | None = None,
+        multiplier: str = "1",
+        status: str = "ACTIVE",
+    ) -> str:
+        instrument_id = new_id("instrument")
+        self.instruments[instrument_id] = models.Instrument.model_validate(
+            {
+                "instrument_id": instrument_id,
+                "symbol": symbol,
+                "venue": "SIM",
+                "asset_class": "EQUITY",
+                "quote_currency": currency,
+                "tick_size": tick_size,
+                "lot_size": lot_size,
+                "min_quantity": min_quantity,
+                "min_notional": {"amount": min_notional, "currency": currency} if min_notional else None,
+                "contract_multiplier": multiplier,
+                "status": status,
+                "data_source": "SYNTHETIC",
+            }
+        )  # fmt: skip
+        self.prices[instrument_id] = (Decimal(bid), Decimal(ask))
+        return instrument_id
+
+    def set_price(self, instrument_id: str, bid: str, ask: str) -> None:
+        self.prices[instrument_id] = (Decimal(bid), Decimal(ask))
+
+    async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
+        if self.down:
+            raise Unavailable("data service")
+        return self.instruments.get(instrument_id)
+
+    async def quotes(
+        self, tenant_id: str, instrument_ids: Sequence[str]
+    ) -> dict[str, models.Quote]:
+        if self.down:
+            raise Unavailable("data service")
+        as_of = self.clock() - self.quote_age
+        found: dict[str, models.Quote] = {}
+        for instrument_id in instrument_ids:
+            if instrument_id not in self.prices:
+                continue
+            bid, ask = self.prices[instrument_id]
+            found[instrument_id] = models.Quote.model_validate(
+                {
+                    "instrument_id": instrument_id,
+                    "bid": bid,
+                    "ask": ask,
+                    "last": (bid + ask) / 2,
+                    "currency": self.instruments[instrument_id].quote_currency,
+                    "as_of": as_of,
+                    "received_at": as_of,
+                    "stale": instrument_id in self.stale,
+                    "data_source": "SYNTHETIC",
+                    "sequence": 1,
+                }
+            )
+        return found
+
+
+class FakePortfolio:
+    """Account value as the ledger would report it."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, AccountValue] = {}
+        self.down = False
+
+    def set(self, account_id: str, equity: str, currency: str = "INR") -> None:
+        self.values[account_id] = AccountValue(currency=currency, equity=Decimal(equity))
+
+    async def account_value(self, tenant_id: str, account_id: str) -> AccountValue | None:
+        if self.down:
+            raise Unavailable("ledger")
+        return self.values.get(account_id)
+
+
+def migrated_database() -> testing.TestDatabase:
+    """A fresh database with the risk service's tables, on the test run's PostgreSQL."""
+    database = testing.postgres().create_database()
+    asyncio.run(
+        migrate(database.service_dsn("risk"), service="risk", directory=migrations_directory())
+    )
+    return database
+
+
+def limits(currency: str = "INR", **changes: Any) -> dict[str, Any]:
+    """Wire form of a set of limits generous enough for small orders, with ``changes``."""
+    base: dict[str, Any] = {
+        "max_order_notional": {"amount": "100000", "currency": currency},
+        "max_position_notional": {"amount": "200000", "currency": currency},
+        "max_gross_exposure": {"amount": "500000", "currency": currency},
+        "max_concentration_pct": "50",
+        "max_daily_loss": {"amount": "20000", "currency": currency},
+        "max_drawdown_pct": "20",
+        "max_leverage": "1",
+        "max_orders_per_minute": 600,
+    }
+    for name, value in changes.items():
+        base[name] = {"amount": value, "currency": currency} if name in _AMOUNTS else value
+    return {name: value for name, value in base.items() if value is not None}
+
+
+_AMOUNTS = {"max_order_notional", "max_position_notional", "max_gross_exposure", "max_daily_loss"}
+
+
+def make_intent(
+    *,
+    tenant_id: str,
+    account_id: str,
+    instrument_id: str,
+    now: datetime,
+    side: str = "BUY",
+    type: str = "LIMIT",
+    quantity: str = "10",
+    limit_price: str | None = "100.00",
+    stop_price: str | None = None,
+    **fields: Any,
+) -> models.OrderIntent:
+    """An order intent as the order manager builds it, with its hash."""
+    if type == "MARKET":
+        limit_price = None
+    wire: dict[str, Any] = {
+        "intent_id": new_id("intent"),
+        "tenant_id": tenant_id,
+        "account_id": account_id,
+        "instrument_id": instrument_id,
+        "side": side,
+        "type": type,
+        "quantity": quantity,
+        "limit_price": limit_price,
+        "stop_price": stop_price,
+        "time_in_force": "DAY",
+        "client_order_id": f"cli-{secrets.token_hex(8)}",
+        "source": "MANUAL",
+        "mode": "PAPER",
+        "decision_time": now,
+        "expires_at": now + timedelta(minutes=5),
+        "intent_hash": "0" * 64,
+    }
+    wire.update(fields)
+    draft = models.OrderIntent.model_validate(wire)
+    return draft.model_copy(update={"intent_hash": canonical.hash_excluding(draft, "intent_hash")})
+
+
+class RiskHarness:
+    """The risk application with everything around it: build one per test."""
+
+    def __init__(self, database: testing.TestDatabase, *, approval_ttl_seconds: int = 30) -> None:
+        self.database = database
+        self.tokens = testing.TokenFactory()
+        self.clock = TestClock()
+        self.market = FakeMarket(self.clock)
+        self.portfolio = FakePortfolio()
+        self.signer = HaltSigner.ephemeral()
+        self.db = Database(database.service_dsn("risk"), service="risk", max_size=10)
+        self.risk = Risk(
+            database=self.db,
+            market=self.market,
+            portfolio=self.portfolio,
+            signer=self.signer,
+            verifier=self.tokens.verifier(),
+            clock=self.clock,
+            settings=Settings(approval_ttl_seconds=approval_ttl_seconds),
+        )
+        self.app: FastAPI = create_app(self.risk)
+
+    @staticmethod
+    def key() -> dict[str, str]:
+        return {"Idempotency-Key": f"test-{secrets.token_hex(12)}"}
+
+    def user(
+        self,
+        tenant_id: str,
+        *roles: models.Role,
+        account_ids: Sequence[str] = (),
+        subject: str | None = None,
+        mfa: bool = True,
+    ) -> dict[str, str]:
+        """Headers of a signed-in person."""
+        token = self.tokens.token(
+            tenant_id=tenant_id, roles=list(roles), account_ids=list(account_ids),
+            subject=subject, mfa=mfa,
+        )  # fmt: skip
+        return {"Authorization": f"Bearer {token}"}
+
+    def service(self, tenant_id: str, name: str = "oms") -> dict[str, str]:
+        """Headers of a platform service acting for one tenant."""
+        token = self.tokens.token(
+            tenant_id=tenant_id, subject=tokens.service_subject(name),
+            scopes=[tokens.service_scope(name)], actor_type="SERVICE", mfa=False,
+        )  # fmt: skip
+        return {"Authorization": f"Bearer {token}"}
+
+    def intent(self, tenant_id: str, account_id: str, instrument_id: str, **fields: Any) -> models.OrderIntent:  # fmt: skip
+        return make_intent(
+            tenant_id=tenant_id, account_id=account_id, instrument_id=instrument_id,
+            now=self.clock(), **fields,
+        )  # fmt: skip
