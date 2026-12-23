@@ -28,6 +28,13 @@ from aadhi_research.strategy.store import (
     UnavailableResearchStore,
 )
 from aadhi_research.voro.api import build_router as build_voro_router
+from aadhi_research.voro.calibration import (
+    CalibrationService,
+    CalibrationStore,
+    InMemoryCalibrationStore,
+    PostgresCalibrationStore,
+)
+from aadhi_research.voro.calibration import build_router as build_calibration_router
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import (
     CandidateStore,
@@ -112,6 +119,7 @@ def backtest_market_from_env() -> MarketData:
 def create_app(
     *,
     voro: VoroService | None = None,
+    calibrations: CalibrationService | None = None,
     store: ResearchStore | None = None,
     market: MarketData | None = None,
     token_verifier: TokenVerifier | None = None,
@@ -124,12 +132,17 @@ def create_app(
     (``store_from_env``, ``passport_from_env``). If it has no store or no Passport service
     it refuses every submission.
 
+    Cost learning and the calibration registry (``voro/calibration.py``) are kept in the
+    same database as VORO's candidates and read instruments from the same market data
+    service.
+
     Without a ``store`` strategies and backtests are kept where ``research_store_from_env``
     says. Without a ``market`` prices are read from the data service named by
     ``AADHI_DATA_SERVICE_URL`` (``backtest_market_from_env``)."""
     client: httpx.AsyncClient | None = None
     market_client: httpx.AsyncClient | None = None
     candidate_store: CandidateStore | None = None
+    voro_market: MarketPort | None = None
     configured = voro is not None
     if voro is None:
         candidate_store = store_from_env()
@@ -141,6 +154,19 @@ def create_app(
             candidate_store or InMemoryCandidateStore(), passport, market=voro_market
         )
     voro_service = voro
+    if calibrations is None:
+        # Kept beside VORO's candidates. A deployed service without a database keeps
+        # nothing and refuses, as VORO does.
+        calibration_store: CalibrationStore | None
+        if isinstance(candidate_store, PostgresCandidateStore):
+            calibration_store = PostgresCalibrationStore(candidate_store.database)
+        elif configured or candidate_store is not None:
+            calibration_store = InMemoryCalibrationStore()
+        else:
+            calibration_store = None
+        calibrations = CalibrationService(
+            calibration_store, voro_market, **({"clock": clock} if clock is not None else {})
+        )
 
     async def voro_store_ready() -> bool:
         if configured:
@@ -159,6 +185,7 @@ def create_app(
         version=__version__,
         routers=[
             build_voro_router(voro_service),
+            build_calibration_router(calibrations),
             strategy_api.build_router(strategies),
             backtest_api.build_router(backtests),
         ],
@@ -167,6 +194,7 @@ def create_app(
     )
     app.state.idempotency_exempt_paths = strategy_api.IDEMPOTENCY_EXEMPT
     app.state.voro = voro_service
+    app.state.calibrations = calibrations
     app.state.strategies = strategies
     app.state.backtests = backtests
     for opened in (client, market_client):
