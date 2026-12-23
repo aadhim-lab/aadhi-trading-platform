@@ -39,9 +39,14 @@ def _text(value: Any) -> str:
 
 @contextmanager
 def _store_errors() -> Iterator[None]:
-    """Report every database fault as ``StoreUnavailable``; let everything else through."""
+    """Report every database fault as ``StoreUnavailable``; let everything else through,
+    including data the database refuses."""
     try:
         yield
+    except psycopg.DataError:
+        # Text the database cannot hold, such as a NUL character in an ID, is the caller's
+        # mistake and not a fault of the store. The shared service answers it with 422.
+        raise
     except psycopg.Error as exc:
         raise StoreUnavailable(type(exc).__name__) from exc
     except ApiError as exc:
