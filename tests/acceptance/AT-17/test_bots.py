@@ -7,6 +7,7 @@ record, the simulated venue, the ledger and cost analysis.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -23,6 +24,15 @@ BUY_EVERY_CANDLE = {
 }  # fmt: skip
 
 
+def noon(platform: Any) -> None:
+    """On to the next noon. The simulated market counts a day's volume from midnight UTC,
+    and risk refuses an order for more than has traded, so a bot that decides in the first
+    seconds of a day is rightly refused. These tests are about something else."""
+    now = platform.market_clock()
+    target = now.replace(hour=12, minute=0, second=1, microsecond=0)
+    platform.advance(seconds=((target - now) % timedelta(days=1)).total_seconds())
+
+
 async def candle(platform: Any) -> None:
     """Fifteen minutes pass and the server's own workers do what they do."""
     platform.advance(minutes=15)
@@ -31,6 +41,7 @@ async def candle(platform: Any) -> None:
 
 
 async def running_bot(ws: Any, **terms: Any) -> str:
+    noon(ws.platform)
     version = await ws.strategy_version(BUY_EVERY_CANDLE, "DCA", "Regular buying")
     bot = await ws.bot(
         version,
