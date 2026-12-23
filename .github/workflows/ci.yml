@@ -10,9 +10,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its older run. On main every commit keeps its own run
+# to the end: pull requests are tested one by one, so this is the only test of them together,
+# and any commit on main can be deployed.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_VERSION: "0.11.32"
