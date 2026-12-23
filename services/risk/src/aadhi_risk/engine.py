@@ -1,0 +1,524 @@
+"""The risk rules. Pure and deterministic: the same inputs always give the same verdict.
+
+Nothing here reads a clock, a database, a network or a model. ``evaluate`` gets everything
+it may use as arguments and returns every check it made, so a decision can be explained and
+replayed exactly. A fact the engine needs and does not have is a failed check, never an
+assumption: if risk cannot decide, the answer is no (execution plan rule 2).
+
+Exposure per instrument is the worst case of what the account holds and what could still
+fill: ``max(|position + pending buys|, |position - pending sells|)``. An order that does not
+raise that figure adds no exposure, so the exposure and loss limits never trap an account in
+a position it is trying to reduce. A halt is different: it refuses every new order.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from aadhi_contracts import models
+from aadhi_sdk import canonical
+from aadhi_sdk.money import Money, Rounding, divide
+from aadhi_sdk.safety import is_simulated
+
+from aadhi_risk.limits import Limits
+
+__all__ = [
+    "AccountFacts",
+    "Check",
+    "Exposure",
+    "HaltFacts",
+    "Inputs",
+    "InstrumentFacts",
+    "MandateFacts",
+    "QuoteFacts",
+    "Reserve",
+    "Verdict",
+    "evaluate",
+    "halt_for",
+    "intent_hash",
+    "parse_time_window",
+    "worst_case",
+]
+
+CLOCK_SKEW = timedelta(seconds=5)
+VENUE = "PAPER"
+R = models.ReasonCode
+_ZERO = Decimal(0)
+_HUNDRED = Decimal(100)
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_WINDOW = re.compile(
+    r"^(?P<days>[A-Za-z,\-]+) (?P<from>[0-2][0-9]:[0-5][0-9])-(?P<to>[0-2][0-9]:[0-5][0-9]) (?P<zone>[A-Za-z_/+\-0-9]+)$"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentFacts:
+    instrument_id: str
+    active: bool
+    quote_currency: str
+    tick_size: Decimal
+    lot_size: Decimal
+    min_quantity: Decimal
+    min_notional: Decimal | None
+    multiplier: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class QuoteFacts:
+    bid: Decimal | None
+    ask: Decimal | None
+    last: Decimal | None
+    as_of: datetime
+    stale: bool
+
+    @property
+    def mark(self) -> Decimal | None:
+        if self.bid is not None and self.ask is not None:
+            return (self.bid + self.ask) / 2
+        return self.last
+
+
+@dataclass(frozen=True, slots=True)
+class AccountFacts:
+    """What the account is worth now, and the marks its losses are measured from."""
+
+    currency: str
+    equity: Decimal
+    day_start_equity: Decimal
+    peak_equity: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class Exposure:
+    """One instrument of the account, in the account's currency."""
+
+    position: Decimal = _ZERO  # signed: long above zero, short below
+    pending_buys: Decimal = _ZERO
+    pending_sells: Decimal = _ZERO
+
+
+@dataclass(frozen=True, slots=True)
+class HaltFacts:
+    halt_id: str
+    scope: str
+    scope_id: str | None
+    kill_epoch: int
+
+
+@dataclass(frozen=True, slots=True)
+class MandateFacts:
+    mandate_id: str
+    account_id: str
+    status: str
+    expires_at: datetime
+    mode: str
+    strategy_version_ids: frozenset[str]
+    instrument_ids: frozenset[str]
+    venue_ids: frozenset[str]
+    currency: str
+    max_capital: Decimal
+    max_loss: Decimal
+    max_leverage: Decimal | None
+    time_windows: tuple[str, ...]
+    realized_pnl: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class Inputs:
+    intent: models.OrderIntent
+    now: datetime
+    limits: Limits | None
+    instrument: InstrumentFacts | None
+    quote: QuoteFacts | None
+    account: AccountFacts | None
+    exposures: Mapping[str, Exposure] = field(default_factory=dict)
+    halts: Sequence[HaltFacts] = ()
+    mandate: MandateFacts | None = None
+    orders_last_minute: int = 0
+    unknown_orders: int = 0
+    duplicate: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Check:
+    name: str
+    passed: bool
+    reason: models.ReasonCode
+    limit: str | None = None
+    observed: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Reserve:
+    """What an approval holds back until the order is done."""
+
+    currency: str
+    unit_price: Decimal
+    multiplier: Decimal
+    quantity: Decimal
+    notional: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    approved: bool
+    reason_codes: tuple[models.ReasonCode, ...]
+    checks: tuple[Check, ...]
+    reserve: Reserve | None
+
+
+def intent_hash(intent: models.OrderIntent) -> str:
+    """SHA-256 of the canonical JSON of every field of the intent except the hash itself."""
+    return canonical.hash_excluding(intent, "intent_hash")
+
+
+def worst_case(exposure: Exposure) -> Decimal:
+    return max(
+        abs(exposure.position + exposure.pending_buys),
+        abs(exposure.position - exposure.pending_sells),
+    )
+
+
+def parse_time_window(text: str) -> tuple[frozenset[int], int, int, ZoneInfo]:
+    """Read ``Mon-Fri 09:15-15:30 Asia/Kolkata`` into weekdays, minutes of the day and zone."""
+    match = _WINDOW.match(text)
+    if match is None:
+        raise ValueError("expected a window such as 'Mon-Fri 09:15-15:30 Asia/Kolkata'")
+    days: set[int] = set()
+    for part in match["days"].lower().split(","):
+        first, dash, last = part.partition("-")
+        if first not in _DAYS or (dash and last not in _DAYS):
+            raise ValueError("days are Mon, Tue, Wed, Thu, Fri, Sat or Sun")
+        start, end = _DAYS.index(first), _DAYS.index(last if dash else first)
+        if end < start:
+            raise ValueError("a range of days runs forward, for example Mon-Fri")
+        days.update(range(start, end + 1))
+
+    def minutes(clock: str) -> int:
+        hours, mins = clock.split(":")
+        if int(hours) > 23:
+            raise ValueError("hours run from 00 to 23")
+        return int(hours) * 60 + int(mins)
+
+    opens, closes = minutes(match["from"]), minutes(match["to"])
+    if closes <= opens:
+        raise ValueError("a window closes after it opens, on the same day")
+    try:
+        zone = ZoneInfo(match["zone"])
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError("unknown time zone") from exc
+    return frozenset(days), opens, closes, zone
+
+
+def _in_window(text: str, now: datetime) -> bool:
+    try:
+        days, opens, closes, zone = parse_time_window(text)
+    except ValueError:
+        return False  # a window that cannot be read permits nothing
+    local = now.astimezone(zone)
+    return local.weekday() in days and opens <= local.hour * 60 + local.minute < closes
+
+
+def _text(value: Decimal | int | None) -> str | None:
+    if value is None:
+        return None
+    return format(value, "f") if isinstance(value, Decimal) else str(value)
+
+
+def _multiple(value: Decimal, step: Decimal) -> bool:
+    return step > 0 and (value % step).is_zero()
+
+
+class _Run:
+    def __init__(self) -> None:
+        self.checks: list[Check] = []
+
+    def add(
+        self,
+        name: str,
+        passed: bool,
+        reason: models.ReasonCode,
+        *,
+        limit: Decimal | int | str | None = None,
+        observed: Decimal | int | str | None = None,
+    ) -> bool:
+        self.checks.append(
+            Check(
+                name=name,
+                passed=passed,
+                reason=reason,
+                limit=limit if isinstance(limit, str) else _text(limit),
+                observed=observed if isinstance(observed, str) else _text(observed),
+            )
+        )
+        return passed
+
+
+def _terms_ok(intent: models.OrderIntent) -> bool:
+    kind = intent.type.value
+    has_limit, has_stop = intent.limit_price is not None, intent.stop_price is not None
+    wanted = {
+        "MARKET": (False, False),
+        "LIMIT": (True, False),
+        "STOP": (False, True),
+        "STOP_LIMIT": (True, True),
+    }[kind]
+    prices_ok = all(p is None or p > 0 for p in (intent.limit_price, intent.stop_price))
+    return intent.quantity > 0 and (has_limit, has_stop) == wanted and prices_ok
+
+
+def halt_for(
+    halts: Sequence[HaltFacts],
+    *,
+    account_id: str,
+    strategy_version_id: str | None,
+    bot_id: str | None,
+) -> HaltFacts | None:
+    """The first active halt that covers an order of this account, strategy and bot."""
+    targets = {"ACCOUNT": account_id, "STRATEGY": strategy_version_id, "BOT": bot_id}
+    for halt in halts:
+        if halt.scope in ("PLATFORM", "TENANT"):
+            return halt
+        target = targets.get(halt.scope)
+        if target is not None and target == halt.scope_id:
+            return halt
+    return None
+
+
+def evaluate(inputs: Inputs) -> Verdict:
+    """Check one intent against everything that may refuse it. Every check is recorded."""
+    intent, now, limits = inputs.intent, inputs.now, inputs.limits
+    run = _Run()
+
+    # Identity of the request ---------------------------------------------------------
+    run.add("simulated_mode", is_simulated(intent.mode), R.LIVE_TRADING_DISABLED,
+            limit="RESEARCH or PAPER", observed=intent.mode.value)  # fmt: skip
+    run.add("intent_hash", intent.intent_hash == intent_hash(intent), R.INELIGIBLE)
+    run.add(
+        "intent_not_expired",
+        intent.decision_time <= now + CLOCK_SKEW and now < intent.expires_at,
+        R.EXPIRED,
+        limit=intent.expires_at.isoformat(),
+        observed=now.isoformat(),
+    )
+    terms_ok = run.add("order_terms", _terms_ok(intent), R.INELIGIBLE)
+    run.add("duplicate_order", not inputs.duplicate, R.INELIGIBLE, observed=intent.client_order_id)
+
+    # Halts ---------------------------------------------------------------------------
+    halt = halt_for(
+        inputs.halts,
+        account_id=intent.account_id,
+        strategy_version_id=intent.strategy_version_id,
+        bot_id=intent.bot_id,
+    )
+    run.add("kill_switch", halt is None, R.HALTED, observed=halt.halt_id if halt else None)
+
+    # Facts the decision needs. A missing one is a refusal. ------------------------------
+    have_policy = run.add("risk_policy", limits is not None, R.INCOMPLETE_EVIDENCE)
+    account = inputs.account
+    have_account = run.add("account_state", account is not None, R.INCOMPLETE_EVIDENCE)
+    instrument = inputs.instrument
+    have_instrument = run.add(
+        "instrument_active", instrument is not None and instrument.active, R.INELIGIBLE,
+        observed=intent.instrument_id,
+    )  # fmt: skip
+
+    reserve: Reserve | None = None
+    if not (terms_ok and have_policy and have_instrument and limits and instrument):
+        return _verdict(run, None)
+
+    currency_ok = run.add(
+        "currency_supported",
+        instrument.quote_currency == limits.currency
+        and (account is None or account.currency == limits.currency),
+        R.INELIGIBLE,
+        limit=limits.currency,
+        observed=instrument.quote_currency,
+    )
+
+    # Order integrity -----------------------------------------------------------------
+    run.add("lot_size", _multiple(intent.quantity, instrument.lot_size), R.INELIGIBLE,
+            limit=instrument.lot_size, observed=intent.quantity)  # fmt: skip
+    run.add("min_quantity", intent.quantity >= instrument.min_quantity, R.INELIGIBLE,
+            limit=instrument.min_quantity, observed=intent.quantity)  # fmt: skip
+    prices = [p for p in (intent.limit_price, intent.stop_price) if p is not None]
+    run.add("tick_size", all(_multiple(p, instrument.tick_size) for p in prices), R.INELIGIBLE,
+            limit=instrument.tick_size)  # fmt: skip
+    run.add("orders_per_minute", inputs.orders_last_minute < limits.max_orders_per_minute,
+            R.RISK_LIMIT, limit=limits.max_orders_per_minute, observed=inputs.orders_last_minute)  # fmt: skip
+
+    # Market data ---------------------------------------------------------------------
+    quote = inputs.quote
+    age_ms = None if quote is None else int((now - quote.as_of) / timedelta(milliseconds=1))
+    fresh = run.add(
+        "quote_fresh",
+        quote is not None
+        and not quote.stale
+        and age_ms is not None
+        and -CLOCK_SKEW / timedelta(milliseconds=1) <= age_ms <= limits.max_quote_age_ms,
+        R.STALE_DATA,
+        limit=limits.max_quote_age_ms,
+        observed=age_ms,
+    )
+    mark = quote.mark if (fresh and quote) else None
+    if mark is None or mark <= 0:
+        if fresh:
+            run.add("reference_price", False, R.STALE_DATA)
+        return _verdict(run, None)
+
+    collar = limits.price_collar_pct / _HUNDRED
+    buying = intent.side is models.Side.BUY
+    if intent.limit_price is not None:
+        bound = mark * (1 + collar) if buying else mark * (1 - collar)
+        inside = intent.limit_price <= bound if buying else intent.limit_price >= bound
+        run.add("price_collar", inside, R.RISK_LIMIT, limit=bound, observed=intent.limit_price)
+        unit_price = intent.limit_price
+    else:
+        # A market or stop order has no price of its own: hold back the worst price the
+        # collar allows, so a fill inside the collar is never more than was reserved.
+        touch = (quote.ask if buying else quote.bid) if quote else None
+        base = max(p for p in (touch, intent.stop_price, mark) if p is not None)
+        unit_price = base * (1 + collar)
+
+    exact = (
+        Money.of(unit_price, limits.currency).times(intent.quantity).times(instrument.multiplier)
+    )
+    notional = exact.round(Rounding.UP).amount
+    reserve = Reserve(
+        currency=limits.currency,
+        unit_price=unit_price,
+        multiplier=instrument.multiplier,
+        quantity=intent.quantity,
+        notional=notional,
+    )
+    if instrument.min_notional is not None:
+        run.add("min_notional", notional >= instrument.min_notional, R.INELIGIBLE,
+                limit=instrument.min_notional, observed=notional)  # fmt: skip
+
+    # Exposure ------------------------------------------------------------------------
+    before = inputs.exposures.get(intent.instrument_id, Exposure())
+    after = Exposure(
+        position=before.position,
+        pending_buys=before.pending_buys + (notional if buying else _ZERO),
+        pending_sells=before.pending_sells + (_ZERO if buying else notional),
+    )
+    worst_before, worst_after = worst_case(before), worst_case(after)
+    adds_exposure = worst_after > worst_before
+    gross_before = sum((worst_case(e) for e in inputs.exposures.values()), _ZERO)
+    gross_after = gross_before - worst_before + worst_after
+
+    run.add("unknown_orders", not adds_exposure or inputs.unknown_orders == 0, R.UNKNOWN_ORDER,
+            limit=0, observed=inputs.unknown_orders)  # fmt: skip
+    run.add("max_order_notional", notional <= limits.max_order_notional, R.RISK_LIMIT,
+            limit=limits.max_order_notional, observed=notional)  # fmt: skip
+    run.add("max_position_notional",
+            not adds_exposure or worst_after <= limits.max_position_notional, R.RISK_LIMIT,
+            limit=limits.max_position_notional, observed=worst_after)  # fmt: skip
+    run.add("max_gross_exposure",
+            not adds_exposure or gross_after <= limits.max_gross_exposure, R.RISK_LIMIT,
+            limit=limits.max_gross_exposure, observed=gross_after)  # fmt: skip
+
+    if have_account and account is not None and currency_ok:
+        equity = account.equity
+        concentration: Decimal | None = None
+        leverage: Decimal | None = None
+        if equity > 0:
+            concentration = divide(worst_after * _HUNDRED, equity, 4, Rounding.UP)
+            leverage = divide(gross_after, equity, 6, Rounding.UP)
+        run.add("max_concentration_pct",
+                not adds_exposure
+                or (concentration is not None and concentration <= limits.max_concentration_pct),
+                R.RISK_LIMIT, limit=limits.max_concentration_pct, observed=concentration)  # fmt: skip
+        run.add("max_leverage",
+                not adds_exposure or (leverage is not None and leverage <= limits.max_leverage),
+                R.RISK_LIMIT, limit=limits.max_leverage, observed=leverage)  # fmt: skip
+        day_loss = account.day_start_equity - equity
+        run.add("max_daily_loss", not adds_exposure or day_loss < limits.max_daily_loss,
+                R.RISK_LIMIT, limit=limits.max_daily_loss, observed=day_loss)  # fmt: skip
+        if account.peak_equity > 0:
+            drawdown = divide(
+                (account.peak_equity - equity) * _HUNDRED, account.peak_equity, 4, Rounding.UP
+            )
+        else:
+            drawdown = _HUNDRED
+        run.add("max_drawdown_pct", not adds_exposure or drawdown < limits.max_drawdown_pct,
+                R.RISK_LIMIT, limit=limits.max_drawdown_pct, observed=drawdown)  # fmt: skip
+        if inputs.mandate is not None:
+            _mandate_limits(run, inputs, inputs.mandate, after, adds_exposure, gross_after, equity)
+
+    _mandate_scope(run, inputs)
+    return _verdict(run, reserve)
+
+
+def _mandate_scope(run: _Run, inputs: Inputs) -> None:
+    """An automated order needs an approved mandate that covers exactly what it does."""
+    intent, mandate = inputs.intent, inputs.mandate
+    automated = intent.bot_id is not None or intent.source in (
+        models.IntentSource.BOT,
+        models.IntentSource.REBALANCE,
+    )
+    if mandate is None:
+        if automated or intent.mandate_id is not None:
+            run.add("mandate_approved", False, R.INELIGIBLE, observed=intent.mandate_id)
+        return
+    run.add("mandate_approved",
+            mandate.status == "APPROVED" and mandate.mandate_id == intent.mandate_id,
+            R.INELIGIBLE, limit="APPROVED", observed=mandate.status)  # fmt: skip
+    run.add("mandate_not_expired", inputs.now < mandate.expires_at, R.EXPIRED,
+            limit=mandate.expires_at.isoformat())  # fmt: skip
+    in_scope = (
+        mandate.account_id == intent.account_id
+        and intent.instrument_id in mandate.instrument_ids
+        and intent.strategy_version_id in mandate.strategy_version_ids
+        and mandate.mode == intent.mode.value
+        and (not mandate.venue_ids or VENUE in mandate.venue_ids)
+    )
+    run.add("mandate_scope", in_scope, R.INELIGIBLE)
+    run.add("mandate_time_window",
+            not mandate.time_windows or any(_in_window(w, inputs.now) for w in mandate.time_windows),
+            R.INELIGIBLE, limit="; ".join(mandate.time_windows) or None)  # fmt: skip
+
+
+def _mandate_limits(
+    run: _Run,
+    inputs: Inputs,
+    mandate: MandateFacts,
+    after: Exposure,
+    adds_exposure: bool,
+    gross_after: Decimal,
+    equity: Decimal,
+) -> None:
+    """Capital in the mandate's instruments, its own loss budget and its leverage cap."""
+    target = inputs.intent.instrument_id
+    used = worst_case(after) + sum(
+        (worst_case(exposure) for key, exposure in inputs.exposures.items()
+         if key in mandate.instrument_ids and key != target),
+        _ZERO,
+    )  # fmt: skip
+    currency = inputs.limits.currency if inputs.limits else ""
+    run.add("mandate_max_capital",
+            not adds_exposure or (mandate.currency == currency and used <= mandate.max_capital),
+            R.RISK_LIMIT, limit=mandate.max_capital, observed=used)  # fmt: skip
+    loss = -mandate.realized_pnl
+    run.add("mandate_max_loss", not adds_exposure or loss < mandate.max_loss, R.RISK_LIMIT,
+            limit=mandate.max_loss, observed=loss)  # fmt: skip
+    if mandate.max_leverage is not None:
+        leverage = divide(gross_after, equity, 6, Rounding.UP) if equity > 0 else None
+        run.add("mandate_max_leverage",
+                not adds_exposure or (leverage is not None and leverage <= mandate.max_leverage),
+                R.RISK_LIMIT, limit=mandate.max_leverage, observed=leverage)  # fmt: skip
+
+
+def _verdict(run: _Run, reserve: Reserve | None) -> Verdict:
+    failed = [check for check in run.checks if not check.passed]
+    if failed:
+        reasons = tuple(dict.fromkeys(check.reason for check in failed))
+        return Verdict(False, reasons, tuple(run.checks), None)
+    if reserve is None:  # pragma: no cover - every path without a reserve has a failed check
+        return Verdict(False, (R.INCOMPLETE_EVIDENCE,), tuple(run.checks), None)
+    return Verdict(True, (R.OK,), tuple(run.checks), reserve)
