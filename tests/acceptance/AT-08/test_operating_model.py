@@ -1,0 +1,185 @@
+"""AT-08, operating model: no custody, honest connectors, and Paper unless approved."""
+
+from __future__ import annotations
+
+import inspect
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+from aadhi_adapter_coindcx.feed import CoinDCXFeed
+from aadhi_adapter_paper.venue import PaperVenue
+from aadhi_adapter_zerodha.tradebook import ZerodhaTradebookParser
+from aadhi_contracts import models, operations
+from aadhi_data.instruments import load_seed
+from aadhi_data.synthetic import SyntheticFeed
+from aadhi_risk.testing import make_intent
+from aadhi_sdk.adapters import CapabilityManifest
+from aadhi_sdk.errors import ApiError
+from aadhi_sdk.ids import new_id
+
+pytestmark = pytest.mark.at("AT-08")
+
+REPO = Path(__file__).resolve().parents[3]
+MOVES_FUNDS = re.compile(
+    r"withdraw|deposit(?!ory)|payout|beneficiary|custod|wallet|seed_phrase", re.I
+)
+VENUE_KEY = re.compile(r"api_?key|api_?secret|private_?key|broker_?(token|password)", re.I)
+
+
+def contract_fields() -> dict[str, set[str]]:
+    """Every property name in the contract, with the schemas that have it."""
+    found: dict[str, set[str]] = {}
+
+    def walk(node: Any, where: str) -> None:
+        if isinstance(node, dict):
+            for name in node.get("properties") or {}:
+                found.setdefault(name, set()).add(where)
+            for child in node.values():
+                walk(child, where)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child, where)
+
+    for path in sorted((REPO / "packages/contracts/openapi").glob("*.yaml")):
+        walk(yaml.safe_load(path.read_text(encoding="utf-8")), path.name)
+    return found
+
+
+@pytest.mark.scenario("AT-08.06")
+@pytest.mark.req("V3-00.01")
+async def test_nothing_can_hold_or_move_a_customers_funds(platform: Any, organisation: Any) -> None:
+    """No operation or field of the contract takes in, sends out or stores funds, or takes
+    a broker or exchange key. An account can only be simulated or imported history, and a
+    key sent along with one is refused and kept nowhere."""
+    for operation in operations.OPERATIONS:
+        assert not MOVES_FUNDS.search(f"{operation.operation_id} {operation.path}"), operation
+    fields = contract_fields()
+    assert len(fields) > 300, "the whole contract was read"
+    assert [n for n in fields if MOVES_FUNDS.search(n) or VENUE_KEY.search(n)] == []
+    assert {kind.value for kind in models.AccountKind} == {"PAPER", "IMPORTED"}
+
+    planted = f"planted{new_id('user')}"
+    account = {"name": "Mine", "kind": "IMPORTED", "base_currency": "INR", "broker": "zerodha"}
+    for extra in ("api_key", "api_secret", "withdrawal_address"):
+        refused = await platform.ask(
+            "createAccount", organisation.manager, json={**account, extra: planted}
+        )
+        assert refused.status_code == 422, f"{extra}: {refused.text}"
+    for kind in ("LIVE", "BROKER", "CUSTODY"):
+        refused = await platform.ask(
+            "createAccount", organisation.manager, json={**account, "kind": kind}
+        )
+        assert refused.status_code == 422, refused.text
+    for schema, table in platform.tenant_tables():
+        [(count,)] = platform.sql(
+            f'SELECT count(*) FROM "{schema}"."{table}" t WHERE t::text LIKE %s', [f"%{planted}%"]
+        )
+        assert count == 0, f"{schema}.{table} kept what was refused"
+
+
+async def no_quotes(tenant_id: str, instrument_id: str) -> None:
+    return None
+
+
+def adapters() -> dict[str, Any]:
+    return {
+        "paper": PaperVenue(no_quotes),
+        "coindcx": CoinDCXFeed([], client=httpx.AsyncClient(transport=httpx.MockTransport(offline))),
+        "zerodha": ZerodhaTradebookParser(
+            models.ImportSource.ZERODHA_TRADEBOOK_CSV, lambda *_, **__: None
+        ),
+        "synthetic": SyntheticFeed(load_seed()),
+    }  # fmt: skip
+
+
+def offline(request: httpx.Request) -> httpx.Response:
+    raise AssertionError(f"called {request.url}")
+
+
+@pytest.mark.scenario("AT-08.07")
+@pytest.mark.req("V3-14.07", "V3-14.08")
+def test_every_connector_says_what_it_is_and_none_claims_certification() -> None:
+    """Each adapter in the repository publishes a manifest. Only the simulated venue can
+    take an order, and it says it is simulated. None claims to be certified, because no
+    provider has certified any."""
+    built = adapters()
+    folders = {p.name for p in (REPO / "adapters").iterdir() if (p / "src").is_dir()}
+    assert folders <= set(built), "a new adapter is added to this test"
+    executing = set()
+    for name, adapter in built.items():
+        manifest = adapter.manifest
+        assert isinstance(manifest, CapabilityManifest) and manifest.adapter == name
+        assert manifest.version and manifest.venue and manifest.asset_classes and manifest.notes
+        assert manifest.certification_expires_at is None, f"{name} claims a certification"
+        assert not re.search(r"certified|approved|official", manifest.notes, re.I), name
+        methods = {m for m, _ in inspect.getmembers(adapter, callable) if not m.startswith("_")}
+        if methods & {"submit", "cancel", "replace"}:
+            executing.add(name)
+        else:
+            assert manifest.order_types == frozenset() and manifest.kind != "EXECUTION_SIMULATED"
+    assert executing == {"paper"}
+    assert built["paper"].manifest.simulated is True
+    assert built["paper"].manifest.kind == "EXECUTION_SIMULATED"
+
+
+@pytest.mark.scenario("AT-08.07")
+@pytest.mark.req("V3-14.08")
+async def test_what_a_connector_does_not_support_is_refused_the_same_way_each_time() -> None:
+    """A file format, an instrument, a mode or a change the adapter does not support gives
+    the same refusal every time, without a call to anyone."""
+    venue = PaperVenue(no_quotes)
+    other = next(s for s in models.ImportSource if "ZERODHA" not in s.value)
+    live = models.Order.model_construct(mode=models.ExecutionMode.AUTONOMOUS)
+    intent = make_intent(
+        tenant_id=new_id("tenant"), account_id=new_id("account"),
+        instrument_id=new_id("instrument"), now=datetime.now(UTC),
+    )  # fmt: skip
+    unknown = models.Order.model_construct(
+        order_id=new_id("order"), account_id=intent.account_id, intent=intent,
+        mode=models.ExecutionMode.PAPER,
+    )  # fmt: skip
+    for _ in range(3):
+        with pytest.raises(ValueError, match="not a Zerodha tradebook format"):
+            ZerodhaTradebookParser(other, lambda *_, **__: None)
+        with pytest.raises(ApiError) as refused:
+            await venue.submit(live)
+        assert refused.value.code is models.ErrorCode.LIVE_TRADING_DISABLED
+        with pytest.raises((LookupError, ValueError)):
+            await venue.cancel(unknown)
+        assert await venue.query(unknown.account_id, intent.client_order_id) is None
+
+
+@pytest.mark.scenario("AT-08.08")
+@pytest.mark.req("V3-01.10", "V3-01.11")
+async def test_paper_is_the_most_anyone_gets_whatever_their_role(
+    platform: Any, organisation: Any
+) -> None:
+    """Every role a workspace can hold signs in. Nobody's ceiling is above Paper, people who do not
+    trade stay at Research, live trading is shown as disabled with the reason, and an
+    account opened without naming a mode is a simulated Paper account."""
+    grantable = [
+        r for r in models.Role
+        if r not in {models.Role.RETAIL_TRADER, models.Role.PLATFORM_SUPPORT,
+                     models.Role.STRATEGY_PUBLISHER, models.Role.TENANT_ADMIN}
+    ]  # fmt: skip
+    people = {models.Role.TENANT_ADMIN: organisation.admin}
+    people |= {role: await platform.member(organisation.admin, role) for role in grantable}
+    people[models.Role.RETAIL_TRADER] = await platform.workspace("INDIVIDUAL")
+    ceilings = set()
+    for role, person in people.items():
+        me = await platform.call("getMe", person)
+        ceilings.add(me["mode_ceiling"])
+        assert me["mode_ceiling"] in {"RESEARCH", "PAPER"} and me["live_trading_enabled"] is False
+        surfaces = {s["surface"]: s for s in me["surfaces"]}
+        assert surfaces["live_trading"]["enabled"] is False, role
+        assert surfaces["live_trading"]["reason_code"] == "LIVE_TRADING_DISABLED"
+    assert ceilings == {"RESEARCH", "PAPER"}
+    account = await platform.call(
+        "getAccount", organisation.manager, account_id=organisation.account
+    )
+    assert (account["mode"], account["simulated"]) == ("PAPER", True)

@@ -62,6 +62,9 @@ class FakeMarket:
         self.instruments: dict[str, models.Instrument] = {}
         self.prices: dict[str, tuple[Decimal, Decimal]] = {}
         self.stale: set[str] = set()
+        self.liquidity: dict[str, dict[str, str]] = {}
+        """Per instrument, any of ``bid_size``, ``ask_size`` and ``volume``. A feed that
+        gives none of them is the default."""
         self.quote_age = timedelta(0)
         self.down = False
 
@@ -131,6 +134,7 @@ class FakeMarket:
                     "data_source": "SYNTHETIC",
                     "sequence": 1,
                 }
+                | self.liquidity.get(instrument_id, {})
             )
         return found
 
@@ -248,6 +252,7 @@ class RiskHarness:
         *,
         approval_ttl_seconds: int = 30,
         record: DecisionRecord | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self.database = database
         self.tokens = testing.TokenFactory()
@@ -265,7 +270,7 @@ class RiskHarness:
             verifier=self.tokens.verifier(),
             record=record or self.record,
             clock=self.clock,
-            settings=Settings(approval_ttl_seconds=approval_ttl_seconds),
+            settings=settings or Settings(approval_ttl_seconds=approval_ttl_seconds),
         )
         self.app: FastAPI = create_app(self.risk)
 

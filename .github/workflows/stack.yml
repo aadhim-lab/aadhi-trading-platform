@@ -1,0 +1,58 @@
+# Starts the whole platform from its release images on the pipeline's machine, with the real
+# server scripts: deploy, open the site and the API, back up, restore, next release, roll
+# back (platform/ci/stack-check.sh). Building an image does not show that it starts.
+# Nothing is published and no real server is reached.
+name: Stack
+
+on:
+  pull_request:
+    paths: &paths
+      - services/**
+      - adapters/**
+      - packages/**
+      - platform/**
+      - apps/web/**
+      - pyproject.toml
+      - uv.lock
+      - pnpm-lock.yaml
+      - .github/workflows/stack.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# As in ci.yml: a new push to a pull request replaces its older run, main is never cancelled.
+concurrency:
+  group: stack-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  stack:
+    name: Every image starts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.32"
+          python-version: "3.12"
+          enable-cache: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "10.28.0"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: uv sync --all-packages --frozen
+      - run: pnpm install --frozen-lockfile
+      - run: uv run python packages/contracts/scripts/generate.py python
+      - run: uv run python packages/contracts/scripts/generate.py ts
+      - run: make edge-routes
+      - run: sudo apt-get update -q && sudo apt-get install -y -q age
+      - name: Deploy, back up, restore, upgrade and roll back
+        run: sudo platform/ci/stack-check.sh --throwaway-machine

@@ -75,6 +75,11 @@ class QuoteFacts:
     last: Decimal | None
     as_of: datetime
     stale: bool
+    bid_size: Decimal | None = None
+    ask_size: Decimal | None = None
+    volume: Decimal | None = None
+    """Displayed size at the bid and the ask, and the volume traded in the session so far,
+    all in units of the instrument. None when the feed does not carry them."""
 
     @property
     def mark(self) -> Decimal | None:
@@ -129,6 +134,26 @@ class MandateFacts:
 
 
 @dataclass(frozen=True, slots=True)
+class RestingOrder:
+    """An order of the same account that is still open in the same instrument. ``price`` is
+    the limit it rests at; an order without a limit (a market order, or a stop that sells or
+    buys at the market once triggered) rests at no price and cannot be matched now."""
+
+    reservation_id: str
+    side: str
+    price: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class Conduct:
+    """What the account has been doing in the instrument of the intent."""
+
+    resting: Sequence[RestingOrder] = ()
+    orders_last_day: int = 0
+    unfilled_last_hour: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class Inputs:
     intent: models.OrderIntent
     now: datetime
@@ -142,6 +167,7 @@ class Inputs:
     orders_last_minute: int = 0
     unknown_orders: int = 0
     duplicate: bool = False
+    conduct: Conduct = Conduct()
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,6 +382,7 @@ def evaluate(inputs: Inputs) -> Verdict:
 
     # Market data ---------------------------------------------------------------------
     quote = inputs.quote
+    _market_conduct(run, inputs, limits)
     age_ms = None if quote is None else int((now - quote.as_of) / timedelta(milliseconds=1))
     fresh = run.add(
         "quote_fresh",
@@ -414,6 +441,8 @@ def evaluate(inputs: Inputs) -> Verdict:
     gross_before = sum((worst_case(e) for e in inputs.exposures.values()), _ZERO)
     gross_after = gross_before - worst_before + worst_after
 
+    if quote is not None:
+        _liquidity(run, intent, quote, limits, adds_exposure)
     run.add("unknown_orders", not adds_exposure or inputs.unknown_orders == 0, R.UNKNOWN_ORDER,
             limit=0, observed=inputs.unknown_orders)  # fmt: skip
     run.add("max_order_notional", notional <= limits.max_order_notional, R.RISK_LIMIT,
@@ -455,6 +484,95 @@ def evaluate(inputs: Inputs) -> Verdict:
 
     _mandate_scope(run, inputs)
     return _verdict(run, reserve)
+
+
+def crossing(intent: models.OrderIntent, quote: QuoteFacts | None, resting: Sequence[RestingOrder]) -> RestingOrder | None:  # fmt: skip
+    """The first open order of the account that this order could trade against: an order on
+    the other side whose limit the new order reaches. A new order reaches its own limit; a
+    market order reaches the far side of the quote, and anything when there is no quote. A
+    stop without a limit is not in the market until it is triggered, so it reaches nothing."""
+    buying = intent.side is models.Side.BUY
+    if intent.limit_price is not None:
+        reach: Decimal | None = intent.limit_price
+    elif intent.stop_price is not None:
+        return None
+    else:
+        reach = None if quote is None else (quote.ask if buying else quote.bid)
+    other = "SELL" if buying else "BUY"
+    for order in resting:
+        if order.side != other or order.price is None:
+            continue
+        if reach is None or (reach >= order.price if buying else reach <= order.price):
+            return order
+    return None
+
+
+def _market_conduct(run: _Run, inputs: Inputs, limits: Limits) -> None:
+    """An account does not trade with itself, stack orders or churn one instrument."""
+    conduct = inputs.conduct
+    own = crossing(inputs.intent, inputs.quote, conduct.resting)
+    run.add("self_trade", own is None, R.INELIGIBLE,
+            observed=own.reservation_id if own else None)  # fmt: skip
+    run.add("open_orders_per_instrument",
+            len(conduct.resting) < limits.max_open_orders_per_instrument, R.RISK_LIMIT,
+            limit=limits.max_open_orders_per_instrument, observed=len(conduct.resting))  # fmt: skip
+    run.add("orders_per_instrument_per_day",
+            conduct.orders_last_day < limits.max_orders_per_instrument_per_day, R.RISK_LIMIT,
+            limit=limits.max_orders_per_instrument_per_day, observed=conduct.orders_last_day)  # fmt: skip
+    run.add("unfilled_orders_per_hour",
+            conduct.unfilled_last_hour < limits.max_unfilled_orders_per_hour, R.RISK_LIMIT,
+            limit=limits.max_unfilled_orders_per_hour, observed=conduct.unfilled_last_hour)  # fmt: skip
+
+
+def _liquidity(
+    run: _Run, intent: models.OrderIntent, quote: QuoteFacts, limits: Limits, adds_exposure: bool
+) -> None:
+    """An order that adds exposure needs a market that is tight and large enough for it.
+    An order that only reduces a position is never held back here: getting out stays
+    possible in a thin market."""
+    buying = intent.side is models.Side.BUY
+    need = limits.require_liquidity_data
+    missing = "not provided"
+
+    spread: Decimal | None = None
+    if quote.bid is not None and quote.ask is not None and quote.bid > 0 and quote.ask >= quote.bid:
+        spread = divide((quote.ask - quote.bid) * 200, quote.ask + quote.bid, 4, Rounding.UP)
+    run.add("max_spread_pct",
+            not adds_exposure or (spread <= limits.max_spread_pct if spread is not None else not need),
+            R.RISK_LIMIT if spread is not None else R.STALE_DATA,
+            limit=limits.max_spread_pct, observed=spread if spread is not None else missing)  # fmt: skip
+
+    # Only an order that trades at once takes the displayed size: a market order, or a limit
+    # at or through the far side of the quote. A limit that rests adds size instead.
+    touch = quote.ask if buying else quote.bid
+    takes = intent.stop_price is None and (
+        intent.limit_price is None
+        or (touch is not None and (intent.limit_price >= touch if buying else intent.limit_price <= touch))
+    )  # fmt: skip
+    size = quote.ask_size if buying else quote.bid_size
+    if takes:
+        of_depth = None if size is None or size <= 0 else divide(intent.quantity * _HUNDRED, size, 4, Rounding.UP)  # fmt: skip
+        if size is not None and size <= 0:
+            run.add("min_depth", not adds_exposure, R.RISK_LIMIT, limit=intent.quantity, observed=size)  # fmt: skip
+        else:
+            run.add("max_depth_participation_pct",
+                    not adds_exposure
+                    or (of_depth <= limits.max_depth_participation_pct if of_depth is not None else not need),
+                    R.RISK_LIMIT if of_depth is not None else R.STALE_DATA,
+                    limit=limits.max_depth_participation_pct,
+                    observed=of_depth if of_depth is not None else missing)  # fmt: skip
+
+    volume = quote.volume
+    if volume is not None and volume <= 0:
+        run.add("min_volume", not adds_exposure, R.RISK_LIMIT, limit=intent.quantity, observed=volume)  # fmt: skip
+        return
+    of_volume = None if volume is None else divide(intent.quantity * _HUNDRED, volume, 4, Rounding.UP)  # fmt: skip
+    run.add("max_volume_participation_pct",
+            not adds_exposure
+            or (of_volume <= limits.max_volume_participation_pct if of_volume is not None else not need),
+            R.RISK_LIMIT if of_volume is not None else R.STALE_DATA,
+            limit=limits.max_volume_participation_pct,
+            observed=of_volume if of_volume is not None else missing)  # fmt: skip
 
 
 def _mandate_scope(run: _Run, inputs: Inputs) -> None:

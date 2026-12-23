@@ -369,6 +369,7 @@ abstract final class Strings {
   static const largestLeverage = 'Largest leverage';
   static const instruments = 'Instruments';
   static const strategies = 'Strategies';
+  static const strategy = 'Strategy';
   static const onlyDuring = 'Only during';
   static const until = 'Until';
   static const review = 'Review';
@@ -570,6 +571,221 @@ abstract final class Strings {
     api.FeeScheduleBasis.SOURCED => 'Read from a public page, not confirmed by you',
     api.FeeScheduleBasis.ASSUMED => 'Placeholder rates, not confirmed',
   };
+
+  static const strategiesIntro =
+      'Trading rules, tested on past prices before they go anywhere near an account. Write and test them in the web app.';
+  static const noStrategies = 'No strategies yet';
+  static const noStrategiesDetail = 'Strategies written in the web app appear here.';
+  static const theRules = 'The rules';
+  static const noSummary = 'No summary was given.';
+  static const noVersion = 'No version saved yet.';
+  static const suspend = 'Suspend';
+  static const suspendTitle = 'Suspend this strategy';
+  static const suspendStrategy = 'Suspend strategy';
+  static const testsSoFar = 'Tests so far';
+  static const notTested = 'Not tested yet';
+  static const notTestedDetail = 'Every test is kept, also the ones that went badly.';
+  static const afterCostsResult = 'After costs';
+  static const backtest = 'Backtest';
+  static const testWaiting = 'Waiting to start. It continues on the server if you leave this page.';
+  static const testRunning = 'Running. It continues on the server if you leave this page.';
+  static const testNotFinished = 'The test did not finish';
+  static const noReason = 'No reason was given.';
+  static const evidenceTitle = 'What the evidence supports';
+  static const valueOverTime = 'Account value over time';
+  static const unseenParts = 'Only the parts it was not tuned on';
+  static const tunedParts = 'Data it may have been tuned on';
+  static const tooLittleData = 'Too little data for a chart';
+  static const thisStrategy = 'This strategy';
+  static const buyAndHold = 'Buy and hold';
+  static const results = 'Results';
+  static const onUnseen = 'On data it had not seen';
+  static const onTuned = 'On data it was tuned on';
+  static const wholePeriod = 'Whole period';
+  static const resultAfterCosts = 'Profit or loss after costs';
+  static const resultBeforeCosts = 'Before costs';
+  static const returnLabel = 'Return';
+  static const returnRange = 'Likely range of the return (90%)';
+  static const doubledCosts = 'If costs were doubled';
+  static const largestFall = 'Largest fall from a peak';
+  static const tradesLabel = 'Trades';
+  static const winningTrades = 'Winning trades';
+  static const stepByStep = 'Step by step';
+  static const tunedOn = 'Tuned on';
+  static const judgedOn = 'Judged on';
+  static const valuesChosen = 'Values chosen';
+  static const asWritten = 'As written';
+  static const returnTuned = 'Return tuned';
+  static const returnUnseen = 'Return unseen';
+  static const howTested = 'How it was tested';
+  static const period = 'Period';
+  static const rulesTested = 'Rules tested';
+  static const startingMoney = 'Starting money';
+  static const candleSize = 'Candle size';
+  static const prices = 'Prices';
+  static const costsAssumed = 'Costs assumed';
+  static const chargesInTotal = 'Charges in total';
+  static const syntheticWarning =
+      'These prices are made up by the platform for practice. The result says nothing about a real market.';
+
+  static String strategyKind(api.StrategyKind kind) => switch (kind) {
+    api.StrategyKind.GRID => 'Grid',
+    api.StrategyKind.DCA => 'Regular buying',
+    api.StrategyKind.MOMENTUM => 'Momentum',
+    api.StrategyKind.TREND_FOLLOWING => 'Trend following',
+    api.StrategyKind.REBALANCING => 'Rebalancing',
+    api.StrategyKind.MEAN_REVERSION => 'Mean reversion',
+    api.StrategyKind.BREAKOUT => 'Breakout',
+    api.StrategyKind.CUSTOM_RULES => 'Own rules',
+    _ => humanise(kind.toString()),
+  };
+
+  static String strategyStatus(api.StrategyStatus status) => switch (status) {
+    api.StrategyStatus.DRAFT => 'No evidence yet',
+    api.StrategyStatus.VALIDATED => 'Passed the research check',
+    api.StrategyStatus.PAPER => 'In paper trading',
+    api.StrategyStatus.SHADOW => 'Shadowing',
+    api.StrategyStatus.APPROVED => 'Approved',
+    api.StrategyStatus.SUSPENDED => 'Suspended',
+    api.StrategyStatus.RETIRED => 'Retired',
+  };
+
+  static String backtestStatus(api.BacktestStatusEnum status) => switch (status) {
+    api.BacktestStatusEnum.QUEUED => 'Waiting to start',
+    api.BacktestStatusEnum.RUNNING => 'Running',
+    api.BacktestStatusEnum.SUCCEEDED => 'Finished',
+    api.BacktestStatusEnum.FAILED => 'Could not finish',
+    api.BacktestStatusEnum.CANCELED => 'Cancelled',
+  };
+
+  /// What the evidence supports, never a forecast.
+  static String verdict(api.BacktestVerdict verdict) => switch (verdict) {
+    api.BacktestVerdict.PASSES_RESEARCH_GATE => 'Passes the research check',
+    api.BacktestVerdict.NOT_ENOUGH_EVIDENCE => 'Not enough evidence',
+    api.BacktestVerdict.NOT_PROFITABLE_AFTER_COSTS => 'Did not beat cash after costs',
+    api.BacktestVerdict.BASELINE_STRONGER => 'Buy and hold did as well or better',
+    api.BacktestVerdict.COST_FRAGILE => 'Fails when costs are higher',
+    api.BacktestVerdict.LIKELY_OVERFIT => 'Probably fitted to the past',
+  };
+
+  static String versionSaved(int version, DateTime at) =>
+      'Version $version, saved ${moment(at)}. A version never changes; new rules make a new version.';
+  static String heldBack(DateTime from) =>
+      'Prices from ${moment(from)} on are held back. No test of this strategy reads them.';
+  static String suspendDetail(String name) =>
+      'Bots that use “$name” stop opening new positions. This cannot be undone here.';
+  static String version(int? version) => version == null ? 'Version not known' : 'Version $version';
+  static String testKind(api.BacktestRequestModeEnum mode) =>
+      mode == api.BacktestRequestModeEnum.WALK_FORWARD ? 'walk-forward' : 'single run';
+  static String testedBefore(int times) =>
+      'This strategy was tested $times ${times == 1 ? 'time' : 'times'} before. '
+      'The more versions are tried, the more likely one looks good by luck.';
+  static String step(int number) => 'Step $number';
+  static String range(String from, String to) => '$from to $to';
+  static String simulatedTrades(int count, {required bool cut}) =>
+      'Show the simulated trades ($count${cut ? ', the first ones only' : ''})';
+  static String fillCosts(String costs) => 'Costs $costs';
+  static String fingerprint(String value) =>
+      'The same rules, prices and settings always give this result. Fingerprint $value';
+  static String chartLabel(String from, String to, String value) =>
+      'Account value over the test, against buy and hold, $from to $to. It ended at $value.';
+
+  static String day(DateTime time) => time.toUtc().toIso8601String().substring(0, 10);
+
+  /// `12.5%` or `−3%`, from the exact text sent, without zeros that say nothing.
+  static String percent(String? wire) {
+    if (wire == null || !Decimal.isValid(wire)) return unknownAmount;
+    final text = wire.contains('.') ? wire.replaceFirst(RegExp(r'\.?0+$'), '') : wire;
+    return '${text.replaceFirst('-', '\u2212')}%';
+  }
+
+  /// `params.indicators.fast.period` becomes `fast period`.
+  static String parameterName(String path) =>
+      path.replaceFirst(RegExp(r'^(params|risk)\.(indicators\.)?'), '').replaceAll(RegExp('[._]'), ' ');
+
+  /// The server's summary with the paths of tunable values written as words.
+  static String readableSummary(String text) =>
+      text.replaceAllMapped(RegExp(r'\b(?:params|risk)(?:\.\w+)+'), (m) => parameterName(m[0]!));
+
+  static const replayTitle = 'Check it again';
+  static const checkAgainIntro =
+      'Runs the decision once more on the inputs recorded at the time, and compares. It places no order.';
+  static const checkDecision = 'Check this decision again';
+  static const checking = 'Checking.';
+  static const originalDecision = 'Decided then';
+  static const replayedDecision = 'Came out now';
+  static const differentValues = 'Values that differ';
+
+  static String replayStatus(api.ScenarioJobStatusEnum status) => switch (status) {
+    api.ScenarioJobStatusEnum.QUEUED || api.ScenarioJobStatusEnum.RUNNING => checking,
+    api.ScenarioJobStatusEnum.MATCHED => 'It came out the same',
+    api.ScenarioJobStatusEnum.MISMATCHED => 'It came out differently',
+    api.ScenarioJobStatusEnum.UNVERIFIABLE => 'It cannot be checked',
+    api.ScenarioJobStatusEnum.FAILED => 'The check did not finish',
+  };
+
+  static const reports = 'Reports';
+  static const reportsIntro = 'Files of your trades, gains and ledger, to keep or to give to an accountant.';
+  static const makeReport = 'Make a report';
+  static const makeTheReport = 'Make the report';
+  static const report = 'Report';
+  static const fileType = 'File type';
+  static const csvFile = 'CSV, opens in a spreadsheet';
+  static const jsonFile = 'JSON, for software';
+  static const firstDay = 'First day';
+  static const lastDay = 'Last day';
+  static const anyDay = 'Any';
+  static const clearDay = 'Clear';
+  static const daysNote = 'Leave the days empty for everything. A day runs from midnight to midnight UTC.';
+  static const daysWrong = 'The last day must not be before the first day.';
+  static const yourReports = 'Your reports';
+  static const noReports = 'No reports yet';
+  static const noReportsDetail = 'Choose what you need and make the first one.';
+  static const anotherAccount = 'Another account';
+  static const everything = 'Everything';
+  static const saveOrSend = 'Save or send';
+  static const saveNote = 'A file you save or send is no longer protected by this app.';
+  static const fileNotShared = 'The phone could not open the file for saving or sending.';
+  static const expired = 'Expired';
+
+  static String reportFor(String account) => 'For $account';
+  static String reportLines(int? count) =>
+      count == null ? 'Lines not known' : '$count ${count == 1 ? 'line' : 'lines'}';
+  static String keptUntil(DateTime time) => 'Kept until ${moment(time)}';
+
+  static String reportKind(api.ReportKind kind) => switch (kind) {
+    api.ReportKind.PNL => 'Gains and losses',
+    api.ReportKind.TRADES => 'Trades',
+    api.ReportKind.JOURNAL => 'Accounting journal',
+    api.ReportKind.LEDGER => 'Ledger',
+    api.ReportKind.TCA_SUMMARY => 'Costs',
+  };
+
+  static String reportHint(api.ReportKind kind) => switch (kind) {
+    api.ReportKind.PNL => 'Every closed quantity with what it cost, what it sold for and the gain or loss.',
+    api.ReportKind.TRADES => 'Every trade with its price, quantity and charges.',
+    api.ReportKind.LEDGER => 'Every movement of money and holdings, one line each.',
+    api.ReportKind.JOURNAL => 'The same movements grouped the way an accountant books them.',
+    api.ReportKind.TCA_SUMMARY => '',
+  };
+
+  static String reportStatus(api.ReportStatus status) => switch (status) {
+    api.ReportStatus.QUEUED => 'Waiting to start',
+    api.ReportStatus.RUNNING => 'Being made',
+    api.ReportStatus.READY => 'Ready',
+    api.ReportStatus.FAILED => 'Could not be made',
+  };
+
+  /// The end of a report is the midnight after its last day, so that day is named.
+  static String reportPeriod(DateTime? from, DateTime? to) {
+    final last = to == null ? null : day(to.subtract(const Duration(milliseconds: 1)));
+    return switch ((from, last)) {
+      (null, null) => everything,
+      (null, final last?) => 'Up to $last',
+      (final from?, null) => 'From ${day(from)}',
+      (final from?, final last?) => range(day(from), last),
+    };
+  }
 
   static String multipleOf(String step) => 'Must be a multiple of $step.';
   static String placeSimulated(api.Side side) => 'Place simulated ${Strings.side(side).toLowerCase()} order';

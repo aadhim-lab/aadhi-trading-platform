@@ -36,3 +36,15 @@ scenarios:
     proves: "An exported Passport verifies offline with the public key alone"
     evidence: automated
     due: beta
+  - id: AT-19.09
+    proves: "Every order's record leads from the candidate through the risk decision to the order, its fills, the ledger entry and the cost analysis, and a refused order's record leads to the refusal"
+    evidence: automated
+    due: beta
+  - id: AT-19.10
+    proves: "After any use of the platform, every decision has a verifiable signed record with reason codes, that ends in a decision or says it is pending, with no gap in its sequence"
+    evidence: automated
+    due: beta
+  - id: AT-19.11
+    proves: "An export is offered as a signed manifest and readable files, only to those who may see the account, and stored events cannot be changed"
+    evidence: automated
+    due: beta

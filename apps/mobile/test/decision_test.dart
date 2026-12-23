@@ -1,5 +1,7 @@
 // V3-13.19 (decision timeline), client side: the phone shows what the signed events say, in
 // their order, and never guesses at one it does not understand.
+import 'dart:convert';
+
 import 'package:aadhi_mobile/src/app.dart';
 import 'package:aadhi_mobile/src/strings.dart';
 import 'package:aadhi_mobile/src/widgets/brand_widgets.dart';
@@ -103,5 +105,86 @@ void main() {
     await open(tester, (s) => s.failing = {'/v1/decisions/$decisionId/timeline'});
     expect(find.text(Strings.aPersonByHand), findsOneWidget);
     expect(find.text('The server had a problem'), findsOneWidget);
+  });
+
+  Map<String, dynamic> job(
+    String status, {
+    String? then,
+    String? now,
+    List<String> differences = const [],
+    String? detail,
+  }) => {
+    'replay_id': 'rpy_1',
+    'decision_id': decisionId,
+    'replay_type': 'EVIDENCE',
+    'status': status,
+    'input_manifest_hash': 'a' * 64,
+    'original_decision_code': then,
+    'replayed_decision_code': now,
+    'outcome_kind': 'VERIFICATION',
+    'differences': differences,
+    'detail': detail,
+    'created_at': '2026-12-23T10:00:00Z',
+    'finished_at': status == 'RUNNING' ? null : '2026-12-23T10:00:02Z',
+    'simulated': true,
+  };
+
+  Future<void> check(WidgetTester tester) async {
+    await tester.ensureVisible(find.text(Strings.checkDecision));
+    await tester.pump();
+    await tester.tap(find.text(Strings.checkDecision));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+  }
+
+  testWidgets('V3-13.15: checking a decision again waits for the answer and says it came out the same', (tester) async {
+    var answer = job('RUNNING');
+    final server = await open(tester, (s) {
+      s.answers['/v1/replays'] = (_) => answer;
+      s.answers['/v1/replays/rpy_1'] = (_) => answer;
+    });
+    expect(server.calls('/v1/replays'), isEmpty);
+    await check(tester);
+    expect(find.text(Strings.checking), findsOneWidget);
+    answer = job('MATCHED', then: 'REJECTED', now: 'REJECTED', detail: 'Every value matched.');
+    await tester.pump(const Duration(seconds: 2));
+    await settle(tester);
+    expect(find.text('It came out the same'), findsOneWidget);
+    expect(find.text('Every value matched.'), findsOneWidget);
+    final sent = jsonDecode(server.calls('/v1/replays').single.body) as Map<String, dynamic>;
+    expect(sent['decision_id'], decisionId);
+    expect(sent['replay_type'], 'EVIDENCE');
+    final reads = server.calls('/v1/replays/rpy_1').length;
+    await tester.pump(const Duration(seconds: 6));
+    expect(server.calls('/v1/replays/rpy_1').length, reads);
+  });
+
+  testWidgets('V3-13.15: a different outcome names both decisions and what differs', (tester) async {
+    await open(
+      tester,
+      (s) =>
+          s.answers['/v1/replays'] = (_) =>
+              job('MISMATCHED', then: 'REJECTED', now: 'APPROVED', differences: ['decision_code', 'total_cost']),
+    );
+    await check(tester);
+    await settle(tester);
+    expect(find.text('It came out differently'), findsOneWidget);
+    expect(find.text('Decision code\nTotal cost'), findsOneWidget);
+    expect(find.text(Strings.originalDecision), findsOneWidget);
+    expect(find.text(Strings.replayedDecision), findsOneWidget);
+  });
+
+  testWidgets('V3-13.15: a decision that cannot be checked is not shown as matching', (tester) async {
+    await open(
+      tester,
+      (s) =>
+          s.answers['/v1/replays'] = (_) =>
+              job('UNVERIFIABLE', then: 'RECEIVED', detail: 'The record does not hold the inputs to re-run it: side.'),
+    );
+    await check(tester);
+    await settle(tester);
+    expect(find.text('It cannot be checked'), findsOneWidget);
+    expect(find.textContaining('does not hold the inputs'), findsOneWidget);
+    expect(find.text('It came out the same'), findsNothing);
   });
 }

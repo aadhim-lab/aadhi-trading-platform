@@ -45,12 +45,14 @@ else
   docker run -d --name "$container" --network none --tmpfs /var/lib/postgresql/data \
     -e POSTGRES_USER=aadhi_admin -e POSTGRES_DB=aadhi_quant -e POSTGRES_HOST_AUTH_METHOD=trust \
     "$IMAGE" >/dev/null
-  for _ in $(seq 1 60); do
-    if docker exec "$container" pg_isready -q -U aadhi_admin -d aadhi_quant; then break; fi
+  # The image first starts a server for its own set-up, reachable only through the local
+  # socket, and then restarts. Asking over TCP waits for the real one.
+  started=0
+  for _ in $(seq 1 120); do
+    if docker exec "$container" pg_isready -q -h 127.0.0.1 -U aadhi_admin -d aadhi_quant; then started=1; break; fi
     sleep 1
   done
-  sleep 3 # the image restarts the server once after its first start
-  docker exec "$container" pg_isready -q -U aadhi_admin -d aadhi_quant || die "the throwaway database did not start"
+  [ "$started" -eq 1 ] || die "the throwaway database did not start"
   target_psql() { docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U aadhi_admin -d aadhi_quant "$@"; }
   target_restore() { docker exec -i "$container" pg_restore --exit-on-error -U aadhi_admin -d aadhi_quant; }
 fi

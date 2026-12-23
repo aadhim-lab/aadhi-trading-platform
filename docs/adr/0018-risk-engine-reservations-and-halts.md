@@ -44,6 +44,24 @@ passes the risk service, and if risk cannot answer, the answer is no.
   liquidation is a separate procedure.
 - **The risk day** for the daily loss limit starts at midnight Asia/Kolkata. The opening
   mark is the last equity risk saw before the day began; the peak is the highest it has seen.
+- **Market conduct** (V3-11.08) is checked on every intent, from the account's own
+  reservations in the instrument. `self_trade` refuses an order that reaches the limit of an
+  open order of the same account on the other side; a market order reaches the far side of
+  the quote, and anything when there is no quote. A stop without a limit is in no book until
+  it is triggered, so it neither reaches nor is reached. Three counts bound layering and
+  churn: orders open at once, orders approved in 24 hours and orders ended without a fill in
+  an hour, each per instrument. The three numbers are the platform's (`limits.py`), the
+  same for every account, and no policy can loosen them.
+  The owner is the account: two accounts of one workspace may belong to different clients.
+- **Liquidity** (V3-11.06) is checked for an order that adds exposure, never for one that
+  only reduces a position. The spread may be at most 2% of the mid price. An order that
+  trades at once (a market order, or a limit at or through the far side of the quote) may be
+  at most the size displayed on the side it takes, and any order at most 10% of the volume
+  traded. These are the platform's numbers too. A feed that carries no size or volume is
+  recorded on the decision as "not provided" and the order goes on, unless the platform sets
+  `require_liquidity_data`, which turns the gap into a refusal. It is off for the beta
+  because not every simulated feed carries the figures. Stale quotes and the price collar
+  were already checked; an estimate of market impact belongs to the cost model in research.
 
 ## Consequences
 

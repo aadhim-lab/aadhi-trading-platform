@@ -74,6 +74,7 @@ class Backend {
     _passport = api.PassportApi(_client);
     _research = api.ResearchApi(_client);
     _tca = api.TcaApi(_client);
+    _replay = api.ReplayApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -87,6 +88,7 @@ class Backend {
   late final api.PassportApi _passport;
   late final api.ResearchApi _research;
   late final api.TcaApi _tca;
+  late final api.ReplayApi _replay;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -326,6 +328,24 @@ class Backend {
   Future<api.TcaReportPage> costReports(String accountId, {int limit = 50}) =>
       _signedIn(() => _tca.listOrderTca(accountId, limit: limit));
 
+  // Strategies and their tests on past prices. The app reads them and can stop one; writing
+  // rules and starting tests is done in the web app.
+
+  Future<api.StrategyPage> strategies({int limit = 50}) => _signedIn(() => _research.listStrategies(limit: limit));
+
+  Future<api.Strategy> strategy(String strategyId) => _signedIn(() => _research.getStrategy(strategyId));
+
+  Future<api.Strategy> suspendStrategy(String strategyId, {required String key}) =>
+      _signedIn(() => _research.suspendStrategy(strategyId, key));
+
+  Future<api.BacktestPage> backtests(String strategyId, {int limit = 25}) =>
+      _signedIn(() => _research.listBacktests(strategyId: strategyId, limit: limit));
+
+  Future<api.Backtest> backtest(String backtestId) => _signedIn(() => _research.getBacktest(backtestId));
+
+  Future<api.BacktestEquityCurve> equityCurve(String backtestId) =>
+      _signedIn(() => _research.getBacktestEquityCurve(backtestId));
+
   // The signed record of why something was accepted or refused.
 
   Future<api.DecisionPassport> decision(String decisionId) =>
@@ -333,6 +353,27 @@ class Backend {
 
   Future<api.DecisionTimeline> decisionTimeline(String decisionId) =>
       _signedIn(() => _passport.getDecisionTimeline(decisionId));
+
+  /// Runs a recorded decision again on its recorded inputs and compares. Places nothing.
+  Future<api.ScenarioJob> replayDecision(String decisionId, {required String key}) => _signedIn(
+    () => _replay.createReplay(key, api.ReplayRequest(decisionId: decisionId, replayType: api.ReplayType.EVIDENCE)),
+  );
+
+  Future<api.ScenarioJob> replay(String replayId) => _signedIn(() => _replay.getReplay(replayId));
+
+  // Reports: files of trades, gains and the ledger.
+
+  Future<api.ReportPage> reports({int limit = 25}) => _signedIn(() => _ledger.listReports(limit: limit));
+
+  Future<api.Report> createReport(api.ReportRequest request, {required String key}) =>
+      _signedIn(() => _ledger.createReport(key, request), limit: uploadTimeout);
+
+  /// The file exactly as the server made it, byte for byte.
+  Future<Uint8List> reportFile(String reportId) => _signedIn(() async {
+    final response = await _ledger.downloadReportWithHttpInfo(reportId);
+    if (response.statusCode != HttpStatus.ok) throw api.ApiException(response.statusCode, response.body);
+    return response.bodyBytes;
+  }, limit: uploadTimeout);
 
   Future<api.Portfolio> portfolio(String accountId) => _signedIn(() => _ledger.getPortfolio(accountId));
 

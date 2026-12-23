@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'brand/app_theme.dart';
 import 'brand/brand.dart';
 import 'imports/tradebook_picker.dart';
+import 'reports/file_sharer.dart';
 import 'orders/order_flow.dart';
 import 'screens/gate_screens.dart';
 import 'screens/sign_in_screen.dart';
@@ -12,11 +13,18 @@ import 'strings.dart';
 import 'widgets/brand_widgets.dart';
 
 class AadhiApp extends StatefulWidget {
-  const AadhiApp({super.key, required this.brand, required this.session, this.picker = const DeviceTradebookPicker()});
+  const AadhiApp({
+    super.key,
+    required this.brand,
+    required this.session,
+    this.picker = const DeviceTradebookPicker(),
+    this.sharer = const DeviceFileSharer(),
+  });
 
   final Brand brand;
   final SessionController session;
   final TradebookPicker picker;
+  final FileSharer sharer;
 
   @override
   State<AadhiApp> createState() => _AadhiAppState();
@@ -68,7 +76,12 @@ class _AadhiAppState extends State<AadhiApp> {
                 SessionStatus.signedOut => SignInScreen(session: session),
                 SessionStatus.locked => LockScreen(session: session),
                 SessionStatus.unreachable => UnreachableScreen(session: session),
-                SessionStatus.signedIn => _SignedInArea(session: session, picker: widget.picker, desk: _desk),
+                SessionStatus.signedIn => _SignedInArea(
+                  session: session,
+                  picker: widget.picker,
+                  sharer: widget.sharer,
+                  desk: _desk,
+                ),
               },
               if (signedIn && !_inForeground) const Positioned.fill(child: PrivacyCover()),
             ],
@@ -84,7 +97,9 @@ class _AadhiAppState extends State<AadhiApp> {
 /// Every screen opened from the workspace lives inside this widget. Locking, signing out and
 /// the app-switcher cover therefore remove or hide all of them, not only the one underneath.
 class _SignedInArea extends StatefulWidget {
-  const _SignedInArea({required this.session, required this.picker, required this.desk});
+  const _SignedInArea({required this.session, required this.picker, required this.sharer, required this.desk});
+
+  final FileSharer sharer;
 
   final SessionController session;
   final TradebookPicker picker;
@@ -104,7 +119,8 @@ class _SignedInAreaState extends State<_SignedInArea> {
       key: _navigator,
       onGenerateRoute: (settings) => MaterialPageRoute<void>(
         settings: settings,
-        builder: (_) => Workspace(session: widget.session, picker: widget.picker, desk: widget.desk),
+        builder: (_) =>
+            Workspace(session: widget.session, picker: widget.picker, sharer: widget.sharer, desk: widget.desk),
       ),
     ),
   );

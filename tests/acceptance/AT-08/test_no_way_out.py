@@ -44,6 +44,7 @@ async def _only_an_estimate(platform: Any, workspace: Any, evidence: dict[str, A
     assert (placed["mode"], placed["simulated"]) == ("PAPER", True), placed
 
 
+@pytest.mark.req("V3-01.11")
 @pytest.mark.scenario("AT-08.02")
 async def test_every_request_that_names_a_mode_or_venue_refuses_a_live_one(
     platform: Any, busy: Any

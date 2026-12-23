@@ -9,8 +9,8 @@
 ARG PYTHON_VERSION=3.12
 
 FROM python:${PYTHON_VERSION}-slim AS build
-ARG SERVICE
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN pip install --no-cache-dir uv==0.11.32
 WORKDIR /src
 COPY pyproject.toml uv.lock ./
@@ -20,11 +20,10 @@ COPY services services
 COPY adapters adapters
 RUN test -f packages/contracts/python/src/aadhi_contracts/_generated/models.py \
     || (echo "Run 'make contracts' before building images" >&2; exit 1)
-RUN uv venv /opt/venv \
- && uv export --frozen --no-dev --no-emit-workspace --package "aadhi-${SERVICE}" -o /tmp/requirements.txt \
- && uv pip install --python /opt/venv/bin/python --no-cache -r /tmp/requirements.txt \
- && uv pip install --python /opt/venv/bin/python --no-cache --no-deps \
-      ./packages/contracts/python ./packages/sdk/python "./services/${SERVICE}"
+ARG SERVICE
+# The service and everything its pyproject.toml names, at the locked versions: outside
+# packages and the packages of this repository alike (an adapter, another service's code).
+RUN uv sync --frozen --no-dev --no-editable --no-cache --package "aadhi-${SERVICE}"
 # Only this service's migrations go into its image (a service may have none yet).
 RUN mkdir -p /src/migrations \
  && if [ -d "services/${SERVICE}/migrations" ]; then cp -r "services/${SERVICE}/migrations/." /src/migrations/; fi

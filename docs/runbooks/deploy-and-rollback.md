@@ -2,7 +2,8 @@
 
 ## Deploy
 
-1. The change is merged to `main` and every check passed.
+1. The change is merged to `main` and every check passed, the **Stack** workflow included: it
+   runs these same steps, with a backup, a restore and a roll back, on a throwaway machine.
 2. Build the images of that commit: on GitHub open Actions, **Images**, **Run workflow**,
    branch `main`. It builds, signs and stores one image per service, the web app and the edge,
    tagged with the newest commit on `main`. Wait until it has finished and use the commit

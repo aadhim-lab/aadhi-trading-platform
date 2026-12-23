@@ -45,3 +45,11 @@ scenarios:
     evidence: external
     due: later
     needs: "The owner's real broker statements"
+  - id: AT-07.11
+    proves: "Gross and net, realised and unrealised returns follow their stated formulas, and starting cash is never counted as profit"
+    evidence: automated
+    due: beta
+  - id: AT-07.12
+    proves: "A report is a frozen, hashed snapshot: later trades do not change it, its link works only for those who may see the account, and it expires"
+    evidence: automated
+    due: beta
