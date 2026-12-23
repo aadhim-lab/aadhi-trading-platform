@@ -12,9 +12,11 @@ export const copy = {
   trade: "Trade",
   portfolio: "Portfolio",
   importTrades: "Import trades",
+  costs: "Costs",
   more: "More",
   accounts: "Accounts",
   risk: "Risk",
+  decision: "Decision record",
   audit: "Audit trail",
   people: "People",
   settings: "Settings",
@@ -190,12 +192,25 @@ export const MANDATE_STATUS: Record<Schemas["Mandate"]["status"], string> = {
   EXPIRED: "Expired",
 };
 
+/** Where a charge comes from. An estimate is never shown without this beside it. */
+export const COST_SOURCE: Record<Schemas["CostSource"], string> = {
+  RECORDED: "Recorded with the fill",
+  SCHEDULE_ESTIMATE: "Estimate, not confirmed",
+  NONE: "Not known",
+};
+
+export const FEE_BASIS: Record<Schemas["FeeScheduleBasis"], string> = {
+  SOURCED: "Read from a public page, not confirmed by you",
+  ASSUMED: "Placeholder rates, not confirmed",
+};
+
 export const COST_COMPONENT = {
   brokerage: "Brokerage",
   exchange_fees: "Exchange charges",
   taxes: "Taxes",
   stamp_duty: "Stamp duty",
   regulatory_fees: "Regulator fees",
+  depository: "Depository charge",
   spread: "Spread",
   slippage: "Slippage",
   funding: "Funding",
@@ -273,3 +288,54 @@ const RISK_CHECK: Record<string, string> = {
 export function riskCheckText(check: string): string {
   return RISK_CHECK[check] ?? humanize(check);
 }
+
+export const DECISION: Record<Schemas["DecisionCode"], string> = {
+  RECEIVED: "Received",
+  VALIDATING: "Being checked",
+  ELIGIBILITY_CHECKED: "Eligibility checked",
+  PROPOSED: "Proposed",
+  APPROVED: "Approved",
+  REVIEW: "Waiting for a person",
+  NO_TRADE: "No trade",
+  REJECTED: "Rejected",
+  EXPIRED: "Expired",
+};
+
+export const RECORD_EVENT: Record<Schemas["PassportEventType"], string> = {
+  CANDIDATE_ADMITTED: "Request received",
+  VALIDATION_ATTESTED: "Validation recorded",
+  ELIGIBILITY_CHECKED: "Eligibility checked",
+  PROPOSED: "Proposal sent to risk",
+  RISK_DECIDED: "Risk check done",
+  DECISION_MADE: "Decision made",
+  ORDER_STATE: "Order changed",
+  FILL: "Order filled",
+  RECONCILED: "Checked against the ledger",
+  CORRECTION: "Correction added",
+};
+
+export const RECORD_FORMAT: Record<Schemas["PassportExportFormat"], string> = {
+  JSON_MANIFEST: "Signed record (JSON)",
+  PDF: "PDF",
+  CSV: "CSV",
+};
+
+export const VERIFICATION: Record<Schemas["PassportVerification"]["status"], string> = {
+  VALID: "Every signature is valid and nothing is missing.",
+  TAMPERED: "An event was altered after it was signed.",
+  EVENT_MISSING: "An event is missing.",
+  REORDERED: "The events are not in their original order.",
+  UNKNOWN_KEY: "An event was signed with a key that is not known.",
+  REVOKED_KEY: "An event was signed with a key that was withdrawn.",
+  BAD_SIGNATURE: "A signature does not match.",
+  UNSUPPORTED_VERSION: "This record has a version that cannot be checked.",
+};
+
+export const ABSENCE: Record<Schemas["AbsenceReason"], string> = {
+  NOT_APPLICABLE: "Does not apply",
+  NOT_YET_AVAILABLE: "Not available yet",
+  NOT_LICENSED: "No licensed price",
+  NOT_PROVIDED: "Not in the source",
+  REDACTED: "Hidden",
+  UNVERIFIABLE: "Cannot be checked",
+};

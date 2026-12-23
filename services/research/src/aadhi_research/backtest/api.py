@@ -1,0 +1,61 @@
+"""HTTP routes of the backtester (``packages/contracts/openapi/research.yaml``)."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from aadhi_contracts import models
+from aadhi_contracts.base import IdStr
+from aadhi_sdk.auth import CurrentPrincipal
+from fastapi import APIRouter, BackgroundTasks, Query, Request
+
+from aadhi_research.backtest.service import BacktestService
+
+__all__ = ["build_router"]
+
+Cursor = Annotated[str | None, Query(max_length=512)]
+Limit = Annotated[int, Query(ge=1, le=500)]
+
+
+def _token(request: Request) -> str:
+    # Already verified by CurrentPrincipal. Passed on so the data service applies the
+    # caller's own entitlements to the prices a backtest reads.
+    return request.headers.get("authorization", "").partition(" ")[2].strip()
+
+
+def build_router(service: BacktestService) -> APIRouter:
+    router = APIRouter(tags=["backtests"])
+
+    @router.get("/v1/cost-models", response_model=models.CostModelList, operation_id="listCostModels")  # fmt: skip
+    async def list_cost_models(principal: CurrentPrincipal) -> models.CostModelList:
+        return service.cost_models(principal)
+
+    @router.get("/v1/backtests", response_model=models.BacktestPage, operation_id="listBacktests")
+    async def list_backtests(
+        principal: CurrentPrincipal, strategy_id: IdStr | None = None, cursor: Cursor = None, limit: Limit = 50
+    ) -> models.BacktestPage:  # fmt: skip
+        return await service.list(principal, strategy_id, cursor, limit)
+
+    @router.post("/v1/backtests", status_code=202, response_model=models.Backtest, operation_id="createBacktest")  # fmt: skip
+    async def create_backtest(
+        principal: CurrentPrincipal, body: models.BacktestRequest, request: Request, background: BackgroundTasks
+    ) -> models.Backtest:  # fmt: skip
+        token = _token(request)
+        backtest, queued = await service.create(principal, token, body, request.headers["idempotency-key"])  # fmt: skip
+        if queued:
+            # Runs after the answer has been sent.
+            background.add_task(service.run_job, principal, token, backtest.backtest_id)
+        return backtest
+
+    @router.get("/v1/backtests/{backtest_id}", response_model=models.Backtest, operation_id="getBacktest")  # fmt: skip
+    async def get_backtest(principal: CurrentPrincipal, backtest_id: IdStr) -> models.Backtest:
+        return await service.get(principal, backtest_id)
+
+    @router.get(
+        "/v1/backtests/{backtest_id}/equity-curve", response_model=models.BacktestEquityCurve,
+        operation_id="getBacktestEquityCurve",
+    )  # fmt: skip
+    async def get_backtest_equity_curve(principal: CurrentPrincipal, backtest_id: IdStr) -> models.BacktestEquityCurve:  # fmt: skip
+        return await service.equity_curve(principal, backtest_id)
+
+    return router

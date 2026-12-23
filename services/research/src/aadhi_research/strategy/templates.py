@@ -1,0 +1,173 @@
+"""Starting points for the no-code builder.
+
+Each template is a complete, valid specification plus the list of values a person may
+change. A client draws its form from that list, so web and mobile need no knowledge of
+strategy kinds. Each template also says, before anyone starts, when that kind of strategy
+loses money.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Final
+
+from aadhi_contracts import models
+
+from aadhi_research.strategy.spec import parse_spec
+
+__all__ = ["TEMPLATES", "default_spec", "list_templates"]
+
+K = models.StrategyKind
+P = models.StrategyParameter
+
+_STOP = P(path="risk.stop_loss_pct", label="Stop loss", value_type="PERCENT", minimum="0.1", maximum="50",
+          help="Sell when the price is this far below the average cost.")  # fmt: skip
+_ALLOCATION = P(path="params.allocation_pct", label="Share of the account to use", value_type="PERCENT",
+                minimum="1", maximum="100")  # fmt: skip
+_INTERVAL = P(
+    path="interval", label="Candle size", value_type="CHOICE", choices=["15m", "1h", "1d"]
+)
+
+
+def _period(path: str, label: str) -> models.StrategyParameter:
+    return P(path=path, label=label, value_type="INTEGER", minimum="2", maximum="500")
+
+
+def _cmp(left: dict[str, Any], op: str, right: dict[str, Any]) -> dict[str, Any]:
+    return {"left": left, "op": op, "right": right}
+
+
+def _template(
+    template_id: str, kind: K, title: str, description: str, spec: dict[str, Any],
+    parameters: list[models.StrategyParameter], risks: list[str],
+) -> models.StrategyTemplate:  # fmt: skip
+    checked = parse_spec(spec, kind=kind).to_wire()  # a template that does not validate is a bug
+    return models.StrategyTemplate(
+        template_id=template_id, kind=kind, title=title, description=description, spec=checked,
+        parameters=parameters, risks=risks,
+    )  # fmt: skip
+
+
+TEMPLATES: Final[tuple[models.StrategyTemplate, ...]] = (
+    _template(
+        "trend-moving-average-cross", K.TREND_FOLLOWING, "Trend following: moving-average cross",
+        "Buy when a fast average of the price crosses above a slow one, sell when it crosses back.",
+        {
+            "params": {
+                "indicators": {"fast": {"type": "EMA", "period": 20}, "slow": {"type": "EMA", "period": 50}},
+                "entry": _cmp({"indicator": "fast"}, "CROSSES_ABOVE", {"indicator": "slow"}),
+                "exit": _cmp({"indicator": "fast"}, "CROSSES_BELOW", {"indicator": "slow"}),
+            },
+            "risk": {"stop_loss_pct": "8"},
+            "tunable": {"params.indicators.fast.period": [10, 20, 30], "params.indicators.slow.period": [50, 100]},
+        },
+        [_period("params.indicators.fast.period", "Fast average, bars"),
+         _period("params.indicators.slow.period", "Slow average, bars"), _ALLOCATION, _STOP, _INTERVAL],
+        ["Loses in sideways markets: each false signal costs a small loss plus trading costs.",
+         "Enters and leaves late by design, so it gives back part of every move."],
+    ),
+    _template(
+        "momentum-rate-of-change", K.MOMENTUM, "Momentum: rate of change",
+        "Buy when the price has risen strongly over a look-back period and is above its average; sell when the rise fades.",
+        {
+            "params": {
+                "indicators": {"change": {"type": "ROC", "period": 20}, "average": {"type": "SMA", "period": 50}},
+                "entry": {"all": [_cmp({"indicator": "change"}, "GT", {"value": "5"}),
+                                  _cmp({"price": "close"}, "GT", {"indicator": "average"})]},
+                "exit": _cmp({"indicator": "change"}, "LT", {"value": "0"}),
+            },
+            "risk": {"trailing_stop_pct": "10"},
+            "tunable": {"params.indicators.change.period": [10, 20, 40]},
+        },
+        [_period("params.indicators.change.period", "Look-back, bars"),
+         _period("params.indicators.average.period", "Average, bars"), _ALLOCATION,
+         P(path="risk.trailing_stop_pct", label="Trailing stop", value_type="PERCENT", minimum="0.5", maximum="50"),
+         _INTERVAL],
+        ["Buys after a rise, so a sharp reversal hits it at full size.",
+         "Trades often; costs can take most of the result."],
+    ),
+    _template(
+        "mean-reversion-rsi", K.MEAN_REVERSION, "Mean reversion: oversold bounce",
+        "Buy when the RSI shows the price is oversold, sell when it has recovered.",
+        {
+            "params": {
+                "indicators": {"rsi": {"type": "RSI", "period": 14}},
+                "entry": _cmp({"indicator": "rsi"}, "LT", {"value": "30"}),
+                "exit": _cmp({"indicator": "rsi"}, "GT", {"value": "55"}),
+            },
+            "risk": {"stop_loss_pct": "6"},
+        },
+        [_period("params.indicators.rsi.period", "RSI period, bars"),
+         P(path="params.entry.right.value", label="Buy below RSI", value_type="DECIMAL", minimum="5", maximum="50"),
+         P(path="params.exit.right.value", label="Sell above RSI", value_type="DECIMAL", minimum="40", maximum="95"),
+         _ALLOCATION, _STOP, _INTERVAL],
+        ["Buys falling prices: in a lasting downtrend it buys again and again on the way down.",
+         "Many small wins and occasional large losses."],
+    ),
+    _template(
+        "breakout-channel", K.BREAKOUT, "Breakout: new high",
+        "Buy when the price closes above the highest high of recent bars, sell when it closes below the lowest low.",
+        {
+            "params": {
+                "indicators": {"top": {"type": "HIGHEST", "period": 20, "source": "high"},
+                               "bottom": {"type": "LOWEST", "period": 10, "source": "low"}},
+                "entry": _cmp({"price": "close"}, "GT", {"indicator": "top", "offset": 1}),
+                "exit": _cmp({"price": "close"}, "LT", {"indicator": "bottom", "offset": 1}),
+            },
+            "risk": {"stop_loss_pct": "8"},
+        },
+        [_period("params.indicators.top.period", "Entry channel, bars"),
+         _period("params.indicators.bottom.period", "Exit channel, bars"), _ALLOCATION, _STOP, _INTERVAL],
+        ["Most breakouts fail; the strategy depends on a few large moves paying for many small losses."],
+    ),
+    _template(
+        "grid-range", K.GRID, "Grid: buy low, sell higher inside a range",
+        "Place buys at fixed price levels inside a range and sell each lot one level higher. Works on one instrument.",
+        {"params": {"lower": "90", "upper": "110", "levels": 11, "order_amount": "10000"},
+         "risk": {"stop_loss_pct": "5"}},
+        [P(path="params.lower", label="Lowest price", value_type="DECIMAL", minimum="0.00000001"),
+         P(path="params.upper", label="Highest price", value_type="DECIMAL", minimum="0.00000001"),
+         P(path="params.levels", label="Number of levels", value_type="INTEGER", minimum="2", maximum="200"),
+         P(path="params.order_amount", label="Amount per level", value_type="AMOUNT", minimum="1"),
+         P(path="risk.stop_loss_pct", label="Stop below the range", value_type="PERCENT", minimum="0.1", maximum="50"),
+         _INTERVAL],
+        ["If the price falls below the range the strategy is left holding everything it bought, at a loss.",
+         "If the price rises above the range it has sold everything and earns nothing more.",
+         "Each step must be wider than the cost of a buy and a sell, or every round trip loses money."],
+    ),
+    _template(
+        "dca-regular", K.DCA, "Regular buying (DCA)",
+        "Buy the same amount at a fixed rhythm, whatever the price.",
+        {"params": {"amount": "5000", "every_bars": 7}},
+        [P(path="params.amount", label="Amount per buy", value_type="AMOUNT", minimum="1"),
+         P(path="params.every_bars", label="Buy every N bars", value_type="INTEGER", minimum="1", maximum="10000"),
+         P(path="params.take_profit_pct", label="Take profit (optional)", value_type="PERCENT", minimum="0.5", maximum="1000"),
+         _INTERVAL],
+        ["It does not avoid a falling market; it only spreads the buying price over time.",
+         "It is not designed to earn more than investing the whole sum at once."],
+    ),
+    _template(
+        "rebalance-fixed-weights", K.REBALANCING, "Portfolio rebalancing",
+        "Hold fixed shares of several instruments and trade back to them when they drift. Set one weight per instrument.",
+        {"params": {"weights": {"ins_00000000000000000000000000": "50", "ins_00000000000000000000000001": "50"},
+                    "threshold_pct": "5"}},
+        [P(path="params.weights", label="Target share of each instrument, in percent", value_type="PERCENT",
+           help="An object of instrument ID to percent. Whatever is left stays in cash."),
+         P(path="params.threshold_pct", label="Rebalance when off target by", value_type="PERCENT", minimum="0.5", maximum="50"),
+         P(path="params.every_bars", label="Also rebalance every N bars (optional)", value_type="INTEGER", minimum="1", maximum="10000"),
+         _INTERVAL],
+        ["It sells what has risen and buys what has fallen, so it trails a single asset that keeps rising.",
+         "A tight threshold trades often and costs add up."],
+    ),
+)  # fmt: skip
+
+_BY_KIND: Final = {template.kind: template for template in TEMPLATES}
+
+
+def list_templates() -> models.StrategyTemplateList:
+    return models.StrategyTemplateList(items=list(TEMPLATES))
+
+
+def default_spec(kind: models.StrategyKind) -> dict[str, Any] | None:
+    """The template specification of a kind, or None when the kind has no template."""
+    template = _BY_KIND.get(kind)
+    return dict(template.spec) if template is not None else None

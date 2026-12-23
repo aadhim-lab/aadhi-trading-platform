@@ -1,6 +1,7 @@
 "use client";
 
 import type { Schemas } from "@aadhi/contracts";
+import Link from "next/link";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -175,6 +176,11 @@ function OrderDetail({ orderId, onOpen }: { orderId: string; onOpen: (orderId: s
         Placed <span className="num">{formatDateTime(order.created_at)}</span>, last changed{" "}
         <span className="num">{formatDateTime(order.updated_at)}</span>. Reference <span className="num break-all">{order.order_id}</span>
       </p>
+      {order.intent.decision_id ? (
+        <Link href={`/decisions/${order.intent.decision_id}`} className="inline-block text-sm font-medium text-accent-text hover:underline">
+          See the signed decision record
+        </Link>
+      ) : null}
       <FormError error={cancel.error} />
       {step === "cancel" && open ? (
         <div className="space-y-3 rounded-lg border border-line p-3">

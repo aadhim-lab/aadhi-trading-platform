@@ -166,8 +166,8 @@ class HttpMarket(_Client):
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
         try:
             data = await self._call(tenant_id, "GET", "/v1/markets/quotes", params={"instrument_ids": instrument_id})  # fmt: skip
-        except Refused:
-            return None
+        except (Refused, Unavailable):
+            return None  # no answer is no quote, and nothing fills without one
         items = data.get("items", []) if isinstance(data, dict) else []
         for item in items:
             quote = _parse(models.Quote, item)

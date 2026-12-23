@@ -1,0 +1,355 @@
+"""The code that runs a specification.
+
+These classes are the only strategy logic in the platform. A specification selects one and
+supplies its numbers; it cannot add behaviour. All of them are long only: they buy, hold and
+sell what they hold, which is what spot crypto and delivery equity allow.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from decimal import Decimal
+
+from aadhi_sdk.money import Rounding, quantize_to_step
+
+from aadhi_research.strategy.indicators import CONTEXT
+from aadhi_research.strategy.sdk import (
+    Context,
+    Decision,
+    Fill,
+    OrderRequest,
+    Position,
+    Strategy,
+    View,
+)
+from aadhi_research.strategy.spec import (
+    All,
+    AnyOf,
+    Comparison,
+    Condition,
+    DcaParams,
+    GridParams,
+    IndicatorSpec,
+    Not,
+    Operand,
+    RebalanceParams,
+    Risk,
+    RulesParams,
+    StrategySpec,
+)
+
+__all__ = ["BuyAndHold", "build_strategy", "evaluate"]
+
+_HUNDRED = Decimal(100)
+
+
+def _fraction(percent: Decimal) -> Decimal:
+    return CONTEXT.divide(percent, _HUNDRED)
+
+
+# -- rules -----------------------------------------------------------------------------
+
+
+def _read(operand: Operand, view: View, extra_offset: int = 0) -> Decimal | None:
+    if operand.value is not None:
+        return operand.value
+    offset = operand.offset + extra_offset
+    if operand.indicator is not None:
+        return view.indicator(operand.indicator, offset)
+    assert operand.price is not None
+    return view.price(operand.price, offset)
+
+
+def evaluate(condition: Condition, view: View) -> bool:
+    """Whether a rule holds on the latest bar of ``view``. Unknown values make it false."""
+    if isinstance(condition, All):
+        return all(evaluate(part, view) for part in condition.all)
+    if isinstance(condition, AnyOf):
+        return any(evaluate(part, view) for part in condition.any)
+    if isinstance(condition, Not):
+        return not evaluate(condition.not_, view)
+    assert isinstance(condition, Comparison)
+    left, right = _read(condition.left, view), _read(condition.right, view)
+    if left is None or right is None:
+        return False
+    if condition.op == "GT":
+        return left > right
+    if condition.op == "GTE":
+        return left >= right
+    if condition.op == "LT":
+        return left < right
+    if condition.op == "LTE":
+        return left <= right
+    before_left, before_right = _read(condition.left, view, 1), _read(condition.right, view, 1)
+    if before_left is None or before_right is None:
+        return False
+    if condition.op == "CROSSES_ABOVE":
+        return left > right and before_left <= before_right
+    return left < right and before_left >= before_right
+
+
+def _protective(risk: Risk, instrument_id: str, position: Position) -> list[OrderRequest]:
+    """Stop and take-profit orders that rest in the market while a position is open."""
+    orders = []
+    stops = []
+    if risk.stop_loss_pct is not None:
+        stops.append(position.average_cost * (1 - _fraction(risk.stop_loss_pct)))
+    if risk.trailing_stop_pct is not None:
+        stops.append(position.highest_close * (1 - _fraction(risk.trailing_stop_pct)))
+    if stops:
+        orders.append(
+            OrderRequest(instrument_id, "SELL", "STOP", sell_all=True, price=max(stops),
+                         tag=f"stop:{instrument_id}", reason="stop loss")
+        )  # fmt: skip
+    if risk.take_profit_pct is not None:
+        target = position.average_cost * (1 + _fraction(risk.take_profit_pct))
+        orders.append(
+            OrderRequest(instrument_id, "SELL", "LIMIT", sell_all=True, price=target,
+                         tag=f"take:{instrument_id}", reason="take profit")
+        )  # fmt: skip
+    return orders
+
+
+def _protective_tags(instrument_id: str) -> tuple[str, str]:
+    return (f"stop:{instrument_id}", f"take:{instrument_id}")
+
+
+class RuleStrategy:
+    def __init__(self, params: RulesParams, risk: Risk, instrument_ids: Sequence[str]) -> None:
+        self._params = params
+        self._risk = risk
+        self._share = CONTEXT.divide(_fraction(params.allocation_pct), Decimal(len(instrument_ids)))
+
+    @property
+    def indicators(self) -> Mapping[str, IndicatorSpec]:
+        return self._params.indicators
+
+    def on_fill(self, fill: Fill) -> None:
+        return None
+
+    def on_bar(self, context: Context) -> Decision:
+        orders: list[OrderRequest] = []
+        cancel: list[str] = []
+        for instrument_id, view in context.views.items():
+            position = context.positions.get(instrument_id)
+            if position is not None:
+                if self._params.exit is not None and evaluate(self._params.exit, view):
+                    cancel.extend(_protective_tags(instrument_id))
+                    orders.append(
+                        OrderRequest(instrument_id, "SELL", sell_all=True, reason="exit rule")
+                    )
+                else:
+                    orders.extend(_protective(self._risk, instrument_id, position))
+            elif evaluate(self._params.entry, view):
+                orders.append(
+                    OrderRequest(instrument_id, "BUY", quote_amount=context.equity * self._share,
+                                 reason="entry rule")
+                )  # fmt: skip
+        return Decision(orders, cancel)
+
+
+# -- grid ------------------------------------------------------------------------------
+
+
+class GridStrategy:
+    """Rest a buy at every level below the price; when one fills, rest a sell one level up."""
+
+    indicators: Mapping[str, IndicatorSpec] = {}
+
+    def __init__(self, params: GridParams, risk: Risk, instrument_id: str) -> None:
+        self._params = params
+        self._risk = risk
+        self._instrument_id = instrument_id
+        step = CONTEXT.divide(params.upper - params.lower, Decimal(params.levels - 1))
+        self._prices = [params.lower + step * k for k in range(params.levels)]
+        self._held = [Decimal(0)] * params.levels
+        self._stopped = False
+
+    def on_fill(self, fill: Fill) -> None:
+        kind, _, level = fill.tag.rpartition(":")
+        if kind == "grid:buy":
+            self._held[int(level)] += fill.quantity
+        elif kind == "grid:sell":
+            self._held[int(level)] -= fill.quantity
+
+    def on_bar(self, context: Context) -> Decision:
+        view = context.views.get(self._instrument_id)
+        if view is None or self._stopped:
+            return Decision()
+        close = view.close
+        resting = {order.tag for order in context.open_orders}
+        if self._risk.stop_loss_pct is not None and close < self._params.lower * (
+            1 - _fraction(self._risk.stop_loss_pct)
+        ):
+            # The price has left the range downwards: stop buying and get out.
+            self._stopped = True
+            orders = []
+            if self._instrument_id in context.positions:
+                orders.append(
+                    OrderRequest(self._instrument_id, "SELL", sell_all=True, reason="grid stop")
+                )
+            return Decision(orders, sorted(resting))
+        rules = context.rules[self._instrument_id]
+        orders = []
+        cancel = []
+        for level, price in enumerate(self._prices[:-1]):
+            held = self._held[level]
+            if held > 0:
+                if f"grid:buy:{level}" in resting:
+                    cancel.append(f"grid:buy:{level}")
+                orders.append(
+                    OrderRequest(self._instrument_id, "SELL", "LIMIT", quantity=held,
+                                 price=self._prices[level + 1], tag=f"grid:sell:{level}",
+                                 reason=f"grid level {level + 1}")
+                )  # fmt: skip
+            elif price < close and f"grid:buy:{level}" not in resting:
+                quantity = quantize_to_step(
+                    CONTEXT.divide(self._params.order_amount, price), rules.lot_size, Rounding.DOWN
+                )
+                if quantity > 0:
+                    orders.append(
+                        OrderRequest(self._instrument_id, "BUY", "LIMIT", quantity=quantity,
+                                     price=price, tag=f"grid:buy:{level}",
+                                     reason=f"grid level {level}")
+                    )  # fmt: skip
+        return Decision(orders, cancel)
+
+
+# -- dollar-cost averaging --------------------------------------------------------------
+
+
+class DcaStrategy:
+    indicators: Mapping[str, IndicatorSpec] = {}
+
+    def __init__(self, params: DcaParams, risk: Risk) -> None:
+        self._params = params
+        self._risk = risk
+        self._buys: dict[str, int] = {}
+
+    def on_fill(self, fill: Fill) -> None:
+        return None
+
+    def on_bar(self, context: Context) -> Decision:
+        orders: list[OrderRequest] = []
+        cancel: list[str] = []
+        due = context.step % self._params.every_bars == 0
+        for instrument_id, view in context.views.items():
+            position = context.positions.get(instrument_id)
+            target = self._params.take_profit_pct
+            if (
+                position is not None
+                and target is not None
+                and view.close >= position.average_cost * (1 + _fraction(target))
+            ):
+                cancel.extend(_protective_tags(instrument_id))
+                orders.append(
+                    OrderRequest(instrument_id, "SELL", sell_all=True, reason="take profit")
+                )
+                self._buys[instrument_id] = 0
+                continue
+            if position is not None:
+                orders.extend(_protective(self._risk, instrument_id, position))
+            bought = self._buys.get(instrument_id, 0)
+            if due and (self._params.max_buys is None or bought < self._params.max_buys):
+                self._buys[instrument_id] = bought + 1
+                orders.append(
+                    OrderRequest(instrument_id, "BUY", quote_amount=self._params.amount,
+                                 reason="scheduled buy")
+                )  # fmt: skip
+        return Decision(orders, cancel)
+
+
+# -- rebalancing ------------------------------------------------------------------------
+
+
+class RebalanceStrategy:
+    indicators: Mapping[str, IndicatorSpec] = {}
+
+    def __init__(self, params: RebalanceParams) -> None:
+        self._params = params
+
+    def on_fill(self, fill: Fill) -> None:
+        return None
+
+    def on_bar(self, context: Context) -> Decision:
+        weights = self._params.weights
+        if any(instrument_id not in context.views for instrument_id in weights):
+            return Decision()  # a price is missing; do nothing rather than guess
+        if context.equity <= 0:
+            return Decision()
+        gaps: dict[str, Decimal] = {}
+        for instrument_id, target in weights.items():
+            position = context.positions.get(instrument_id)
+            value = position.quantity * context.views[instrument_id].close if position else 0
+            current = CONTEXT.divide(value * _HUNDRED, context.equity)
+            gaps[instrument_id] = target - current
+        every = self._params.every_bars
+        scheduled = context.step == 0 or (every is not None and context.step % every == 0)
+        drifted = max(abs(gap) for gap in gaps.values()) >= self._params.threshold_pct
+        if not (scheduled or drifted):
+            return Decision()
+        sells: list[OrderRequest] = []
+        buys: list[OrderRequest] = []
+        for instrument_id, gap in gaps.items():
+            amount = abs(gap) * context.equity / _HUNDRED
+            if gap < 0:
+                rules = context.rules[instrument_id]
+                quantity = quantize_to_step(
+                    CONTEXT.divide(amount, context.views[instrument_id].close),
+                    rules.lot_size,
+                    Rounding.DOWN,
+                )
+                if quantity > 0:
+                    sells.append(
+                        OrderRequest(instrument_id, "SELL", quantity=quantity, reason="rebalance")
+                    )
+            elif gap > 0:
+                buys.append(
+                    OrderRequest(instrument_id, "BUY", quote_amount=amount, reason="rebalance")
+                )
+        return Decision([*sells, *buys])  # sells first, so their cash can pay for the buys
+
+
+# -- baseline ---------------------------------------------------------------------------
+
+
+class BuyAndHold:
+    """The simple baseline: buy every instrument in equal parts at the start and hold."""
+
+    indicators: Mapping[str, IndicatorSpec] = {}
+
+    def __init__(self, instrument_ids: Sequence[str]) -> None:
+        self._waiting = list(instrument_ids)
+        self._count = len(instrument_ids)
+
+    def on_fill(self, fill: Fill) -> None:
+        return None
+
+    def on_bar(self, context: Context) -> Decision:
+        orders = []
+        for instrument_id in [i for i in self._waiting if i in context.views]:
+            self._waiting.remove(instrument_id)
+            orders.append(
+                OrderRequest(instrument_id, "BUY",
+                             quote_amount=CONTEXT.divide(context.equity, Decimal(self._count)),
+                             reason="buy and hold")
+            )  # fmt: skip
+        return Decision(orders)
+
+
+def build_strategy(spec: StrategySpec, instrument_ids: Sequence[str]) -> Strategy:
+    """A fresh run of the strategy a specification describes."""
+    params = spec.params
+    if isinstance(params, RulesParams):
+        return RuleStrategy(params, spec.risk, instrument_ids)
+    if isinstance(params, GridParams):
+        if len(instrument_ids) != 1:
+            raise ValueError("a grid strategy trades exactly one instrument")
+        return GridStrategy(params, spec.risk, instrument_ids[0])
+    if isinstance(params, DcaParams):
+        return DcaStrategy(params, spec.risk)
+    if isinstance(params, RebalanceParams):
+        if set(params.weights) != set(instrument_ids):
+            raise ValueError("the weights must name exactly the instruments being traded")
+        return RebalanceStrategy(params)
+    raise ValueError(f"{spec.kind.value} strategies are not available in this release")

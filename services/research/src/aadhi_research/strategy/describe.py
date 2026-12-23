@@ -1,0 +1,132 @@
+"""A specification read back in plain language.
+
+The builder shows this next to the rules, and the plain-language drafter shows it as its
+interpretation, so that a person can check what will actually run.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from aadhi_contracts.base import format_decimal
+
+from aadhi_research.strategy.spec import (
+    All,
+    AnyOf,
+    Comparison,
+    Condition,
+    DcaParams,
+    GridParams,
+    Not,
+    Operand,
+    RebalanceParams,
+    Risk,
+    RulesParams,
+    StrategySpec,
+)
+
+__all__ = ["summarise"]
+
+_INDICATOR = {
+    "SMA": "{period}-bar simple average of the {source}",
+    "EMA": "{period}-bar exponential average of the {source}",
+    "RSI": "{period}-bar RSI",
+    "ROC": "{period}-bar rate of change in percent",
+    "HIGHEST": "highest {source} of {period} bars",
+    "LOWEST": "lowest {source} of {period} bars",
+    "ATR": "{period}-bar average true range",
+    "BOLLINGER_UPPER": "upper Bollinger band ({period} bars, {width} deviations)",
+    "BOLLINGER_LOWER": "lower Bollinger band ({period} bars, {width} deviations)",
+}
+_OP = {
+    "GT": "is above", "GTE": "is at or above", "LT": "is below", "LTE": "is at or below",
+    "CROSSES_ABOVE": "crosses above", "CROSSES_BELOW": "crosses below",
+}  # fmt: skip
+
+
+def _n(value: Decimal) -> str:
+    return format_decimal(value)
+
+
+def _operand(operand: Operand, params: RulesParams) -> str:
+    if operand.value is not None:
+        return _n(operand.value)
+    if operand.indicator is not None:
+        spec = params.indicators[operand.indicator]
+        text = "the " + _INDICATOR[spec.type].format(
+            period=spec.period, source=spec.source, width=_n(spec.width)
+        )
+    else:
+        text = f"the {operand.price}"
+    if operand.offset:
+        text += f" {operand.offset} bar{'s' if operand.offset > 1 else ''} earlier"
+    return text
+
+
+def _condition(condition: Condition, params: RulesParams) -> str:
+    if isinstance(condition, All):
+        return " and ".join(f"({_condition(c, params)})" if not isinstance(c, Comparison) else _condition(c, params) for c in condition.all)  # fmt: skip
+    if isinstance(condition, AnyOf):
+        return " or ".join(f"({_condition(c, params)})" if not isinstance(c, Comparison) else _condition(c, params) for c in condition.any)  # fmt: skip
+    if isinstance(condition, Not):
+        return f"it is not true that ({_condition(condition.not_, params)})"
+    assert isinstance(condition, Comparison)
+    return f"{_operand(condition.left, params)} {_OP[condition.op]} {_operand(condition.right, params)}"
+
+
+def _risk(risk: Risk) -> list[str]:
+    parts = []
+    if risk.stop_loss_pct is not None:
+        parts.append(f"Sell if the price falls {_n(risk.stop_loss_pct)}% below the average cost.")
+    if risk.trailing_stop_pct is not None:
+        parts.append(f"Sell if the price falls {_n(risk.trailing_stop_pct)}% below its highest close since buying.")  # fmt: skip
+    if risk.take_profit_pct is not None:
+        parts.append(f"Sell if the price rises {_n(risk.take_profit_pct)}% above the average cost.")
+    return parts
+
+
+def summarise(spec: StrategySpec) -> str:
+    params = spec.params
+    interval = spec.interval.value
+    parts: list[str]
+    if isinstance(params, RulesParams):
+        parts = [f"On {interval} candles: buy when {_condition(params.entry, params)}."]
+        if params.exit is not None:
+            parts.append(f"Sell when {_condition(params.exit, params)}.")
+        parts.append(f"Uses up to {_n(params.allocation_pct)}% of the account, split equally between the instruments.")  # fmt: skip
+        parts += _risk(spec.risk)
+        if params.exit is None and not _risk(spec.risk):
+            parts.append("There is no exit rule and no stop: a position is held to the end.")
+    elif isinstance(params, GridParams):
+        parts = [
+            f"On {interval} candles: keep {params.levels} price levels between {_n(params.lower)} and {_n(params.upper)}.",
+            f"Buy {_n(params.order_amount)} worth at each level the price falls to, and sell that lot one level higher.",
+        ]
+        if spec.risk.stop_loss_pct is not None:
+            parts.append(f"Stop and sell everything if the price closes {_n(spec.risk.stop_loss_pct)}% below the lowest level.")  # fmt: skip
+        else:
+            parts.append(
+                "There is no stop: if the price falls below the range the strategy keeps what it bought."
+            )
+    elif isinstance(params, DcaParams):
+        every = "every bar" if params.every_bars == 1 else f"every {params.every_bars} bars"
+        parts = [f"On {interval} candles: buy {_n(params.amount)} worth of each instrument {every}, whatever the price."]  # fmt: skip
+        if params.max_buys is not None:
+            parts.append(f"Stop after {params.max_buys} buys.")
+        if params.take_profit_pct is not None:
+            parts.append(f"Sell everything when the price is {_n(params.take_profit_pct)}% above the average cost, then start again.")  # fmt: skip
+        parts += _risk(spec.risk)
+    else:
+        assert isinstance(params, RebalanceParams)
+        held = ", ".join(f"{_n(weight)}% in {instrument_id}" for instrument_id, weight in params.weights.items())  # fmt: skip
+        cash = Decimal(100) - sum(params.weights.values())
+        parts = [f"On {interval} candles: hold {held}" + (f" and {_n(cash)}% in cash." if cash > 0 else ".")]  # fmt: skip
+        parts.append(f"Trade back to these shares when any one is {_n(params.threshold_pct)} points away from its target.")  # fmt: skip
+        if params.every_bars is not None:
+            parts.append(f"Also rebalance every {params.every_bars} bars.")
+    if spec.tunable:
+        parts.append(
+            f"A walk-forward test may choose between values for: {', '.join(sorted(spec.tunable))}."
+        )
+    parts.append("Long only. Orders are simulated.")
+    return " ".join(parts)
