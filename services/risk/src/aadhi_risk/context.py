@@ -8,6 +8,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
@@ -22,9 +23,12 @@ from fastapi import Depends, Request
 from psycopg.types.json import Jsonb
 
 from aadhi_risk.limits import (
+    MAX_DEPTH_PARTICIPATION_PCT,
     MAX_OPEN_ORDERS_PER_INSTRUMENT,
     MAX_ORDERS_PER_INSTRUMENT_PER_DAY,
+    MAX_SPREAD_PCT,
     MAX_UNFILLED_ORDERS_PER_HOUR,
+    MAX_VOLUME_PARTICIPATION_PCT,
 )
 from aadhi_risk.ports import (
     DecisionRecord,
@@ -83,6 +87,13 @@ class Settings:
     max_open_orders_per_instrument: int = MAX_OPEN_ORDERS_PER_INSTRUMENT
     max_orders_per_instrument_per_day: int = MAX_ORDERS_PER_INSTRUMENT_PER_DAY
     max_unfilled_orders_per_hour: int = MAX_UNFILLED_ORDERS_PER_HOUR
+    # Liquidity (see ``limits.py``).
+    max_spread_pct: Decimal = MAX_SPREAD_PCT
+    max_depth_participation_pct: Decimal = MAX_DEPTH_PARTICIPATION_PCT
+    max_volume_participation_pct: Decimal = MAX_VOLUME_PARTICIPATION_PCT
+    require_liquidity_data: bool = False
+    """Refuse an order that adds exposure when the feed gives no displayed size or volume.
+    Off while the beta's simulated feeds do not all carry them; the gap is still recorded."""
 
 
 class Risk:
