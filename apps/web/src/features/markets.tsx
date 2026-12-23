@@ -2,6 +2,7 @@
 
 import type { Schemas } from "@aadhi/contracts";
 import { ArrowLeft, Search } from "lucide-react";
+import type { Route } from "next";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
@@ -13,10 +14,11 @@ import { SelectField, TextField } from "@/components/ui/field";
 import { Freshness } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, Loading } from "@/components/ui/states";
-import { cn } from "@/lib/cn";
 import { ASSET_CLASS, DATA_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { CorporateActionsCard } from "./corporate-actions";
+import { IntervalPicker } from "./interval-picker";
+import { NewsCard } from "./news";
 import { WatchCard } from "./watch";
 import { useCandles, useInstrument, useInstruments, useQuotes, PRICED_VENUE, type InstrumentFilter } from "@/lib/queries";
 
@@ -185,14 +187,6 @@ function formatOptional(value: string | null | undefined) {
   return value === null || value === undefined ? <span className="text-fg-muted">—</span> : formatQuantity(value);
 }
 
-const INTERVALS: ReadonlyArray<{ value: Interval; label: string }> = [
-  { value: "1m", label: "1 min" },
-  { value: "5m", label: "5 min" },
-  { value: "15m", label: "15 min" },
-  { value: "1h", label: "1 hour" },
-  { value: "1d", label: "1 day" },
-];
-
 export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
   const instrument = useInstrument(instrumentId);
   const quotes = useQuotes([instrumentId]);
@@ -272,30 +266,12 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
         <Card
           title="Price history"
           aside={
-            <fieldset>
-              <legend className="sr-only">Candle length</legend>
-              <div className="flex flex-wrap gap-1">
-                {INTERVALS.map((item) => (
-                  <label
-                    key={item.value}
-                    className={cn(
-                      "flex min-h-11 cursor-pointer items-center rounded-md px-2.5 text-xs font-semibold sm:min-h-7",
-                      "has-focus-visible:outline-2 has-focus-visible:outline-accent-text",
-                      interval === item.value ? "bg-accent-soft text-accent-text" : "text-fg-muted hover:bg-muted",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="interval"
-                      className="sr-only"
-                      checked={interval === item.value}
-                      onChange={() => setInterval(item.value)}
-                    />
-                    {item.label}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+            <>
+              <Link href={`/markets/compare?ids=${data.instrument_id}` as Route} className="inline-flex min-h-11 items-center text-xs font-semibold text-accent-text hover:underline sm:min-h-7">
+                Compare
+              </Link>
+              <IntervalPicker value={interval} onChange={setInterval} />
+            </>
           }
         >
           <History instrumentId={instrumentId} interval={interval} symbol={data.symbol} />
@@ -304,6 +280,8 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
         <WatchCard instrument={data} hasPrice={Boolean(quote?.last)} />
 
         <CorporateActionsCard instrument={data} />
+
+        <NewsCard instrument={data} />
 
         <Card title="Trading rules">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm md:grid-cols-4">

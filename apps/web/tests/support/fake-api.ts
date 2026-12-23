@@ -89,6 +89,7 @@ export interface FakeState {
   costReports: Record<string, S["TcaReport"][]>;
   alerts: S["Alert"][];
   watchlists: S["Watchlist"][];
+  news: S["NewsList"];
   priceAlerts: S["PriceAlert"][];
   corporateActions: S["CorporateAction"][];
   reports: S["Report"][];
@@ -291,6 +292,7 @@ export function seed(): FakeState {
     costReports: {},
     alerts: [],
     watchlists: [],
+    news: { available: false, reason: "OFF", items: [] },
     priceAlerts: [],
     corporateActions: [],
     reports: [],
@@ -1225,6 +1227,18 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const wanted = (url.searchParams.get("instrument_ids") ?? "").split(",");
         return json({ items: state.quotes.filter((item) => wanted.includes(item.instrument_id)) } satisfies S["QuoteList"]);
       }
+      if (path === "/v1/markets/candles/compare" && method === "GET") {
+        return json({
+          interval: url.searchParams.get("interval") as S["CandleInterval"],
+          from: T0,
+          to: T0,
+          as_of: T0,
+          series: url.searchParams.get("instrument_ids")!.split(",").map((instrument_id, index) => ({
+            instrument_id, data_source: "SYNTHETIC", simulated: true, items: index === 0 ? state.candles : state.candles.slice(1),
+          })),
+        } satisfies S["CandleSeriesSet"]);
+      }
+      if (path === "/v1/markets/news" && method === "GET") return json(state.news);
       if (path === "/v1/markets/candles" && method === "GET") {
         const instrument = state.instruments.find((item) => item.instrument_id === url.searchParams.get("instrument_id"));
         if (!instrument) return problem(404, "NOT_FOUND", "No such instrument");

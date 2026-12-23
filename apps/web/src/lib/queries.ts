@@ -1154,3 +1154,37 @@ export function useChangeCorporateAction(instrumentId: string) {
     onSettled: () => queries.invalidateQueries({ queryKey: ["corporate-actions", instrumentId] }),
   });
 }
+
+/** Several instruments over the same time, so that their charts line up. */
+export function useCandleSeries(ids: readonly string[], interval: Schemas["CandleInterval"]) {
+  const api = useApi();
+  return useQuery<Schemas["CandleSeriesSet"]>({
+    queryKey: ["candle-series", ids, interval] as const,
+    enabled: ids.length > 0,
+    refetchInterval: Math.min(INTERVAL_SECONDS[interval] * 1000, 60_000),
+    // The charts stay while one is added or removed.
+    placeholderData: (previous, query) => (query?.queryKey[2] === interval ? previous : undefined),
+    queryFn: async ({ signal }) => {
+      const to = new Date();
+      const from = new Date(to.getTime() - INTERVAL_SECONDS[interval] * 1000 * CHART_CANDLES * 4);
+      return unwrap(
+        await api.GET("/v1/markets/candles/compare", {
+          params: { query: { instrument_ids: [...ids], interval, from: from.toISOString(), to: to.toISOString(), limit: 500 } },
+          // The contract takes one comma-separated value, not a repeated parameter.
+          querySerializer: { array: { style: "form", explode: false } },
+          signal,
+        }),
+      );
+    },
+  });
+}
+
+export function useNews(instrumentId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["news", instrumentId] as const,
+    enabled: instrumentId !== null,
+    staleTime: 300_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/markets/news", { params: { query: { instrument_id: instrumentId!, limit: 10 } }, signal })),
+  });
+}

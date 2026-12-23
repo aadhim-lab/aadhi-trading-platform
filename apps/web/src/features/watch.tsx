@@ -2,10 +2,11 @@
 
 import type { Schemas } from "@aadhi/contracts";
 import { ArrowDown, ArrowLeft, ArrowUp, X } from "lucide-react";
+import type { Route } from "next";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SelectField, TextField } from "@/components/ui/field";
 import { PageHeader } from "@/components/ui/page";
@@ -14,6 +15,7 @@ import { useIdempotencyKey } from "@/lib/api";
 import { copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity, isMultipleOf, isPositiveDecimal, plainDecimal } from "@/lib/format";
 import { useChangeAlert, useChangeWatchlist, usePriceAlerts, useQuotes, useWatchlists, type AlertChange, type WatchlistChange } from "@/lib/queries";
+import { MOST_COMPARED } from "./compare";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
 
@@ -115,9 +117,16 @@ function ListCard({ list }: { list: Watchlist }) {
     <Card
       title={list.name}
       aside={
+        <>
+          {list.instrument_ids.length > 1 ? (
+            <Link href={`/markets/compare?ids=${list.instrument_ids.slice(0, MOST_COMPARED).join(",")}` as Route} aria-label={`Compare charts of ${list.name}`} className={buttonClass("secondary", "sm")}>
+              Compare
+            </Link>
+          ) : null}
         <Button size="sm" aria-label={mode === "view" ? `Edit ${list.name}` : `Done editing ${list.name}`} onClick={() => setMode(mode === "view" ? "edit" : "view")}>
           {mode === "view" ? "Edit" : "Done"}
         </Button>
+        </>
       }
     >
       {list.instrument_ids.length === 0 ? <p className="text-sm text-fg-muted">Nothing in this list yet. Press Edit to add an instrument.</p> : null}
