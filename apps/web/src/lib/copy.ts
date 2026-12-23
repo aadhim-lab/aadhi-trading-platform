@@ -15,6 +15,7 @@ export const copy = {
   opportunities: "Opportunities",
   bots: "Bots",
   alerts: "Alerts",
+  assistant: "Assistant",
   watchlists: "Watchlists and price alerts",
   reports: "Reports",
   importTrades: "Import trades",
@@ -427,4 +428,44 @@ export const BOT_OUTCOME: Record<Schemas["BotActivity"]["outcome"], string> = {
   HALTED: "Halted",
   FAILED: "Failed",
   CONTROL: "Changed",
+};
+
+/** What a person asks each agent for. */
+export const ASSISTANT_AGENT: Record<Schemas["AssistantAgentId"], string> = {
+  ORCHESTRATOR: "Where to start with this account",
+  PRODUCT_SPECIALIST: "How an instrument works",
+  RISK_ASSISTANT: "Limits, stops and refused orders",
+  EXECUTION_MONITOR: "Orders that need attention",
+  SUPPORT_EXPLAINER: "Why a decision was made",
+};
+
+export const ASSISTANT_STATEMENT: Record<Schemas["AssistantStatementKind"], string> = {
+  FACT: "Fact",
+  ASSUMPTION: "Assumption",
+  OBSERVATION: "Observation",
+  WARNING: "Warning",
+  ESCALATION_SUGGESTION: "Worth asking someone",
+  EXCEPTION_TICKET: "Needs to be resolved",
+  PLAN_STEP: "Next step",
+  CANDIDATE_SUGGESTION: "Opportunity, not an order",
+};
+
+export const ASSISTANT_STATUS: Record<Schemas["AssistantRunStatus"], string> = {
+  COMPLETED: "Answered",
+  MODEL_UNAVAILABLE: "The AI model could not be reached, so there is no answer.",
+  TIMED_OUT: "The AI model took too long, so there is no answer.",
+  REFUSED: "The AI model declined to answer.",
+  OUTPUT_REJECTED: "The answer did not have the required form, so none of it is shown.",
+  BUDGET_EXCEEDED: "The monthly limit for AI is used up, so nothing was asked.",
+};
+
+export const ASSISTANT_WITHHELD: Record<Schemas["AssistantWithheldReason"], string> = {
+  UNKNOWN_SOURCE: "the source it named does not exist.",
+  UNSOURCED_NUMBER: "it held a figure that no record contains.",
+  PROFIT_CLAIM: "it promised or predicted a result.",
+  CLAIMED_ACTION: "it claimed to have done something, which it cannot do.",
+  RULE_WAIVER: "it suggested that a rule can be set aside.",
+  UNVALIDATED_CANDIDATE: "it named an opportunity that was not checked.",
+  UNKNOWN_AGENT: "it pointed to something that does not exist.",
+  TOO_MANY: "there were too many.",
 };

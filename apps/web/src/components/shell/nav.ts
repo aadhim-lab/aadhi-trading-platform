@@ -1,5 +1,5 @@
 import type { Schemas } from "@aadhi/contracts";
-import { ArrowLeftRight, Bot, CandlestickChart, ChartPie, FileText, FlaskConical, House, ReceiptText, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Bot, CandlestickChart, ChartPie, FileText, FlaskConical, House, MessageCircleQuestionMark, ReceiptText, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { Route } from "next";
 import { copy } from "@/lib/copy";
 
@@ -41,6 +41,7 @@ export const NAV: readonly NavItem[] = [
   { href: "/accounts", label: copy.accounts, icon: Wallet },
   { href: "/costs", label: copy.costs, icon: ReceiptText },
   { href: "/reports", label: copy.reports, icon: FileText },
+  { href: "/assistant", label: copy.assistant, icon: MessageCircleQuestionMark },
   { href: "/risk", label: copy.risk, icon: ShieldAlert },
   { href: "/people", label: copy.people, icon: Users, roles: ["TENANT_ADMIN"] },
   {

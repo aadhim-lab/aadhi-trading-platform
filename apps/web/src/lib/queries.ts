@@ -1151,3 +1151,30 @@ export function useChangeAlert() {
     onSettled: () => queries.invalidateQueries({ queryKey: ["price-alerts"] }),
   });
 }
+
+export function useAssistantAgents() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["assistant-agents"] as const,
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/assistant/agents", { signal })),
+  });
+}
+
+export function useAssistantUsage() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["assistant-usage"] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/assistant/usage", { signal })),
+  });
+}
+
+export function useAskAssistant() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["AssistantRunRequest"]; key: string }) =>
+      unwrap(await api.POST("/v1/assistant/runs", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["assistant-usage"] }),
+  });
+}

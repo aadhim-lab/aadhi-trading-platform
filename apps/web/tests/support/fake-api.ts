@@ -88,6 +88,7 @@ export interface FakeState {
   costReports: Record<string, S["TcaReport"][]>;
   alerts: S["Alert"][];
   notes: S["JournalNote"][];
+  assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   priceAlerts: S["PriceAlert"][];
   reports: S["Report"][];
@@ -289,6 +290,10 @@ export function seed(): FakeState {
     costReports: {},
     alerts: [],
     notes: [],
+    assistant: {
+      status: { provider: "RULES", model: "agent rules", external_calls_enabled: false, reason: "No provider key is set." },
+      run: {},
+    },
     watchlists: [],
     priceAlerts: [],
     reports: [],
@@ -873,6 +878,30 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const armed: S["PriceAlert"] = { ...alert, status: "ACTIVE", triggered_at: null, triggered_price: null, expires_at: null };
         state.priceAlerts[index] = armed;
         return remember(armed, 200);
+      }
+      if (path === "/v1/assistant/agents" && method === "GET") {
+        const agent = (agent_id: S["AssistantAgentId"], subject: S["AssistantSubjectKind"]): S["AssistantAgent"] => ({
+          agent_id, subject, version: "1", purpose: "", reads: [], statement_kinds: [], data_classification: "CONFIDENTIAL",
+          timeout_seconds: 20, max_input_tokens: 24000, max_output_tokens: 2000, can_change_state: false,
+        });
+        return json({
+          status: state.assistant.status,
+          items: [agent("ORCHESTRATOR", "ACCOUNT"), agent("PRODUCT_SPECIALIST", "INSTRUMENT"), agent("RISK_ASSISTANT", "ACCOUNT"), agent("SUPPORT_EXPLAINER", "DECISION")],
+        } satisfies S["AssistantAgentList"]);
+      }
+      if (path === "/v1/assistant/usage" && method === "GET") {
+        return json({ month: "2026-12", runs: 4, input_tokens: 0, output_tokens: 0, token_limit: 2000000, tokens_remaining: 2000000, external_calls_enabled: false } satisfies S["AssistantUsage"]);
+      }
+      if (path === "/v1/assistant/runs" && method === "POST") {
+        const run: S["AssistantRun"] = {
+          ...(body as S["AssistantRunRequest"]),
+          run_id: id("run"), agent_version: "1", status: "COMPLETED", statements: [], sources: [], withheld: [], absences: [],
+          injection_suspected: false, provider: "RULES", model: "agent rules", usage: { input_tokens: 0, output_tokens: 0 },
+          trace: { trace_id: "t", prompt_sha256: "a".repeat(64), latency_ms: 1 }, requested_by: IDS.user, created_at: T0,
+          notice: "Statements about records. Not advice.", simulated: true,
+          ...state.assistant.run,
+        };
+        return remember(run, 201);
       }
       if (path === "/v1/journal/notes" && method === "GET") {
         const query = url.searchParams;
