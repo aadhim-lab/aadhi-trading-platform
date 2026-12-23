@@ -182,7 +182,7 @@ services:
       postgres: { condition: service_healthy }
       control: { condition: service_healthy }
 
-  # The AI gateway and its agents (ADR 0030). It is on the private network only, so it has
+  # The AI gateway and its agents (ADR 0034). It is on the private network only, so it has
   # no route to an outside model: none is called until a provider key, a monthly budget
   # and the egress network are added here together, as one reviewed change.
   assistant:
