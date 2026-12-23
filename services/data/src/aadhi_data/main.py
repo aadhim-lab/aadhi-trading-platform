@@ -17,8 +17,15 @@ from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
 
 from aadhi_data import __version__
-from aadhi_data.api import build_personal_router, build_router
+from aadhi_data.api import build_actions_router, build_personal_router, build_router
 from aadhi_data.clock import Clock, system_clock
+from aadhi_data.corporate_actions import (
+    ActionStore,
+    CorporateActions,
+    MemoryActionStore,
+    PostgresActionStore,
+    UnavailableActionStore,
+)
 from aadhi_data.events import EventSink, MarketEvents, MemoryEventSink
 from aadhi_data.instruments import InstrumentMaster, load_seed
 from aadhi_data.market import MarketService
@@ -44,6 +51,7 @@ def create_app(
     event_sink: EventSink | None = None,
     registry: Registry | None = None,
     personal_store: PersonalStore | None = None,
+    action_store: ActionStore | None = None,
     clock: Clock = system_clock,
 ) -> FastAPI:
     """Build the app.
@@ -70,7 +78,11 @@ def create_app(
                 [i for i in master.all() if i.venue == COINDCX], clock=clock
             )
             feeds[models.DataSource.EXCHANGE_PUBLIC_INTERNAL] = exchange_feed
-    database = database_from_env(SERVICE) if registry is None or personal_store is None else None
+    database = (
+        database_from_env(SERVICE)
+        if registry is None or personal_store is None or action_store is None
+        else None
+    )
     registry = registry or _default_registry(database)
     own_store = personal_store is None
     if personal_store is None:
@@ -78,6 +90,9 @@ def create_app(
     service = MarketService(master, feeds, monitor, registry=registry, clock=clock)
 
     personal = PersonalService(service, personal_store, clock=clock)
+    if action_store is None:
+        action_store = _default_action_store(database)
+    actions = CorporateActions(service, action_store, clock=clock)
     evaluator = AlertEvaluator(service, personal_store, clock=clock)
 
     async def feeds_ready() -> bool:
@@ -89,7 +104,11 @@ def create_app(
     app = create_service(
         SERVICE,
         version=__version__,
-        routers=[build_router(service), build_personal_router(personal)],
+        routers=[
+            build_router(service),
+            build_personal_router(personal),
+            build_actions_router(actions),
+        ],
         token_verifier=token_verifier or verifier_from_env(),
         readiness_checks={"instruments": _has(master), "feeds": feeds_ready},
     )
@@ -126,6 +145,13 @@ def _default_personal_store(database: Database | None) -> PersonalStore:
     if database is not None:
         return PostgresPersonalStore(database)
     store: PersonalStore = UnavailablePersonalStore() if _production() else MemoryPersonalStore()
+    return store
+
+
+def _default_action_store(database: Database | None) -> ActionStore:
+    if database is not None:
+        return PostgresActionStore(database)
+    store: ActionStore = UnavailableActionStore() if _production() else MemoryActionStore()
     return store
 
 

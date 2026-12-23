@@ -929,6 +929,18 @@ class Workspace:
         own = done["items"][0]["instrument"]["instrument_id"]
         self._own(own, account=False)
         await p.call("getInstrument", who, instrument_id=own)
+        # What the statement says happened to that security. One is kept, one removed.
+        for ex_date in ("2020-03-02", "2021-03-01"):
+            action = await p.call(
+                "recordCorporateAction", who,
+                json={"instrument_id": own, "type": "SPLIT", "ex_date": ex_date,
+                      "ratio_new": 2, "ratio_old": 1},
+            )  # fmt: skip
+            self._own(action["corporate_action_id"], account=False)
+        await p.call(
+            "removeCorporateAction", who, corporate_action_id=action["corporate_action_id"]
+        )
+        await p.call("listCorporateActions", who, params={"instrument_id": own})
         jobs = []
         for quantity in (10, 20):
             job = await p.call(

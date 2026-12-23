@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from aadhi_contracts import models
@@ -13,10 +13,11 @@ from aadhi_sdk.idempotency import key_of
 from fastapi import APIRouter, Header, Query, Request, Response
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
 
+from aadhi_data.corporate_actions import CorporateActions
 from aadhi_data.market import MarketService
 from aadhi_data.personal import PersonalService
 
-__all__ = ["build_personal_router", "build_router"]
+__all__ = ["build_actions_router", "build_personal_router", "build_router"]
 
 _IDS = TypeAdapter(list[IdStr])
 
@@ -207,5 +208,36 @@ def build_personal_router(service: PersonalService) -> APIRouter:
         body: models.PriceAlertRearm | None = None,
     ) -> models.PriceAlert:
         return await service.rearm_alert(principal, price_alert_id, body)
+
+    return router
+
+
+def build_actions_router(service: CorporateActions) -> APIRouter:
+    router = APIRouter(prefix="/v1/markets/corporate-actions", tags=["markets"])
+
+    @router.get("", response_model=models.CorporateActionList, operation_id="listCorporateActions")
+    async def list_actions(
+        principal: CurrentPrincipal,
+        instrument_id: IdStr,
+        start: Annotated[date | None, Query(alias="from")] = None,
+        end: Annotated[date | None, Query(alias="to")] = None,
+    ) -> models.CorporateActionList:
+        return await service.list(principal, instrument_id=instrument_id, start=start, end=end)
+
+    @router.post(
+        "",
+        response_model=models.CorporateAction,
+        status_code=201,
+        operation_id="recordCorporateAction",
+    )
+    async def record_action(
+        principal: CurrentPrincipal, body: models.CorporateActionInput, request: Request
+    ) -> models.CorporateAction:
+        return await service.record(principal, body, key_of(request))
+
+    @router.delete("/{corporate_action_id}", status_code=204, operation_id="removeCorporateAction")
+    async def remove_action(principal: CurrentPrincipal, corporate_action_id: IdStr) -> Response:
+        await service.remove(principal, corporate_action_id)
+        return Response(status_code=204)
 
     return router

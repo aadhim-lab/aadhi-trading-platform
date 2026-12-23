@@ -29,5 +29,6 @@ supersedes them and says so.
 | [0024](0024-order-manager-and-the-simulated-venue.md) | Order manager: risk first, a signed record, one send, and a simulated venue |
 | [0026](0026-alerts-from-events-in-the-control-service.md) | Alerts are made from events, in the control service |
 | [0028](0028-watchlists-and-price-alerts.md) | Watchlists and price alerts |
+| [0029](0029-corporate-actions.md) | Corporate actions |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.
