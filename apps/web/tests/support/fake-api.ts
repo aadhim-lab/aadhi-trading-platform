@@ -88,6 +88,8 @@ export interface FakeState {
   costReports: Record<string, S["TcaReport"][]>;
   alerts: S["Alert"][];
   notes: S["JournalNote"][];
+  watchlists: S["Watchlist"][];
+  priceAlerts: S["PriceAlert"][];
   reports: S["Report"][];
   /** What running a decision again answers. */
   replay: Partial<S["ScenarioJob"]>;
@@ -287,6 +289,8 @@ export function seed(): FakeState {
     costReports: {},
     alerts: [],
     notes: [],
+    watchlists: [],
+    priceAlerts: [],
     reports: [],
     replay: {},
     strategies: [],
@@ -819,6 +823,56 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/tca/orders" && method === "GET") {
         return json({ items: state.costReports[url.searchParams.get("account_id") ?? ""] ?? [] } satisfies S["TcaReportPage"]);
+      }
+      if (path === "/v1/markets/watchlists" && method === "GET") return json({ items: state.watchlists } satisfies S["WatchlistList"]);
+      if (path === "/v1/markets/watchlists" && method === "POST") {
+        const input = body as S["WatchlistInput"];
+        const list: S["Watchlist"] = { watchlist_id: id("wls"), name: input.name, instrument_ids: input.instrument_ids ?? [], version: 1, created_at: T0, updated_at: T0 };
+        state.watchlists.push(list);
+        return remember(list, 201);
+      }
+      if ((found = match(/^\/v1\/markets\/watchlists\/([^/]+)$/)) && method !== "GET") {
+        const index = state.watchlists.findIndex((item) => item.watchlist_id === found![1]);
+        const list = state.watchlists[index];
+        if (!list) return problem(404, "NOT_FOUND", "Watchlist not found");
+        if (method === "DELETE") {
+          state.watchlists.splice(index, 1);
+          return remember(null, 204);
+        }
+        if (request.headers.get("if-match") !== `"${list.version}"`) return problem(412, "PRECONDITION_FAILED", "The list was changed meanwhile");
+        const input = body as S["WatchlistInput"];
+        const next: S["Watchlist"] = { ...list, name: input.name, instrument_ids: input.instrument_ids ?? [], version: list.version + 1 };
+        state.watchlists[index] = next;
+        return remember(next, 200);
+      }
+      if (path === "/v1/markets/price-alerts" && method === "GET") return json({ items: state.priceAlerts } satisfies S["PriceAlertPage"]);
+      if (path === "/v1/markets/price-alerts" && method === "POST") {
+        const alert: S["PriceAlert"] = {
+          ...(body as S["PriceAlertInput"]),
+          price_alert_id: id("pal"),
+          user_id: IDS.user,
+          symbol: "RELIANCE",
+          venue: "NSE",
+          currency: "INR",
+          status: "ACTIVE",
+          created_at: T0,
+          data_source: "SYNTHETIC",
+          simulated: true,
+        };
+        state.priceAlerts.unshift(alert);
+        return remember(alert, 201);
+      }
+      if ((found = match(/^\/v1\/markets\/price-alerts\/([^/]+)(\/rearm)?$/)) && method !== "GET") {
+        const index = state.priceAlerts.findIndex((item) => item.price_alert_id === found![1]);
+        const alert = state.priceAlerts[index];
+        if (!alert) return problem(404, "NOT_FOUND", "Price alert not found");
+        if (!found[2]) {
+          state.priceAlerts.splice(index, 1);
+          return remember(null, 204);
+        }
+        const armed: S["PriceAlert"] = { ...alert, status: "ACTIVE", triggered_at: null, triggered_price: null, expires_at: null };
+        state.priceAlerts[index] = armed;
+        return remember(armed, 200);
       }
       if (path === "/v1/journal/notes" && method === "GET") {
         const query = url.searchParams;

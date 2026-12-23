@@ -314,22 +314,32 @@ export function useInstruments(filter: InstrumentFilter) {
 }
 
 /** Latest quotes for up to 100 instruments, re-read every few seconds. */
+const QUOTES_AT_ONCE = 100;
+
 export function useQuotes(instrumentIds: readonly string[]) {
   const api = useApi();
-  const ids = [...instrumentIds].sort().slice(0, 100);
+  const ids = [...instrumentIds].sort();
   return useQuery({
     queryKey: ["quotes", ids] as const,
     enabled: ids.length > 0,
     refetchInterval: 5_000,
-    queryFn: async ({ signal }) =>
-      unwrap(
-        await api.GET("/v1/markets/quotes", {
-          params: { query: { instrument_ids: ids } },
-          // The contract takes one comma-separated value, not a repeated parameter.
-          querySerializer: { array: { style: "form", explode: false } },
-          signal,
-        }),
-      ).items,
+    queryFn: async ({ signal }) => {
+      // The service answers for at most 100 at a time. A row left out would wrongly read "No price".
+      const parts = Array.from({ length: Math.ceil(ids.length / QUOTES_AT_ONCE) }, (_, at) => ids.slice(at * QUOTES_AT_ONCE, (at + 1) * QUOTES_AT_ONCE));
+      const answers = await Promise.all(
+        parts.map(async (part) =>
+          unwrap(
+            await api.GET("/v1/markets/quotes", {
+              params: { query: { instrument_ids: part } },
+              // The contract takes one comma-separated value, not a repeated parameter.
+              querySerializer: { array: { style: "form", explode: false } },
+              signal,
+            }),
+          ),
+        ),
+      );
+      return answers.flatMap((answer) => answer.items);
+    },
   });
 }
 
@@ -1070,5 +1080,74 @@ export function useSaveNote() {
       else unwrap(await api.DELETE("/v1/journal/notes/{note_id}", { params }));
     },
     onSettled: () => queries.invalidateQueries({ queryKey: ["journal"] }),
+  });
+}
+
+export function useWatchlists() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["watchlists"] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/markets/watchlists", { signal })).items,
+  });
+}
+
+export type WatchlistChange =
+  | { kind: "create"; body: Schemas["WatchlistInput"] }
+  | { kind: "replace"; list: Schemas["Watchlist"]; body: Schemas["WatchlistInput"] }
+  | { kind: "delete"; list: Schemas["Watchlist"] };
+
+export function useChangeWatchlist() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ change, key }: { change: WatchlistChange; key: string }): Promise<void> => {
+      const header = { "Idempotency-Key": key };
+      if (change.kind === "create") {
+        unwrap(await api.POST("/v1/markets/watchlists", { params: { header }, body: change.body }));
+        return;
+      }
+      const path = { watchlist_id: change.list.watchlist_id };
+      if (change.kind === "delete") unwrap(await api.DELETE("/v1/markets/watchlists/{watchlist_id}", { params: { path, header } }));
+      else
+        unwrap(
+          await api.PUT("/v1/markets/watchlists/{watchlist_id}", {
+            params: { path, header: { ...header, "If-Match": `"${change.list.version}"` } },
+            body: change.body,
+          }),
+        );
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["watchlists"] }),
+  });
+}
+
+export function usePriceAlerts() {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["price-alerts"] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["PriceAlertPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(await api.GET("/v1/markets/price-alerts", { params: { query: { limit: 50, ...(pageParam ? { cursor: pageParam } : {}) } }, signal })),
+  });
+}
+
+export type AlertChange = { kind: "create"; body: Schemas["PriceAlertInput"] } | { kind: "rearm" | "delete"; id: string };
+
+export function useChangeAlert() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ change, key }: { change: AlertChange; key: string }): Promise<void> => {
+      const header = { "Idempotency-Key": key };
+      if (change.kind === "create") {
+        unwrap(await api.POST("/v1/markets/price-alerts", { params: { header }, body: change.body }));
+        return;
+      }
+      const path = { price_alert_id: change.id };
+      if (change.kind === "delete") unwrap(await api.DELETE("/v1/markets/price-alerts/{price_alert_id}", { params: { path, header } }));
+      else unwrap(await api.POST("/v1/markets/price-alerts/{price_alert_id}/rearm", { params: { path, header }, body: {} }));
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["price-alerts"] }),
   });
 }

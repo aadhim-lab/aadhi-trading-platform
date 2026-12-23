@@ -16,6 +16,7 @@ import { Empty, Failure, Loading } from "@/components/ui/states";
 import { cn } from "@/lib/cn";
 import { ASSET_CLASS, DATA_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
+import { WatchCard } from "./watch";
 import { useCandles, useInstrument, useInstruments, useQuotes, PRICED_VENUE, type InstrumentFilter } from "@/lib/queries";
 
 type Instrument = Schemas["Instrument"];
@@ -110,7 +111,16 @@ export function MarketsScreen() {
 
   return (
     <>
-      <PageHeader title={copy.markets}>Search every instrument the platform knows, with its latest price and where that price comes from.</PageHeader>
+      <PageHeader
+        title={copy.markets}
+        actions={
+          <Link href="/markets/watch" className={buttonClass("secondary")}>
+            {copy.watchlists}
+          </Link>
+        }
+      >
+        Search every instrument the platform knows, with its latest price and where that price comes from.
+      </PageHeader>
       <form onSubmit={search} className="mb-4 grid gap-3 sm:grid-cols-[1fr_12rem_auto] sm:items-end">
         <TextField
           label="Search"
@@ -289,6 +299,8 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
         >
           <History instrumentId={instrumentId} interval={interval} symbol={data.symbol} />
         </Card>
+
+        <WatchCard instrument={data} hasPrice={Boolean(quote?.last)} />
 
         <Card title="Trading rules">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm md:grid-cols-4">
