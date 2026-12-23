@@ -7,7 +7,7 @@ AADHI_STATE="${AADHI_STATE:-/var/lib/aadhi}"
 AADHI_REPO="${AADHI_REPO:-/opt/aadhi/repo}"
 # shellcheck disable=SC2034
 AADHI_SERVICES="control data ingress ledger oms passport replay research risk tca"
-export AADHI_SECRETS_DIR
+export AADHI_SECRETS_DIR AADHI_STATE
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 die() { say "ERROR: $*" >&2; exit 1; }

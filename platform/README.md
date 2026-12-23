@@ -17,7 +17,7 @@ simulation only, and no file here can change that.
 | `docker/web.Dockerfile`, `docker/edge.Dockerfile` | The web app and the edge proxy |
 | `edge/` | The edge proxy configuration and the generator of its routing table (`make edge-routes`) |
 | `server/` | `bootstrap.sh` (prepare a new server), `init-secrets.sh`, `deploy.sh`, `rollback.sh`, `status.sh`, `operator.sh` |
-| `backup/` | `backup.sh`, `restore-test.sh` and their timers |
+| `backup/` | `backup.sh`, `restore-test.sh`, `ship-log.sh`, `recover-to-latest.sh` and their timers |
 | `ci/` | `stack-check.sh`: starts every image with these same scripts on a machine that is thrown away (the Stack workflow) |
 | `monitoring/` | What is watched, the alerts and where they are sent |
 | `platform_tests/` | Runs the edge proxy and the backup scripts for real; checks the stack, alerts and scripts |

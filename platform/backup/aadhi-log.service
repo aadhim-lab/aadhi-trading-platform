@@ -1,0 +1,13 @@
+[Unit]
+Description=Ship the change log of the AADHI Quant AI database
+After=docker.service
+Requires=docker.service
+# Nothing to ship before the first deployment.
+ConditionPathExists=/var/lib/aadhi/releases.log
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/aadhi/server.env
+ExecStart=/opt/aadhi/repo/platform/backup/ship-log.sh
+PrivateTmp=true
+ProtectHome=true

@@ -251,6 +251,14 @@ services:
       - log_min_duration_statement=1000
       - -c
       - shared_buffers=${AADHI_PG_SHARED_BUFFERS:-1GB}
+      # The change log, handed over at least once a minute (platform/backup/ship-log.sh).
+      # Copying a piece again gives the same file, so a repeat after a crash is harmless.
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=60
+      - -c
+      - archive_command=cp %p /wal/.%f.part && sync /wal/.%f.part && mv /wal/.%f.part /wal/%f
     environment:
       POSTGRES_USER: aadhi_admin
       POSTGRES_DB: aadhi_quant
@@ -259,6 +267,7 @@ services:
     secrets: [postgres_admin_password]
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ${AADHI_STATE:-/var/lib/aadhi}/wal:/wal
       - ../postgres/init:/docker-entrypoint-initdb.d:ro
     networks: [backend]
     security_opt: ["no-new-privileges:true"]
@@ -390,7 +399,8 @@ networks:
   monitoring: { internal: true }
 
 volumes:
-  pgdata:
+  # After a recovery the database runs on another volume (docs/runbooks/backups.md).
+  pgdata: { name: "${AADHI_PGDATA_VOLUME:-aadhi-quant_pgdata}" }
   redpanda:
   edge-data:
   edge-config:

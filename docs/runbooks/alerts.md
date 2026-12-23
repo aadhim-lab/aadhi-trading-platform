@@ -92,6 +92,21 @@ Backups succeed but do not reach the second location. Check `AADHI_BACKUP_REMOTE
 `/etc/aadhi/server.env` and the credentials in `/etc/aadhi/rclone.conf`. Until this is
 fixed, losing the server loses the data.
 
+## ChangeLogNotShipped
+
+The database's change log has not left the database for more than five minutes. The hourly
+backup still runs, so losing the server now would cost up to an hour of data instead of
+minutes. `journalctl -u aadhi-log.service -n 50`, then run `ship-log.sh` by hand. The usual
+causes are a full disk and a second location that does not answer. If the message says that
+pieces are waiting inside the database, look at its log: it cannot write to
+`/var/lib/aadhi/wal`. Fix this the same day, because the waiting pieces fill the disk.
+
+## RecoveryTestTooOld
+
+Recovery to the last minute has not been proven for eight days.
+`journalctl -u aadhi-restore-test.service -n 100` and run `recover-to-latest.sh --test` by hand.
+A new full copy (`ship-log.sh --base`) helps when a piece of the log is missing.
+
 ## RestoreTestTooOld
 
 No backup has been proven restorable for eight days. `journalctl -u aadhi-restore-test.service -n 100`
