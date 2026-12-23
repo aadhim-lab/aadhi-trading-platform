@@ -495,3 +495,9 @@ export const CORPORATE_ACTION: Record<Schemas["CorporateActionType"], string> = 
   BONUS: "Bonus shares",
   SPLIT: "Split",
 };
+
+export const BOOK_CHECK: Record<Schemas["ReconciliationCheck"]["name"], string> = {
+  FILL: "Quantity filled",
+  POSITION: "Position held",
+  CASH: "Cash moved, with charges",
+};

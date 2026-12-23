@@ -19,6 +19,7 @@ import { canTrade } from "@/lib/roles";
 import { ORDER_TONE } from "./home";
 import { InstrumentName } from "./instrument-name";
 import { OrderNotes } from "./journal";
+import { OrderBooks } from "./order-books";
 import { Charges, OrderTerms } from "./order-ticket";
 
 type Order = Schemas["Order"];
@@ -183,6 +184,7 @@ function OrderDetail({ orderId, onOpen }: { orderId: string; onOpen: (orderId: s
           See the signed decision record
         </Link>
       ) : null}
+      {open ? null : <OrderBooks order={order} />}
       <OrderNotes accountId={order.account_id} subject={{ order_id: order.order_id, instrument_id: order.intent.instrument_id }} />
       <FormError error={cancel.error} />
       {step === "cancel" && open ? (

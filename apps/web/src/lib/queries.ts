@@ -1222,3 +1222,19 @@ export function useChangeCorporateAction(instrumentId: string) {
     onSettled: () => queries.invalidateQueries({ queryKey: ["corporate-actions", instrumentId] }),
   });
 }
+
+/** The newest comparison of an order with the ledger's books, which is the one that stands. Null before there is one. */
+export function useOrderReconciliation(accountId: string, orderId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["order-books", accountId, orderId] as const,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/reconciliations", {
+          params: { path: { account_id: accountId }, query: { order_id: orderId, limit: 1 } },
+          signal,
+        }),
+      ).items[0] ?? null,
+  });
+}

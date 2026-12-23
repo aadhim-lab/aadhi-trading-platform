@@ -89,6 +89,7 @@ export interface FakeState {
   costReports: Record<string, S["TcaReport"][]>;
   alerts: S["Alert"][];
   notes: S["JournalNote"][];
+  reconciliations: S["OrderReconciliation"][];
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   priceAlerts: S["PriceAlert"][];
@@ -293,6 +294,7 @@ export function seed(): FakeState {
     costReports: {},
     alerts: [],
     notes: [],
+    reconciliations: [],
     assistant: {
       status: { provider: "RULES", model: "agent rules", external_calls_enabled: false, reason: "No provider key is set." },
       run: {},
@@ -941,6 +943,9 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           ...state.assistant.run,
         };
         return remember(run, 201);
+      }
+      if (match(/^\/v1\/accounts\/([^/]+)\/reconciliations$/) && method === "GET") {
+        return json({ items: state.reconciliations.filter((item) => item.order_id === url.searchParams.get("order_id")) } satisfies S["OrderReconciliationPage"]);
       }
       if (path === "/v1/journal/notes" && method === "GET") {
         const query = url.searchParams;
