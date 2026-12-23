@@ -19,5 +19,6 @@ supersedes them and says so.
 | [0011](0011-acceptance-evidence.md) | Acceptance evidence: what a test run may claim |
 | [0012](0012-sign-in-sessions-and-service-identity.md) | Sign-in, sessions, roles, audit trail and service identity |
 | [0015](0015-market-data-sources-and-the-synthetic-market.md) | Market data sources and the synthetic market |
+| [0016](0016-risk-engine-reservations-and-halts.md) | Risk engine: pure rules, reservations under one lock, halts that persist |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.

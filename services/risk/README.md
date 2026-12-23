@@ -8,7 +8,7 @@ Independent, deterministic risk engine: limits, atomic reservations, mandates, h
 | Lane | Trading |
 | Contract | [`packages/contracts/openapi/risk.yaml`](../../packages/contracts/openapi/risk.yaml) |
 | Database schema | `risk` (own role `svc_risk`; no other service reads or writes it) |
-| Tables it will own | risk_policies, mandates, reservations, risk_decisions, halts |
+| Tables | risk_policies, mandates, account_books, positions, reservations, reservation_fills, risk_decisions, halts, outbox |
 | Events it produces | risk.decision/v1, risk.halt/v1 |
 | Events it consumes | order.state/v1, trade.fill/v1, market.quality/v1, reconcile.exception/v1 |
 
@@ -18,13 +18,49 @@ Fails closed: if risk cannot decide, the answer is no. Holds its own identity; A
 
 ## Status
 
-Foundation only: the service starts, answers `/healthz`, `/readyz` and `/version`, and
-serves nothing else. `make conformance` lists the contract operations still to build.
+Built (WP-12): all fourteen contract operations. Decision record:
+[ADR 0016](../../docs/adr/0016-risk-engine-reservations-and-halts.md).
+
+- **Rules** (`engine.py`): one pure function. Simulated mode, intent hash and expiry, order
+  terms, duplicates, order rate, halts, instrument, currency, lot, tick, minimum quantity and
+  notional, quote freshness, price collar, unknown orders, order size, position, gross
+  exposure, concentration, leverage, daily loss, drawdown, and the mandate of an automated
+  order (approval, expiry, scope, time window, capital, loss, leverage).
+- **Limits** (`limits.py`, `policies.py`): versioned per account, changed with `If-Match`
+  (`"0"` for the first version), under platform ceilings.
+- **Mandates** (`mandates.py`): proposed, approved by a second person in an organisation,
+  revocable at any time, never live.
+- **Kill switch** (`halts.py`, `signing.py`): platform, workspace, account, strategy version
+  and bot scopes; signed; one active halt per scope; resume by a person only.
+- **Decisions and reservations** (`reservations.py`): `reserve`, `confirm`, `unknown`,
+  `release`, all under the account's lock; every decision stored and published.
+- **What it asks others** (`ports.py`): prices and instrument terms from the data service,
+  the account's equity from the ledger.
+
+Not built yet: conversion between currencies, margin and options risk (later phase), loss
+streak and volatility triggers, market conduct checks, and the publisher that moves the
+outbox to the message bus.
+
+## Configuration
+
+| Variable | |
+|---|---|
+| `AADHI_DATABASE_URL` | PostgreSQL as `svc_risk`. Without it every data endpoint answers 503. |
+| `AADHI_AUTH_JWKS_URL` | The control service's key set. Without it every endpoint answers 401. |
+| `AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET` | How risk gets its own token for the data service and the ledger. |
+| `AADHI_DATA_URL`, `AADHI_LEDGER_URL` | Without either, every decision is a rejection. |
+| `AADHI_RISK_SIGNING_KEY` or `AADHI_RISK_SIGNING_KEY_FILE` | Ed25519 private key (PEM) that signs halts. |
+
+The service reports ready only when all of these are set and the database answers.
 
 ## Run
 
 ```
 make contracts
+uv run python -m aadhi_risk.cli migrate
 uv run uvicorn aadhi_risk.main:app --reload --port 8000
-uv run pytest services/risk
+uv run pytest services/risk tests/acceptance/AT-06
 ```
+
+Tests for a service that calls risk use `aadhi_risk.testing.RiskHarness`: the real
+application on a throwaway PostgreSQL, with prices and account value set by the test.
