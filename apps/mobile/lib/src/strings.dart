@@ -392,6 +392,13 @@ abstract final class Strings {
   static const positiveNumber = 'Enter a number above zero.';
   static const noBot = 'No bot may trade this account';
   static const noBotDetail = 'A bot needs an approved mandate with a capital limit, a loss limit and an end date.';
+  static const newBotPermission = 'New bot permission';
+  static const botPermissionIntro =
+      'This says what a bot may do on this account, and until when. It allows nothing until it is approved. '
+      'Every order still passes the risk checks and is simulated.';
+  static const noVersionForBot = 'No strategy has a saved version yet. Save one under Strategies first.';
+  static const lossWithinCapital = 'Enter a number above zero, and not more than the capital.';
+  static const proposePermission = 'Propose permission';
   static const capital = 'Capital';
   static const largestLoss = 'Largest loss';
   static const largestLeverage = 'Largest leverage';

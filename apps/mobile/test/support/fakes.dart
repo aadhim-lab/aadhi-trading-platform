@@ -358,6 +358,12 @@ class FakeServer {
         return _json(200, halts.first);
       }
       if (path == '/v1/risk/events') return _json(200, {'items': decisions, 'next_cursor': null});
+      if (path == '/v1/mandates' && posted) {
+        final proposer = (me['user'] as Map)['user_id'] as String;
+        final made = {...mandateJson(proposedBy: proposer), 'terms': body};
+        mandates = [made, ...mandates];
+        return _json(201, made);
+      }
       if (path == '/v1/mandates') return _json(200, {'items': mandates, 'next_cursor': null});
       if (path.startsWith('/v1/mandates/')) {
         final status = path.endsWith('/approve') ? 'APPROVED' : 'REVOKED';

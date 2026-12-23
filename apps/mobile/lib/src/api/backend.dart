@@ -308,6 +308,10 @@ class Backend {
   Future<List<api.Mandate>> mandates(String accountId) async =>
       (await _signedIn(() => _risk.listMandates(accountId: accountId, limit: 100))).items;
 
+  /// Asks for a permission. It allows nothing until it is approved.
+  Future<api.Mandate> proposeMandate(api.MandateCreate terms, {required String key}) =>
+      _signedIn(() => _risk.createMandate(key, terms));
+
   Future<api.Mandate> approveMandate(String mandateId, {required String key}) =>
       _signedIn(() => _risk.approveMandate(mandateId, key));
 
