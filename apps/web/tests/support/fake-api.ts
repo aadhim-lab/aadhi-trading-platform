@@ -84,6 +84,8 @@ export interface FakeState {
   verification: S["PassportVerification"];
   /** The largest order the stand-in accepts. Test arithmetic only. */
   maxOrderNotional: number;
+  costSummaries: Record<string, S["TcaSummary"]>;
+  costReports: Record<string, S["TcaReport"][]>;
   /** What the next uploaded file is said to contain. */
   nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues">;
   mfaEnrolled: boolean;
@@ -268,6 +270,8 @@ export function seed(): FakeState {
     exports: [],
     verification: { valid: true, status: "VALID", checked_events: 3 },
     maxOrderNotional: 100_000,
+    costSummaries: {},
+    costReports: {},
     mandates: [
       {
         mandate_id: "mdt_01jg2m4t6y8a0c2e4g6j8m0p2r",
@@ -744,6 +748,16 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         };
         state.policies[found[1]!] = policy;
         return remember(policy, 200);
+      }
+      if (path === "/v1/tca/summary" && method === "GET") {
+        const account = url.searchParams.get("account_id") ?? "";
+        return json(
+          state.costSummaries[account] ??
+            ({ account_id: account, cohorts: [], denominator_policy: "Every order is counted.", orders: 0, totals: [], simulated: true } satisfies S["TcaSummary"]),
+        );
+      }
+      if (path === "/v1/tca/orders" && method === "GET") {
+        return json({ items: state.costReports[url.searchParams.get("account_id") ?? ""] ?? [] } satisfies S["TcaReportPage"]);
       }
       if (path === "/v1/mandates" && method === "GET") {
         const account = url.searchParams.get("account_id");

@@ -575,6 +575,33 @@ export function useOrderHistory(accountId: string, state: Schemas["OrderState"] 
   });
 }
 
+export function useCostSummary(accountId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["cost-summary", accountId] as const,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/tca/summary", { params: { query: { account_id: accountId } }, signal })),
+  });
+}
+
+export function useCostReports(accountId: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["cost-reports", accountId] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["TcaReportPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/tca/orders", {
+          params: { query: { account_id: accountId, limit: 50, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
 export function useCancelOrder() {
   const api = useApi();
   const changed = useOrdersChanged();

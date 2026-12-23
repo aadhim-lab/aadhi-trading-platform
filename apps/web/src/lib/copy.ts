@@ -12,6 +12,7 @@ export const copy = {
   trade: "Trade",
   portfolio: "Portfolio",
   importTrades: "Import trades",
+  costs: "Costs",
   more: "More",
   accounts: "Accounts",
   risk: "Risk",
@@ -191,12 +192,25 @@ export const MANDATE_STATUS: Record<Schemas["Mandate"]["status"], string> = {
   EXPIRED: "Expired",
 };
 
+/** Where a charge comes from. An estimate is never shown without this beside it. */
+export const COST_SOURCE: Record<Schemas["CostSource"], string> = {
+  RECORDED: "Recorded with the fill",
+  SCHEDULE_ESTIMATE: "Estimate, not confirmed",
+  NONE: "Not known",
+};
+
+export const FEE_BASIS: Record<Schemas["FeeScheduleBasis"], string> = {
+  SOURCED: "Read from a public page, not confirmed by you",
+  ASSUMED: "Placeholder rates, not confirmed",
+};
+
 export const COST_COMPONENT = {
   brokerage: "Brokerage",
   exchange_fees: "Exchange charges",
   taxes: "Taxes",
   stamp_duty: "Stamp duty",
   regulatory_fees: "Regulator fees",
+  depository: "Depository charge",
   spread: "Spread",
   slippage: "Slippage",
   funding: "Funding",
@@ -315,4 +329,13 @@ export const VERIFICATION: Record<Schemas["PassportVerification"]["status"], str
   REVOKED_KEY: "An event was signed with a key that was withdrawn.",
   BAD_SIGNATURE: "A signature does not match.",
   UNSUPPORTED_VERSION: "This record has a version that cannot be checked.",
+};
+
+export const ABSENCE: Record<Schemas["AbsenceReason"], string> = {
+  NOT_APPLICABLE: "Does not apply",
+  NOT_YET_AVAILABLE: "Not available yet",
+  NOT_LICENSED: "No licensed price",
+  NOT_PROVIDED: "Not in the source",
+  REDACTED: "Hidden",
+  UNVERIFIABLE: "Cannot be checked",
 };
