@@ -1,9 +1,8 @@
 """Where strategies, their versions and backtests are kept.
 
-``InMemoryResearchStore`` serves tests and local development. The PostgreSQL store follows
-``migrations/0001_strategy_backtest.sql`` and is added with the shared tenant session
-helper from the control work package (ADR 0005). Every method takes the tenant from the
-verified caller; nothing is ever looked up without it.
+``InMemoryResearchStore`` serves tests and local development. ``pgstore.PostgresResearchStore``
+is the permanent store and follows ``migrations/0003_strategy_backtest.sql``. Every method
+takes the tenant from the verified caller; nothing is ever looked up without it.
 """
 
 from __future__ import annotations
@@ -13,8 +12,9 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 from aadhi_contracts import models
+from aadhi_sdk.errors import ApiError
 
-__all__ = ["IdempotencyMismatch", "InMemoryResearchStore", "ResearchStore"]
+__all__ = ["IdempotencyMismatch", "InMemoryResearchStore", "ResearchStore", "UnavailableResearchStore"]  # fmt: skip
 
 
 class IdempotencyMismatch(Exception):
@@ -47,8 +47,15 @@ class ResearchStore(Protocol):
     ) -> tuple[models.Strategy, models.StrategyVersion] | None: ...
 
     async def put_backtest(
-        self, tenant_id: str, backtest: models.Backtest, curve: dict[str, Any] | None = None
-    ) -> None: ...
+        self,
+        tenant_id: str,
+        backtest: models.Backtest,
+        curve: dict[str, Any] | None = None,
+        event: models.EventEnvelope | None = None,
+    ) -> None:
+        """Store the backtest, with its curve and the event that announces it when given,
+        all or nothing."""
+        ...
 
     async def get_backtest(self, tenant_id: str, backtest_id: str) -> models.Backtest | None: ...
 
@@ -62,7 +69,22 @@ class ResearchStore(Protocol):
 
     async def add_event(self, envelope: models.EventEnvelope) -> None: ...
 
-    async def outbox(self) -> list[models.EventEnvelope]: ...
+
+class UnavailableResearchStore:
+    """Stands in when a deployed service has no database. It is never ready and refuses
+    every call, so nothing is kept in memory that the next restart would lose."""
+
+    async def ping(self) -> bool:
+        return False
+
+    async def close(self) -> None:
+        return None
+
+    def __getattr__(self, name: str) -> Any:
+        async def refuse(*_: Any, **__: Any) -> Any:
+            raise ApiError.dependency_unavailable("The database")
+
+        return refuse
 
 
 class InMemoryResearchStore:
@@ -89,7 +111,7 @@ class InMemoryResearchStore:
 
     async def remember(self, tenant_id: str, key: str, request_hash: str, record_id: str) -> None:
         with self._lock:
-            self._keys[(tenant_id, key)] = (request_hash, record_id)
+            self._keys.setdefault((tenant_id, key), (request_hash, record_id))
 
     async def put_strategy(self, strategy: models.Strategy) -> None:
         with self._lock:
@@ -128,12 +150,18 @@ class InMemoryResearchStore:
         return None
 
     async def put_backtest(
-        self, tenant_id: str, backtest: models.Backtest, curve: dict[str, Any] | None = None
+        self,
+        tenant_id: str,
+        backtest: models.Backtest,
+        curve: dict[str, Any] | None = None,
+        event: models.EventEnvelope | None = None,
     ) -> None:
         with self._lock:
             self._backtests[(tenant_id, backtest.backtest_id)] = backtest.model_copy(deep=True)
             if curve is not None:
                 self._curves[(tenant_id, backtest.backtest_id)] = curve
+            if event is not None:
+                self._outbox.append(event)
 
     async def get_backtest(self, tenant_id: str, backtest_id: str) -> models.Backtest | None:
         found = self._backtests.get((tenant_id, backtest_id))
@@ -157,4 +185,5 @@ class InMemoryResearchStore:
             self._outbox.append(envelope)
 
     async def outbox(self) -> list[models.EventEnvelope]:
+        """Events written so far, for tests."""
         return list(self._outbox)
