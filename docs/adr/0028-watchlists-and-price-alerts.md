@@ -1,4 +1,4 @@
-# 0026. Watchlists and price alerts
+# 0028. Watchlists and price alerts
 
 Status: Accepted, 23 December 2026
 

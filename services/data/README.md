@@ -49,7 +49,7 @@ Built (WP-04 and decision record 0016): all 16 contract operations. WP-06: the C
 - **Price alerts**: `ABOVE` or `BELOW` a level, checked on the server every few seconds
   against fresh quotes only, never a stale price or a closed market. An alert fires once,
   writes `market.alert.triggered/v1` to the outbox and waits to be re-armed. It informs
-  only. See decision record 0026.
+  only. See decision record 0028.
 - **Fault injection** (`synthetic/faults.py`): `FaultyFeed` for the AT-03 cases.
 
 Not built yet: the message-bus sink (events go to an in-memory sink until the platform bus
