@@ -36,6 +36,7 @@ x-service-env: &service-env
   AADHI_DATA_SERVICE_URL: http://data:8000
   AADHI_PASSPORT_URL: http://passport:8000
   AADHI_RISK_URL: http://risk:8000
+  AADHI_RESEARCH_URL: http://research:8000
   AADHI_LEDGER_URL: http://ledger:8000
   # Which service receives which event (ADR 0023). Every service gets the whole table and
   # sends only the events in its own outbox. A topic with no route waits in the outbox.

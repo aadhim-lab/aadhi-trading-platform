@@ -249,7 +249,29 @@ components:
         mandate_id: { $ref: '#/components/schemas/Id' }
         instrument_ids: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Id' } }
         schedule: { $ref: '#/components/schemas/BotSchedule' }
-        parameters: { type: object, additionalProperties: true, description: Bounded parameters allowed by the strategy version. }
+        parameters: { type: object, additionalProperties: true, description: 'Bounded parameters allowed by the strategy version. `capital` (a Money object) is required: the most the bot may have invested, and what its own profit and loss is measured on. `tunable` may choose, for a tunable path of the version, one of the values the version lists.' }
+    BotActivity:
+      type: object
+      description: One pass of a bot. Passes that placed no order are kept too, with the reason.
+      x-carries-results: true
+      required: [at, outcome, summary, alert, simulated]
+      properties:
+        at: { $ref: '#/components/schemas/Timestamp' }
+        bar_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: Start of the candle the bot decided on. }
+        outcome: { type: string, enum: [ORDERED, NO_ACTION, SKIPPED, HALTED, FAILED, CONTROL] }
+        summary: { type: string, description: Plain words. Never advice and never a promise of a result. }
+        order_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        alert: { type: boolean, description: True when a person should look at this. }
+        simulated: { type: boolean }
+    BotHolding:
+      type: object
+      x-carries-results: true
+      required: [instrument_id, quantity, average_cost, simulated]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        average_cost: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Per unit, with the costs of buying included.' }
+        simulated: { type: boolean }
     Bot:
       type: object
       x-carries-results: true
@@ -270,6 +292,12 @@ components:
         last_decision_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         open_orders: { type: integer }
         realized_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        capital: { allOf: [{ $ref: '#/components/schemas/Money' }], description: What the bot was given to work with. }
+        cash: { allOf: [{ $ref: '#/components/schemas/Money' }], description: The part of its capital the bot holds as cash now. }
+        fees_paid: { allOf: [{ $ref: '#/components/schemas/Money' }], description: Every cost charged on its fills so far. Already taken off realized_pnl and cash. }
+        holdings: { type: array, items: { $ref: '#/components/schemas/BotHolding' } }
+        next_run_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        recent_activity: { type: array, items: { $ref: '#/components/schemas/BotActivity' }, description: Newest first. On a single bot only. }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
         simulated: { type: boolean }

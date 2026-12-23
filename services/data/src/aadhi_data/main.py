@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any
 
@@ -9,17 +10,25 @@ from aadhi_adapter_coindcx import VENUE as COINDCX
 from aadhi_adapter_coindcx import CoinDCXFeed
 from aadhi_contracts import models
 from aadhi_sdk.auth import TokenVerifier
-from aadhi_sdk.db import database_from_env
+from aadhi_sdk.db import Database, database_from_env
+from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import ReadinessCheck, create_service
 from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
 
 from aadhi_data import __version__
-from aadhi_data.api import build_router
+from aadhi_data.api import build_personal_router, build_router
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.events import EventSink, MarketEvents, MemoryEventSink
 from aadhi_data.instruments import InstrumentMaster, load_seed
 from aadhi_data.market import MarketService
+from aadhi_data.personal import AlertEvaluator, PersonalService
+from aadhi_data.personal_store import (
+    MemoryPersonalStore,
+    PersonalStore,
+    PostgresPersonalStore,
+    UnavailablePersonalStore,
+)
 from aadhi_data.quality import QualityMonitor
 from aadhi_data.registry import MemoryRegistry, PostgresRegistry, Registry, UnavailableRegistry
 from aadhi_data.synthetic import SyntheticFeed, SyntheticMarket
@@ -34,6 +43,7 @@ def create_app(
     feeds: dict[models.DataSource, Any] | None = None,
     event_sink: EventSink | None = None,
     registry: Registry | None = None,
+    personal_store: PersonalStore | None = None,
     clock: Clock = system_clock,
 ) -> FastAPI:
     """Build the app.
@@ -60,8 +70,15 @@ def create_app(
                 [i for i in master.all() if i.venue == COINDCX], clock=clock
             )
             feeds[models.DataSource.EXCHANGE_PUBLIC_INTERNAL] = exchange_feed
-    registry = registry or _default_registry()
+    database = database_from_env(SERVICE) if registry is None or personal_store is None else None
+    registry = registry or _default_registry(database)
+    own_store = personal_store is None
+    if personal_store is None:
+        personal_store = _default_personal_store(database)
     service = MarketService(master, feeds, monitor, registry=registry, clock=clock)
+
+    personal = PersonalService(service, personal_store, clock=clock)
+    evaluator = AlertEvaluator(service, personal_store, clock=clock)
 
     async def feeds_ready() -> bool:
         # An exchange being down must not take the simulated market out of service: its
@@ -72,7 +89,7 @@ def create_app(
     app = create_service(
         SERVICE,
         version=__version__,
-        routers=[build_router(service)],
+        routers=[build_router(service), build_personal_router(personal)],
         token_verifier=token_verifier or verifier_from_env(),
         readiness_checks={"instruments": _has(master), "feeds": feeds_ready},
     )
@@ -81,20 +98,51 @@ def create_app(
     closer = getattr(registry, "close", None)
     if closer is not None:
         app.router.on_shutdown.append(closer)
+    if own_store:
+        # A store passed in belongs to the caller (a test), which checks alerts itself.
+        attach_relay(app, relay_from_env(SERVICE, database, table=OutboxTable()))
+        _run_with_app(app, evaluator)
     app.state.market = service
+    app.state.personal = personal
+    app.state.alert_evaluator = evaluator
     app.state.event_sink = sink
     return app
 
 
-def _default_registry() -> Registry:
+def _production() -> bool:
+    return os.environ.get("AADHI_ENV", "development") == "production"
+
+
+def _default_registry(database: Database | None) -> Registry:
     """PostgreSQL when ``AADHI_DATABASE_URL`` is set. Without it: memory in development; in
     production registration is refused, and everything else the service does still works."""
-    database = database_from_env(SERVICE)
     if database is not None:
         return PostgresRegistry(database)
-    if os.environ.get("AADHI_ENV", "development") == "production":
-        return UnavailableRegistry()
-    return MemoryRegistry()
+    return UnavailableRegistry() if _production() else MemoryRegistry()
+
+
+def _default_personal_store(database: Database | None) -> PersonalStore:
+    """Watchlists and alerts follow the same rule as the registry."""
+    if database is not None:
+        return PostgresPersonalStore(database)
+    store: PersonalStore = UnavailablePersonalStore() if _production() else MemoryPersonalStore()
+    return store
+
+
+def _run_with_app(app: FastAPI, evaluator: AlertEvaluator) -> None:
+    """Check alerts for as long as the app runs. Several processes may do so together."""
+    tasks: list[asyncio.Task[None]] = []
+
+    async def start() -> None:
+        tasks.append(asyncio.create_task(evaluator.run_forever()))
+
+    async def stop() -> None:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    app.router.on_startup.append(start)
+    app.router.on_shutdown.append(stop)
 
 
 def _has(master: InstrumentMaster) -> ReadinessCheck:
