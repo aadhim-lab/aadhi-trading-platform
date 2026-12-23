@@ -28,7 +28,7 @@ def plan(version_id: str, **changes: Any) -> dict[str, Any]:
     } | changes  # fmt: skip
 
 
-def tested(world: World, strategy_id: str | None = None, spec: dict[str, Any] | None = None) -> str:
+def backtested(world: World, strategy_id: str | None = None, spec: dict[str, Any] | None = None) -> str:
     """A version with one successful backtest that stops where the held-out data starts."""
     strategy_id = strategy_id or world.strategy()["strategy_id"]
     version_id = str(world.version(strategy_id, spec)["strategy_version_id"])
@@ -49,7 +49,7 @@ def register(world: World, body: dict[str, Any], *, expect: int = 202) -> dict[s
 
 
 def test_the_plan_is_fixed_and_hashed_before_the_single_run(world: World) -> None:
-    version_id = tested(world)
+    version_id = backtested(world)
     asked_before = len(world.market.asked)
     headers = world.headers(key="evaluation-key-000001")
     first = world.client.post(PATH, json=plan(version_id), headers=headers)
@@ -106,7 +106,7 @@ def test_a_version_that_was_never_backtested_cannot_be_evaluated(world: World) -
     ],
 )
 def test_a_plan_that_cannot_be_kept_is_refused(world: World, change: dict[str, Any], said: str) -> None:  # fmt: skip
-    refused = register(world, plan(tested(world), **change), expect=422)
+    refused = register(world, plan(backtested(world), **change), expect=422)
     assert said in refused["detail"]
     assert world.client.post(PATH, json=plan(new_id("strategy_version")), headers=world.headers()).status_code == 404  # fmt: skip
     extra = world.client.post(PATH, json=plan(new_id("strategy_version"), tenant_id=world.tenant), headers=world.headers())  # fmt: skip
@@ -114,7 +114,7 @@ def test_a_plan_that_cannot_be_kept_is_refused(world: World, change: dict[str, A
 
 
 def test_once_registered_no_backtest_reads_the_period(world: World) -> None:
-    version_id = tested(world)
+    version_id = backtested(world)
     register(world, plan(version_id))
     seen = len(world.market.asked)
     later = world.backtest(version_id)  # asks for prices up to June 2025
@@ -127,7 +127,7 @@ def test_once_registered_no_backtest_reads_the_period(world: World) -> None:
 
 def test_every_evaluation_is_kept_and_counted_and_versions_cannot_be_picked_on_the_period(world: World) -> None:  # fmt: skip
     strategy_id = world.strategy()["strategy_id"]
-    first_version = tested(world, strategy_id)
+    first_version = backtested(world, strategy_id)
     first = register(world, plan(first_version))
     changed = copy.deepcopy(TREND_SPEC)
     changed["risk"] = {"stop_loss_pct": "5"}
@@ -150,7 +150,7 @@ def test_every_evaluation_is_kept_and_counted_and_versions_cannot_be_picked_on_t
 
 
 def test_an_evaluation_that_cannot_run_is_kept_as_failed(world: World) -> None:
-    version_id = tested(world)
+    version_id = backtested(world)
     world.market.down = True
     done = register(world, plan(version_id))
     assert done["status"] == "FAILED" and done["reasons"] == ["COULD_NOT_RUN"]
@@ -159,7 +159,7 @@ def test_an_evaluation_that_cannot_run_is_kept_as_failed(world: World) -> None:
 
 @pytest.mark.req("V3-03.02")
 def test_evaluations_belong_to_the_tenant_and_only_builders_register_them(world: World) -> None:
-    version_id = tested(world)
+    version_id = backtested(world)
     done = register(world, plan(version_id))
     outsider = {"Authorization": f"Bearer {world.token(R.TENANT_ADMIN, tenant=world.other_tenant)}"}
     assert world.client.get(f"{PATH}/{done['evaluation_id']}", headers=outsider).status_code == 404

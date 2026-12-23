@@ -121,6 +121,9 @@ class Backend {
   Future<api.TotpEnrolmentResult> confirmTotpEnrolment({required String mfaToken, required String code}) =>
       _call(() => _control.confirmTotpEnrolment(api.TotpEnrolmentConfirm(mfaToken: mfaToken, code: code)));
 
+  /// Opens one live connection, once, within 30 seconds.
+  Future<api.StreamTicket> streamTicket() => _signedIn(_control.createStreamTicket);
+
   Future<api.TokenPair> refreshSession(String refreshToken) =>
       _call(() => _control.refreshSession(api.RefreshRequest(refreshToken: refreshToken)));
 

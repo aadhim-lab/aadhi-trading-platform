@@ -33,6 +33,7 @@ class _OrderScreenState extends State<OrderScreen> {
   );
   late final _cancel = Submission(widget.session);
   late final ForegroundTimer _follow;
+  late final VoidCallback _stopListening;
 
   @override
   void initState() {
@@ -41,11 +42,13 @@ class _OrderScreenState extends State<OrderScreen> {
     _follow = ForegroundTimer(const Duration(seconds: 2), () {
       final state = _order.value?.$1.state;
       if (!_order.loading && (state == null || state.isOpen)) _order.load();
-    });
+    }, live: widget.session.live);
+    _stopListening = widget.session.live.listen({api.StreamTopic.orders, api.StreamTopic.fills}, _order.load);
   }
 
   @override
   void dispose() {
+    _stopListening();
     _follow.dispose();
     _order.dispose();
     _cancel.dispose();

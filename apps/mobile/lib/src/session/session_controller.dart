@@ -2,6 +2,7 @@ import 'package:aadhi_contracts/api.dart' as api;
 import 'package:flutter/foundation.dart';
 
 import '../api/backend.dart';
+import '../api/live_feed.dart';
 import 'stores.dart';
 
 enum SessionStatus {
@@ -31,13 +32,19 @@ class SessionController extends ChangeNotifier {
     required this._deviceAuth,
     required this._backend,
     DateTime Function()? clock,
+    LiveConnector? liveConnector,
     this.lockAfter = const Duration(minutes: 1),
-  }) : _clock = clock ?? DateTime.now;
+  }) : _clock = clock ?? DateTime.now {
+    live = LiveFeed(this, liveConnector);
+  }
 
   final SessionStore _store;
   final DeviceAuth _deviceAuth;
   final Backend _backend;
   final DateTime Function() _clock;
+
+  /// Says when something changed on the server. Without a connector it stays silent.
+  late final LiveFeed live;
 
   /// Time in the background after which the app locks again.
   final Duration lockAfter;

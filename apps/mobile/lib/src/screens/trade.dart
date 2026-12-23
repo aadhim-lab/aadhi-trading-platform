@@ -186,6 +186,7 @@ class _AccountTradeState extends State<_AccountTrade> {
     () => widget.session.forAccount(() => widget.session.backend.riskPolicy(widget.account.accountId)),
   );
   late final ForegroundTimer _follow;
+  late final List<VoidCallback> _stopListening;
 
   /// Completes when what is needed to say why no order can be placed has been read.
   late Future<void> ready;
@@ -197,14 +198,29 @@ class _AccountTradeState extends State<_AccountTrade> {
     widget.session.backend.haltAttempts.addListener(refresh);
     _follow = ForegroundTimer(const Duration(seconds: 5), () {
       final open = _orders.value?.$1.items.any((o) => o.state.isOpen) ?? false;
-      // Not while an order is open on top: it is read again on the way back.
-      final onTop = ModalRoute.of(context)?.isCurrent ?? true;
-      if (widget.active && onTop && open && !_orders.loading) _orders.load();
-    });
+      if (_showing && open && !_orders.loading) _orders.load();
+    }, live: widget.session.live);
+    final live = widget.session.live;
+    _stopListening = [
+      live.listen({api.StreamTopic.orders}, accountId: widget.account.accountId, () {
+        if (_showing) _orders.load();
+      }),
+      // Whether orders are taken at all is shown even when another section is in front.
+      live.listen({api.StreamTopic.risk}, accountId: widget.account.accountId, () {
+        _halts.load();
+        _policy.load();
+      }),
+    ];
   }
+
+  /// Not while an order is open on top or another section is shown: it is read again on the way back.
+  bool get _showing => widget.active && (ModalRoute.of(context)?.isCurrent ?? true);
 
   @override
   void dispose() {
+    for (final stop in _stopListening) {
+      stop();
+    }
     _follow.dispose();
     widget.session.backend.haltAttempts.removeListener(refresh);
     _orders.dispose();

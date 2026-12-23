@@ -137,3 +137,23 @@ make contracts
 uv run uvicorn aadhi_research.main:app --reload --port 8000
 uv run pytest services/research
 ```
+
+## Learning from what trades cost, and the calibration registry
+
+Cost analysis delivers its results to `POST /internal/v1/cost-observations`
+(`tca.calculated/v1`, `tca.revised/v1`; add the route to `AADHI_EVENT_ROUTES` of the cost
+analysis service). For each executed order VORO keeps what the trade cost beside what its
+cost model expects for the same trade, with no account, order or person
+(`voro/learning.py`). Fees that were themselves estimated from a schedule are not counted as
+actual fees. A simulated fill is compared with the paper venue's model.
+
+A researcher, risk officer or administrator asks for a calibration over a window with
+`POST /v1/cost-calibrations`. It is registered with the next version number of its venue,
+instrument class and currency, the average error with its 90 % range, the measured slippage,
+the fill rate and a drift verdict from the fixed rule `cost-drift@1` (at least 30 orders, a
+range that excludes zero, and an average of one basis point or more). A risk officer or the
+administrator approves or rejects it once; a service never can.
+
+A calibration is evidence. It never changes a rate: VORO prices with the schedules in
+`voro/costs.py` and `aadhi_sdk.fees`, and new rates are a new schedule version in code,
+reviewed and released like any other change. The registry serves totals and averages only.

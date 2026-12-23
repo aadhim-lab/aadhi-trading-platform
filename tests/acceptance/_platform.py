@@ -71,6 +71,7 @@ from aadhi_replay.service import ReplayService
 from aadhi_research.backtest.data import HttpMarketData
 from aadhi_research.main import create_app as research_app
 from aadhi_research.strategy.pgstore import PostgresResearchStore
+from aadhi_research.voro.calibration import CalibrationService, PostgresCalibrationStore
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import HttpMarketPort, HttpPassportPort
 from aadhi_research.voro.service import VoroService
@@ -517,6 +518,11 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
             market=HttpMarketPort(client("data"), tokens("research").token_for),
             clock=p.market_clock,
         ),
+        calibrations=CalibrationService(
+            PostgresCalibrationStore(candidates.database),
+            HttpMarketPort(client("data"), tokens("research").token_for),
+            clock=p.market_clock,
+        ),
         store=PostgresResearchStore(candidates.database),
         market=HttpMarketData("http://data", transport=_Route(p, "data")),
         token_verifier=verifier(),
@@ -591,6 +597,8 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
         "oms": relay("oms", order_db, ORDER_OUTBOX),
         "risk": relay("risk", risk_db, RISK_OUTBOX),
         "ledger": relay("ledger", book.database, OutboxTable(order_by="seq")),
+        # Cost analysis tells VORO's cost learning what each fill cost.
+        "tca": relay("tca", costs.database, OutboxTable(order_by="seq")),
     }
     try:
         yield p
@@ -938,6 +946,18 @@ class Workspace:
         own = done["items"][0]["instrument"]["instrument_id"]
         self._own(own, account=False)
         await p.call("getInstrument", who, instrument_id=own)
+        # What the statement says happened to that security. One is kept, one removed.
+        for ex_date in ("2020-03-02", "2021-03-01"):
+            action = await p.call(
+                "recordCorporateAction", who,
+                json={"instrument_id": own, "type": "SPLIT", "ex_date": ex_date,
+                      "ratio_new": 2, "ratio_old": 1},
+            )  # fmt: skip
+            self._own(action["corporate_action_id"], account=False)
+        await p.call(
+            "removeCorporateAction", who, corporate_action_id=action["corporate_action_id"]
+        )
+        await p.call("listCorporateActions", who, params={"instrument_id": own})
         jobs = []
         for quantity in (10, 20):
             job = await p.call(
@@ -1080,6 +1100,7 @@ class Workspace:
         await p.call("getOrderTca", who, order_id=filled["order_id"])
         for name in ("listOrderTca", "getTcaSummary"):
             await p.call(name, who, params={"account_id": self.account})
+        await self._learn_costs()
         oms = await p.service("oms", self.tenant_id)
         heard = next(
             body for _, body in p.deliveries["tca"]
@@ -1098,6 +1119,40 @@ class Workspace:
         )
         await p.call("cancelOrder", who, order_id=cancelled["order_id"])
         self.twins |= {old["order_id"]: still["order_id"], cancelled["order_id"]: still["order_id"]}
+
+    async def _learn_costs(self) -> None:
+        """Cost analysis has told VORO what the fill cost; a person reviews the comparison."""
+        p, officer = self.platform, self.officer
+        analysed = next(
+            body for _, body in p.deliveries["research"]
+            if body["events"][0]["tenant_id"] == self.tenant_id
+            and body["events"][0]["event_type"] == "tca.calculated/v1"
+        )  # fmt: skip
+        tca = await p.service("tca", self.tenant_id)
+        again = await p.call("applyCostObservations", tca, json=analysed)
+        assert again["applied"] == 0 and again["duplicates"] == again["received"], again
+        terms = await p.call("getInstrument", self.manager, instrument_id=self.instrument)
+        # The simulated venue stamps a fill a moment ahead (its latency). A window cannot
+        # end in the future, so the fill is in it only once that moment has passed.
+        p.advance(seconds=1)
+        now = p.market_clock()
+        made = await p.call(
+            "createCostCalibration", officer,
+            json={
+                "venue_id": "PAPER", "asset_class": terms["asset_class"],
+                "currency": terms["quote_currency"],
+                "from": (now - timedelta(days=1)).isoformat(), "to": now.isoformat(),
+            },
+        )  # fmt: skip
+        assert made["simulated"] is True, made
+        calibration = made["items"][0]["calibration_id"]
+        self._own(calibration, account=False)  # a calibration belongs to the workspace
+        assert calibration in str(await p.call("listCostCalibrations", self.manager))
+        decided = await p.call(
+            "decideCostCalibration", officer, calibration_id=calibration,
+            json={"decision": "APPROVE"},
+        )  # fmt: skip
+        assert decided["status"] == "APPROVED", decided
 
     async def _control_risk(self) -> None:
         p, who, officer = self.platform, self.manager, self.officer
@@ -1157,44 +1212,55 @@ class Workspace:
         still = await self.halt(who)
         self.twins[lifted["halt_id"]] = still["halt_id"]
 
+    async def strategy_version(self, spec: dict[str, Any], kind: str, name: str) -> str:
+        """A saved strategy with one version, which a bot can run."""
+        p, who = self.platform, self.manager
+        made = await p.call("createStrategy", who, json={"name": name, "kind": kind, "spec": spec})
+        version = await p.call(
+            "createStrategyVersion", who, strategy_id=made["strategy_id"], json={"spec": spec}
+        )
+        self._own(made["strategy_id"], version["strategy_version_id"], account=False)
+        return str(version["strategy_version_id"])
+
+    async def mandate(self, version: str, **terms: Any) -> str:
+        """Permission for one strategy version to trade the account, approved by the officer."""
+        p = self.platform
+        wanted = {
+            "account_id": self.account, "strategy_version_ids": [version],
+            "instrument_ids": [self.instrument], "mode": "PAPER",
+            "max_capital": {"amount": "50000", "currency": "INR"},
+            "max_loss": {"amount": "5000", "currency": "INR"},
+            "expires_at": (p.market_clock() + timedelta(days=5)).isoformat(), **terms,
+        }  # fmt: skip
+        made = await p.call("createMandate", self.manager, json=wanted)
+        self._own(made["mandate_id"])
+        await p.call("approveMandate", self.officer, mandate_id=made["mandate_id"])
+        return str(made["mandate_id"])
+
+    async def bot(self, version: str, mandate: str, name: str = "Bot", **fields: Any) -> str:
+        """A bot of the manager. It does nothing until somebody starts it."""
+        made = await self.platform.call(
+            "createBot", self.manager,
+            json={"name": name, "account_id": self.account, "strategy_version_id": version,
+                  "mandate_id": mandate, "instrument_ids": [self.instrument],
+                  "schedule": {"kind": "CONTINUOUS"},
+                  "parameters": {"capital": {"amount": "20000", "currency": "INR"}}, **fields},
+        )  # fmt: skip
+        self._own(made["bot_id"])
+        return str(made["bot_id"])
+
     async def _run_bots(self) -> None:
         """Two bots on a strategy version of their own, under an approved mandate. One is
         started and stopped; no candle closes meanwhile, so neither sends an order."""
         p, who = self.platform, self.manager
         templates = await p.call("listStrategyTemplates", who)
         template = next(t for t in templates["items"] if t["kind"] == "TREND_FOLLOWING")
-        strategy = await p.call(
-            "createStrategy", who,
-            json={"name": "Trend for a bot", "kind": template["kind"], "spec": template["spec"]},
-        )  # fmt: skip
-        version = await p.call(
-            "createStrategyVersion", who, strategy_id=strategy["strategy_id"],
-            json={"spec": template["spec"]},
-        )  # fmt: skip
-        version_id = version["strategy_version_id"]
-        self._own(strategy["strategy_id"], version_id, account=False)
-        mandate = await p.call(
-            "createMandate", who,
-            json={"account_id": self.account, "strategy_version_ids": [version_id],
-                  "instrument_ids": [self.instrument], "mode": "PAPER",
-                  "max_capital": {"amount": "50000", "currency": "INR"},
-                  "max_loss": {"amount": "5000", "currency": "INR"},
-                  "expires_at": (p.market_clock() + timedelta(days=5)).isoformat()},
-        )  # fmt: skip
-        self._own(mandate["mandate_id"])
-        await p.call("approveMandate", self.officer, mandate_id=mandate["mandate_id"])
+        version = await self.strategy_version(template["spec"], template["kind"], "Trend for a bot")
+        mandate = await self.mandate(version)
         bots = [
-            (await p.call(
-                "createBot", who,
-                json={"name": name, "account_id": self.account, "strategy_version_id": version_id,
-                      "mandate_id": mandate["mandate_id"], "instrument_ids": [self.instrument],
-                      "schedule": {"kind": "CONTINUOUS"},
-                      "parameters": {"capital": {"amount": "20000", "currency": "INR"}}},
-            ))["bot_id"]
-            for name in ("Trend bot", "Trend bot, second")
-        ]  # fmt: skip
+            await self.bot(version, mandate, name) for name in ("Trend bot", "Trend bot, second")
+        ]
         self.twins[bots[0]] = bots[1]
-        self._own(*bots)
         await p.call("listBots", who)
         await p.call("getBot", who, bot_id=bots[0])
         for action in ("start", "stop"):
