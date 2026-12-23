@@ -12,6 +12,7 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/order_parts.dart';
+import 'decision.dart';
 import 'emergency_stop.dart';
 
 /// One order, followed while it is open.
@@ -172,6 +173,18 @@ class _OrderScreenState extends State<OrderScreen> {
         ],
       ],
       const SizedBox(height: 16),
+      if (order.intent.decisionId case final decisionId?)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => DecisionScreen(session: widget.session, decisionId: decisionId),
+              ),
+            ),
+            child: const Text(Strings.openDecision),
+          ),
+        ),
       SelectableText(
         '${Strings.placed} ${Strings.moment(order.createdAt)}\n'
         '${Strings.lastChanged} ${Strings.moment(order.updatedAt)}\n'

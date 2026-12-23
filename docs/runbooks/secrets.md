@@ -16,6 +16,23 @@ secret is in the repository, in an image, in a command line or in an environment
 | `passport_keys` | Passport: signs every recorded decision | Forged records until revoked |
 | `redis_password`, `postgres_monitor_password` | Cache, database monitoring | Low |
 
+## Secrets in GitHub
+
+The pipeline needs no stored secret today: it signs in to the registry with the token GitHub
+makes for each run, and signs images without a key. The secrets above are never copied to
+GitHub, because the server makes them itself and nothing else needs them.
+
+When the pipeline does need one (store signing for the apps, for example):
+
+1. It goes in a GitHub **environment** named `production` (Settings, Environments), whose
+   deployment branches are limited to `main`. Never in the repository's general secrets.
+2. Only a job with `environment: production`, in a workflow that never runs for pull requests,
+   may read it.
+
+The repository is public. GitHub gives a pull request from a fork a read-only token and no
+secrets, and `platform/platform_tests/test_platform_workflows.py` refuses any workflow that
+would undo that.
+
 ## Rotating
 
 - **A database password or service secret**: delete the file, run `init-secrets.sh`, then

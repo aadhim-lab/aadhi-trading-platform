@@ -18,7 +18,7 @@ turn live trading on.
 | Two DNS records pointing at the server's address: the domain in `packages/brand/brand.json`, and `api.` in front of it | The web app and the API for the mobile apps. Certificates are issued automatically once these resolve |
 | An email address for certificate notices | Let's Encrypt contacts it if a certificate cannot be renewed |
 | An `age` key pair made on **your own computer**: `age-keygen -o aadhi-backup.agekey` | Backups are encrypted for this key. Keep the file offline; only its public key (`age1...`) goes to the server |
-| A read-only registry token (GitHub: a fine-grained token with `read:packages`) | The server pulls the images the pipeline built |
+| A read-only registry token (GitHub: a token with `read:packages`), only if the images are private | The server pulls the images the pipeline built. They are public while the repository is, and then no token is needed |
 | A read-only deploy key for this repository | The server checks out the commit being deployed |
 | Where alerts should go (an SMTP account) | So a failure reaches a person |
 | A second place for backups (any S3-compatible bucket), optional on day one | A backup that exists only on the server does not survive losing the server |
@@ -49,7 +49,7 @@ turn live trading on.
    # AADHI_BACKUP_REMOTE=offsite:<bucket>     once /etc/aadhi/rclone.conf exists
    ```
 
-4. **Sign in to the image registry** as root: `docker login ghcr.io -u <user>` and paste the
+4. **Only if the images are private, sign in to the image registry** as root: `docker login ghcr.io -u <user>` and paste the
    read-only token.
 
 5. **Give the server your backup public key**: put the `age1...` line in
@@ -61,7 +61,9 @@ turn live trading on.
    `/etc/aadhi/alertmanager/smtp-password` (owner 65534, mode 0400). A deployment refuses to
    start without this file, so that the platform never runs unwatched.
 
-7. **Deploy** a commit of `main` whose Images workflow has finished:
+7. **Deploy** the newest commit of `main`. First build its images: on GitHub open Actions,
+   Images, **Run workflow**, branch `main`, and wait until it has finished (a few minutes).
+   Then, with the commit shown on that run:
 
    ```
    sudo /opt/aadhi/repo/platform/server/deploy.sh <full commit>

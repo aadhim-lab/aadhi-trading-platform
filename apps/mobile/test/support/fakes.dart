@@ -121,6 +121,10 @@ class FakeServer {
   List<Map<String, dynamic>> orders = [];
   Map<String, dynamic> preview = previewJson();
 
+  /// The signed record behind every order.
+  Map<String, dynamic> passport = passportJson();
+  Map<String, dynamic> timeline = timelineJson([]);
+
   /// The next order sent is refused by risk; the next request never reaches the server.
   bool riskRefuses = false;
   final dropOnce = <String>{};
@@ -142,7 +146,10 @@ class FakeServer {
   static const password = 'correct horse battery';
   static const totpCode = '123456';
   static const recoveryCode = 'rc-aaaa-bbbb';
+  static const invitation = 'inv.ten_01jg2m4t6y8a0c2e4g6j8m0p2r.inv_1.secret';
   bool enrolled = true;
+  bool steppedUp = false;
+  String? newPassword;
 
   /// The access token the server currently accepts, and the refresh token that renews it.
   String validAccess = 'access-1';
@@ -210,6 +217,34 @@ class FakeServer {
           'tokens': _issue(),
           'recovery_codes': ['rc-aaaa-bbbb', 'rc-cccc-dddd'],
         });
+      case '/v1/auth/invitations/accept':
+        if (body['invitation_token'] != invitation) {
+          return _problem(
+            422,
+            code: 'VALIDATION_FAILED',
+            detail: 'This invitation is not valid any more. Ask for a new one.',
+          );
+        }
+        if (loseAnswerOnce.remove(path)) throw http.ClientException('connection closed');
+        return _json(201, {
+          'user_id': 'usr_01jg2m4t6y8a0c2e4g6j8m0p2r',
+          'display_name': body['display_name'],
+          'mfa_enrolled': false,
+        });
+      case '/v1/auth/step-up':
+        if (!authorised) return _problem(401);
+        if (body['code'] != totpCode) return _problem(401, detail: 'That code is not correct.');
+        steppedUp = true;
+        return _json(200, {'step_up_expires_in': 300});
+      case '/v1/auth/password':
+        if (!authorised) return _problem(401);
+        if (!steppedUp) return _problem(401, code: 'MFA_REQUIRED');
+        if (body['current_password'] != password) {
+          return _problem(401, detail: 'Your current password is not correct.');
+        }
+        newPassword = body['new_password'] as String;
+        if (loseAnswerOnce.remove(path)) throw http.ClientException('connection closed');
+        return http.Response('', 204);
       case '/v1/auth/refresh':
         if (body['refresh_token'] != validRefresh) {
           // Reuse of a single-use token: the real service revokes the whole session.
@@ -227,7 +262,10 @@ class FakeServer {
         if (!authorised) return _problem(401);
         if (request.method == 'POST') {
           final account = opened.putIfAbsent(key!, () {
-            final created = importedAccountJson(name: body['name'] as String);
+            final name = body['name'] as String;
+            final created = body['kind'] == 'PAPER'
+                ? {...accountJson(name: name), 'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2t'}
+                : importedAccountJson(name: name);
             accounts = [...accounts, created];
             tokensWithoutAccount.add(validAccess);
             return created;
@@ -326,6 +364,10 @@ class FakeServer {
         riskPolicy = {...riskPolicyJson(), 'version': version + 1, 'limits': body};
       }
       return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskPolicy!);
+    }
+    if (path.startsWith('/v1/decisions/')) {
+      if (!authorised) return _problem(401);
+      return _json(200, path.endsWith('/timeline') ? timeline : passport);
     }
     if (path.startsWith('/v1/orders')) {
       if (!authorised) return _problem(401);
@@ -568,6 +610,61 @@ Map<String, dynamic> previewJson({
   'simulated': true,
 };
 
+const decisionId = 'dec_01jg2m4t6y8a0c2e4g6j8m0p2r';
+
+Map<String, dynamic> passportJson({
+  String code = 'REJECTED',
+  List<String> reasons = const ['RISK_LIMIT'],
+  String? plainReason,
+  String? strategy = 'manual-order@1',
+}) => {
+  'decision_id': decisionId,
+  'tenant_id': 'ten_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'account_ref': 'acct-ref',
+  'candidate_hash': 'a' * 64,
+  'instrument_id': relianceId,
+  'decision_time_utc': '2026-12-23T10:15:00Z',
+  'sequence': 3,
+  'strategy_version': strategy,
+  'decision_code': code,
+  'reason_codes': reasons,
+  'reconciliation_status': 'NOT_APPLICABLE',
+  'previous_hash': 'b' * 64,
+  'schema_version': 1,
+  'signing_key_id': 'key-1',
+  'signature': 'sig',
+  'absences': <Object>[],
+  'plain_reason': plainReason,
+  'mode': 'PAPER',
+  'simulated': true,
+};
+
+/// Signed events in order, from their type and payload.
+Map<String, dynamic> timelineJson(List<(String, Map<String, Object?>)> events, {bool complete = true}) => {
+  'decision_id': decisionId,
+  'events': [
+    for (final (index, (type, payload)) in events.indexed)
+      {
+        'decision_id': decisionId,
+        'tenant_id': 'ten_01jg2m4t6y8a0c2e4g6j8m0p2r',
+        'sequence': index,
+        'event_type': type,
+        'event_time': '2026-12-23T10:15:00Z',
+        'knowledge_time': '2026-12-23T10:15:01Z',
+        'payload': payload,
+        'payload_hash': 'c' * 64,
+        'previous_hash': index == 0 ? null : 'b' * 64,
+        'event_hash': '12345678${'0' * 50}abcdef',
+        'schema_version': 1,
+        'signing_key_id': 'key-1',
+        'signature': 'sig',
+        'simulated': true,
+      },
+  ],
+  'complete': complete,
+  'simulated': true,
+};
+
 Map<String, dynamic> orderJson({
   String id = 'ord_01jg2m4t6y8a0c2e4g6j8m0p2r',
   String state = 'WORKING',
@@ -595,6 +692,7 @@ Map<String, dynamic> orderJson({
       'mode': 'PAPER',
       'decision_time': '2026-12-23T10:15:00Z',
       'expires_at': '2026-12-23T10:16:00Z',
+      'decision_id': decisionId,
       'intent_hash': 'a' * 64,
     },
     'state': state,

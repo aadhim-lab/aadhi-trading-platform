@@ -10,6 +10,7 @@ import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
 import '../widgets/order_parts.dart';
+import 'new_account.dart';
 import 'order_ticket.dart';
 import 'orders.dart';
 
@@ -65,6 +66,11 @@ class TradeSectionState extends State<TradeSection> {
 
   Future<void> refresh() => Future.wait([_accounts.load(), ?_account.currentState?.refresh()]);
 
+  Future<void> _newAccount() async {
+    final account = await openNewPaperAccount(context, widget.session);
+    if (mounted && account != null) await refresh();
+  }
+
   /// Opens a ticket for an instrument chosen elsewhere, unless no order can be placed; the
   /// section then says why.
   Future<void> newOrder(String instrumentId) async {
@@ -102,6 +108,10 @@ class TradeSectionState extends State<TradeSection> {
                   textAlign: TextAlign.center,
                 ),
                 const Text(Strings.noPaperAccountDetail, textAlign: TextAlign.center),
+                if (widget.session.me?.canOpenAccounts ?? false) ...[
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: _newAccount, child: const Text(Strings.newPaperAccount)),
+                ],
               ],
               if (accounts.length > 1)
                 Padding(
