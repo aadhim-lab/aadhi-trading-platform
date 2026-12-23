@@ -54,6 +54,7 @@ jobs:
           sdk: stable
       - run: uv sync --all-packages --frozen
       - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/openapi-generator
       - name: Check contract rules and lint the bundle
         run: make contracts-check
       - name: Generate Python, TypeScript and Dart code
@@ -198,7 +199,7 @@ jobs:
       - run: uv run python packages/contracts/scripts/generate.py ts
       - run: make edge-routes
       - name: Lint the server scripts
-        run: shellcheck -x -P . platform/server/*.sh platform/backup/*.sh
+        run: shellcheck -x -P . platform/server/*.sh platform/backup/*.sh .github/actions/*/*.sh
       - name: The stack file is valid
         working-directory: platform/compose
         env:
