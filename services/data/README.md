@@ -8,7 +8,7 @@ Instrument master, synthetic market generator, price feeds through adapters, and
 | Lane | Data |
 | Contract | [`packages/contracts/openapi/data.yaml`](../../packages/contracts/openapi/data.yaml) |
 | Database schema | `data` (own role `svc_data`; no other service reads or writes it) |
-| Tables | None in the beta ([ADR 0012](../../docs/adr/0012-market-data-sources-and-the-synthetic-market.md)) |
+| Tables | None in the beta ([ADR 0015](../../docs/adr/0015-market-data-sources-and-the-synthetic-market.md)) |
 | Events it produces | market.quote/v1, market.quality/v1 |
 | Events it consumes | (none) |
 
