@@ -38,6 +38,10 @@ CEILINGS: Final[dict[str, Decimal]] = {
 }
 COUNT_DEFAULTS: Final[dict[str, int]] = {"max_orders_per_minute": 60, "max_quote_age_ms": 5_000}
 COUNT_CEILINGS: Final[dict[str, int]] = {"max_orders_per_minute": 600, "max_quote_age_ms": 60_000}
+# Market conduct. The same for every account: set by the platform, not by a policy.
+MAX_OPEN_ORDERS_PER_INSTRUMENT: Final = 50
+MAX_ORDERS_PER_INSTRUMENT_PER_DAY: Final = 500
+MAX_UNFILLED_ORDERS_PER_HOUR: Final = 60
 _AMOUNTS = ("max_order_notional", "max_position_notional", "max_gross_exposure", "max_daily_loss")
 
 
@@ -56,6 +60,10 @@ class Limits:
     max_orders_per_minute: int
     max_quote_age_ms: int
     price_collar_pct: Decimal
+    # Market conduct: how much order traffic one instrument may see from one account.
+    max_open_orders_per_instrument: int = MAX_OPEN_ORDERS_PER_INSTRUMENT
+    max_orders_per_instrument_per_day: int = MAX_ORDERS_PER_INSTRUMENT_PER_DAY
+    max_unfilled_orders_per_hour: int = MAX_UNFILLED_ORDERS_PER_HOUR
 
 
 def _invalid(field: str, message: str) -> ApiError:

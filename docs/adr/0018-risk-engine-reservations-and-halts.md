@@ -44,6 +44,15 @@ passes the risk service, and if risk cannot answer, the answer is no.
   liquidation is a separate procedure.
 - **The risk day** for the daily loss limit starts at midnight Asia/Kolkata. The opening
   mark is the last equity risk saw before the day began; the peak is the highest it has seen.
+- **Market conduct** (V3-11.08) is checked on every intent, from the account's own
+  reservations in the instrument. `self_trade` refuses an order that reaches the limit of an
+  open order of the same account on the other side; a market order reaches the far side of
+  the quote, and anything when there is no quote. A stop without a limit is in no book until
+  it is triggered, so it neither reaches nor is reached. Three counts bound layering and
+  churn: orders open at once, orders approved in 24 hours and orders ended without a fill in
+  an hour, each per instrument. The three numbers are the platform's (`limits.py`), the
+  same for every account, and no policy can loosen them.
+  The owner is the account: two accounts of one workspace may belong to different clients.
 
 ## Consequences
 
