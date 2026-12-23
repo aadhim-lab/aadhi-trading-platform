@@ -4,7 +4,6 @@ one tenant's registered instruments are never visible to another."""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterator
 from typing import Any
 
@@ -12,14 +11,12 @@ import psycopg
 import pytest
 from aadhi_data.main import create_app
 from aadhi_data.registry import (
-    MIGRATIONS,
     MemoryRegistry,
     PostgresRegistry,
     check_item,
     is_valid_isin,
 )
-from aadhi_sdk import testing
-from aadhi_sdk.db import Database, migrate
+from aadhi_sdk.db import Database
 from fastapi.testclient import TestClient
 
 pytestmark = [pytest.mark.req("V3-06.04", "V3-13.02"), pytest.mark.at("AT-01")]
@@ -27,13 +24,6 @@ pytestmark = [pytest.mark.req("V3-06.04", "V3-13.02"), pytest.mark.at("AT-01")]
 KEY = {"Idempotency-Key": "register-test-key-0001"}
 DVR = {"venue": "NSE", "symbol": "TATAMTRDVR", "isin": "IN9155A01020"}  # not in the seed
 RELIANCE = {"venue": "NSE", "symbol": "RELIANCE", "isin": "INE002A01018"}  # in the seed
-
-
-@pytest.fixture(scope="session")
-def database() -> testing.TestDatabase:
-    created = testing.postgres().create_database()
-    asyncio.run(migrate(created.service_dsn("data"), service="data", directory=MIGRATIONS))
-    return created
 
 
 @pytest.fixture(params=["memory", "postgres"])

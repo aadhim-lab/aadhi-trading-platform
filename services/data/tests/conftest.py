@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -9,12 +10,16 @@ import pytest
 from aadhi_contracts import models
 from aadhi_data.entitlements import EXCHANGE_INTERNAL_SCOPE
 from aadhi_data.instruments import InstrumentMaster, load_seed
+from aadhi_data.registry import MIGRATIONS
+from aadhi_sdk import testing
+from aadhi_sdk.db import migrate
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 
 TENANT = new_id("tenant")
 OTHER_TENANT = new_id("tenant")
 USER = new_id("user")
+COLLEAGUE = new_id("user")
 
 
 class FakeClock:
@@ -34,12 +39,17 @@ class FakeVerifier:
     """Stands in for the control service's verifier (WP-02). The token text picks the claims."""
 
     async def verify(self, token: str) -> models.AccessTokenClaims:
-        scopes = {"trader": [], "tester": [EXCHANGE_INTERNAL_SCOPE], "stranger": []}
+        scopes = {
+            "trader": [],
+            "tester": [EXCHANGE_INTERNAL_SCOPE],
+            "stranger": [],
+            "colleague": [],
+        }
         if token not in scopes:
             raise ApiError.unauthenticated("Token is not valid.")
         now = int(time.time())
         return models.AccessTokenClaims(
-            iss="control", sub=USER, aud="aadhi", exp=now + 300, iat=now, jti="j",
+            iss="control", sub=COLLEAGUE if token == "colleague" else USER, aud="aadhi", exp=now + 300, iat=now, jti="j",
             tenant_id=OTHER_TENANT if token == "stranger" else TENANT, roles=[models.Role.RETAIL_TRADER], scopes=scopes[token], mfa=True,
             mode_ceiling=models.ExecutionMode.PAPER, actor_type="USER",
         )  # fmt: skip
@@ -61,6 +71,20 @@ def tester() -> dict[str, str]:
 def stranger() -> dict[str, str]:
     """A signed-in user of a different tenant."""
     return {"Authorization": "Bearer stranger"}
+
+
+@pytest.fixture
+def colleague() -> dict[str, str]:
+    """Another signed-in user of the trader's own tenant."""
+    return {"Authorization": "Bearer colleague"}
+
+
+@pytest.fixture(scope="session")
+def database() -> testing.TestDatabase:
+    """One PostgreSQL database with the data service's migrations, for the whole run."""
+    created = testing.postgres().create_database()
+    asyncio.run(migrate(created.service_dsn("data"), service="data", directory=MIGRATIONS))
+    return created
 
 
 @pytest.fixture
