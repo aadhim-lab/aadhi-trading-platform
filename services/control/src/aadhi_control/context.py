@@ -42,7 +42,7 @@ class Control:
         self.passwords = Passwords(
             time_cost=settings.password_time_cost, memory_kib=settings.password_memory_kib
         )
-        self.box = SecretBox(settings.data_key)
+        self._box = SecretBox(settings.data_key) if settings.data_key else None
         self.keys = tokens.StaticKeySource(settings.public_keys)
         self.verifier = tokens.JwtTokenVerifier(self.keys, issuer=settings.issuer)
         self._brand: models.Brand | None = None
@@ -54,13 +54,25 @@ class Control:
             raise ApiError.dependency_unavailable("The database")
         return self.database
 
+    @property
+    def box(self) -> SecretBox:
+        if self._box is None:
+            raise ApiError.dependency_unavailable("Sign-in")
+        return self._box
+
     async def ready(self) -> bool:
-        return self.database is not None and await self.database.ping()
+        if self.settings.missing_secrets or self.database is None:
+            return False
+        return await self.database.ping()
 
     def jwks(self) -> dict[str, Any]:
+        if not self.settings.public_keys:
+            raise ApiError.dependency_unavailable("Sign-in")
         return {"keys": [tokens.public_jwk(key) for key in self.settings.public_keys]}
 
     def sign(self, claims: dict[str, Any]) -> str:
+        if self.settings.signing_key is None:
+            raise ApiError.dependency_unavailable("Sign-in")
         return tokens.sign_token(self.settings.signing_key, claims)
 
     async def hash_password(self, password: str) -> str:

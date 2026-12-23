@@ -4,6 +4,8 @@ Secrets come from the environment or from files named by ``*_FILE`` variables (t
 secret store mounts them); nothing secret has a default outside development. In development
 and tests a throwaway signing key is generated at start and the data key is derived from a
 fixed label, so the service runs with no setup and nothing real is ever in the repository.
+Outside development a missing secret is never replaced: the service starts, reports not
+ready, and every operation that needs the secret answers 503.
 """
 
 from __future__ import annotations
@@ -37,8 +39,8 @@ def _secret(name: str) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    signing_key: Ed25519PrivateKey
-    data_key: bytes
+    signing_key: Ed25519PrivateKey | None
+    data_key: bytes | None
     environment: str = "development"
     database_url: str | None = None
     issuer: str = tokens.DEFAULT_ISSUER
@@ -65,24 +67,25 @@ class Settings:
 
         pem = _secret("AADHI_CONTROL_SIGNING_KEY")
         if pem:
+            signing_key: Ed25519PrivateKey | None
             loaded = load_pem_private_key(pem.encode("utf-8"), password=None)
             if not isinstance(loaded, Ed25519PrivateKey):
                 raise RuntimeError("AADHI_CONTROL_SIGNING_KEY must be an Ed25519 private key")
             signing_key = loaded
-        elif development:
-            signing_key = Ed25519PrivateKey.generate()
         else:
-            raise RuntimeError("AADHI_CONTROL_SIGNING_KEY is required outside development")
+            # Outside development there is no fallback: with no key the service starts,
+            # reports not ready and issues nothing (see Control.signing_key).
+            signing_key = Ed25519PrivateKey.generate() if development else None
 
+        data_key: bytes | None = None
         encoded = _secret("AADHI_CONTROL_DATA_KEY")
         if encoded:
-            data_key = base64.b64decode(encoded, validate=True)
-            if len(data_key) != 32:
+            decoded = base64.b64decode(encoded, validate=True)
+            if len(decoded) != 32:
                 raise RuntimeError("AADHI_CONTROL_DATA_KEY must be 32 bytes, base64-encoded")
+            data_key = decoded
         elif development:
             data_key = hashlib.sha256(b"aadhi control development data key").digest()
-        else:
-            raise RuntimeError("AADHI_CONTROL_DATA_KEY is required outside development")
 
         retired: tuple[Ed25519PublicKey, ...] = ()
         retired_jwks = _secret("AADHI_CONTROL_RETIRED_KEYS")
@@ -111,4 +114,16 @@ class Settings:
 
     @property
     def public_keys(self) -> tuple[Ed25519PublicKey, ...]:
+        if self.signing_key is None:
+            return self.retired_keys
         return (self.signing_key.public_key(), *self.retired_keys)
+
+    @property
+    def missing_secrets(self) -> list[str]:
+        """Names of required secrets that are not configured."""
+        missing = []
+        if self.signing_key is None:
+            missing.append("AADHI_CONTROL_SIGNING_KEY")
+        if self.data_key is None:
+            missing.append("AADHI_CONTROL_DATA_KEY")
+        return missing

@@ -35,7 +35,8 @@ from aadhi_sdk.db import database_from_env
 
 app = create_service("risk", routers=[...], token_verifier=tokens.verifier_from_env())
 db = database_from_env("risk")
-async with db.tenant(principal.tenant_id) as conn: ...   # row-level security applies
+async with db.tenant(principal.tenant_id) as conn:
+    ...  # row-level security applies
 ```
 
 - `AADHI_AUTH_JWKS_URL` points at this service's `/v1/auth/jwks`.

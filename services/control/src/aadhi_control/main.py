@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from aadhi_sdk.service import create_service
 from fastapi import FastAPI
 
@@ -26,6 +28,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configure_logging=settings is None,
     )
     app.state.control = control
+    if control.settings.missing_secrets:
+        logging.getLogger("aadhi.control").error(
+            "required secrets are not configured; the service is not ready and issues nothing",
+            extra={"fields": {"missing": control.settings.missing_secrets}},
+        )
     app.state.idempotency_exempt_paths = auth.IDEMPOTENCY_EXEMPT | {"/internal/v1/service-tokens"}
 
     async def close_database() -> None:
