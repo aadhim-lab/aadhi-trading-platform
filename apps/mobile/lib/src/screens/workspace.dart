@@ -11,6 +11,7 @@ import '../widgets/failure_view.dart';
 import '../imports/tradebook_picker.dart';
 import '../reports/file_sharer.dart';
 import '../risk/authority.dart';
+import 'alerts.dart';
 import 'audit.dart';
 import 'change_password.dart';
 import 'costs.dart';
@@ -65,6 +66,16 @@ class _WorkspaceState extends State<Workspace> {
     ),
   );
 
+  Future<void> _openAlerts() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => SectionScreen(
+        title: Strings.alerts,
+        session: widget.session,
+        child: AlertsSection(session: widget.session, onOpenRisk: _openRisk),
+      ),
+    ),
+  );
+
   Future<void> _tradeInstrument(api.Instrument instrument) async {
     Navigator.of(context).popUntil((route) => route.isFirst);
     _go(Strings.trade);
@@ -90,7 +101,10 @@ class _WorkspaceState extends State<Workspace> {
       appBar: AppBar(
         leading: const Padding(padding: EdgeInsets.all(12), child: BrandLogo(markOnly: true)),
         title: Text(section),
-        actions: [EmergencyStopAction(session: session)],
+        actions: [
+          AlertsAction(session: session, onOpen: _openAlerts),
+          EmergencyStopAction(session: session),
+        ],
         bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
       ),
       body: SafeArea(
