@@ -215,6 +215,14 @@ def test_every_alert_says_what_it_means_and_what_to_do() -> None:
 
 # Settings a service reads that the stack leaves out on purpose, and why that is right.
 LEFT_OUT = {
+    "AADHI_AI_PROVIDER": "no outside model until the owner provides a key and a budget (ADR 0026)",
+    "AADHI_AI_API_KEY": "as above; it is a secret file when it exists",
+    "AADHI_AI_MONTHLY_BUDGET_USD": "as above; there is no default budget",
+    "AADHI_AI_INPUT_PRICE_PER_MTOK_USD": "as above; prices are the provider's, never assumed",
+    "AADHI_AI_OUTPUT_PRICE_PER_MTOK_USD": "as above",
+    "AADHI_AI_MODEL": "the default model is the intended one",
+    "AADHI_AI_TENANT_MONTHLY_TOKENS": "the default monthly limit of a workspace is intended",
+    "AADHI_AI_RUNS_PER_MINUTE": "the default limit per person is intended",
     "AADHI_AUTH_ISSUER": "the default is the same in every service",
     "AADHI_CONTROL_RETIRED_KEYS": "only while a signing key is being rotated (runbook)",
     "AADHI_DATA_COINDCX_ENABLED": "off until the owner has settled the data terms",

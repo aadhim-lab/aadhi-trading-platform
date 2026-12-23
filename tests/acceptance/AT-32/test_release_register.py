@@ -330,8 +330,8 @@ def test_broken_evidence_links_stop_the_run() -> None:
 def test_every_service_reports_live_trading_off(
     service_names: list[str], service_client: Callable[[str], TestClient]
 ) -> None:
-    """All ten services report live trading as disabled, and only simulated modes and the paper venue are accepted."""
-    assert len(service_names) == 10
+    """All eleven services report live trading as disabled, and only simulated modes and the paper venue are accepted."""
+    assert len(service_names) == 11
     for name in service_names:
         version = service_client(name).get("/version")
         assert version.status_code == 200, name
