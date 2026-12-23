@@ -414,6 +414,17 @@ class Backend {
   Future<bool> deletePriceAlert(String priceAlertId, {required String key}) =>
       _delete(() => _data.deletePriceAlert(priceAlertId, key));
 
+  // Splits, bonus issues and dividends: the simulated schedule, or a person's own records.
+
+  Future<List<api.CorporateAction>> corporateActions(String instrumentId) async =>
+      (await _signedIn(() => _data.listCorporateActions(instrumentId))).items;
+
+  Future<api.CorporateAction> recordCorporateAction(api.CorporateActionInput action, {required String key}) =>
+      _signedIn(() => _data.recordCorporateAction(key, action));
+
+  Future<bool> removeCorporateAction(String corporateActionId, {required String key}) =>
+      _delete(() => _data.removeCorporateAction(corporateActionId, key));
+
   /// Something already gone is deleted: an earlier try whose answer was lost did it.
   Future<bool> _delete(Future<void> Function() request) => _signedIn(() async {
     try {
@@ -548,6 +559,9 @@ class Backend {
       _signedIn(() => _research.listBacktests(strategyId: strategyId, limit: limit));
 
   Future<api.Backtest> backtest(String backtestId) => _signedIn(() => _research.getBacktest(backtestId));
+
+  Future<api.BacktestTrades> backtestTrades(String backtestId) =>
+      _signedIn(() => _research.getBacktestTrades(backtestId));
 
   Future<api.BacktestEquityCurve> equityCurve(String backtestId) =>
       _signedIn(() => _research.getBacktestEquityCurve(backtestId));
