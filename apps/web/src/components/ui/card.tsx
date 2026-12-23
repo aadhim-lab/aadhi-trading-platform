@@ -9,7 +9,7 @@ export function Card({
   className,
   flush = false,
 }: {
-  title?: string;
+  title?: ReactNode;
   aside?: ReactNode;
   children: ReactNode;
   className?: string | undefined;

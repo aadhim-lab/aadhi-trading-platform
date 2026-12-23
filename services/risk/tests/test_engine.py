@@ -13,6 +13,7 @@ from aadhi_risk import engine
 from aadhi_risk.limits import Limits, effective, validate
 from aadhi_risk.testing import limits as limit_wire
 from aadhi_risk.testing import make_intent
+from aadhi_sdk import eligibility
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 from hypothesis import given, settings
@@ -38,6 +39,7 @@ LIMITS = Limits(
 INSTRUMENT_FACTS = engine.InstrumentFacts(
     instrument_id=INSTRUMENT, active=True, quote_currency="INR", tick_size=D("0.05"),
     lot_size=D("1"), min_quantity=D("1"), min_notional=None, multiplier=D("1"),
+    asset_class=models.AssetClass.EQUITY, prices=models.PriceKind.GENERATED,
 )  # fmt: skip
 QUOTE = engine.QuoteFacts(bid=D("99.95"), ask=D("100.05"), last=D("100"), as_of=NOW, stale=False)
 ACCOUNT_FACTS = engine.AccountFacts(
@@ -515,3 +517,18 @@ def test_no_approved_market_order_is_larger_than_the_market_allows(quantity: int
 def test_a_float_can_never_reach_the_engine() -> None:
     with pytest.raises(ValueError):
         intent(quantity=10.5)
+
+
+@pytest.mark.req("V3-06.02", "V3-02.01")
+@pytest.mark.at("AT-08")
+def test_a_market_that_is_not_eligible_is_refused_whatever_else_is_right() -> None:
+    kinds, prices = models.AssetClass, models.PriceKind
+    for asset_class, price in [(k, p) for k in kinds for p in prices]:
+        facts = replace(INSTRUMENT_FACTS, asset_class=asset_class, prices=price)
+        verdict = engine.evaluate(inputs(instrument=facts))
+        rule = eligibility.rule(asset_class, models.ExecutionMode.PAPER, price)
+        assert verdict.approved is rule.allowed
+        if not rule.allowed:
+            assert failed(verdict) == {"market_eligible"}
+            assert verdict.reason_codes == (models.ReasonCode.INELIGIBLE,)
+            assert verdict.reserve is None

@@ -18,14 +18,16 @@ import {
   MODE,
   OPEN_ORDER_STATES,
   ORDER_STATE,
+  STRATEGY_KIND,
   copy,
   humanize,
   reasonText,
   riskCheckText,
 } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
-import { PRICED_VENUE, useBots, useHalts, useInstruments, useMe, useOrders, usePortfolio, useQuotes, useRiskEvents, useRiskPolicy } from "@/lib/queries";
+import { PRICED_VENUE, useBots, useHalts, useInstruments, useMe, useOrders, usePortfolio, useQuotes, useRiskEvents, useRiskPolicy, useRiskStatus } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
+import { LossLimitsCard } from "./loss-limits";
 import { PortfolioSummary } from "./portfolio-summary";
 
 type Order = Schemas["Order"];
@@ -74,6 +76,7 @@ export function HomeScreen() {
       <div className="grid gap-4 lg:grid-cols-3">
         <PortfolioCard accountId={id} />
         <TradingStatusCard />
+        <LossLimitsCard accountId={id} className="lg:col-span-3" />
         <OpenOrdersCard accountId={id} />
         <BotsCard accountId={id} />
         <RiskDecisionsCard accountId={id} />
@@ -88,11 +91,15 @@ function AttentionCard({ account }: { account: Schemas["Account"] }) {
   const orders = useOrders(id);
   const portfolio = usePortfolio(id);
   const policy = useRiskPolicy(id);
+  const risk = useRiskStatus(id);
   const bots = useBots(id);
   const unknown = orders.data?.filter((order) => order.state === "UNKNOWN").length ?? 0;
   const items: Array<{ key: string; text: string; href: Route; action: string }> = [];
   if (account.kind === "PAPER" && policy.data === null) {
     items.push({ key: "limits", text: "No risk limits are set, so no order can be placed yet.", href: "/risk", action: "Set limits" });
+  }
+  if (risk.data?.state === "REACHED") {
+    items.push({ key: "loss", text: "A loss limit is reached, so orders that add risk are refused.", href: "/risk", action: "See the limits" });
   }
   if (unknown > 0) {
     items.push({
@@ -107,7 +114,12 @@ function AttentionCard({ account }: { account: Schemas["Account"] }) {
   }
   for (const bot of bots.data ?? []) {
     if (bot.state === "HALTED" || bot.state === "ERROR") {
-      items.push({ key: bot.bot_id, text: `${bot.name}: ${bot.state_reason ?? BOT_STATE[bot.state]}`, href: "/risk", action: "See risk" });
+      items.push({
+        key: bot.bot_id,
+        text: `${bot.name}: ${bot.state_reason ?? BOT_STATE[bot.state]}`,
+        href: `/bots/${bot.bot_id}` as Route,
+        action: "Open the bot",
+      });
     }
   }
   if (items.length === 0) return null;
@@ -271,7 +283,7 @@ function OpenOrdersCard({ accountId }: { accountId: string }) {
   );
 }
 
-const BOT_TONE: Record<Bot["state"], Tone> = {
+export const BOT_TONE: Record<Bot["state"], Tone> = {
   RUNNING: "positive",
   STARTING: "accent",
   PAUSED: "warning",
@@ -289,15 +301,17 @@ function BotsCard({ accountId }: { accountId: string }) {
       ) : bots.isError ? (
         <Failure error={bots.error} onRetry={() => void bots.refetch()} what="bots" />
       ) : bots.data.length === 0 ? (
-        <Empty title="No bots on this account" />
+        <Empty title="No bots on this account">A bot follows the rules of one of your strategies.</Empty>
       ) : (
         <ul className="divide-y divide-line">
           {bots.data.map((bot) => (
             <li key={bot.bot_id} className="flex items-center justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0">
               <span className="min-w-0">
-                <span className="block truncate font-medium">{bot.name}</span>
+                <Link href={`/bots/${bot.bot_id}`} className="block truncate font-medium text-accent-text hover:underline">
+                  {bot.name}
+                </Link>
                 <span className="text-xs text-fg-muted">
-                  {humanize(bot.kind)}
+                  {STRATEGY_KIND[bot.kind] ?? humanize(bot.kind)}
                   {bot.state_reason ? ` · ${bot.state_reason}` : ""}
                 </span>
               </span>

@@ -37,6 +37,7 @@ scrape_configs:
       module: [ready]
     static_configs:
       - targets:
+          - http://assistant:8000/readyz
           - http://control:8000/readyz
           - http://data:8000/readyz
           - http://ingress:8000/readyz

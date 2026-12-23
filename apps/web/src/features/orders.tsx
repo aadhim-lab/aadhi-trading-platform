@@ -29,9 +29,10 @@ function StateBadge({ state }: { state: OrderState }) {
   return <Badge tone={ORDER_TONE[state] ?? "neutral"}>{ORDER_STATE[state]}</Badge>;
 }
 
-export function OrdersCard({ accountId, onOpen }: { accountId: string; onOpen: (orderId: string) => void }) {
+/** The orders of an account, or only those one bot placed. */
+export function OrdersCard({ accountId, botId, onOpen }: { accountId: string; botId?: string; onOpen: (orderId: string) => void }) {
   const [state, setState] = useState<OrderState | "">("");
-  const orders = useOrderHistory(accountId, state);
+  const orders = useOrderHistory(accountId, state, botId);
   const rows = orders.data?.pages.flatMap((page) => page.items) ?? [];
   const columns: ReadonlyArray<Column<Order>> = [
     { key: "instrument", header: "Instrument", primary: true, cell: (order) => <InstrumentName id={order.intent.instrument_id} /> },

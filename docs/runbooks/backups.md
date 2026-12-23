@@ -20,9 +20,24 @@ that the newest backup really restores. Nothing unencrypted is written to disk.
 Kept on the server: every backup of the last two days, then one a day, for 14 days. Kept in
 the second location (when `AADHI_BACKUP_REMOTE` is set): 35 days.
 
-What this means in a loss: at most one hour of data during the beta. The tighter target of
-Version 3.0 (five minutes, by shipping the database log continuously) belongs to the
-production topology of phase 3 and is not claimed here.
+### The last minutes
+
+A backup is up to an hour old. To lose less, the database also hands over its change log:
+
+| Folder in `/var/backups/aadhi/log/` | Content |
+|---|---|
+| `base/<UTC time>/` | A full copy of the database files, once a day, kept for three days |
+| `wal/` | Every change since then, in pieces of at most one minute |
+
+`platform/backup/ship-log.sh` runs every minute, encrypts the finished pieces for the same two
+readers and sends them to the second location.
+
+**The target**: lose at most 5 minutes of data, and be back within 60 minutes. The alarm
+**ChangeLogNotShipped** fires when 5 minutes pass without shipping. Two honest limits. A lost
+*server* meets this only when the second location is set up; without it the pieces are lost with
+the server. And the 60 minutes hold once a new server exists: buying and preparing one takes
+as long as your provider takes. The pipeline recovers a lost database with these scripts on
+every change and prints how long it took, but with a small database.
 
 ## The nightly restore test
 
@@ -30,6 +45,28 @@ production topology of phase 3 and is not claimed here.
 it into a throwaway database with no network, and compares the row count of every table
 with `rows.txt`. Monitoring raises **RestoreTestTooOld** if this has not succeeded for eight
 days and **BackupTooOld** if no backup succeeded for 26 hours.
+
+The same timer then runs `recover-to-latest.sh --test`, which replays the change log on the newest
+full copy in a throwaway database (**RecoveryTestTooOld**).
+
+## Recover the database to the last minute
+
+For a database that is lost or damaged, on this server or a new one. It does not undo a mistake
+somebody made: for that, go back to a backup from before it (next section).
+
+1. Stop everything: `docker ps -q --filter label=com.docker.compose.project=aadhi-quant | xargs docker stop`.
+2. If the old database still runs or its files are readable, run `ship-log.sh` first: it saves the
+   last pieces. On a new server, copy `log/` from the second location to
+   `/var/backups/aadhi/log/` instead, and use your offline key: `AADHI_RESTORE_IDENTITY=<file>`.
+3. `sudo platform/backup/recover-to-latest.sh --into aadhi-quant_pgdata_<date>` replays into a new
+   volume. The old one is left as it is.
+4. Put `AADHI_PGDATA_VOLUME=aadhi-quant_pgdata_<date>` into `/etc/aadhi/server.env`.
+5. `sudo platform/server/deploy.sh <the commit that was running> --rollback` starts the same release on
+   it (`--rollback` because there is no database to back up first).
+6. `sudo platform/backup/ship-log.sh --base`, so that the new database is protected too.
+7. Orders whose outcome is not known are marked `UNKNOWN` and looked up, never sent again. Keep
+   trading halted until none is left, then check and lift the halt.
+8. Remove the old volume when you are sure.
 
 ## Restore after losing data (same server)
 

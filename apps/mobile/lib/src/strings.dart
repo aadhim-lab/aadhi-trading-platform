@@ -1316,6 +1316,99 @@ abstract final class Strings {
     api.CorporateActionType.DIVIDEND => 'Dividend: ${amount(action.cashPerShare, action.currency)} for each share',
   };
 
+  // The assistant.
+
+  static const assistant = 'Assistant';
+  static const assistantAccount = 'An account';
+  static const assistantInstrument = 'An instrument';
+  static const assistantDecisions =
+      'To have a decision explained, open it from an order or an opportunity and choose Explain this decision.';
+  static const assistantExplain = 'Explain this decision';
+  static const assistantRules =
+      'No outside AI model is connected. Answers are written from the records by fixed rules.';
+  static String assistantModel(String model) =>
+      'Answers are written by an outside AI model, $model, from the records listed under each answer. '
+      'It can be wrong. It cannot place an order or change a setting.';
+  static const assistantNothing = 'The assistant has nothing to offer here.';
+  static const assistantQuestion = 'Your question';
+  static const assistantQuestionHelp = 'Optional. An outside AI model reads it, so leave out anything private.';
+  static const assistantAsk = 'Ask';
+  static const assistantReading = 'Reading the records…';
+  static const assistantNoStatements = 'There was nothing to say from these records.';
+  static const assistantSources = 'Records behind this answer';
+  static const assistantOpenRecord = 'Open the record';
+  static const assistantTextWithheld =
+      'Some text in this record read like an instruction to the assistant and was left out.';
+  static const assistantInjection =
+      'The question or a record held text that read like an instruction to the assistant. It was not followed.';
+  static const unverified = 'Unverified';
+  static const unverifiedDetail = 'No record backs this. Do not treat it as a fact.';
+  static const assistantUsage = 'Assistant use this month';
+  static const month = 'Month';
+  static const assistantAnswers = 'Answers';
+  static const tokensUsed = 'Model tokens used';
+  static const tokensLeft = 'Model tokens left';
+  static const assistantCost = 'Cost of the model';
+
+  static String assistantCites(List<String> sources) => 'From ${sources.join(', ')}';
+  static String assistantReadAt(DateTime time) => 'Read ${moment(time)}';
+  static String assistantAskNext(api.AssistantAgentId agent) => 'Ask: ${assistantAgent(agent)}';
+  static String assistantAbsent(String operation, api.AbsenceReason reason) =>
+      'Not read, so nothing is said about it: ${_assistantRecord(operation)}. ${absence(reason)}.';
+
+  static String _assistantRecord(String operation) => switch (operation) {
+    'getAccount' => 'the account',
+    'getRiskPolicy' => 'the risk limits',
+    'listHalts' => 'the stops',
+    'listRiskEvents' => 'the risk decisions',
+    'listOrders' => 'the orders',
+    'getPortfolio' => 'the portfolio',
+    'getDecisionTimeline' => 'the signed record of the decision',
+    'getInstrument' => 'the instrument',
+    'listOpportunities' => 'the opportunities',
+    _ => operation,
+  };
+
+  static String assistantAgent(api.AssistantAgentId agent) => switch (agent) {
+    api.AssistantAgentId.ORCHESTRATOR => 'Where to look first',
+    api.AssistantAgentId.PRODUCT_SPECIALIST => 'What this instrument is',
+    api.AssistantAgentId.RISK_ASSISTANT => 'Risk on this account',
+    api.AssistantAgentId.EXECUTION_MONITOR => 'Orders and reconciliation',
+    api.AssistantAgentId.SUPPORT_EXPLAINER => 'Why this was decided',
+  };
+
+  static String assistantKind(api.AssistantStatementKind kind) => switch (kind) {
+    api.AssistantStatementKind.FACT => 'Fact',
+    api.AssistantStatementKind.ASSUMPTION => 'Assumption',
+    api.AssistantStatementKind.OBSERVATION => 'Observation',
+    api.AssistantStatementKind.WARNING => 'Warning',
+    api.AssistantStatementKind.ESCALATION_SUGGESTION => 'Ask a person',
+    api.AssistantStatementKind.EXCEPTION_TICKET => 'Needs attention',
+    api.AssistantStatementKind.PLAN_STEP => 'Next step',
+    api.AssistantStatementKind.CANDIDATE_SUGGESTION => 'Candidate, not an order',
+  };
+
+  static String assistantStatus(api.AssistantRunStatus status) => switch (status) {
+    api.AssistantRunStatus.COMPLETED => 'Answered.',
+    api.AssistantRunStatus.MODEL_UNAVAILABLE => 'There is no answer: the model could not be reached.',
+    api.AssistantRunStatus.TIMED_OUT => 'There is no answer: the model took too long.',
+    api.AssistantRunStatus.REFUSED => 'There is no answer: the model declined.',
+    api.AssistantRunStatus.OUTPUT_REJECTED => 'There is no answer: what the model wrote broke the rules for answers.',
+    api.AssistantRunStatus.BUDGET_EXCEEDED => 'There is no answer: this month’s budget does not allow it.',
+  };
+
+  static String assistantWithheld(int count, api.AssistantWithheldReason reason) =>
+      '${count == 1 ? '1 statement is' : '$count statements are'} not shown: ${switch (reason) {
+        api.AssistantWithheldReason.UNKNOWN_SOURCE => 'cited a record that was not read',
+        api.AssistantWithheldReason.UNSOURCED_NUMBER => 'gave a figure that is not in the records',
+        api.AssistantWithheldReason.PROFIT_CLAIM => 'made a claim about returns',
+        api.AssistantWithheldReason.CLAIMED_ACTION => 'claimed to have done something',
+        api.AssistantWithheldReason.RULE_WAIVER => 'suggested going round a rule',
+        api.AssistantWithheldReason.UNVALIDATED_CANDIDATE => 'named a candidate that was not validated',
+        api.AssistantWithheldReason.UNKNOWN_AGENT => 'named a helper that does not exist',
+        api.AssistantWithheldReason.TOO_MANY => 'more than one answer may hold',
+      }}.';
+
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {
     final utc = time.toUtc().toIso8601String();

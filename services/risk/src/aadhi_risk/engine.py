@@ -21,7 +21,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aadhi_contracts import models
-from aadhi_sdk import canonical
+from aadhi_sdk import canonical, eligibility
 from aadhi_sdk.money import Money, Rounding, divide
 from aadhi_sdk.safety import is_simulated
 
@@ -66,6 +66,8 @@ class InstrumentFacts:
     min_quantity: Decimal
     min_notional: Decimal | None
     multiplier: Decimal
+    asset_class: models.AssetClass
+    prices: models.PriceKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -377,6 +379,10 @@ def evaluate(inputs: Inputs) -> Verdict:
     reserve: Reserve | None = None
     if not (terms_ok and have_policy and have_instrument and limits and instrument):
         return _verdict(run, None)
+
+    allowed = eligibility.rule(instrument.asset_class, intent.mode, instrument.prices)
+    run.add("market_eligible", allowed.allowed, R.INELIGIBLE, limit=allowed.reason_code,
+            observed=f"{instrument.asset_class.value} {instrument.prices.value}")  # fmt: skip
 
     currency_ok = run.add(
         "currency_supported",

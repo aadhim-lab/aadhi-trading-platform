@@ -30,6 +30,7 @@ from aadhi_contracts import models
 from aadhi_sdk import idempotency
 from aadhi_sdk.auth import CurrentPrincipal, Principal
 from aadhi_sdk.db import Connection
+from aadhi_sdk.eligibility import has_real_prices
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
@@ -157,6 +158,8 @@ def _instrument_facts(instrument: models.Instrument) -> engine.InstrumentFacts:
         min_quantity=instrument.min_quantity if instrument.min_quantity is not None else instrument.lot_size,
         min_notional=instrument.min_notional.amount if instrument.min_notional else None,
         multiplier=instrument.contract_multiplier if instrument.contract_multiplier is not None else Decimal(1),
+        asset_class=instrument.asset_class,
+        prices=models.PriceKind.REAL if has_real_prices(instrument.data_source) else models.PriceKind.GENERATED,
     )  # fmt: skip
 
 

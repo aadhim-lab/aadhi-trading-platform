@@ -11,6 +11,7 @@ import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
 import '../widgets/order_parts.dart';
+import 'assistant.dart';
 import 'emergency_stop.dart';
 
 /// Why one order or proposal was accepted or refused, from the signed events and nothing else.
@@ -88,6 +89,16 @@ class _DecisionScreenState extends State<DecisionScreen> {
                 ),
               ),
               _ReplayCard(session: widget.session, decisionId: widget.decisionId),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ExplainDecisionScreen(session: widget.session, decisionId: widget.decisionId),
+                  ),
+                ),
+                icon: const Icon(Icons.question_answer_outlined),
+                label: const Text(Strings.assistantExplain),
+              ),
               const SizedBox(height: 16),
               Text(Strings.signedNote, style: Theme.of(context).textTheme.bodySmall),
             ],

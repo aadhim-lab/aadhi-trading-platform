@@ -7,6 +7,7 @@ Requires=docker.service
 Type=oneshot
 EnvironmentFile=-/etc/aadhi/server.env
 ExecStart=/opt/aadhi/repo/platform/backup/restore-test.sh
+ExecStart=/opt/aadhi/repo/platform/backup/recover-to-latest.sh --test
 Nice=10
 IOSchedulingClass=idle
 PrivateTmp=true
