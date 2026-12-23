@@ -11,6 +11,7 @@ export const copy = {
   markets: "Markets",
   trade: "Trade",
   portfolio: "Portfolio",
+  strategies: "Strategies",
   importTrades: "Import trades",
   costs: "Costs",
   more: "More",
@@ -338,4 +339,43 @@ export const ABSENCE: Record<Schemas["AbsenceReason"], string> = {
   NOT_PROVIDED: "Not in the source",
   REDACTED: "Hidden",
   UNVERIFIABLE: "Cannot be checked",
+};
+
+export const STRATEGY_KIND: Partial<Record<Schemas["StrategyKind"], string>> = {
+  GRID: "Grid",
+  DCA: "Regular buying",
+  MOMENTUM: "Momentum",
+  TREND_FOLLOWING: "Trend following",
+  REBALANCING: "Rebalancing",
+  MEAN_REVERSION: "Mean reversion",
+  BREAKOUT: "Breakout",
+  CUSTOM_RULES: "Own rules",
+};
+
+export const STRATEGY_STATUS: Record<Schemas["StrategyStatus"], string> = {
+  DRAFT: "No evidence yet",
+  VALIDATED: "Passed the research check",
+  PAPER: "In paper trading",
+  SHADOW: "Shadowing",
+  APPROVED: "Approved",
+  SUSPENDED: "Suspended",
+  RETIRED: "Retired",
+};
+
+export const BACKTEST_STATUS: Record<Schemas["Backtest"]["status"], string> = {
+  QUEUED: "Waiting to start",
+  RUNNING: "Running",
+  SUCCEEDED: "Finished",
+  FAILED: "Could not finish",
+  CANCELED: "Cancelled",
+};
+
+/** What the evidence supports. None of these says a strategy will make money. */
+export const VERDICT: Record<Schemas["BacktestVerdict"], string> = {
+  PASSES_RESEARCH_GATE: "Passes the research check",
+  NOT_ENOUGH_EVIDENCE: "Not enough evidence",
+  NOT_PROFITABLE_AFTER_COSTS: "Did not beat cash after costs",
+  BASELINE_STRONGER: "Buy and hold did as well or better",
+  COST_FRAGILE: "Fails when costs are higher",
+  LIKELY_OVERFIT: "Probably fitted to the past",
 };
