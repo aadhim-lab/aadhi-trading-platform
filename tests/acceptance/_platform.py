@@ -899,6 +899,11 @@ class Workspace:
             params={"instrument_id": self.instrument, "interval": "1m",
                     "from": (until - timedelta(minutes=30)).isoformat(), "to": until.isoformat()},
         )  # fmt: skip
+        await p.call(
+            "getCandleSeries", who,
+            params={"instrument_ids": self.instrument, "interval": "1m",
+                    "from": (until - timedelta(minutes=30)).isoformat(), "to": until.isoformat()},
+        )  # fmt: skip
 
     async def _keep_watch(self) -> None:
         """Watchlists and price alerts. One of each is kept, so there is something for the

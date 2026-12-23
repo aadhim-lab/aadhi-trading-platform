@@ -77,6 +77,30 @@ def build_router(service: MarketService) -> APIRouter:
             ) from None
         return await service.get_quotes(principal, ids)
 
+    @router.get(
+        "/candles/compare",
+        response_model=models.CandleSeriesSet,
+        operation_id="getCandleSeries",
+    )
+    async def get_candle_series(
+        principal: CurrentPrincipal,
+        instrument_ids: Annotated[str, Query(max_length=400)],
+        interval: models.CandleInterval,
+        start: Annotated[AwareDatetime, Query(alias="from")],
+        end: Annotated[AwareDatetime, Query(alias="to")],
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    ) -> models.CandleSeriesSet:
+        try:
+            ids = _IDS.validate_python([part for part in instrument_ids.split(",") if part])
+        except ValidationError:
+            raise ApiError.validation(
+                "instrument_ids must be a comma-separated list of IDs."
+            ) from None
+        return await service.get_candle_series(
+            principal, instrument_ids=ids, interval=interval,
+            start=_utc(start), end=_utc(end), limit=limit,
+        )  # fmt: skip
+
     @router.get("/candles", response_model=models.CandlePage, operation_id="getCandles")
     async def get_candles(
         principal: CurrentPrincipal,

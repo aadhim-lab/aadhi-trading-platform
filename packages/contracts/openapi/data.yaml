@@ -182,8 +182,41 @@ paths:
       parameters: [{ name: corporate_action_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '204': { description: Removed. }
+  /v1/markets/candles/compare:
+    get:
+      operationId: getCandleSeries
+      summary: Candles of several instruments on one shared time axis, for charts shown side by side.
+      description: "Every series covers the same interval and the same time range. When any series has more candles than the limit, all of them stop at the same moment and next_from says where to continue, so the charts never drift apart."
+      x-phase: beta
+      x-req: [V3-29.02]
+      parameters:
+        - { name: instrument_ids, in: query, required: true, style: form, explode: false, schema: { type: array, minItems: 1, maxItems: 8, items: { $ref: '#/components/schemas/Id' } } }
+        - { name: interval, in: query, required: true, schema: { $ref: '#/components/schemas/CandleInterval' } }
+        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Timestamp' } }
+        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Timestamp' } }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: One series per instrument in the order asked., content: { application/json: { schema: { $ref: '#/components/schemas/CandleSeriesSet' } } } }
 components:
   schemas:
+    CandleSeries:
+      type: object
+      required: [instrument_id, data_source, simulated, items]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
+        items: { type: array, items: { $ref: '#/components/schemas/Candle' }, description: Oldest first. Empty when the instrument has no price history. }
+    CandleSeriesSet:
+      type: object
+      required: [interval, from, to, as_of, series]
+      properties:
+        interval: { $ref: '#/components/schemas/CandleInterval' }
+        from: { $ref: '#/components/schemas/Timestamp' }
+        to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: "The end of what was returned: the asked end, or next_from when the range was cut." }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When the server read the data. No candle is later than this. }
+        next_from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: Ask again from here for the rest. Null when the whole range was returned. }
+        series: { type: array, items: { $ref: '#/components/schemas/CandleSeries' } }
     CorporateActionType:
       type: string
       description: "SPLIT: ratio_old shares become ratio_new shares. BONUS: ratio_new free shares for every ratio_old held. DIVIDEND: cash_per_share is paid for each share."
