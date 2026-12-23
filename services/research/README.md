@@ -61,6 +61,14 @@ gives `STALE_DATA`; an instrument it does not serve has no quote and gives
 `INCOMPLETE_EVIDENCE`; if the service cannot be reached the submission is refused with 503
 and nothing is recorded. 
 
+A signal is evaluated once. When a submission names its signal (`source_signal_id`), a
+later submission for the same account, strategy version, instrument and side with the same
+signal ID is answered with the first one's evidence and `duplicate: true`: one candidate
+ID, one decision, one set of Passport events, whatever venue, quote or time the repeat
+carries. If the first submission stopped midway, the repeat carries it to its end. A
+submission without a signal ID is never compared with another; nothing is guessed from
+similar numbers. 
+
 With `AADHI_DATABASE_URL` set, candidates, the drafts that let a retry continue, and the
 events owed to the bus are kept in PostgreSQL (`voro/pgstore.py`, `migrations/0001_voro.sql`),
 every statement scoped to the caller's tenant. Apply the schema with

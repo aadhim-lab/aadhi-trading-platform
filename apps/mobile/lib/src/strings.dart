@@ -80,6 +80,34 @@ abstract final class Strings {
   static const asOf = 'As of';
   static const priceSource = 'Price source';
   static const tradingRules = 'Trading rules';
+  static const priceHistory = 'Price history';
+  static const noPriceHistory = 'No price history for this period';
+  static const noPriceHistoryDetail = 'The market may have been closed. Try a longer candle.';
+  static const candleLength = 'Candle length';
+  static const candleOpen = 'Open';
+  static const candleHigh = 'High';
+  static const candleLow = 'Low';
+  static const candleClose = 'Close';
+  static const candleUp = 'up';
+  static const candleDown = 'down';
+  static const lowestShown = 'Lowest shown';
+  static const highestShown = 'Highest shown';
+  static String candleInterval(api.CandleInterval interval) => switch (interval) {
+    api.CandleInterval.n1m => '1 min',
+    api.CandleInterval.n5m => '5 min',
+    api.CandleInterval.n15m => '15 min',
+    api.CandleInterval.n1h => '1 hour',
+    api.CandleInterval.n1d => '1 day',
+  };
+  static String priceHistoryOf(String symbol, int candles) => 'Price history of $symbol. $candles candles.';
+  static String candleSpoken(
+    String at, {
+    required String open,
+    required String high,
+    required String low,
+    required String close,
+    required String direction,
+  }) => '$at. $candleOpen $open, $candleHigh $high, $candleLow $low, $candleClose $close, $direction.';
   static const tickSize = 'Tick size';
   static const lotSize = 'Lot size';
   static const minQuantity = 'Smallest quantity';
@@ -364,6 +392,13 @@ abstract final class Strings {
   static const positiveNumber = 'Enter a number above zero.';
   static const noBot = 'No bot may trade this account';
   static const noBotDetail = 'A bot needs an approved mandate with a capital limit, a loss limit and an end date.';
+  static const newBotPermission = 'New bot permission';
+  static const botPermissionIntro =
+      'This says what a bot may do on this account, and until when. It allows nothing until it is approved. '
+      'Every order still passes the risk checks and is simulated.';
+  static const noVersionForBot = 'No strategy has a saved version yet. Save one under Strategies first.';
+  static const lossWithinCapital = 'Enter a number above zero, and not more than the capital.';
+  static const proposePermission = 'Propose permission';
   static const capital = 'Capital';
   static const largestLoss = 'Largest loss';
   static const largestLeverage = 'Largest leverage';

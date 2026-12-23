@@ -90,7 +90,7 @@ void main() {
     expect(find.text('2026-12-23 10:15:00 UTC'), findsOneWidget);
     expect(find.text(Strings.staleDetail), findsOneWidget);
     expect(find.text('Simulated prices'), findsNWidgets(2));
-    await tester.scrollUntilVisible(find.text(Strings.status), 200);
+    await tester.scrollUntilVisible(find.text(Strings.status), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('0.05 INR'), findsOneWidget);
     expect(find.text('XNSE'), findsOneWidget);
   });
