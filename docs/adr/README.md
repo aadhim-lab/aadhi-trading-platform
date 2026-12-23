@@ -23,6 +23,7 @@ supersedes them and says so.
 | [0017](0017-beta-server.md) | The beta server: one machine, prepared in the repository, deployed by a person |
 | [0018](0018-risk-engine-reservations-and-halts.md) | Risk engine: pure rules, reservations under one lock, halts that persist |
 | [0020](0020-ledger-booking-by-replay.md) | The ledger books by replaying trades, and never infers cash or prices |
+| [0021](0021-cost-analysis-estimates-and-absences.md) | Cost analysis estimates charges from a labelled schedule, and leaves out what it cannot measure |
 | [0023](0023-outbox-relay-and-direct-delivery.md) | Outbox relay and direct delivery of events for the beta |
 | [0024](0024-order-manager-and-the-simulated-venue.md) | Order manager: risk first, a signed record, one send, and a simulated venue |
 

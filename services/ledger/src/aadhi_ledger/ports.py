@@ -92,7 +92,10 @@ def price_of(quote: models.Quote) -> Price:
 class DataServiceMarket:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
-        self._terms: dict[str, InstrumentTerms] = {}  # terms of an instrument ID never change
+        # Terms of a listed instrument never change and are the same for everyone. A record
+        # registered from one tenant's own history (ADR 0016) is that tenant's alone, so it
+        # is asked for each time and never answered from here.
+        self._terms: dict[str, InstrumentTerms] = {}
 
     async def terms(
         self, instrument_ids: set[str], *, authorization: str
@@ -127,7 +130,8 @@ class DataServiceMarket:
                 venue=instrument.venue,
                 symbol=instrument.symbol,
             )
-            self._terms[instrument_id] = terms
+            if not instrument.provisional:
+                self._terms[instrument_id] = terms
             found[instrument_id] = terms
         return found
 

@@ -6,15 +6,43 @@ paths:
       operationId: getOrderTca
       summary: Cost analysis for one order or imported trade group.
       x-phase: beta
-      x-req: [V3-13.15]
+      x-req: [V3-13.15, V3-28.10]
       parameters: [{ name: order_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Cost analysis., content: { application/json: { schema: { $ref: '#/components/schemas/TcaReport' } } } }
+  /v1/tca/orders:
+    get:
+      operationId: listOrderTca
+      summary: Current cost analyses of an account, newest execution first.
+      x-phase: beta
+      x-req: [V3-28.10]
+      parameters:
+        - { name: account_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: from, in: query, required: false, schema: { $ref: '#/components/schemas/Timestamp' } }
+        - { name: to, in: query, required: false, schema: { $ref: '#/components/schemas/Timestamp' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Cost analyses., content: { application/json: { schema: { $ref: '#/components/schemas/TcaReportPage' } } } }
+  /internal/v1/tca/events:
+    post:
+      operationId: applyTcaEvents
+      summary: Deliver trade and order events to cost analysis. Service callers only; the tenant comes from the token.
+      description: >-
+        Accepts `import.trade/v1`, `import.applied/v1`, `trade.fill/v1` and `order.state/v1` envelopes,
+        each from the service that owns the topic. Delivery is idempotent by event ID.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-28.10]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TcaEventBatch' } } } }
+      responses:
+        '200': { description: What happened to the events., content: { application/json: { schema: { $ref: '#/components/schemas/TcaEventResult' } } } }
   /v1/tca/summary:
     get:
       operationId: getTcaSummary
       summary: Cost summary over a period, grouped only into comparable cohorts.
       x-phase: beta
+      x-req: [V3-28.04]
       parameters:
         - { name: account_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
         - { name: from, in: query, required: false, schema: { $ref: '#/components/schemas/Timestamp' } }
@@ -38,6 +66,7 @@ components:
         slippage: { $ref: '#/components/schemas/DecimalString' }
         funding: { $ref: '#/components/schemas/DecimalString' }
         fx: { $ref: '#/components/schemas/DecimalString' }
+        depository: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: Depository charge on a delivery sale. }
         total: { $ref: '#/components/schemas/DecimalString' }
         fee_schedule_version: { type: string }
     TcaStage:
@@ -48,6 +77,48 @@ components:
       type: string
       description: FULL_SHORTFALL needs order intent and timestamps. Imports without them give FILL_ONLY.
       enum: [FULL_SHORTFALL, FILL_ONLY, INSUFFICIENT_DATA]
+    CostSource:
+      type: string
+      description: >-
+        RECORDED: the fees reported with the fills. SCHEDULE_ESTIMATE: computed from a published fee
+        schedule because the source carries no fees; the broker's contract note is the authority.
+        NONE: no fees were reported and no schedule applies, so explicit costs are absent.
+      enum: [RECORDED, SCHEDULE_ESTIMATE, NONE]
+    FeeScheduleBasis:
+      type: string
+      description: SOURCED rates come from the named public page on the named date. ASSUMED rates are placeholders. Neither has been confirmed by the account owner.
+      enum: [SOURCED, ASSUMED]
+    FeeScheduleRef:
+      type: object
+      required: [version, basis, description]
+      properties:
+        version: { type: string, example: 'zerodha-equity@2026-12-23' }
+        basis: { $ref: '#/components/schemas/FeeScheduleBasis' }
+        source_url: { type: string, nullable: true }
+        retrieved_on: { type: string, format: date, nullable: true }
+        description: { type: string }
+    TcaReportPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/TcaReport' } }
+        next_cursor: { type: string, nullable: true }
+    TcaEventBatch:
+      type: object
+      required: [events]
+      additionalProperties: false
+      properties:
+        events: { type: array, minItems: 1, maxItems: 1000, items: { $ref: '#/components/schemas/EventEnvelope' } }
+    TcaEventResult:
+      type: object
+      required: [received, applied, duplicates, skipped, calculated, revised]
+      properties:
+        received: { type: integer }
+        applied: { type: integer }
+        duplicates: { type: integer }
+        skipped: { type: integer, description: 'Events that could not be analysed, for example an unknown instrument.' }
+        calculated: { type: integer, description: First analyses written. }
+        revised: { type: integer, description: Analyses that superseded an earlier one. }
     TcaReport:
       type: object
       x-carries-results: true
@@ -69,6 +140,14 @@ components:
         arrival_slippage: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 's × q × (P − B). Filled part only.' }
         opportunity_cost: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 's × (Q − q) × (H − B). Unfilled part only.' }
         explicit_costs: { $ref: '#/components/schemas/CostBreakdown' }
+        cost_source: { $ref: '#/components/schemas/CostSource' }
+        fee_schedule: { allOf: [{ $ref: '#/components/schemas/FeeScheduleRef' }], nullable: true }
+        turnover: { allOf: [{ $ref: '#/components/schemas/Money' }], description: Executed quantity times fill price times contract multiplier. }
+        explicit_cost_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Explicit costs as basis points of turnover. }
+        intraday_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Imported equity trades only: the part bought and sold on the same day, which is charged as intraday. An assumption; the file does not say.' }
+        first_executed_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        source_confidence: { $ref: '#/components/schemas/SourceConfidence' }
+        assumptions: { type: array, items: { type: string }, description: What was assumed to produce the figures. }
         implementation_shortfall: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
         implementation_shortfall_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         absences: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Reason for each figure that could not be calculated. }
@@ -82,9 +161,23 @@ components:
       properties:
         cohort: { type: string, description: 'Comparable group, for example instrument class, side and size band.' }
         orders: { type: integer }
-        fill_rate: { $ref: '#/components/schemas/DecimalString' }
+        fill_rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Executed over intended quantity. Absent for imported trades, which carry no intended quantity.' }
+        turnover: { $ref: '#/components/schemas/Money' }
+        explicit_cost_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        orders_with_shortfall: { type: integer, description: Orders whose shortfall could be measured and is in the average. }
+        orders_without_costs: { type: integer, description: 'Orders whose explicit costs are not known (cost_source NONE). They are left out of the cost figures here.' }
         average_shortfall_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         total_explicit_costs: { $ref: '#/components/schemas/Money' }
+    TcaTotal:
+      type: object
+      required: [currency, turnover, explicit_costs]
+      properties:
+        currency: { $ref: '#/components/schemas/Currency' }
+        turnover: { $ref: '#/components/schemas/DecimalString' }
+        explicit_costs: { $ref: '#/components/schemas/CostBreakdown' }
+        explicit_cost_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        estimated_costs: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: The part of the total that comes from a fee schedule and not from recorded fees. }
+        orders_without_costs: { type: integer, description: 'Orders whose explicit costs are not known (cost_source NONE). They are left out of the cost figures here.' }
     TcaSummary:
       type: object
       x-carries-results: true
@@ -95,6 +188,10 @@ components:
         to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         cohorts: { type: array, items: { $ref: '#/components/schemas/TcaCohort' } }
         denominator_policy: { type: string, description: 'How orders are counted. Zero-fill orders stay in the denominator.' }
+        orders: { type: integer }
+        totals: { type: array, items: { $ref: '#/components/schemas/TcaTotal' }, description: One per currency. Currencies are never added together. }
+        fee_schedules: { type: array, items: { $ref: '#/components/schemas/FeeScheduleRef' } }
+        notice: { type: string }
         simulated: { type: boolean }
 x-events:
   tca.calculated/v1:
