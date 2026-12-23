@@ -108,11 +108,14 @@ void main() {
     final t = buildSession(signedIn: true);
     await pumpApp(tester, t.session);
     final strip = find.text('${brand.simulatedLabel} · ${Strings.paperOnly}');
-    for (final section in [Strings.home, Strings.markets, Strings.portfolio, Strings.accounts, Strings.settings]) {
-      await tester.tap(find.widgetWithText(NavigationDestination, section));
-      await tester.pumpAndSettle();
+    for (final section in [Strings.home, Strings.markets, Strings.portfolio, Strings.risk, Strings.accounts]) {
+      await press(tester, find.widgetWithText(NavigationDestination, section));
       expect(strip, findsOneWidget, reason: section);
+      expect(find.byTooltip(Strings.emergencyStop), findsOneWidget, reason: section);
     }
+    await press(tester, find.byTooltip(Strings.settings));
+    expect(strip, findsOneWidget);
+    expect(find.byTooltip(Strings.emergencyStop), findsOneWidget);
   });
 
   testWidgets('home shows what the server says: who, live trading off, and what is available', (tester) async {
@@ -158,7 +161,7 @@ void main() {
   testWidgets('sign out revokes the session on the server and erases it from the phone', (tester) async {
     final t = buildSession(signedIn: true);
     await pumpApp(tester, t.session);
-    await tester.tap(find.widgetWithText(NavigationDestination, Strings.settings));
+    await tester.tap(find.byTooltip(Strings.settings));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text(Strings.signOut), 200);
     await press(tester, find.text(Strings.signOut));

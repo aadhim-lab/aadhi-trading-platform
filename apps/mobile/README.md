@@ -24,7 +24,8 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 | `lib/src/brand/` | Reads `brand.json`; builds the light and dark themes from it |
 | `lib/src/api/backend.dart` | The one way to the backend: generated client, bearer token, contract errors |
 | `lib/src/session/` | Sign-in steps, session renewal, Keystore and Keychain storage, app lock with biometrics |
-| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Portfolio, Accounts, Settings, and importing trades |
+| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Portfolio, Risk, Accounts, Settings, importing trades, and the emergency stop |
+| `lib/src/risk/` | Who may do what (to avoid offering what the risk service would refuse) and the limit fields |
 | `lib/src/imports/` | Choosing a tradebook file and sending it to be read, then confirmed |
 | `lib/src/strings.dart` | Every word the app shows, shared with the web app's wording |
 | `tool/sync_brand.dart` | Copies the brand into the app and makes the launcher icons |
@@ -46,6 +47,8 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
   the app-switcher cover are always on top of it.
 - A change is sent with an idempotency key that is kept until it succeeds, so trying again
   after a lost answer does not repeat it.
+- The emergency stop is in the app bar of every signed-in screen, for every role. A stop is
+  shown as done only when the risk service has said so.
 - A section is added to the navigation bar only when it shows real answers from the server.
 
 ## Brand and store identifiers
@@ -66,4 +69,4 @@ signing outside the repository (`android/key.properties` for Android, which is i
   email and password, authenticator code or recovery code, first-time authenticator setup,
   renewal with single-use refresh tokens, and sign-out that revokes the session on the server.
 - Signed store builds, which wait for the Google and Apple developer accounts.
-- Charts, trading, strategy, Passport and risk sections, which arrive with their services.
+- Charts, trading, strategy and Passport sections, which arrive with their services.

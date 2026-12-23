@@ -95,6 +95,17 @@ class FakeServer {
   Map<String, dynamic> importJob = importJobJson();
   Map<String, dynamic> confirmedJob = importJobJson(status: 'APPLIED');
 
+  /// The risk service: stops in the order made, limits, mandates and decisions.
+  List<Map<String, dynamic>> halts = [];
+  Map<String, dynamic>? riskPolicy = riskPolicyJson();
+  Map<String, String>? refusedLimit;
+  List<Map<String, dynamic>> mandates = [];
+  List<Map<String, dynamic>> decisions = [];
+  final _haltByKey = <String, Map<String, dynamic>>{};
+
+  /// Paths that answer 503.
+  Set<String> failing = {};
+
   /// Paths whose next answer is lost after the server has done the work.
   final loseAnswerOnce = <String>{};
 
@@ -140,6 +151,7 @@ class FakeServer {
     requests.add(request);
     if (offline) throw http.ClientException('no route to host');
     final path = request.url.path.replaceFirst('/api', '');
+    if (failing.contains(path)) return _problem(503, code: 'DEPENDENCY_UNAVAILABLE');
     final isJson = request.headers['content-type']?.startsWith('application/json') ?? false;
     final body = isJson && request.body.isNotEmpty
         ? jsonDecode(request.body) as Map<String, dynamic>
@@ -238,6 +250,60 @@ class FakeServer {
       if (tokensWithoutAccount.contains(validAccess)) return _problem(403, code: 'FORBIDDEN');
       return _json(200, path.endsWith('/portfolio') ? portfolio : {'items': positions, 'next_cursor': null});
     }
+    if (path.startsWith('/v1/risk/') || path.startsWith('/v1/mandates')) {
+      if (!authorised) return _problem(401);
+      final posted = request.method == 'POST';
+      if (path == '/v1/risk/halts' && posted) {
+        final halt = _haltByKey.putIfAbsent(key!, () {
+          final created = haltJson(scope: body['scope'] as String, scopeId: body['scope_id'] as String?);
+          created['reason'] = body['reason'];
+          halts = [created, ...halts];
+          return created;
+        });
+        if (loseAnswerOnce.remove(path)) throw http.ClientException('connection closed');
+        return _json(201, halt);
+      }
+      if (path == '/v1/risk/halts') return _json(200, {'items': halts, 'next_cursor': null});
+      if (path.endsWith('/resume')) {
+        halts = [
+          for (final h in halts)
+            path.contains(h['halt_id'] as String)
+                ? {
+                    ...h,
+                    'status': 'RESUMED',
+                    'resumed_at': '2026-12-23T11:00:00Z',
+                    'resume_note': body['approval_note'],
+                  }
+                : h,
+        ];
+        return _json(200, halts.first);
+      }
+      if (path == '/v1/risk/events') return _json(200, {'items': decisions, 'next_cursor': null});
+      if (path == '/v1/mandates') return _json(200, {'items': mandates, 'next_cursor': null});
+      if (path.startsWith('/v1/mandates/')) {
+        final status = path.endsWith('/approve') ? 'APPROVED' : 'REVOKED';
+        mandates = [
+          for (final m in mandates) {...m, 'status': status},
+        ];
+        return _json(200, mandates.first);
+      }
+      if (request.method == 'PUT') {
+        final version = riskPolicy?['version'] as int? ?? 0;
+        if (request.headers['If-Match'] != '"$version"') {
+          return _problem(412, code: 'CONFLICT', detail: 'Changed since.');
+        }
+        if (refusedLimit != null) {
+          return _problem(
+            422,
+            code: 'VALIDATION_FAILED',
+            detail: 'The risk limits are not valid.',
+            errors: [refusedLimit!],
+          );
+        }
+        riskPolicy = {...riskPolicyJson(), 'version': version + 1, 'limits': body};
+      }
+      return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskPolicy!);
+    }
     if (path.startsWith('/v1/imports/') && path.endsWith('/confirm')) {
       return authorised ? _json(200, confirmedJob) : _problem(401);
     }
@@ -252,18 +318,20 @@ class FakeServer {
   static http.Response _json(int status, Object body) =>
       http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
 
-  static http.Response _problem(int status, {String? detail, String? code}) => http.Response(
-    jsonEncode({
-      'type': 'about:blank',
-      'title': status == 401 ? 'Sign in again' : 'Request failed',
-      'status': status,
-      'detail': ?detail,
-      'code': code ?? (status == 401 ? 'UNAUTHENTICATED' : 'INTERNAL'),
-      'trace_id': 'trace-123',
-    }),
-    status,
-    headers: {'content-type': 'application/problem+json'},
-  );
+  static http.Response _problem(int status, {String? detail, String? code, List<Map<String, String>>? errors}) =>
+      http.Response(
+        jsonEncode({
+          'type': 'about:blank',
+          'title': status == 401 ? 'Sign in again' : 'Request failed',
+          'status': status,
+          'detail': ?detail,
+          'code': code ?? (status == 401 ? 'UNAUTHENTICATED' : 'INTERNAL'),
+          'trace_id': 'trace-123',
+          'errors': ?errors,
+        }),
+        status,
+        headers: {'content-type': 'application/problem+json'},
+      );
 }
 
 const testBaseUrl = 'https://api.test/api';
@@ -325,6 +393,80 @@ Map<String, dynamic> accountJson({String name = 'Practice account'}) => {
   'simulated': true,
   'status': 'ACTIVE',
   'created_at': '2026-12-23T00:00:00Z',
+};
+
+Map<String, dynamic> haltJson({
+  String scope = 'TENANT',
+  String? scopeId,
+  String status = 'ACTIVE',
+  bool exposure = false,
+}) => {
+  'halt_id': 'hlt_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'tenant_id': 'ten_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'scope': scope,
+  'scope_id': scopeId,
+  'status': status,
+  'reason': 'Prices look wrong',
+  'kill_epoch': 7,
+  'created_by': 'usr_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'created_at': '2026-12-23T10:30:00Z',
+  'cancel_open_orders': true,
+  'open_orders_at_halt': 2,
+  'cancel_requests_sent': 1,
+  'unresolved_exposure': exposure,
+};
+
+Map<String, dynamic> riskPolicyJson() => {
+  'policy_id': 'pol_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'version': 3,
+  'limits': {
+    'max_order_notional': _inr('50000.00'),
+    'max_position_notional': _inr('100000.00'),
+    'max_gross_exposure': _inr('200000.00'),
+    'max_daily_loss': _inr('5000.00'),
+    'max_drawdown_pct': '12.5',
+    'max_leverage': '1',
+    'max_orders_per_minute': 30,
+  },
+  'effective_from': '2026-12-23T00:00:00Z',
+  'created_by': 'usr_01jg2m4t6y8a0c2e4g6j8m0p2r',
+};
+
+Map<String, dynamic> mandateJson({String proposedBy = 'usr_01jg2m4t6y8a0c2e4g6j8m0p2s'}) => {
+  'mandate_id': 'mnd_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'version': 1,
+  'status': 'PROPOSED',
+  'proposed_by': proposedBy,
+  'created_at': '2026-12-23T00:00:00Z',
+  'terms': {
+    'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+    'strategy_version_ids': ['stv_01jg2m4t6y8a0c2e4g6j8m0p2r'],
+    'instrument_ids': [relianceId],
+    'mode': 'PAPER',
+    'max_capital': _inr('25000.00'),
+    'max_loss': _inr('1000.00'),
+    'expires_at': '2027-01-23T00:00:00Z',
+  },
+};
+
+Map<String, dynamic> riskDecisionJson() => {
+  'risk_decision_id': 'rsk_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'intent_id': 'int_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'intent_hash': 'a' * 64,
+  'outcome': 'REJECTED',
+  'reason_codes': ['RISK_LIMIT'],
+  'checks': [
+    {'check': 'max_daily_loss', 'passed': false, 'limit': '5000', 'observed': '5200'},
+    {'check': 'max_leverage', 'passed': true},
+  ],
+  'policy_version': 3,
+  'kill_epoch': 0,
+  'decided_at': '2026-12-23T10:20:00Z',
+  'mode': 'PAPER',
+  'simulated': true,
 };
 
 const importedAccountId = 'acc_01jg2m4t6y8a0c2e4g6j8m0p2s';

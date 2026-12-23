@@ -1,0 +1,73 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../brand/app_theme.dart';
+
+/// A label on the left and its value on the right. Long values wrap.
+class ValueRow extends StatelessWidget {
+  const ValueRow(this.label, this.value, {super.key});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(flex: 3, child: Text(label)),
+        const SizedBox(width: 12),
+        Expanded(
+          flex: 2,
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()]),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Something the reader must not miss. The icon and words carry it, not the colour alone.
+class WarningNote extends StatelessWidget {
+  const WarningNote(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.warning_amber, color: SemanticColors.of(context).warning),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text)),
+      ],
+    ),
+  );
+}
+
+class StatusChip extends StatelessWidget {
+  const StatusChip(this.text, {super.key, required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    decoration: BoxDecoration(
+      border: Border.all(color: color),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Text(text, style: Theme.of(context).textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600)),
+  );
+}
+
+ButtonStyle dangerButton(BuildContext context) => FilledButton.styleFrom(
+  backgroundColor: Theme.of(context).colorScheme.error,
+  foregroundColor: Theme.of(context).colorScheme.onError,
+);

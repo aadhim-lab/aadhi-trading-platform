@@ -2,16 +2,24 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:aadhi_contracts/api.dart' as api;
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 /// Why a call to the backend failed, in a form a screen can show.
 ///
 /// Screens switch on [code] (the contract's stable error code), never on the text.
 class ApiFailure implements Exception {
-  const ApiFailure({required this.kind, this.status, this.code, this.title, this.detail, this.traceId});
+  const ApiFailure({
+    required this.kind,
+    this.status,
+    this.code,
+    this.title,
+    this.detail,
+    this.traceId,
+    this.fields = const [],
+  });
 
   final ApiFailureKind kind;
   final int? status;
@@ -22,8 +30,18 @@ class ApiFailure implements Exception {
   /// Quote this to support; it finds the request in the server logs.
   final String? traceId;
 
+  /// What was wrong with each field, as the server put it.
+  final List<({String field, String message})> fields;
+
   bool get isUnauthenticated => kind == ApiFailureKind.unauthenticated;
   bool get isForbidden => code == 'FORBIDDEN';
+  bool get isNotFound => code == 'NOT_FOUND';
+
+  /// True when the server may have acted although no usable answer arrived.
+  bool get isOutcomeUnknown => switch (kind) {
+    ApiFailureKind.offline || ApiFailureKind.server || ApiFailureKind.unexpected => true,
+    ApiFailureKind.unauthenticated || ApiFailureKind.rejected => false,
+  };
 
   @override
   String toString() => 'ApiFailure($kind, status: $status, code: $code, trace: $traceId)';
@@ -46,6 +64,7 @@ class Backend {
     _data = api.DataApi(_client);
     _ledger = api.LedgerApi(_client);
     _ingress = api.IngressApi(_client);
+    _risk = api.RiskApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -54,6 +73,7 @@ class Backend {
   late final api.DataApi _data;
   late final api.LedgerApi _ledger;
   late final api.IngressApi _ingress;
+  late final api.RiskApi _risk;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -139,6 +159,61 @@ class Backend {
 
   Future<api.ImportJob> confirmImport({required String importId, required String key}) =>
       _signedIn(() => _ingress.confirmImport(importId, key), limit: uploadTimeout);
+
+  // Risk. The risk service decides; the app shows its answer.
+
+  /// Counts attempts to stop or resume trading, so an open Risk screen reads the truth again
+  /// after each one, whatever the answer was.
+  final ValueNotifier<int> haltAttempts = ValueNotifier(0);
+
+  /// Every stop the caller may see, newest first.
+  Future<List<api.Halt>> allHalts() async {
+    final all = <api.Halt>[];
+    String? cursor;
+    do {
+      final page = await _signedIn(() => _risk.listHalts(cursor: cursor, limit: 100));
+      all.addAll(page.items);
+      cursor = page.items.isEmpty ? null : page.nextCursor;
+    } while (cursor != null);
+    return all;
+  }
+
+  Future<api.Halt> createHalt(api.HaltCreate halt, {required String key}) =>
+      _signedIn(() => _risk.createHalt(key, halt)).whenComplete(() => haltAttempts.value++);
+
+  Future<api.Halt> resumeHalt(String haltId, api.HaltResume resume, {required String key}) =>
+      _signedIn(() => _risk.resumeHalt(haltId, key, resume)).whenComplete(() => haltAttempts.value++);
+
+  /// The account's limits, or null when none were ever set.
+  Future<api.RiskPolicy?> riskPolicy(String accountId) async {
+    try {
+      return await _signedIn(() => _risk.getRiskPolicy(accountId));
+    } on ApiFailure catch (failure) {
+      if (failure.isNotFound) return null;
+      rethrow;
+    }
+  }
+
+  /// [version] is the version being replaced, 0 for the first. The server refuses the change
+  /// when someone else has changed the limits since.
+  Future<api.RiskPolicy> updateRiskPolicy(
+    String accountId,
+    api.RiskLimits limits, {
+    required int version,
+    required String key,
+  }) => _signedIn(() => _risk.updateRiskPolicy(accountId, '"$version"', key, limits));
+
+  Future<List<api.Mandate>> mandates(String accountId) async =>
+      (await _signedIn(() => _risk.listMandates(accountId: accountId, limit: 100))).items;
+
+  Future<api.Mandate> approveMandate(String mandateId, {required String key}) =>
+      _signedIn(() => _risk.approveMandate(mandateId, key));
+
+  Future<api.Mandate> revokeMandate(String mandateId, {required String key}) =>
+      _signedIn(() => _risk.revokeMandate(mandateId, key));
+
+  Future<List<api.RiskDecision>> riskDecisions(String accountId) async =>
+      (await _signedIn(() => _risk.listRiskEvents(accountId: accountId, limit: 20))).items;
 
   static final _random = Random.secure();
 
@@ -239,6 +314,12 @@ class Backend {
       title: text('title'),
       detail: text('detail'),
       traceId: text('trace_id'),
+      fields: [
+        if (problem?['errors'] case final List<dynamic> errors)
+          for (final error in errors)
+            if (error case {'field': final String field, 'message': final String message})
+              (field: field, message: message),
+      ],
     );
   }
 }

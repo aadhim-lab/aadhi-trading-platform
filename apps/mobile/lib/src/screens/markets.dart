@@ -9,6 +9,7 @@ import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
+import 'emergency_stop.dart';
 
 /// Instruments and their latest prices, as the market data service reports them.
 ///
@@ -273,6 +274,7 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(instrument.symbol),
+        actions: [EmergencyStopAction(session: widget.session)],
         bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
       ),
       body: SafeArea(

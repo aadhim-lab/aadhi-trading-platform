@@ -219,4 +219,13 @@ void main() {
     expect(find.byType(ImportTradesScreen), findsNothing);
     expect(find.widgetWithText(NavigationDestination, Strings.accounts), findsOneWidget);
   });
+
+  testWidgets('the workspace redraws when the session changes', (tester) async {
+    final t = await open(tester);
+    expect(find.text('Asha Rao'), findsOneWidget);
+    t.server.me['user'] = {...t.server.me['user'] as Map<String, dynamic>, 'display_name': 'Asha R. Rao'};
+    await tester.runAsync(t.session.refresh);
+    await settle(tester);
+    expect(find.text('Asha R. Rao'), findsOneWidget);
+  });
 }
