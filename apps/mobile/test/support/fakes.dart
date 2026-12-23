@@ -417,6 +417,7 @@ class FakeServer {
     if (answers['${request.method} $path'] ?? answers[path] case final answer?) {
       return authorised ? _json(200, answer(request.url.queryParameters)) : _problem(401);
     }
+    if (path == '/v1/markets/corporate-actions') return authorised ? _json(200, {'items': <Object>[]}) : _problem(401);
     if (path.startsWith('/v1/decisions/')) {
       if (!authorised) return _problem(401);
       return _json(200, path.endsWith('/timeline') ? timeline : passport);
