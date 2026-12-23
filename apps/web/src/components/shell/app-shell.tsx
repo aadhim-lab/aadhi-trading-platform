@@ -15,6 +15,7 @@ import { cn } from "@/lib/cn";
 import { HALT_SCOPE, copy } from "@/lib/copy";
 import { useHalts, useMe } from "@/lib/queries";
 import { AccountProvider, useAccount } from "./account-context";
+import { LiveUpdates } from "./live-updates";
 import { Logo } from "./logo";
 import { PHONE_TABS, isCurrent, visibleNav } from "./nav";
 
@@ -28,6 +29,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <ApiProvider onSignedOut={toSignIn}>
       <AccountProvider>
+        <LiveUpdates />
         <Frame>{children}</Frame>
       </AccountProvider>
     </ApiProvider>

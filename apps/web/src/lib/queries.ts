@@ -5,7 +5,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { isProblem, useApi } from "./api";
 import { OPEN_ORDER_STATES } from "./copy";
 
-/** How often live figures are re-read until the stream is connected. */
+/** How often live figures are re-read. The live connection (live.ts) makes most changes show sooner. */
 const LIVE_MS = 10_000;
 
 export const keys = {
