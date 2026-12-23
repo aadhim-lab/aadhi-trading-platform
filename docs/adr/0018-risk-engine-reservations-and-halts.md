@@ -62,6 +62,14 @@ passes the risk service, and if risk cannot answer, the answer is no.
   `require_liquidity_data`, which turns the gap into a refusal. It is off for the beta
   because not every simulated feed carries the figures. Stale quotes and the price collar
   were already checked; an estimate of market impact belongs to the cost model in research.
+- **The audit trail** (V3-15.02, V3-06.15). Every change a person makes in risk (limits,
+  a mandate proposed, approved or revoked, a halt and its resume) is written to
+  `audit_outbox` in the transaction of the change, with the verified caller as the actor and
+  the values before and after. A deliverer hands the rows to the control service's
+  `recordAuditEvent` afterwards, in order within a tenant, with the row's number as the
+  idempotency key, and tries again with a growing wait (2 seconds up to 5 minutes) for as
+  long as it takes. No request waits for the audit store, so an outage delays a record and
+  never a halt. A refused record is kept and tried again too: it is a fault to repair.
 
 ## Consequences
 

@@ -31,7 +31,9 @@ from aadhi_risk.limits import (
     MAX_VOLUME_PARTICIPATION_PCT,
 )
 from aadhi_risk.ports import (
+    AuditTrail,
     DecisionRecord,
+    HttpAuditTrail,
     HttpDecisionRecord,
     HttpMarketView,
     HttpPortfolioView,
@@ -109,6 +111,7 @@ class Risk:
         signer: HaltSigner | None,
         verifier: TokenVerifier | None,
         record: DecisionRecord | None = None,
+        audit: AuditTrail | None = None,
         clock: Clock = system_clock,
         settings: Settings | None = None,
     ) -> None:
@@ -118,6 +121,7 @@ class Risk:
         self.signer = signer
         self.verifier = verifier
         self.record = record
+        self.audit = audit
         self.clock = clock
         self.settings = settings or Settings()
 
@@ -127,6 +131,7 @@ class Risk:
         data_url = os.environ.get("AADHI_DATA_SERVICE_URL", "").strip()
         ledger_url = os.environ.get("AADHI_LEDGER_URL", "").strip()
         passport_url = os.environ.get("AADHI_PASSPORT_URL", "").strip()
+        control_url = os.environ.get("AADHI_CONTROL_URL", "").strip()
         pem = _secret("AADHI_RISK_SIGNING_KEY")
         development = os.environ.get("AADHI_ENV", "development") in {"development", "test"}
         signer = HaltSigner.from_pem(pem) if pem else None
@@ -139,6 +144,7 @@ class Risk:
             signer=signer,
             verifier=verifier_from_env(),
             record=HttpDecisionRecord(passport_url, tokens) if passport_url and tokens else None,
+            audit=HttpAuditTrail(control_url, tokens) if control_url and tokens else None,
         )
 
     @property
