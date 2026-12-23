@@ -4,6 +4,7 @@ Instrument master, synthetic market generator, price feeds through adapters, and
 
 | | |
 |---|---|
+| `AADHI_AUTH_JWKS_URL` | Key set of the control service, used to verify sign-in tokens. Without it every request answers 401. `AADHI_AUTH_ISSUER` overrides the expected issuer. |
 | Work package | WP-04, WP-06 |
 | Lane | Data |
 | Contract | [`packages/contracts/openapi/data.yaml`](../../packages/contracts/openapi/data.yaml) |
@@ -18,7 +19,7 @@ Marks quotes stale instead of hiding them. Stale or missing prices block new ord
 
 ## Status
 
-Built (WP-04): all four contract operations.
+Built (WP-04 and decision record 0016): all five contract operations.
 
 - **Instrument master** (`instruments.py`, `seed/instruments.json`, `calendars.py`): 63
   instruments with tick, lot, minimum quantity, currency, calendar and ISIN. Search by symbol
@@ -30,11 +31,16 @@ Built (WP-04): all four contract operations.
   reconnect checks. Bad quotes are quarantined; stale quotes are served marked.
 - **Entitlement** (`entitlements.py`): exchange prices only for callers with the scope
   `marketdata:exchange-internal`.
+- **Registered instruments** (`registry.py`, `migrations/`): `POST /v1/markets/instruments`
+  records an NSE or BSE security named in a user's own tradebook, by venue and ISIN, for
+  that user's tenant only. The result is marked `provisional`, has no price and is hidden
+  from every other tenant. See decision record 0016.
 - **Fault injection** (`synthetic/faults.py`): `FaultyFeed` for the AT-03 cases.
 
 Not built yet: the message-bus sink (events go to an in-memory sink until the platform bus
-exists), NSE and BSE holiday lists, corporate actions, and the full NSE and BSE symbol list
-(23 large caps and one ETF per exchange are seeded).
+exists), NSE and BSE holiday lists, corporate actions, and a licensed NSE and BSE
+reference list (23 large caps and one ETF per exchange are seeded; everything else is
+registered from the user's own records).
 
 ## Using it from another service
 
@@ -46,6 +52,12 @@ GET /v1/markets/candles?instrument_id=ins_...&interval=15m&from=...&to=...
 
 Check `stale` on every quote: a stale quote must block a new order. Check `data_source`:
 `SYNTHETIC` prices are made up and must be shown as simulated.
+
+## Configuration
+
+| Variable | Meaning |
+|---|---|
+| `AADHI_DATABASE_URL` | PostgreSQL for registered instruments. Without it, development keeps them in memory and production refuses registration with 503 while prices keep working. |
 
 ## Run
 

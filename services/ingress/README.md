@@ -4,6 +4,7 @@ Read-only file imports with preview, duplicate detection and mapping review. Sig
 
 | | |
 |---|---|
+| `AADHI_AUTH_JWKS_URL` | Key set of the control service, used to verify sign-in tokens. Without it every request answers 401. `AADHI_AUTH_ISSUER` overrides the expected issuer. |
 | Work package | WP-05 |
 | Lane | Data |
 | Contract | [`packages/contracts/openapi/ingress.yaml`](../../packages/contracts/openapi/ingress.yaml) |
@@ -23,6 +24,9 @@ Built (WP-05): `createImport`, `getImport`, `confirmImport`. Signal ingress is P
 - **Upload and preview** (`service.py`): parses the file, matches instruments through the
   data service, and stores a preview with counts of new, duplicate, amended, unrecognised
   and invalid rows. Nothing counts until the import is confirmed.
+- **Mapping** (`resolver.py`): a row with an ISIN maps to the instrument for that exchange
+  and ISIN. If the data service does not hold it yet, it is registered for this tenant from
+  the file (decision record 0016). A row without an ISIN maps only by exact symbol.
 - **Confirm**: records trades and writes `import.trade/v1` and `import.applied/v1` to the
   outbox in one transaction. The same file twice changes nothing. A changed row is appended
   as a correction that `supersedes` the earlier trade.
@@ -32,8 +36,8 @@ Built (WP-05): `createImport`, `getImport`, `confirmImport`. Signal ingress is P
   decompression bombs are refused. The uploaded file itself is not kept, only its SHA-256,
   the normalised rows and their row numbers.
 
-Not built yet: publishing the outbox to the message bus, a mapping screen for unrecognised
-instruments (re-upload the file once the instrument list has grown), F&O symbols, and
+Not built yet: publishing the outbox to the message bus, a mapping screen for rows that
+carry no ISIN and an unrecognised symbol, F&O symbols, and
 `GENERIC_CSV`.
 
 ## Configuration

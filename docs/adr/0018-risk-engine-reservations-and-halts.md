@@ -1,4 +1,4 @@
-# 0016. Risk engine: pure rules, reservations under one lock, halts that persist
+# 0018. Risk engine: pure rules, reservations under one lock, halts that persist
 
 Status: Accepted, 23 December 2026
 

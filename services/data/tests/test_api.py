@@ -68,7 +68,7 @@ def test_service_health_and_contract_conformance() -> None:
     assert conformance.unexpected_routes(app, SERVICE) == set()
     assert conformance.missing_operations(app, SERVICE) == ()
     assert {op.operation_id for op in operations.owned_by(SERVICE)} == {
-        "listInstruments", "getInstrument", "getQuotes", "getCandles",
+        "listInstruments", "registerInstruments", "getInstrument", "getQuotes", "getCandles",
     }  # fmt: skip
 
 
@@ -291,3 +291,19 @@ def test_candle_request_validation(world: dict[str, Any], trader: dict[str, str]
         response = client.get(base + query, headers=trader)
         assert response.status_code == 422, query
         assert response.headers["content-type"] == "application/problem+json"
+
+
+def test_sign_in_is_configured_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a key-set URL the service is closed; with one it builds a verifier."""
+    monkeypatch.delenv("AADHI_AUTH_JWKS_URL", raising=False)
+    closed = TestClient(create_app())
+    assert (
+        closed.get("/v1/markets/instruments", headers={"Authorization": "Bearer x"}).status_code
+        == 401
+    )
+    monkeypatch.setenv("AADHI_AUTH_JWKS_URL", "http://control:8000/.well-known/jwks.json")
+    configured = TestClient(create_app())
+    # The key set is unreachable here, so a token still cannot be accepted.
+    assert configured.get(
+        "/v1/markets/instruments", headers={"Authorization": "Bearer x"}
+    ).status_code in (401, 503)

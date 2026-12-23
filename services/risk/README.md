@@ -19,7 +19,7 @@ Fails closed: if risk cannot decide, the answer is no. Holds its own identity; A
 ## Status
 
 Built (WP-12): all fourteen contract operations. Decision record:
-[ADR 0016](../../docs/adr/0016-risk-engine-reservations-and-halts.md).
+[ADR 0018](../../docs/adr/0018-risk-engine-reservations-and-halts.md).
 
 - **Rules** (`engine.py`): one pure function. Simulated mode, intent hash and expiry, order
   terms, duplicates, order rate, halts, instrument, currency, lot, tick, minimum quantity and
