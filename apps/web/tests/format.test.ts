@@ -10,6 +10,13 @@ describe("exact display of money and quantities (rule 4)", () => {
     expect(formatMoney({ amount: "0.00000001", currency: "BTC" })).toBe("0.00000001 BTC");
   });
 
+  it("drops zeros that say nothing and never a digit that does", () => {
+    expect(formatMoney({ amount: "999990.060", currency: "INR" })).toBe("₹9,99,990.06");
+    expect(formatMoney({ amount: "999990.061", currency: "INR" })).toBe("₹9,99,990.061");
+    expect(formatMoney({ amount: "100", currency: "INR" })).toBe("₹100.00");
+    expect(formatMoney({ amount: "0.000", currency: "INR" })).toBe("₹0.00");
+  });
+
   it("prints the sign of a profit or loss, so colour is never the only cue (V3-03.15)", () => {
     expect(formatSignedMoney({ amount: "120.5", currency: "INR" })).toEqual({ text: "+₹120.50", sign: "gain" });
     expect(formatSignedMoney({ amount: "-45.10", currency: "INR" })).toEqual({ text: "\u2212₹45.10", sign: "loss" });

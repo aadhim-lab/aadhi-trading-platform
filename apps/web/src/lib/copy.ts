@@ -396,3 +396,22 @@ export const REPORT_STATUS: Record<Schemas["ReportStatus"], string> = {
   READY: "Ready",
   FAILED: "Could not be made",
 };
+
+/** A comparable group, "SIM CRYPTO_SPOT BUY PAPER INR 10,000 to under 100,000", with its codes as words. */
+export function cohortText(cohort: string): string {
+  return cohort
+    .split(" ")
+    .map((word) => ASSET_CLASS[word as Schemas["AssetClass"]] ?? SIDE[word as Schemas["Side"]] ?? COHORT_WORD[word] ?? word)
+    .join(" ");
+}
+
+const COHORT_WORD: Record<string, string> = { DELIVERY: "delivery", INTRADAY: "intraday", PAPER: "paper" };
+
+export const REPLAY_STATUS: Record<Schemas["ScenarioJob"]["status"], string> = {
+  QUEUED: "Waiting to start",
+  RUNNING: "Running",
+  MATCHED: "Same decision again",
+  MISMATCHED: "Different decision",
+  UNVERIFIABLE: "Cannot be checked",
+  FAILED: "Could not finish",
+};

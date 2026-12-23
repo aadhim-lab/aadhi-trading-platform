@@ -12,7 +12,7 @@ import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { COST_COMPONENT, ORDER_TYPE, ORDER_TYPE_HELP, SIDE, TIME_IN_FORCE, reasonText, riskCheckText } from "@/lib/copy";
 import { formatFact, formatQuantity, isMultipleOf, isPositiveDecimal, plainDecimal } from "@/lib/format";
-import { useFindOrder, useInstrument, useInstruments, usePreviewOrder, useQuotes, useSubmitOrder } from "@/lib/queries";
+import { useFindOrder, useInstrument, PRICED_VENUE, useInstruments, usePreviewOrder, useQuotes, useSubmitOrder } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 
 type Account = Schemas["Account"];
@@ -254,8 +254,10 @@ export function OrderTicket({
 export function InstrumentPicker({ onPick }: { onPick: (instrumentId: string) => void }) {
   const [text, setText] = useState("");
   const q = useDeferredValue(text.trim());
-  const found = useInstruments({ q, assetClass: "", venue: "" });
-  const rows = (found.data?.pages[0]?.items ?? []).filter((row) => row.status === "ACTIVE").slice(0, 6);
+  const found = useInstruments({ q, assetClass: "", venue: q ? "" : PRICED_VENUE });
+  const active = (found.data?.pages[0]?.items ?? []).filter((row) => row.status === "ACTIVE");
+  // Those that have prices come first: the others cannot be traded or tested yet.
+  const rows = [...active.filter((row) => row.venue === PRICED_VENUE), ...active.filter((row) => row.venue !== PRICED_VENUE)].slice(0, 6);
   return (
     <div className="space-y-2">
       <TextField

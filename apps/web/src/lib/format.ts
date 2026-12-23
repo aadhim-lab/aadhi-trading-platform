@@ -7,9 +7,14 @@ export function signOf(amount: Decimal): Sign {
   return amount.isNegative ? "loss" : "gain";
 }
 
-/** "₹1,250.50". Digits come from the exact decimal string, never from a float. */
+/** The same amount without zeros after the second decimal: "10.060" is "10.06", "10.061" stays. */
+function tidy(money: Money): Money {
+  return new Money(Decimal.from(money.amount.toString().replace(/(\.\d\d\d*?)0+$/, "$1")), money.currency);
+}
+
+/** "₹1,250.50". Digits come from the exact decimal string, never from a float, and none that says something is hidden. */
 export function formatMoney(wire: MoneyWire, locale?: string): string {
-  return Money.fromWire(wire).format(locale);
+  return tidy(Money.fromWire(wire)).format(locale);
 }
 
 /**
@@ -17,7 +22,7 @@ export function formatMoney(wire: MoneyWire, locale?: string): string {
  * "+₹120.00", "−₹45.10", "₹0.00".
  */
 export function formatSignedMoney(wire: MoneyWire, locale?: string): { text: string; sign: Sign } {
-  const money = Money.fromWire(wire);
+  const money = tidy(Money.fromWire(wire));
   const sign = signOf(money.amount);
   const body = new Money(money.amount.abs(), money.currency).format(locale);
   const prefix = sign === "gain" ? "+" : sign === "loss" ? "\u2212" : "";

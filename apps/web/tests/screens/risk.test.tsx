@@ -90,7 +90,7 @@ describe("risk screen (V3-03.05)", () => {
   it("lists rejected and approved risk decisions with their reasons", async () => {
     renderScreen(<RiskScreen />);
     expect((await screen.findAllByText("Rejected")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Max order notional").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Size of a single order").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Approved").length).toBeGreaterThan(0);
   });
 });

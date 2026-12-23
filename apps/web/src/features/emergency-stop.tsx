@@ -28,7 +28,14 @@ export function EmergencyStopButton({ compact = false }: { compact?: boolean }) 
         icon={<OctagonX aria-hidden="true" className="size-4" />}
         aria-label={compact ? copy.emergencyStop : undefined}
       >
-        {compact ? <span className="hidden sm:inline">{copy.emergencyStop}</span> : copy.emergencyStop}
+        {compact ? (
+          <>
+            <span className="sm:hidden">Stop</span>
+            <span className="hidden sm:inline">{copy.emergencyStop}</span>
+          </>
+        ) : (
+          copy.emergencyStop
+        )}
       </Button>
       <Dialog open={open} onClose={() => setOpen(false)} title={copy.emergencyStop} tone="danger">
         <EmergencyStopForm onDone={() => setOpen(false)} />

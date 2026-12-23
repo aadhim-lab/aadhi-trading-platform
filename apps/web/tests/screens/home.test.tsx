@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { Frame } from "@/components/shell/app-shell";
@@ -121,5 +121,44 @@ describe("app shell (V3-03.12)", () => {
       api,
     );
     expect(await screen.findByText(/Trading is stopped: whole workspace/)).toBeInTheDocument();
+  });
+});
+
+describe("what needs attention (V3-03.13)", () => {
+  it("leads with an order of unknown outcome and warns against sending it again", async () => {
+    renderScreen(<HomeScreen />);
+    const box = within(await screen.findByRole("region", { name: "Needs your attention" }));
+    expect(await box.findByText(/outcome of 1 order is not known\. Do not send it again/)).toBeInTheDocument();
+  });
+
+  it("tells a newcomer that limits are needed before the first order", async () => {
+    const api = createFakeApi();
+    api.state.policies = {};
+    renderScreen(<HomeScreen />, api);
+    expect(await screen.findByText("No risk limits are set, so no order can be placed yet.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Set limits" })).toHaveAttribute("href", "/risk");
+  });
+
+  it("says how many simulated prices are current", async () => {
+    renderScreen(<HomeScreen />);
+    expect(await screen.findByText(/\d+ of \d+ current/)).toBeInTheDocument();
+  });
+});
+
+describe("connection (V3-04.12)", () => {
+  it("says when the browser is offline and that nothing is queued", async () => {
+    renderScreen(
+      <Frame>
+        <p>Content</p>
+      </Frame>,
+    );
+    expect(screen.queryByText(/You are offline/)).not.toBeInTheDocument();
+    const online = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine")!;
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    act(() => void window.dispatchEvent(new Event("offline")));
+    expect(await screen.findByText(/nothing you send now will arrive later/)).toBeInTheDocument();
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: online.get!.bind(navigator) });
+    act(() => void window.dispatchEvent(new Event("online")));
+    expect(screen.queryByText(/You are offline/)).not.toBeInTheDocument();
   });
 });

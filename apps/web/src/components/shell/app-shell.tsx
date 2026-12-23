@@ -1,9 +1,9 @@
 "use client";
 
-import { Ellipsis, LogOut, OctagonX } from "lucide-react";
+import { Ellipsis, LogOut, OctagonX, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { SimulatedBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -86,11 +86,12 @@ export function Frame({ children }: { children: ReactNode }) {
             <Logo variant="mark" className="size-8" />
           </Link>
           <AccountSwitcher />
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <EmergencyStopButton compact />
             <UserMenu />
           </div>
         </header>
+        <OfflineBanner />
         <HaltBanner />
         <main id="main" tabIndex={-1} className="flex-1 px-4 pt-5 pb-24 outline-none lg:px-6 lg:pb-10">
           <div className="mx-auto w-full max-w-6xl">{children}</div>
@@ -184,7 +185,7 @@ function AccountSwitcher() {
       <select
         value={account.account_id}
         onChange={(event) => select(event.target.value)}
-        className="min-h-11 max-w-[11rem] truncate rounded-lg border border-line-strong bg-raised px-2 text-sm font-medium sm:min-h-9 sm:max-w-xs"
+        className="min-h-11 w-full min-w-0 max-w-[11rem] truncate rounded-lg border border-line-strong bg-raised px-2 text-sm font-medium sm:min-h-9 sm:max-w-xs"
       >
         {open.map((item) => (
           <option key={item.account_id} value={item.account_id}>
@@ -193,6 +194,34 @@ function AccountSwitcher() {
         ))}
       </select>
     </label>
+  );
+}
+
+function onConnectionChange(changed: () => void): () => void {
+  window.addEventListener("online", changed);
+  window.addEventListener("offline", changed);
+  return () => {
+    window.removeEventListener("online", changed);
+    window.removeEventListener("offline", changed);
+  };
+}
+
+/** Shown while the browser has no connection. Orders are never queued to be sent later. */
+function OfflineBanner() {
+  const online = useSyncExternalStore(
+    onConnectionChange,
+    () => navigator.onLine,
+    () => true,
+  );
+  return (
+    <div role="status">
+      {online ? null : (
+        <p className="flex items-center gap-3 bg-warning-soft px-4 py-2 text-sm font-medium text-warning lg:px-6">
+          <WifiOff aria-hidden="true" className="size-4 shrink-0" />
+          You are offline. What you see may be out of date, and nothing you send now will arrive later.
+        </p>
+      )}
+    </div>
   );
 }
 
