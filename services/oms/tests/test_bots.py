@@ -690,3 +690,168 @@ def test_the_scheduler_runs_due_bots_of_every_tenant_and_leaves_the_rest(databas
         assert len(first.orders(a)) == len(second.orders(b)) == 1
     finally:
         harness.close()
+
+
+# -- the five bots (WP-16) -----------------------------------------------------------------
+
+
+@pytest.mark.req("V3-02.12")
+def test_a_grid_bot_rests_buys_below_the_price_and_sells_one_level_up(world: BotWorld) -> None:
+    grid = spec_of("GRID", {"lower": "90", "upper": "110", "levels": 5, "order_amount": "5000"})
+    world.history("101", "101")
+    bot_id = world.started(grid)["bot_id"]
+    assert world.tick(bot_id) == "ORDERED"
+    resting = {int(Decimal(o["intent"]["limit_price"])): o for o in world.orders(bot_id)}
+    # Levels at 90, 95, 100, 105, 110: a buy rests at every level below 101.
+    assert sorted(resting) == [90, 95, 100]
+    assert all(o["state"] in ("ACKNOWLEDGED", "WORKING") and o["intent"]["time_in_force"] == "GTC" for o in resting.values())  # fmt: skip
+    assert [o["intent"]["quantity"] for o in (resting[90], resting[95], resting[100])] == ["55", "52", "50"]  # fmt: skip
+    bot = world.get(bot_id)
+    assert bot["open_orders"] == 3 and bot["holdings"] == []
+    assert world.step(bot_id, "101") == "NO_ACTION"  # the grid is already as the rules want it
+    assert len(world.orders(bot_id)) == 3
+
+    # The price falls through 100: the venue fills that buy, and the bot rests a sell at 105.
+    world.bar("99")
+    world.h.pump()
+    assert world.tick(bot_id) == "ORDERED"
+    bot = world.get(bot_id)
+    assert bot["holdings"][0]["quantity"] == "50"
+    sell = world.orders(bot_id)[-1]
+    assert (sell["intent"]["side"], Decimal(sell["intent"]["limit_price"]), sell["intent"]["quantity"]) == ("SELL", 105, "50")  # fmt: skip
+
+    # The price rises through 105: the sell fills and the level is bought again lower down.
+    world.bar("106")
+    world.h.pump()
+    assert world.tick(bot_id) == "ORDERED"
+    bot = world.get(bot_id)
+    assert bot["holdings"] == []
+    fees = Decimal(bot["fees_paid"]["amount"])
+    # The market had moved past both limits, so the venue filled at the quotes it had:
+    # bought at the offer of 99.05 and sold at the bid of 105.95.
+    assert Decimal(bot["realized_pnl"]["amount"]) == 50 * (Decimal("105.95") - Decimal("99.05")) - fees  # fmt: skip
+    again = [(o["intent"]["side"], int(Decimal(o["intent"]["limit_price"]))) for o in world.orders(bot_id)[-2:]]  # fmt: skip
+    assert again == [("BUY", 100), ("BUY", 105)]  # both levels are below 106 and free again
+
+    # Stopping takes every resting order out of the market.
+    stopped = world.act(bot_id, "stop")
+    world.h.pump()
+    world.tick(bot_id)
+    assert stopped["state"] == "STOPPED" and world.get(bot_id)["open_orders"] == 0
+    open_now = [o for o in world.orders(bot_id) if o["state"] not in ("FILLED", "CANCELED")]
+    assert open_now == []
+
+
+def test_a_grid_bot_continues_after_a_restart_of_the_service(world: BotWorld) -> None:
+    """A new runtime holds nothing but the database. It knows which levels are held."""
+    grid = spec_of("GRID", {"lower": "90", "upper": "110", "levels": 5, "order_amount": "5000"})
+    world.history("101", "101")
+    bot_id = world.started(grid)["bot_id"]
+    world.tick(bot_id)
+    world.bar("99")
+    world.h.pump()  # the buy at 100 fills while no bot runtime is looking
+
+    restarted = Bots(world.h.oms, strategies=world.registry, prices=world.prices)
+    world.bots = restarted
+    assert world.tick(bot_id) == "ORDERED"
+    sell = world.orders(bot_id)[-1]
+    assert (sell["intent"]["side"], Decimal(sell["intent"]["limit_price"])) == ("SELL", 105)
+    assert world.get(bot_id)["holdings"][0]["quantity"] == "50"
+    assert len(world.orders(bot_id)) == 4  # three buys and one sell, none twice
+
+
+@pytest.mark.req("V3-02.12")
+def test_a_momentum_bot_with_a_stop_keeps_a_protective_order_in_the_market(world: BotWorld) -> None:  # fmt: skip
+    momentum = spec_of(
+        "MOMENTUM",
+        {
+            "indicators": {"change": {"type": "ROC", "period": 2}},
+            "entry": {"left": {"indicator": "change"}, "op": "GT", "right": {"value": "3"}},
+            "allocation_pct": "40",
+        },
+        risk={"stop_loss_pct": "5"},
+    )  # fmt: skip
+    world.history("100", "100", "100")
+    bot_id = world.started(momentum)["bot_id"]
+    assert world.tick(bot_id) == "NO_ACTION"
+    assert world.step(bot_id, "104") == "ORDERED"  # up 4% over two candles
+    quantity = world.get(bot_id)["holdings"][0]["quantity"]
+    assert world.step(bot_id, "104") == "ORDERED"  # now it holds: the stop goes in
+    stop = world.orders(bot_id)[-1]
+    assert (stop["intent"]["side"], stop["intent"]["type"], stop["intent"]["quantity"]) == ("SELL", "STOP", quantity)  # fmt: skip
+    average = Decimal(world.get(bot_id)["holdings"][0]["average_cost"]["amount"])
+    assert Decimal(stop["intent"]["stop_price"]) <= average * Decimal("0.95")
+    assert world.step(bot_id, "104") == "NO_ACTION"  # the same stop stays; it is not sent again
+    assert world.get(bot_id)["open_orders"] == 1
+
+    # The price drops through the stop: the venue sells, the bot is flat.
+    world.bar("95")
+    world.h.pump()
+    world.tick(bot_id)
+    bot = world.get(bot_id)
+    assert bot["holdings"] == [] and Decimal(bot["realized_pnl"]["amount"]) < 0
+
+
+@pytest.mark.req("V3-02.12", "V3-09.07")
+def test_a_rebalancing_bot_trades_back_to_its_weights_inside_its_mandate(world: BotWorld) -> None:
+    second = world.h.market.add("OTHER")
+    weights = spec_of("REBALANCING", {"weights": {world.instrument: "60", second: "40"}, "threshold_pct": "5"})  # fmt: skip
+    world.history("100", "100")
+    world.history("200", "200", instrument=second)
+    bot_id = world.started(weights, instrument_ids=[world.instrument, second])["bot_id"]
+    assert world.tick(bot_id) == "ORDERED"
+    first_orders = world.orders(bot_id)
+    assert {o["intent"]["source"] for o in first_orders} == {"REBALANCE"}
+    held = {h["instrument_id"]: Decimal(h["quantity"]) for h in world.get(bot_id)["holdings"]}
+    # 60,000 and 40,000 of 100,000, sized half a percent above the last close.
+    assert held == {world.instrument: Decimal(597), second: Decimal(199)}
+
+    # Nothing drifted: nothing to do.
+    world.bar("100")
+    world.bar("200", second, advance=False)
+    assert world.tick(bot_id) == "NO_ACTION"
+
+    # The first instrument rises by a third. Its share is now far above 60%: sell some of
+    # it and buy the other.
+    world.bar("134")
+    world.bar("200", second, advance=False)
+    assert world.tick(bot_id) == "ORDERED"
+    sides = [(o["intent"]["instrument_id"], o["intent"]["side"]) for o in world.orders(bot_id)[len(first_orders):]]  # fmt: skip
+    assert sides == [(world.instrument, "SELL"), (second, "BUY")]
+    bot = world.get(bot_id)
+    held = {h["instrument_id"]: Decimal(h["quantity"]) for h in bot["holdings"]}
+    value = {world.instrument: held[world.instrument] * 134, second: held[second] * 200}
+    share = value[world.instrument] / (sum(value.values()) + Decimal(bot["cash"]["amount"]))
+    assert Decimal("0.57") < share < Decimal("0.63")
+
+
+@pytest.mark.req("V3-02.12")
+def test_a_dca_bot_stops_buying_at_its_limit(world: BotWorld) -> None:
+    world.history("100", "100")
+    bot_id = world.started(DCA)["bot_id"]  # three buys at most
+    results = [world.tick(bot_id)] + [world.step(bot_id, "100") for _ in range(4)]
+    assert results == ["ORDERED", "ORDERED", "ORDERED", "NO_ACTION", "NO_ACTION"]
+    assert world.get(bot_id)["holdings"][0]["quantity"] == "147"
+
+
+def test_risk_limits_bind_a_bot_like_anyone_else(database: testing.TestDatabase) -> None:
+    """The bot's own capital is not a licence: an order above the account's limit is refused
+    by risk, recorded, and nothing reaches the venue."""
+    harness = OmsHarness(database)
+    try:
+        world = BotWorld(harness)
+        officer_policy = harness.risk_client.get(f"/v1/risk/policies/{world.account}", headers=world.officer)  # fmt: skip
+        assert officer_policy.status_code == 200
+        big = spec_of("DCA", {"amount": "150000", "every_bars": 1})
+        world.history("100", "100")
+        bot_id = world.started(big, parameters={"capital": {"amount": "180000", "currency": "INR"}})["bot_id"]  # fmt: skip
+        assert world.tick(bot_id) == "NO_ACTION"
+        (order,) = world.orders(bot_id)
+        assert order["state"] == "RISK_REJECTED" and "RISK_LIMIT" in order["reason_codes"]
+        bot = world.get(bot_id)
+        assert bot["state"] == "RUNNING" and bot["holdings"] == []
+        assert "refused" in bot["recent_activity"][0]["summary"]
+        kinds = [kind for kind, _ in harness.timeline(world.tenant, order["decision_id"])]
+        assert kinds[:2] == ["CANDIDATE_ADMITTED", "RISK_DECIDED"] and "FILL" not in kinds
+    finally:
+        harness.close()

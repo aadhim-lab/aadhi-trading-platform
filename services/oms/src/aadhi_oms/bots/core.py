@@ -836,6 +836,7 @@ class Bots:
         notes: list[str] = list(plan.get("notes", []))
         order_ids: list[str] = []
         stopping: str | None = None
+        placed = 0  # orders risk approved; refused ones are listed with the pass all the same
         for order_id in plan.get("cancel", []):
             if order_id in book.working:
                 await self.oms.cancel(tenant, order_id)
@@ -887,6 +888,7 @@ class Bots:
                     stopping = stopping or f"Risk refused the bot's order ({', '.join(reasons)}). Check its mandate and any halt."  # fmt: skip
                 continue
             book.rejections = 0
+            placed += 1
             book.working[order["order_id"]] = Working(
                 order_id=order["order_id"], tag=planned["tag"], instrument_id=planned["instrument_id"],
                 side=planned["side"], order_type=planned["type"],
@@ -900,7 +902,6 @@ class Bots:
         if stopping is None and book.rejections >= MAX_REJECTIONS:
             stopping = f"Risk refused {book.rejections} orders of the bot in a row."
 
-        placed = len(order_ids)
         if placed:
             summary = f"Placed {placed} order{'s' if placed != 1 else ''}."
         else:
