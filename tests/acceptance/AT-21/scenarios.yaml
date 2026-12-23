@@ -28,3 +28,7 @@ scenarios:
     proves: "A signal cannot bypass mandates or risk"
     evidence: automated
     due: later
+  - id: AT-21.07
+    proves: "One read-only journey: an imported broker file leads to holdings, costs, a tested strategy, a decision record and its replay, and no order is placed"
+    evidence: automated
+    due: beta

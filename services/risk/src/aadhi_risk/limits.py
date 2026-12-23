@@ -38,6 +38,15 @@ CEILINGS: Final[dict[str, Decimal]] = {
 }
 COUNT_DEFAULTS: Final[dict[str, int]] = {"max_orders_per_minute": 60, "max_quote_age_ms": 5_000}
 COUNT_CEILINGS: Final[dict[str, int]] = {"max_orders_per_minute": 600, "max_quote_age_ms": 60_000}
+# Market conduct. The same for every account: set by the platform, not by a policy.
+MAX_OPEN_ORDERS_PER_INSTRUMENT: Final = 50
+MAX_ORDERS_PER_INSTRUMENT_PER_DAY: Final = 500
+MAX_UNFILLED_ORDERS_PER_HOUR: Final = 60
+# Liquidity (V3-11.06). Also the platform's. An order that adds exposure must find a market
+# that is tight enough and large enough for it.
+MAX_SPREAD_PCT: Final = Decimal("2")
+MAX_DEPTH_PARTICIPATION_PCT: Final = Decimal("100")
+MAX_VOLUME_PARTICIPATION_PCT: Final = Decimal("10")
 _AMOUNTS = ("max_order_notional", "max_position_notional", "max_gross_exposure", "max_daily_loss")
 
 
@@ -56,6 +65,17 @@ class Limits:
     max_orders_per_minute: int
     max_quote_age_ms: int
     price_collar_pct: Decimal
+    # Market conduct: how much order traffic one instrument may see from one account.
+    max_open_orders_per_instrument: int = MAX_OPEN_ORDERS_PER_INSTRUMENT
+    max_orders_per_instrument_per_day: int = MAX_ORDERS_PER_INSTRUMENT_PER_DAY
+    max_unfilled_orders_per_hour: int = MAX_UNFILLED_ORDERS_PER_HOUR
+    # Liquidity: the widest spread, and the most of the displayed size and of the traded
+    # volume one order may be. With ``require_liquidity_data`` an order is refused when the
+    # feed gives no size or volume; without it the gap is recorded and the order goes on.
+    max_spread_pct: Decimal = MAX_SPREAD_PCT
+    max_depth_participation_pct: Decimal = MAX_DEPTH_PARTICIPATION_PCT
+    max_volume_participation_pct: Decimal = MAX_VOLUME_PARTICIPATION_PCT
+    require_liquidity_data: bool = False
 
 
 def _invalid(field: str, message: str) -> ApiError:

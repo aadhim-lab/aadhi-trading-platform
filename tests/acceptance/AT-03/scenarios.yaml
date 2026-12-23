@@ -33,3 +33,7 @@ scenarios:
     evidence: external
     due: later
     needs: "A market feed whose terms permit this use"
+  - id: AT-03.08
+    proves: "A crypto spot market trades around the clock at its own precision, while an exchange with hours is closed at the weekend"
+    evidence: automated
+    due: beta

@@ -54,12 +54,13 @@ conformance: ## Show, per service, which contract operations are built
 acceptance: ## Acceptance tests only (tests/acceptance, one folder per group)
 	$(UV) run pytest tests/acceptance -q
 
-evidence: ## Run every Python test and report what this build proves (written to .evidence/)
+evidence: ## Run every Python and web test and report what this build proves (written to .evidence/)
 	$(UV) run pytest -q --evidence-out .evidence/pytest.json
-	$(UV) run python -m aadhi_evidence report --strict
+	pnpm --filter @aadhi/web run test --reporter=default --reporter=junit --outputFile.junit=../../.evidence/web.xml
+	$(UV) run python -m aadhi_evidence report --strict --junit web=.evidence/web.xml
 
 tracker-sync: evidence ## Set the status and evidence columns of docs/tracker from the tests
-	$(UV) run python -m aadhi_evidence sync
+	$(UV) run python -m aadhi_evidence sync --junit web=.evidence/web.xml
 
 check: contracts-check lint typecheck test ## Everything CI runs except Dart
 

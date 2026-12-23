@@ -38,8 +38,9 @@ Built (WP-12): all fourteen contract operations. Decision record:
   the account's equity from the ledger.
 
 Not built yet: conversion between currencies, margin and options risk (later phase), loss
-streak and volatility triggers, market conduct checks, and the publisher that moves the
-outbox to the message bus.
+streak and volatility triggers, and conduct checks across accounts or against the wider
+market (spoofing and manipulation need the order book of a real venue). Conduct checks on
+one account's own orders (self-trades, stacked orders and churn) are built.
 
 ## Configuration
 
@@ -47,7 +48,7 @@ outbox to the message bus.
 |---|---|
 | `AADHI_DATABASE_URL` | PostgreSQL as `svc_risk`. Without it every data endpoint answers 503. |
 | `AADHI_AUTH_JWKS_URL` | The control service's key set. Without it every endpoint answers 401. |
-| `AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET` | How risk gets its own token for the data service and the ledger. |
+| `AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET` | How risk gets its own token for the data service and the ledger, and where its audit records go. Without it they wait in `audit_outbox`. |
 | `AADHI_DATA_SERVICE_URL`, `AADHI_LEDGER_URL` | Without either, every decision is a rejection. |
 | `AADHI_PASSPORT_URL` | Where decisions are signed. Without it no approval can be recorded, so every decision is a rejection. |
 | `AADHI_EVENT_ROUTES` | Where the shared relay delivers `risk.decision/v1` and `risk.halt/v1`. |

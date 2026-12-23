@@ -1,0 +1,44 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../strings.dart';
+
+/// A day to choose, held as its midnight UTC. Null means no day.
+class DayRow extends StatelessWidget {
+  const DayRow(this.label, this.value, this.onChanged, {super.key, this.clearable = false});
+
+  final String label;
+  final DateTime? value;
+  final ValueChanged<DateTime?>? onChanged;
+  final bool clearable;
+
+  static DateTime today() {
+    final now = DateTime.now().toUtc();
+    return DateTime.utc(now.year, now.month, now.day);
+  }
+
+  Future<void> _pick(BuildContext context) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: value ?? today(),
+      firstDate: DateTime.utc(2000),
+      lastDate: today(),
+    );
+    if (context.mounted && picked != null) {
+      onChanged?.call(DateTime.utc(picked.year, picked.month, picked.day));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(child: Text(label)),
+      if (clearable && value != null)
+        TextButton(onPressed: onChanged == null ? null : () => onChanged!(null), child: const Text(Strings.clearDay)),
+      OutlinedButton(
+        key: ValueKey(label),
+        onPressed: onChanged == null ? null : () => _pick(context),
+        child: Text(value == null ? Strings.anyDay : Strings.day(value!)),
+      ),
+    ],
+  );
+}

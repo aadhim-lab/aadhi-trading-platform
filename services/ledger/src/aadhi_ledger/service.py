@@ -768,7 +768,11 @@ class LedgerService:
                 build = reports.journal_table if kind == "JOURNAL" else reports.entries_table
                 table = build(entries, start, end)
             now = self._clock()
-            simulated = any(t.simulated for t in trades)
+            # A paper account's opening balance is simulated too, before its first trade.
+            # An account the ledger knows nothing about is labelled as in get_portfolio.
+            simulated = any(t.simulated for t in trades) or (
+                account.kind == "PAPER" if account is not None and account.kind else not trades
+            )
             report_id = new_id("report")
             report = models.Report.model_validate(
                 {

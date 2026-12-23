@@ -24,7 +24,7 @@ from fastapi import FastAPI
 
 from aadhi_risk.context import Risk, Settings
 from aadhi_risk.main import create_app, migrations_directory
-from aadhi_risk.ports import AccountValue, DecisionRecord, Unavailable
+from aadhi_risk.ports import AccountValue, DecisionRecord, Refused, Unavailable
 from aadhi_risk.signing import HaltSigner
 
 __all__ = [
@@ -62,6 +62,9 @@ class FakeMarket:
         self.instruments: dict[str, models.Instrument] = {}
         self.prices: dict[str, tuple[Decimal, Decimal]] = {}
         self.stale: set[str] = set()
+        self.liquidity: dict[str, dict[str, str]] = {}
+        """Per instrument, any of ``bid_size``, ``ask_size`` and ``volume``. A feed that
+        gives none of them is the default."""
         self.quote_age = timedelta(0)
         self.down = False
 
@@ -131,6 +134,7 @@ class FakeMarket:
                     "data_source": "SYNTHETIC",
                     "sequence": 1,
                 }
+                | self.liquidity.get(instrument_id, {})
             )
         return found
 
@@ -168,6 +172,32 @@ class FakeRecord:
 
     def of(self, decision_id: str) -> list[tuple[str, dict[str, Any]]]:
         return [(e["event_type"], e["payload"]) for e in self.events if e["decision_id"] == decision_id]  # fmt: skip
+
+
+class FakeAudit:
+    """The audit trail of the control service: keeps what it is given, once per key."""
+
+    def __init__(self) -> None:
+        self.records: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.down = False
+        self.refuse = False
+        self.tried: list[str] = []
+        """The tenant of every attempt, delivered or not."""
+
+    async def record(self, tenant_id: str, draft: dict[str, Any], *, key: str) -> None:
+        self.tried.append(tenant_id)
+        if self.down:
+            raise Unavailable("control service")
+        if self.refuse:
+            raise Refused("control service: 422")
+        models.AuditEventDraft.model_validate(draft)
+        self.records.setdefault(key, (tenant_id, draft))
+
+    def actions(self, tenant_id: str) -> list[str]:
+        return [d["action"] for t, d in self.records.values() if t == tenant_id]
+
+    def of(self, tenant_id: str, action: str) -> list[dict[str, Any]]:
+        return [d for t, d in self.records.values() if t == tenant_id and d["action"] == action]
 
 
 def migrated_database() -> testing.TestDatabase:
@@ -248,6 +278,7 @@ class RiskHarness:
         *,
         approval_ttl_seconds: int = 30,
         record: DecisionRecord | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self.database = database
         self.tokens = testing.TokenFactory()
@@ -256,6 +287,7 @@ class RiskHarness:
         self.portfolio = FakePortfolio()
         self.signer = HaltSigner.ephemeral()
         self.record = FakeRecord()
+        self.audit = FakeAudit()
         self.db = Database(database.service_dsn("risk"), service="risk", max_size=10)
         self.risk = Risk(
             database=self.db,
@@ -264,8 +296,9 @@ class RiskHarness:
             signer=self.signer,
             verifier=self.tokens.verifier(),
             record=record or self.record,
+            audit=self.audit,
             clock=self.clock,
-            settings=Settings(approval_ttl_seconds=approval_ttl_seconds),
+            settings=settings or Settings(approval_ttl_seconds=approval_ttl_seconds),
         )
         self.app: FastAPI = create_app(self.risk)
 

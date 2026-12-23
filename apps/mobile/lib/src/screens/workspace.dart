@@ -9,6 +9,9 @@ import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../imports/tradebook_picker.dart';
+import '../reports/file_sharer.dart';
+import '../risk/authority.dart';
+import 'audit.dart';
 import 'change_password.dart';
 import 'costs.dart';
 import 'emergency_stop.dart';
@@ -16,8 +19,11 @@ import 'import_trades.dart';
 import 'markets.dart';
 import 'new_account.dart';
 import 'opportunities.dart';
+import 'people.dart';
 import 'portfolio.dart';
+import 'reports.dart';
 import 'risk.dart';
+import 'strategies.dart';
 import 'trade.dart';
 
 /// The signed-in app: the simulated strip, the current section, and the navigation bar.
@@ -25,7 +31,9 @@ import 'trade.dart';
 /// Sections are added here as each backend service lands. A section is only listed once it
 /// shows real answers from the server.
 class Workspace extends StatefulWidget {
-  const Workspace({super.key, required this.session, required this.picker, required this.desk});
+  const Workspace({super.key, required this.session, required this.picker, required this.sharer, required this.desk});
+
+  final FileSharer sharer;
 
   final SessionController session;
   final TradebookPicker picker;
@@ -107,6 +115,13 @@ class _WorkspaceState extends State<Workspace> {
             _MoreSection(
               onAccounts: () => _open(AccountsScreen(session: session, picker: widget.picker, onImported: _imported)),
               onRisk: _openRisk,
+              onStrategies: () => _open(
+                SectionScreen(
+                  title: Strings.strategies,
+                  session: session,
+                  child: StrategiesSection(session: session),
+                ),
+              ),
               onOpportunities: () => _open(
                 SectionScreen(
                   title: Strings.opportunities,
@@ -121,6 +136,31 @@ class _WorkspaceState extends State<Workspace> {
                   child: CostsSection(session: session),
                 ),
               ),
+              onReports: () => _open(
+                SectionScreen(
+                  title: Strings.reports,
+                  session: session,
+                  child: ReportsSection(session: session, sharer: widget.sharer),
+                ),
+              ),
+              onPeople: (session.me?.managesPeople ?? false)
+                  ? () => _open(
+                      SectionScreen(
+                        title: Strings.people,
+                        session: session,
+                        child: PeopleSection(session: session),
+                      ),
+                    )
+                  : null,
+              onAudit: (session.me?.readsAudit ?? false)
+                  ? () => _open(
+                      SectionScreen(
+                        title: Strings.audit,
+                        session: session,
+                        child: AuditSection(session: session),
+                      ),
+                    )
+                  : null,
               onSettings: () => _open(
                 SectionScreen(
                   title: Strings.settings,
@@ -182,15 +222,25 @@ class _MoreSection extends StatelessWidget {
   const _MoreSection({
     required this.onAccounts,
     required this.onRisk,
+    required this.onStrategies,
     required this.onOpportunities,
     required this.onCosts,
+    required this.onReports,
+    required this.onPeople,
+    required this.onAudit,
     required this.onSettings,
   });
 
   final VoidCallback onAccounts;
   final VoidCallback onRisk;
+  final VoidCallback onStrategies;
   final VoidCallback onOpportunities;
   final VoidCallback onCosts;
+  final VoidCallback onReports;
+
+  /// Null for a person whose roles do not include it.
+  final VoidCallback? onPeople;
+  final VoidCallback? onAudit;
   final VoidCallback onSettings;
 
   @override
@@ -199,11 +249,16 @@ class _MoreSection extends StatelessWidget {
       for (final (icon, label, open) in [
         (Icons.account_balance_wallet_outlined, Strings.accounts, onAccounts),
         (Icons.shield_outlined, Strings.risk, onRisk),
+        (Icons.account_tree_outlined, Strings.strategies, onStrategies),
         (Icons.lightbulb_outline, Strings.opportunities, onOpportunities),
         (Icons.receipt_long_outlined, Strings.costs, onCosts),
+        (Icons.description_outlined, Strings.reports, onReports),
+        (Icons.people_outline, Strings.people, onPeople),
+        (Icons.history_edu_outlined, Strings.audit, onAudit),
         (Icons.settings_outlined, Strings.settings, onSettings),
       ])
-        ListTile(leading: Icon(icon), title: Text(label), trailing: const Icon(Icons.chevron_right), onTap: open),
+        if (open != null)
+          ListTile(leading: Icon(icon), title: Text(label), trailing: const Icon(Icons.chevron_right), onTap: open),
     ],
   );
 }

@@ -37,7 +37,8 @@ class ApiFailure implements Exception {
   /// Why it was refused, as the contract's reason codes.
   final List<String> reasonCodes;
 
-  bool get isUnauthenticated => kind == ApiFailureKind.unauthenticated;
+  /// The session is not accepted any more. A missing fresh code is not that: see [needsStepUp].
+  bool get isUnauthenticated => kind == ApiFailureKind.unauthenticated && !needsStepUp;
   bool get needsStepUp => code == 'MFA_REQUIRED';
   bool get isForbidden => code == 'FORBIDDEN';
   bool get isNotFound => code == 'NOT_FOUND';
@@ -74,6 +75,7 @@ class Backend {
     _passport = api.PassportApi(_client);
     _research = api.ResearchApi(_client);
     _tca = api.TcaApi(_client);
+    _replay = api.ReplayApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -87,6 +89,7 @@ class Backend {
   late final api.PassportApi _passport;
   late final api.ResearchApi _research;
   late final api.TcaApi _tca;
+  late final api.ReplayApi _replay;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -171,6 +174,49 @@ class Backend {
     } while (cursor != null);
     return all;
   }
+
+  // The workspace's people and its record of changes, for administrators. A change to a person
+  // answers [ApiFailure.needsStepUp] until a fresh code was confirmed with [stepUp].
+
+  /// Everyone in the workspace, across pages.
+  Future<List<api.Member>> allMembers() async {
+    final all = <api.Member>[];
+    String? cursor;
+    do {
+      final page = await _signedIn(() => _control.listMembers(cursor: cursor, limit: 100));
+      all.addAll(page.items);
+      cursor = page.items.isEmpty ? null : page.nextCursor;
+    } while (cursor != null);
+    return all;
+  }
+
+  Future<List<api.Invitation>> invitations() async => (await _signedIn(_control.listInvitations)).items;
+
+  /// The answer holds the invitation's secret, once. A repeated request gets it back empty.
+  Future<api.InvitationIssued> createInvitation(String email, Set<api.Role> roles, {required String key}) =>
+      _signedIn(() => _control.createInvitation(key, api.InvitationCreate(email: email, roles: roles)));
+
+  Future<bool> revokeInvitation(String invitationId, {required String key}) => _signedIn(() async {
+    await _control.revokeInvitation(invitationId, key);
+    return true;
+  });
+
+  Future<api.Member> replaceMemberRoles(String userId, Set<api.Role> roles, {required String key}) =>
+      _signedIn(() => _control.replaceMemberRoles(userId, key, api.MemberRolesReplace(roles: roles)));
+
+  Future<api.Member> replaceMemberAccounts(String userId, Set<String> accountIds, {required String key}) =>
+      _signedIn(() => _control.replaceMemberAccounts(userId, key, api.MemberAccountsReplace(accountIds: accountIds)));
+
+  Future<bool> removeMember(String userId, {required String key}) => _signedIn(() async {
+    await _control.removeMember(userId, key);
+    return true;
+  });
+
+  Future<api.AuditEventPage> auditEvents({String? action, int limit = 50}) =>
+      _signedIn(() => _control.listAuditEvents(action: action, limit: limit));
+
+  /// Checks every record's hash against the one before it.
+  Future<api.AuditIntegrity> auditIntegrity() => _signedIn(_control.verifyAuditTrail, limit: uploadTimeout);
 
   // Changes. Each takes an idempotency key the caller keeps for as long as it is trying to
   // do the same thing, so a repeat after a lost answer returns the first result.
@@ -326,6 +372,49 @@ class Backend {
   Future<api.TcaReportPage> costReports(String accountId, {int limit = 50}) =>
       _signedIn(() => _tca.listOrderTca(accountId, limit: limit));
 
+  // Strategies and their tests on past prices. The research service reads and checks the rules
+  // and runs the tests; the app sends what was typed and shows the answer.
+
+  Future<api.StrategyPage> strategies({int limit = 50}) => _signedIn(() => _research.listStrategies(limit: limit));
+
+  Future<api.Strategy> strategy(String strategyId) => _signedIn(() => _research.getStrategy(strategyId));
+
+  Future<api.Strategy> suspendStrategy(String strategyId, {required String key}) =>
+      _signedIn(() => _research.suspendStrategy(strategyId, key));
+
+  Future<List<api.StrategyTemplate>> strategyTemplates() async =>
+      (await _signedIn(_research.listStrategyTemplates)).items;
+
+  /// Reads the rules back as the server understands them. Saves nothing.
+  Future<api.StrategyPreview> previewRules(api.StrategyKind kind, Map<String, Object> spec) =>
+      _signedIn(() => _research.previewStrategy(api.StrategyPreviewRequest(kind: kind, spec: spec)));
+
+  Future<api.StrategyPreview> previewWords(String words) =>
+      _signedIn(() => _research.previewStrategy(_WordsPreview(words)));
+
+  Future<api.Strategy> createStrategy(api.StrategyCreate strategy, {required String key}) =>
+      _signedIn(() => _research.createStrategy(key, strategy));
+
+  /// Saves rules as a version, which never changes afterwards.
+  Future<api.StrategyVersion> createStrategyVersion(
+    String strategyId,
+    Map<String, Object> spec, {
+    required String key,
+  }) => _signedIn(() => _research.createStrategyVersion(strategyId, key, api.StrategyVersionCreate(spec: spec)));
+
+  Future<List<api.CostModel>> costModels() async => (await _signedIn(_research.listCostModels)).items;
+
+  Future<api.Backtest> createBacktest(api.BacktestRequest request, {required String key}) =>
+      _signedIn(() => _research.createBacktest(key, request));
+
+  Future<api.BacktestPage> backtests(String strategyId, {int limit = 25}) =>
+      _signedIn(() => _research.listBacktests(strategyId: strategyId, limit: limit));
+
+  Future<api.Backtest> backtest(String backtestId) => _signedIn(() => _research.getBacktest(backtestId));
+
+  Future<api.BacktestEquityCurve> equityCurve(String backtestId) =>
+      _signedIn(() => _research.getBacktestEquityCurve(backtestId));
+
   // The signed record of why something was accepted or refused.
 
   Future<api.DecisionPassport> decision(String decisionId) =>
@@ -333,6 +422,27 @@ class Backend {
 
   Future<api.DecisionTimeline> decisionTimeline(String decisionId) =>
       _signedIn(() => _passport.getDecisionTimeline(decisionId));
+
+  /// Runs a recorded decision again on its recorded inputs and compares. Places nothing.
+  Future<api.ScenarioJob> replayDecision(String decisionId, {required String key}) => _signedIn(
+    () => _replay.createReplay(key, api.ReplayRequest(decisionId: decisionId, replayType: api.ReplayType.EVIDENCE)),
+  );
+
+  Future<api.ScenarioJob> replay(String replayId) => _signedIn(() => _replay.getReplay(replayId));
+
+  // Reports: files of trades, gains and the ledger.
+
+  Future<api.ReportPage> reports({int limit = 25}) => _signedIn(() => _ledger.listReports(limit: limit));
+
+  Future<api.Report> createReport(api.ReportRequest request, {required String key}) =>
+      _signedIn(() => _ledger.createReport(key, request), limit: uploadTimeout);
+
+  /// The file exactly as the server made it, byte for byte.
+  Future<Uint8List> reportFile(String reportId) => _signedIn(() async {
+    final response = await _ledger.downloadReportWithHttpInfo(reportId);
+    if (response.statusCode != HttpStatus.ok) throw api.ApiException(response.statusCode, response.body);
+    return response.bodyBytes;
+  }, limit: uploadTimeout);
 
   Future<api.Portfolio> portfolio(String accountId) => _signedIn(() => _ledger.getPortfolio(accountId));
 
@@ -427,4 +537,15 @@ class Backend {
       ],
     );
   }
+}
+
+/// A description on its own. The generated request always sends a specification as well, and an
+/// empty one would be read in place of the words.
+class _WordsPreview extends api.StrategyPreviewRequest {
+  _WordsPreview(this.words);
+
+  final String words;
+
+  @override
+  Map<String, dynamic> toJson() => {'natural_language': words};
 }
