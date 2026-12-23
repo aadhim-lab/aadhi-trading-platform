@@ -206,25 +206,27 @@ components:
         simulated: { type: boolean, description: 'True for anything produced by paper trading, backtests or synthetic data.' }
         replayed: { type: boolean, default: false, description: True when re-delivered by an audited replay. Replayed events never route orders. }
         payload: { type: object, additionalProperties: true }
-    StreamClientMessage:
+    StreamTopic:
+      type: string
+      description: What changed. An app fetches the matching list again.
+      enum: [orders, fills, portfolio, risk, bots, alerts]
+    StreamMessageKind:
+      type: string
+      enum: [READY, CHANGED, HEARTBEAT]
+    StreamMessage:
       type: object
-      description: Message a client sends on the WebSocket at /v1/stream.
-      required: [action, topic]
-      additionalProperties: false
+      x-carries-results: true
+      description: >-
+        One text message on the WebSocket at `/v1/stream?ticket=...`, always from the server. It
+        says what to fetch again and never carries data. READY means fetch everything now, because
+        hints before it may have been missed; it can come more than once. CHANGED names a topic.
+        HEARTBEAT comes about every 20 seconds when nothing else does. The client sends nothing.
+        Close codes: 4401 the session or ticket has ended (get a new ticket, sign in if that is
+        refused), 4429 too many connections, 1012 and 1013 try again after a pause.
+      required: [kind, at, simulated]
       properties:
-        action: { type: string, enum: [SUBSCRIBE, UNSUBSCRIBE, RESYNC] }
-        topic: { type: string, example: 'orders:acc_01jg2m4t6y8a0c2e4g6j8m0p2r' }
-        last_sequence: { type: integer, format: int64, nullable: true }
-    StreamServerMessage:
-      type: object
-      description: Message the server sends on the WebSocket. A SNAPSHOT is sent after every subscribe and reconnect; DELTA sequences are monotonic per topic; a gap means the client must RESYNC.
-      required: [kind, topic, sequence, sent_at]
-      additionalProperties: false
-      properties:
-        kind: { type: string, enum: [SNAPSHOT, DELTA, HEARTBEAT, ERROR, UNSUBSCRIBED] }
-        topic: { type: string }
-        sequence: { type: integer, format: int64 }
-        sent_at: { $ref: '#/components/schemas/Timestamp' }
-        stale: { type: boolean, default: false }
-        data: { type: object, additionalProperties: true }
-        error: { $ref: '#/components/schemas/Problem' }
+        kind: { $ref: '#/components/schemas/StreamMessageKind' }
+        topic: { allOf: [{ $ref: '#/components/schemas/StreamTopic' }], nullable: true, description: Only on CHANGED. }
+        account_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: 'The account concerned, or null for the whole workspace.' }
+        at: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }

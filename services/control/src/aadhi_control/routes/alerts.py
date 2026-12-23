@@ -12,7 +12,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import ID_PATTERN
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from aadhi_control import alerts, audit, policy
+from aadhi_control import alerts, audit, policy, stream
 from aadhi_control.context import Caller, ControlDep, CurrentCaller, now_utc
 from aadhi_control.routes.trail import internal_only
 from aadhi_control.routes.workspace import decode_cursor, encode_cursor
@@ -121,6 +121,9 @@ async def acknowledge_alert(
             ).fetchone()
             if row is None:
                 raise RuntimeError("the alert was not updated")
+            await stream.hint(
+                conn, caller.tenant_id, [(models.StreamTopic.alerts, row["account_id"])]
+            )
             await audit.append(
                 conn,
                 tenant_id=caller.tenant_id,
