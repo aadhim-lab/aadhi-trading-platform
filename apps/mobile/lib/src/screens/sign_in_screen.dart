@@ -6,6 +6,7 @@ import '../session/session_controller.dart';
 import '../session/sign_in_flow.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
+import 'accept_invitation.dart';
 import 'gate_screens.dart';
 
 class SignInScreen extends StatefulWidget {
@@ -27,6 +28,7 @@ class _SignInScreenState extends State<SignInScreen> {
   final _code = TextEditingController();
   bool _recovery = false;
   bool _saved = false;
+  bool _invited = false;
 
   @override
   void dispose() {
@@ -66,6 +68,9 @@ class _SignInScreenState extends State<SignInScreen> {
     builder: (context, _) {
       final theme = Theme.of(context);
       final failure = _flow.failure;
+      if (_invited) {
+        return AcceptInvitationScreen(backend: widget.session.backend, onClose: () => setState(() => _invited = false));
+      }
       return GateFrame(
         children: [
           if (failure != null) ...[
@@ -125,7 +130,11 @@ class _SignInScreenState extends State<SignInScreen> {
     ),
     const SizedBox(height: 16),
     FilledButton(onPressed: _flow.busy ? null : _submitCredentials, child: const Text(Strings.signIn)),
-    const SizedBox(height: 12),
+    TextButton(
+      onPressed: _flow.busy ? null : () => setState(() => _invited = true),
+      child: const Text(Strings.haveInvitation),
+    ),
+    const SizedBox(height: 4),
     Text(Strings.byInvitation, style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
   ];
 

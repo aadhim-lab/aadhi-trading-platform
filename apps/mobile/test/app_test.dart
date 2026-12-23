@@ -25,6 +25,7 @@ void main() {
   /// Taps a button and lets the request it starts finish.
   Future<void> press(WidgetTester tester, Finder target) async {
     await tester.ensureVisible(target);
+    await tester.pumpAndSettle(); // the scroll takes effect with the next frame
     await tester.tap(target);
     await settle(tester);
   }

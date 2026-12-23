@@ -9,9 +9,11 @@ import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../imports/tradebook_picker.dart';
+import 'change_password.dart';
 import 'emergency_stop.dart';
 import 'import_trades.dart';
 import 'markets.dart';
+import 'new_account.dart';
 import 'portfolio.dart';
 import 'risk.dart';
 import 'trade.dart';
@@ -195,6 +197,11 @@ class AccountsScreen extends StatefulWidget {
 class _AccountsScreenState extends State<AccountsScreen> {
   int _revision = 0;
 
+  Future<void> _newAccount() async {
+    final account = await openNewPaperAccount(context, widget.session);
+    if (mounted && account != null) setState(() => _revision++);
+  }
+
   Future<void> _importTrades() async {
     final result = await Navigator.of(context).push(
       MaterialPageRoute<ImportOutcome>(
@@ -210,7 +217,12 @@ class _AccountsScreenState extends State<AccountsScreen> {
   Widget build(BuildContext context) => SectionScreen(
     title: Strings.accounts,
     session: widget.session,
-    child: AccountsSection(key: ValueKey(_revision), session: widget.session, onImport: _importTrades),
+    child: AccountsSection(
+      key: ValueKey(_revision),
+      session: widget.session,
+      onImport: _importTrades,
+      onNewAccount: _newAccount,
+    ),
   );
 }
 
@@ -298,9 +310,10 @@ class HomeSection extends StatelessWidget {
 }
 
 class AccountsSection extends StatefulWidget {
-  const AccountsSection({super.key, required this.session, required this.onImport});
+  const AccountsSection({super.key, required this.session, required this.onImport, required this.onNewAccount});
 
   final SessionController session;
+  final VoidCallback onNewAccount;
   final VoidCallback onImport;
 
   @override
@@ -357,6 +370,14 @@ class _AccountsSectionState extends State<AccountsSection> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (widget.session.me?.canOpenAccounts ?? false) ...[
+            FilledButton.icon(
+              onPressed: widget.onNewAccount,
+              icon: const Icon(Icons.add),
+              label: const Text(Strings.newPaperAccount),
+            ),
+            const SizedBox(height: 8),
+          ],
           OutlinedButton.icon(
             onPressed: widget.onImport,
             icon: const Icon(Icons.upload_file),
@@ -460,6 +481,14 @@ class _SettingsSectionState extends State<SettingsSection> {
                   leading: const Icon(Icons.badge_outlined),
                   title: const Text(Strings.roles),
                   subtitle: Text(me.membership.roles.map((role) => Strings.role(role)).join(', ')),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.password),
+                  title: const Text(Strings.changePassword),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () =>
+                      Navigator.of(context)
+                          .push(MaterialPageRoute<void>(builder: (_) => ChangePasswordScreen(session: session))),
                 ),
               ],
             ),
