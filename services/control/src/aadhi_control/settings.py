@@ -19,7 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from aadhi_sdk import tokens
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as Signer
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 __all__ = ["Settings"]
@@ -39,7 +40,7 @@ def _secret(name: str) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    signing_key: Ed25519PrivateKey | None
+    signing_key: Signer | None
     data_key: bytes | None
     environment: str = "development"
     database_url: str | None = None
@@ -67,15 +68,15 @@ class Settings:
 
         pem = _secret("AADHI_CONTROL_SIGNING_KEY")
         if pem:
-            signing_key: Ed25519PrivateKey | None
+            signing_key: Signer | None
             loaded = load_pem_private_key(pem.encode("utf-8"), password=None)
-            if not isinstance(loaded, Ed25519PrivateKey):
+            if not isinstance(loaded, Signer):
                 raise RuntimeError("AADHI_CONTROL_SIGNING_KEY must be an Ed25519 private key")
             signing_key = loaded
         else:
             # Outside development there is no fallback: with no key the service starts,
             # reports not ready and issues nothing (see Control.signing_key).
-            signing_key = Ed25519PrivateKey.generate() if development else None
+            signing_key = Signer.generate() if development else None
 
         data_key: bytes | None = None
         encoded = _secret("AADHI_CONTROL_DATA_KEY")
