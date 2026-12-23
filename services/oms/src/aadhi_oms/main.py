@@ -63,6 +63,8 @@ def create_app(oms: Oms | None = None) -> FastAPI:
         configure_logging=oms is None,
     )
     app.state.oms = state
+    # A preview keeps nothing, and the contract asks no idempotency key of it.
+    app.state.idempotency_exempt_paths = frozenset({"/v1/orders/preview"})
     if oms is None and state.database is not None:
         attach_worker(app, state)
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.

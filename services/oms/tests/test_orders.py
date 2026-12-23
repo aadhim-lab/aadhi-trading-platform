@@ -245,7 +245,9 @@ def test_after_a_restart_resting_orders_work_on_and_a_send_in_flight_is_unknown(
 @pytest.mark.req("V3-13.08")
 def test_a_preview_estimates_cost_and_keeps_nothing(world: World) -> None:
     body = world.h.request(world.account, world.instrument, type="MARKET", quantity="10")
-    preview = world.h.client.post("/v1/orders/preview", headers=world.trader | world.h.key(), json=body)  # fmt: skip
+    preview = world.h.client.post(
+        "/v1/orders/preview", headers=world.trader, json=body
+    )  # no key needed
     assert preview.status_code == 200, preview.text
     seen = preview.json()
     assert (
