@@ -44,7 +44,9 @@ x-service-env: &service-env
     {"import.trade/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events"],
     "import.applied/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events"],
     "trade.fill/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events"],
-    "order.state/v1": ["http://tca:8000/internal/v1/tca/events"],
+    "order.state/v1": ["http://tca:8000/internal/v1/tca/events", "http://control:8000/internal/v1/alerts/events"],
+    "risk.decision/v1": ["http://control:8000/internal/v1/alerts/events"],
+    "risk.halt/v1": ["http://control:8000/internal/v1/alerts/events"],
     "account.opened/v1": ["http://ledger:8000/internal/v1/ledger/events"]}
   AADHI_DATABASE_URL_FILE: /run/secrets/database_url
   AADHI_SERVICE_SECRET_FILE: /run/secrets/service_secret

@@ -29,9 +29,10 @@ DENIED = {403, 404}
 # before and after to prove it.
 KEEPS_OWN_COPY = {
     "updateRiskPolicy", "createMandate", "createHalt", "recordAuditEvent", "submitOpportunity",
-    "applyLedgerEvents", "applyTcaEvents", "appendPassportEvent",  # only once the event is rewritten to name the attacker's tenant
+    "applyLedgerEvents", "applyTcaEvents", "applyAlertEvents", "appendPassportEvent",  # only once the event is rewritten to name the attacker's tenant
 }  # fmt: skip
 CARRIES_TENANT = {
+    "applyAlertEvents",
     "applyLedgerEvents",
     "applyTcaEvents",
     "appendPassportEvent",
@@ -74,9 +75,10 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
     # filtered to what the person may see: here they must come back without the accounts.
     everyone = {
         "getMe", "getTenant", "listSessions", "changePassword",
-        "listAccounts", "listInstruments", "getInstrument", "getQuotes", "getCandles",
+        "listAccounts", "listConnectors", "listInstruments", "getInstrument", "getQuotes", "getCandles",
         "registerInstruments", "listReports", "listOpportunities", "listMandates",
-        "listRiskEvents", "listHalts", "listOrders", "listBots", "verifyPassportManifest",
+        "listRiskEvents", "listHalts", "listAlerts", "listOrders", "listBots",
+        "verifyPassportManifest",
         # Strategies and backtests belong to the whole workspace, not to an account.
         "listStrategyTemplates", "listCostModels", "previewStrategy", "listStrategies",
         "getStrategy", "getStrategyVersion", "listBacktests", "getBacktest",

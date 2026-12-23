@@ -28,6 +28,7 @@ from aadhi_research.voro.costs import ScheduleBook, basis_of
 from aadhi_research.voro.engine import evaluate, wire_time
 from aadhi_research.voro.policy import PolicyBook
 from aadhi_research.voro.ports import (
+    SIGNAL_OWNER,
     CandidateStore,
     IdempotencyMismatch,
     MarketPort,
@@ -36,7 +37,7 @@ from aadhi_research.voro.ports import (
     PassportUnavailable,
 )
 
-__all__ = ["SUBMITTERS", "VoroService", "plain_reason"]
+__all__ = ["SUBMITTERS", "VoroService", "plain_reason", "signal_key"]
 
 PRODUCER: Final = "research"
 SUBMITTERS: Final = frozenset({service_scope("research")})
@@ -63,6 +64,26 @@ _REASON_TEXT: Final = {
 
 log = logging.getLogger("aadhi.research.voro")
 Record = dict[str, Any]
+
+
+def signal_key(sub: models.OpportunitySubmission) -> str | None:
+    """The name of the signal behind a submission, or None when the strategy gave it no ID.
+
+    Two submissions with the same key are the same signal seen twice, whatever venue,
+    quote, time or forecast they carry. Without a signal ID there is nothing to compare,
+    and nothing is guessed from similar-looking numbers.
+    """
+    if not sub.source_signal_id:
+        return None
+    return sha256_hex(
+        {
+            "account_id": sub.account_id,
+            "strategy_version": sub.strategy_version,
+            "instrument_id": sub.instrument_id,
+            "side": sub.side.value,
+            "source_signal_id": sub.source_signal_id,
+        }
+    )
 
 
 def plain_reason(candidate: Record) -> str:
@@ -238,12 +259,24 @@ class VoroService:
             sub = sub.model_copy(update={"quote": served})
         try:
             draft = await self._store.begin(
-                tenant_id, idempotency_key, request_hash, self._draft(tenant_id, sub)
+                tenant_id,
+                idempotency_key,
+                request_hash,
+                self._draft(tenant_id, sub),
+                signal_key=signal_key(sub),
             )
         except IdempotencyMismatch:
             raise ApiError.idempotency_conflict() from None
+        # A repeat of a signal already submitted is answered with that first decision. If
+        # the first one stopped midway, this request carries it to its end; either way
+        # there is one candidate, one decision and one set of Passport events per signal.
+        owner = draft.pop(SIGNAL_OWNER, None)
+        duplicate = owner is not None
+        if duplicate:
+            idempotency_key = str(owner)
+            log.info("duplicate signal", extra={"fields": {"signal": sub.source_signal_id}})
         if draft["record"] is not None:
-            return draft["record"]  # type: ignore[no-any-return]
+            return {**draft["record"], "duplicate": duplicate}
         try:
             await self._record_in_passport(tenant_id, idempotency_key, draft)
         except PassportUnavailable as exc:
@@ -263,7 +296,7 @@ class VoroService:
         await self._store.complete(
             tenant_id, idempotency_key, record, self._envelopes(tenant_id, draft)
         )
-        return record
+        return {**record, "duplicate": duplicate}
 
     # -- read ------------------------------------------------------------------------
 

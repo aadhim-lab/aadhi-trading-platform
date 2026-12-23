@@ -30,3 +30,4 @@ supersedes them and says so.
 | [0025](0025-bots-run-strategy-versions-through-the-order-manager.md) | Bots run strategy versions through the order manager |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.
+| [0026](0026-alerts-from-events-in-the-control-service.md) | Alerts are made from events, in the control service |

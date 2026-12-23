@@ -55,8 +55,39 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
       responses:
         '200': { description: Candles., content: { application/json: { schema: { $ref: '#/components/schemas/CandlePage' } } } }
+  /v1/markets/connectors:
+    get:
+      operationId: listConnectors
+      summary: What each market data connector supports. Anything not listed is refused.
+      description: "One entry per venue the caller may see. The server enforces the same list: a request for an asset class or candle interval a connector does not declare is answered with UNSUPPORTED_OPERATION."
+      x-phase: beta
+      x-req: [V3-02.01, V3-14.08]
+      responses:
+        '200': { description: Connectors., content: { application/json: { schema: { $ref: '#/components/schemas/ConnectorList' } } } }
 components:
   schemas:
+    Connector:
+      type: object
+      required: [adapter, version, venue, kind, status, data_source, asset_classes, quotes, candle_intervals, streaming, orders, simulated]
+      properties:
+        adapter: { type: string, example: synthetic }
+        version: { type: string }
+        venue: { type: string, example: SIM }
+        kind: { type: string, enum: [MARKET_DATA, REFERENCE] }
+        status: { type: string, enum: [AVAILABLE, INTERNAL_TESTING, REFERENCE_ONLY, 'OFF'], description: "AVAILABLE serves prices to every signed-in user. INTERNAL_TESTING serves prices to our own testers only. REFERENCE_ONLY holds instrument records and no prices. OFF is not switched on." }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        asset_classes: { type: array, items: { $ref: '#/components/schemas/AssetClass' } }
+        quotes: { type: boolean, description: True when the connector serves quotes. }
+        candle_intervals: { type: array, items: { $ref: '#/components/schemas/CandleInterval' }, description: Candle intervals served. Empty when it serves no price history. }
+        streaming: { type: boolean }
+        orders: { type: boolean, description: Always false. A market data connector cannot place an order. }
+        simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
+        notes: { type: string }
+    ConnectorList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Connector' } }
     DataSource:
       type: string
       description: Where prices come from. SYNTHETIC is generated data; LICENSED needs a data licence on file.

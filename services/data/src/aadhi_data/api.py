@@ -22,6 +22,10 @@ _IDS = TypeAdapter(list[IdStr])
 def build_router(service: MarketService) -> APIRouter:
     router = APIRouter(prefix="/v1/markets", tags=["markets"])
 
+    @router.get("/connectors", response_model=models.ConnectorList, operation_id="listConnectors")
+    async def list_connectors(principal: CurrentPrincipal) -> models.ConnectorList:
+        return service.list_connectors(principal)
+
     @router.get(
         "/instruments", response_model=models.InstrumentPage, operation_id="listInstruments"
     )

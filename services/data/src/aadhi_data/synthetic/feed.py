@@ -39,6 +39,7 @@ class SyntheticFeed:
             data_source=models.DataSource.SYNTHETIC,
             simulated=True,
             notes="Generated prices. Not a real market.",
+            extra={"candle_intervals": "1m,5m,15m,1h,1d"},
         )
 
     def _instruments(self) -> list[models.Instrument]:
