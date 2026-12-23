@@ -1,0 +1,25 @@
+# What AT-18 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-18
+scenarios:
+  - id: AT-18.01
+    proves: "Benchmark against comparable real products and workflows"
+    evidence: external
+    due: later
+    needs: "Access to competitor products"
+  - id: AT-18.02
+    proves: "Independent review of the comparison"
+    evidence: external
+    due: later
+    needs: "An independent reviewer"
+  - id: AT-18.03
+    proves: "No claim in code, copy or documentation that a strategy is or will be profitable"
+    evidence: automated
+    due: beta
+  - id: AT-18.04
+    proves: "Every marketing claim supported, with gaps and tradeoffs recorded"
+    evidence: external
+    due: later
+    needs: "The benchmark results"

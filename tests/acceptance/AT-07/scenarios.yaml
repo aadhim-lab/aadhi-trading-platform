@@ -1,0 +1,47 @@
+# What AT-07 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-07
+scenarios:
+  - id: AT-07.01
+    proves: "Prices, quantities and amounts are exact decimals: binary floating point is refused by the money type and at the API boundary"
+    evidence: automated
+    due: beta
+  - id: AT-07.02
+    proves: "The web and mobile money types agree with the backend on the shared test vectors"
+    evidence: automated
+    due: beta
+  - id: AT-07.03
+    proves: "Lot-based realised and unrealised P&L match golden cases"
+    evidence: automated
+    due: beta
+  - id: AT-07.04
+    proves: "Multi-currency P&L with FX conversion matches golden cases"
+    evidence: automated
+    due: beta
+  - id: AT-07.05
+    proves: "Fees, taxes and charges match golden cases"
+    evidence: automated
+    due: beta
+  - id: AT-07.06
+    proves: "Settlement of cash and holdings matches golden cases"
+    evidence: automated
+    due: beta
+  - id: AT-07.07
+    proves: "The ledger always balances: every posting has equal debits and credits"
+    evidence: automated
+    due: beta
+  - id: AT-07.08
+    proves: "Reconciliation against a venue statement finds every seeded break"
+    evidence: automated
+    due: beta
+  - id: AT-07.09
+    proves: "Activity made outside the platform is detected and reported"
+    evidence: automated
+    due: beta
+  - id: AT-07.10
+    proves: "Reconciliation against real broker statements"
+    evidence: external
+    due: later
+    needs: "The owner's real broker statements"

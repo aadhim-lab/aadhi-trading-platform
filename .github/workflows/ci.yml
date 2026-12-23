@@ -94,6 +94,40 @@ jobs:
           path: test-results/
           retention-days: 30
 
+  acceptance:
+    name: Acceptance evidence
+    # What this build proves, linked to the requirement tracker (tools/evidence, ADR 0011).
+    # Fails when a linked test fails or is skipped, or when docs/tracker says more than the
+    # tests prove. WP-17 and WP-18 add their JUnit results here with `--junit`.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync --all-packages --frozen
+      - run: uv run python packages/contracts/scripts/generate.py python
+      - name: Type check the evidence tool
+        run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py tools/evidence/src
+      - name: Run every Python test and record one result per test
+        run: uv run pytest -q --evidence-out .evidence/pytest.json
+      - name: Report what this build proves and refuse false claims
+        if: always()
+        run: uv run python -m aadhi_evidence report --strict
+      - name: Show the report on the run page
+        if: always()
+        run: test -f .evidence/evidence.md && cat .evidence/evidence.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-evidence-${{ github.sha }}
+          path: .evidence/
+          include-hidden-files: true
+          retention-days: 90
+
   typescript:
     name: TypeScript
     runs-on: ubuntu-24.04

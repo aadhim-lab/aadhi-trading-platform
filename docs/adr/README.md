@@ -16,5 +16,6 @@ supersedes them and says so.
 | [0008](0008-identifiers-time-and-idempotency.md) | Identifiers, time and idempotency |
 | [0009](0009-ci-pipeline.md) | Pipeline: what runs on every pull request |
 | [0010](0010-brand-in-one-place.md) | Brand in one configuration file |
+| [0011](0011-acceptance-evidence.md) | Acceptance evidence: what a test run may claim |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.

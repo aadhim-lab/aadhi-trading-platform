@@ -1,0 +1,48 @@
+# What AT-31 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-31
+scenarios:
+  - id: AT-31.01
+    proves: "The same result through web, the mobile app and the API: import trades"
+    evidence: automated
+    due: beta
+  - id: AT-31.02
+    proves: "The same result through web, the mobile app and the API: review a VORO candidate and its decision"
+    evidence: automated
+    due: beta
+  - id: AT-31.03
+    proves: "The same result through web, the mobile app and the API: export and verify a Passport"
+    evidence: automated
+    due: beta
+  - id: AT-31.04
+    proves: "The same result through web, the mobile app and the API: replay a decision"
+    evidence: automated
+    due: beta
+  - id: AT-31.05
+    proves: "The same result through web, the mobile app and the API: read the cost analysis of a trade"
+    evidence: automated
+    due: beta
+  - id: AT-31.06
+    proves: "The same result through web, the mobile app and the API: trade on paper"
+    evidence: automated
+    due: beta
+  - id: AT-31.07
+    proves: "The same result through web, the mobile app and the API: change a risk limit and revoke a mandate"
+    evidence: automated
+    due: beta
+  - id: AT-31.08
+    proves: "Live controls are shown as disabled, and are refused, on every client"
+    evidence: automated
+    due: beta
+  - id: AT-31.09
+    proves: "Data rights confirmed for every client"
+    evidence: external
+    due: later
+    needs: "Data provider terms"
+  - id: AT-31.10
+    proves: "Store builds approved"
+    evidence: external
+    due: later
+    needs: "Apple and Google store approval"

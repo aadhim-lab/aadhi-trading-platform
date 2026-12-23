@@ -1,0 +1,30 @@
+# What AT-16 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-16
+scenarios:
+  - id: AT-16.01
+    proves: "Pilot demand validated"
+    evidence: external
+    due: later
+    needs: "Real users in a pilot"
+  - id: AT-16.02
+    proves: "Task completion measured with users"
+    evidence: external
+    due: later
+    needs: "Real users"
+  - id: AT-16.03
+    proves: "Retention measured"
+    evidence: external
+    due: later
+    needs: "Real users over time"
+  - id: AT-16.04
+    proves: "Price and unit economics validated (Section 24)"
+    evidence: external
+    due: later
+    needs: "Paying pilots"
+  - id: AT-16.05
+    proves: "No fabricated metric: every commercial figure shown comes from recorded data, and none is shown when there is none"
+    evidence: automated
+    due: later
