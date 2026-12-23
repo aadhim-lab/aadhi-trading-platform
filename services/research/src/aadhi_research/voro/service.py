@@ -21,6 +21,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.service import trace_id
+from aadhi_sdk.tokens import service_scope
 
 from aadhi_research.voro import validator
 from aadhi_research.voro.costs import ScheduleBook
@@ -33,10 +34,11 @@ from aadhi_research.voro.ports import (
     PassportUnavailable,
 )
 
-__all__ = ["SUBMIT_SCOPE", "VoroService", "plain_reason"]
+__all__ = ["SUBMITTERS", "VoroService", "plain_reason"]
 
 PRODUCER: Final = "research"
-SUBMIT_SCOPE: Final = "voro:submit"
+SUBMITTERS: Final = frozenset({service_scope("research")})
+"""Platform services that may submit an opportunity: the strategy runtime of this service."""
 _OVERSIGHT: Final = frozenset(
     {models.Role.RISK_OFFICER, models.Role.COMPLIANCE_OFFICER, models.Role.TENANT_ADMIN}
 )
@@ -214,8 +216,8 @@ class VoroService:
     async def submit(
         self, principal: Principal, sub: models.OpportunitySubmission, idempotency_key: str
     ) -> Record:
-        if principal.actor_type != "SERVICE" or SUBMIT_SCOPE not in principal.scopes:
-            raise ApiError.forbidden("Only a service with the VORO submit scope may do this.")
+        if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(SUBMITTERS):
+            raise ApiError.forbidden("Only the strategy runtime may submit an opportunity.")
         tenant_id = principal.tenant_id
         request_hash = sha256_hex(sub.model_dump(mode="json"))
         try:
