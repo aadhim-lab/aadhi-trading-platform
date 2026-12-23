@@ -35,5 +35,6 @@ supersedes them and says so.
 | [0030](0030-usage-counted-from-events.md) | Usage is counted from events |
 | [0031](0031-news-headlines-as-links.md) | News is headlines and links from a source whose terms allow them |
 | [0033](0033-one-eligibility-table-refused-by-default.md) | One eligibility table, refused by default and marked unconfirmed |
+| [0034](0034-ai-gateway-and-agents.md) | The AI gateway: agents without tools, answers that are checked, and no outside call without a key and a budget |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.

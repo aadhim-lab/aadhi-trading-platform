@@ -67,10 +67,9 @@ def test_every_file_is_private_and_made_once(etc: Path) -> None:
     assert "(0 new)" in again.stdout
     _as_root("chmod", "-R", "a+rX", str(etc), env={})
     assert {p.name: p.read_bytes() for p in secrets_dir.iterdir()} == before
-    assert (
-        len({v for k, v in before.items() if k.startswith(("database_url_", "service_secret_"))})
-        == 20
-    )
+    assert len(
+        {v for k, v in before.items() if k.startswith(("database_url_", "service_secret_"))}
+    ) == 2 * len(SERVICES)
 
 
 def test_the_control_service_accepts_what_was_made(

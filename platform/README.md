@@ -11,7 +11,7 @@ simulation only, and no file here can change that.
 | Path | Purpose |
 |---|---|
 | `compose/docker-compose.dev.yml` | Local PostgreSQL with TimescaleDB, Redis and Redpanda. `make dev-up` |
-| `compose/docker-compose.server.yml` | The beta server: edge, web, ten services, database, cache, event bus, monitoring |
+| `compose/docker-compose.server.yml` | The beta server: edge, web, eleven services, database, cache, event bus, monitoring |
 | `postgres/init/` | One schema and one role per service, plus the tenant helper used by row-level security |
 | `docker/service.Dockerfile` | One image recipe for all Python services (brand file and migrations inside) |
 | `docker/web.Dockerfile`, `docker/edge.Dockerfile` | The web app and the edge proxy |

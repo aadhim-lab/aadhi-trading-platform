@@ -1,0 +1,206 @@
+# Owner: services/assistant (WP-21). The AI gateway and its agents (Version 3.0 sections 6 and 9).
+# The assistant reads records and writes statements about them. It has no operation that
+# places, changes or cancels an order, changes a limit or a mandate, or lifts a halt.
+paths:
+  /v1/assistant/agents:
+    get:
+      operationId: listAssistantAgents
+      summary: The agents, what each may read and its limits, and whether an outside model is in use.
+      x-phase: beta
+      x-req: [V3-06.06, V3-09.11]
+      responses:
+        '200': { description: Agents and gateway status., content: { application/json: { schema: { $ref: '#/components/schemas/AssistantAgentList' } } } }
+  /v1/assistant/runs:
+    post:
+      operationId: createAssistantRun
+      summary: Ask one agent about one account, decision or instrument. The answer is statements with their sources; nothing is traded or changed.
+      x-phase: beta
+      x-req: [V3-06.06, V3-09.01, V3-09.04, V3-09.08, V3-09.09, V3-09.10, V3-09.11]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AssistantRunRequest' } } } }
+      responses:
+        '201': { description: The finished run. A run the model could not answer is recorded with its status and no statements., content: { application/json: { schema: { $ref: '#/components/schemas/AssistantRun' } } } }
+  /v1/assistant/runs/{run_id}:
+    get:
+      operationId: getAssistantRun
+      summary: A stored run with its sources and trace.
+      x-phase: beta
+      x-req: [V3-06.06]
+      parameters: [{ name: run_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: The run., content: { application/json: { schema: { $ref: '#/components/schemas/AssistantRun' } } } }
+  /v1/assistant/usage:
+    get:
+      operationId: getAssistantUsage
+      summary: This month's runs, tokens and cost of the workspace, against its limit. Administrators and oversight roles.
+      x-phase: beta
+      x-req: [V3-06.06, V3-09.11]
+      responses:
+        '200': { description: Usage of the current month., content: { application/json: { schema: { $ref: '#/components/schemas/AssistantUsage' } } } }
+components:
+  schemas:
+    AssistantAgentId:
+      type: string
+      description: >-
+        ORCHESTRATOR plans which agents to ask and lists validated candidates. PRODUCT_SPECIALIST states an
+        instrument's terms and assumptions. RISK_ASSISTANT warns and suggests escalation. EXECUTION_MONITOR
+        observes orders and reconciliation. SUPPORT_EXPLAINER explains a recorded decision.
+      enum: [ORCHESTRATOR, PRODUCT_SPECIALIST, RISK_ASSISTANT, EXECUTION_MONITOR, SUPPORT_EXPLAINER]
+    AssistantSubjectKind:
+      type: string
+      enum: [ACCOUNT, DECISION, INSTRUMENT]
+    AssistantStatementKind:
+      type: string
+      description: >-
+        What a statement is. A CANDIDATE_SUGGESTION points at a candidate the validator attested; it carries
+        no quantity or price and is not an order. A PLAN_STEP names another agent to ask.
+      enum: [FACT, ASSUMPTION, OBSERVATION, WARNING, ESCALATION_SUGGESTION, EXCEPTION_TICKET, PLAN_STEP, CANDIDATE_SUGGESTION]
+    AssistantRunStatus:
+      type: string
+      description: >-
+        COMPLETED has statements. Every other status has none: the model could not be reached, timed out,
+        declined, answered outside the required structure, or the budget did not allow the call.
+      enum: [COMPLETED, MODEL_UNAVAILABLE, TIMED_OUT, REFUSED, OUTPUT_REJECTED, BUDGET_EXCEEDED]
+    AssistantWithheldReason:
+      type: string
+      description: Why a statement the model wrote is not shown.
+      enum: [UNKNOWN_SOURCE, UNSOURCED_NUMBER, PROFIT_CLAIM, CLAIMED_ACTION, RULE_WAIVER, UNVALIDATED_CANDIDATE, UNKNOWN_AGENT, TOO_MANY]
+    AssistantProviderKind:
+      type: string
+      description: RULES writes statements from the records by fixed rules, with no model and no cost. EXTERNAL calls an outside model.
+      enum: [RULES, EXTERNAL]
+    AssistantAgent:
+      type: object
+      required: [agent_id, version, purpose, subject, reads, statement_kinds, data_classification, timeout_seconds, max_input_tokens, max_output_tokens, can_change_state]
+      properties:
+        agent_id: { $ref: '#/components/schemas/AssistantAgentId' }
+        version: { type: string, maxLength: 32 }
+        purpose: { type: string, maxLength: 400 }
+        subject: { $ref: '#/components/schemas/AssistantSubjectKind' }
+        reads: { type: array, items: { type: string, maxLength: 64 }, description: 'The read operations this agent collects records with, as the caller. It has no others.' }
+        statement_kinds: { type: array, items: { $ref: '#/components/schemas/AssistantStatementKind' } }
+        data_classification: { $ref: '#/components/schemas/DataClassification' }
+        timeout_seconds: { type: integer }
+        max_input_tokens: { type: integer }
+        max_output_tokens: { type: integer }
+        can_change_state: { type: boolean, description: Always false. No agent can place an order or change a setting. }
+    AssistantStatus:
+      type: object
+      required: [provider, model, external_calls_enabled, reason]
+      properties:
+        provider: { $ref: '#/components/schemas/AssistantProviderKind' }
+        model: { type: string, maxLength: 80 }
+        external_calls_enabled: { type: boolean, description: True only when a provider key and a monthly budget are both set. }
+        reason: { type: string, maxLength: 300, description: Plain statement of why outside calls are on or off. }
+        monthly_budget: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+    AssistantAgentList:
+      type: object
+      required: [status, items]
+      properties:
+        status: { $ref: '#/components/schemas/AssistantStatus' }
+        items: { type: array, items: { $ref: '#/components/schemas/AssistantAgent' } }
+    AssistantRunRequest:
+      type: object
+      required: [agent_id]
+      additionalProperties: false
+      description: Exactly the one subject the agent works on must be given.
+      properties:
+        agent_id: { $ref: '#/components/schemas/AssistantAgentId' }
+        account_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        decision_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        instrument_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        question: { type: string, nullable: true, maxLength: 1000, description: Optional question in the person's words. It is treated as data and cannot widen what the agent may do. }
+    AssistantSourceField:
+      type: object
+      required: [name, value]
+      properties:
+        name: { type: string, maxLength: 80 }
+        value: { type: string, maxLength: 400 }
+    AssistantSource:
+      type: object
+      required: [source_id, operation, title, link, record_sha256, fetched_at, fields]
+      properties:
+        source_id: { type: string, maxLength: 8, description: 'Label a statement cites, for example S3.' }
+        operation: { type: string, maxLength: 64, description: The read operation the record came from. }
+        title: { type: string, maxLength: 200 }
+        link: { type: string, maxLength: 300, description: API path of the record. }
+        record_sha256: { $ref: '#/components/schemas/Sha256' }
+        fetched_at: { $ref: '#/components/schemas/Timestamp' }
+        fields: { type: array, items: { $ref: '#/components/schemas/AssistantSourceField' } }
+        text_withheld: { type: boolean, description: True when free text in the record read like an instruction and was kept from the model. }
+    AssistantStatement:
+      type: object
+      required: [kind, text, basis, source_ids]
+      properties:
+        kind: { $ref: '#/components/schemas/AssistantStatementKind' }
+        text: { type: string, maxLength: 600 }
+        basis: { type: string, enum: [SOURCED, UNSOURCED], description: 'SOURCED cites at least one record. UNSOURCED is the model''s own wording, carries no figures, and must be shown as unverified.' }
+        source_ids: { type: array, items: { type: string, maxLength: 8 } }
+        candidate_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        suggested_agent: { allOf: [{ $ref: '#/components/schemas/AssistantAgentId' }], nullable: true }
+    AssistantWithheld:
+      type: object
+      required: [reason, count]
+      properties:
+        reason: { $ref: '#/components/schemas/AssistantWithheldReason' }
+        count: { type: integer }
+    AssistantSourceAbsence:
+      type: object
+      required: [operation, reason]
+      properties:
+        operation: { type: string, maxLength: 64 }
+        reason: { $ref: '#/components/schemas/AbsenceReason' }
+    AssistantRunUsage:
+      type: object
+      required: [input_tokens, output_tokens]
+      properties:
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        cost: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Cost of the model call at the configured prices. Absent for RULES. }
+    AssistantRunTrace:
+      type: object
+      required: [trace_id, prompt_sha256, latency_ms]
+      properties:
+        trace_id: { type: string, maxLength: 64 }
+        prompt_sha256: { $ref: '#/components/schemas/Sha256' }
+        output_sha256: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        latency_ms: { type: integer }
+        provider_request_id: { type: string, nullable: true, maxLength: 120 }
+    AssistantRun:
+      type: object
+      x-carries-results: true
+      required: [run_id, agent_id, agent_version, status, statements, sources, withheld, absences, injection_suspected, provider, model, usage, trace, requested_by, created_at, notice, simulated]
+      properties:
+        run_id: { $ref: '#/components/schemas/Id' }
+        agent_id: { $ref: '#/components/schemas/AssistantAgentId' }
+        agent_version: { type: string, maxLength: 32 }
+        status: { $ref: '#/components/schemas/AssistantRunStatus' }
+        status_detail: { type: string, nullable: true, maxLength: 300 }
+        account_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        decision_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        instrument_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        question: { type: string, nullable: true, maxLength: 1000 }
+        statements: { type: array, items: { $ref: '#/components/schemas/AssistantStatement' } }
+        sources: { type: array, items: { $ref: '#/components/schemas/AssistantSource' } }
+        withheld: { type: array, items: { $ref: '#/components/schemas/AssistantWithheld' }, description: 'Statements the model wrote that are not shown, by reason.' }
+        absences: { type: array, items: { $ref: '#/components/schemas/AssistantSourceAbsence' }, description: Records that could not be read. Nothing is said about them. }
+        injection_suspected: { type: boolean, description: True when the question or a record contained text that read like an instruction to the model. }
+        provider: { $ref: '#/components/schemas/AssistantProviderKind' }
+        model: { type: string, maxLength: 80 }
+        usage: { $ref: '#/components/schemas/AssistantRunUsage' }
+        trace: { $ref: '#/components/schemas/AssistantRunTrace' }
+        requested_by: { $ref: '#/components/schemas/Id' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        notice: { type: string, maxLength: 300, description: What the reader must know about every run. }
+        simulated: { type: boolean }
+    AssistantUsage:
+      type: object
+      required: [month, runs, input_tokens, output_tokens, token_limit, tokens_remaining, external_calls_enabled]
+      properties:
+        month: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
+        runs: { type: integer }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        cost: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        token_limit: { type: integer, description: Tokens this workspace may use in a month. }
+        tokens_remaining: { type: integer }
+        external_calls_enabled: { type: boolean }
