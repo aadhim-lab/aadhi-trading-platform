@@ -24,9 +24,9 @@ void main() {
   testWidgets('V3-13.02: instruments are listed with their latest price and where it came from', (tester) async {
     await openMarkets(tester, (_) {});
     expect(find.text('RELIANCE'), findsOneWidget);
-    expect(find.text('Reliance Industries · NSE · Equity'), findsOneWidget);
+    expect(find.text('Reliance Industries · NSE · Share'), findsOneWidget);
     expect(find.text('2456.70 INR'), findsOneWidget);
-    expect(find.text('Synthetic data'), findsOneWidget);
+    expect(find.text('Simulated prices'), findsOneWidget);
     expect(find.text(Strings.stale), findsNothing);
   });
 
@@ -48,7 +48,7 @@ void main() {
     });
     expect(find.text('0.000012345678901234 INR'), findsOneWidget);
     expect(find.text('9007199254740993.10 INR'), findsOneWidget);
-    expect(find.text('Shiba Inu · COINDCX · Crypto spot'), findsOneWidget);
+    expect(find.text('Shiba Inu · COINDCX · Crypto'), findsOneWidget);
   });
 
   testWidgets('V3-07.04: a stale price is still shown and is marked stale in words', (tester) async {
@@ -89,7 +89,7 @@ void main() {
     expect(find.text('2456.65 INR'), findsOneWidget);
     expect(find.text('2026-12-23 10:15:00 UTC'), findsOneWidget);
     expect(find.text(Strings.staleDetail), findsOneWidget);
-    expect(find.text('Synthetic data'), findsNWidgets(2));
+    expect(find.text('Simulated prices'), findsNWidgets(2));
     await tester.scrollUntilVisible(find.text(Strings.status), 200);
     expect(find.text('0.05 INR'), findsOneWidget);
     expect(find.text('XNSE'), findsOneWidget);
