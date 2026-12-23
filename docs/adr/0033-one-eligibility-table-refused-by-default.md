@@ -1,4 +1,4 @@
-# 0031. One eligibility table, refused by default and marked unconfirmed
+# 0033. One eligibility table, refused by default and marked unconfirmed
 
 Status: Accepted, 23 December 2026
 

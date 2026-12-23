@@ -1,4 +1,4 @@
-"""The table of what may be traded, and why not (ADR 0031)."""
+"""The table of what may be traded, and why not (ADR 0033)."""
 
 from __future__ import annotations
 

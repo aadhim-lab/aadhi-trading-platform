@@ -1,4 +1,4 @@
-"""What may be traded with each kind of market, and why not (ADR 0031).
+"""What may be traded with each kind of market, and why not (ADR 0033).
 
 One table for the whole platform: the risk engine refuses by it and the control service
 publishes it, so what people are told is what is enforced. Anything not in it is refused.
@@ -48,7 +48,7 @@ _REAL_PRICES_WAIT: Final = dict.fromkeys(
     "The regulator in India has warned against simulated trading at the real prices of "
     "listed companies. Closed until a lawyer has confirmed it.",
 )
-"""SEBI press release of 4 November 2024; sources in ADR 0031."""
+"""SEBI press release of 4 November 2024; sources in ADR 0033."""
 
 _BEFORE_PUBLIC: Final = "A lawyer's confirmation before the simulation is offered to the public."
 _BEFORE_REAL_MONEY: Final = (
