@@ -27,7 +27,7 @@ from aadhi_research.backtest import ENGINE_VERSION
 from aadhi_research.backtest.costs import CostModel
 from aadhi_research.backtest.engine import RunResult, run
 from aadhi_research.backtest.gate import assess
-from aadhi_research.backtest.metrics import Segment, build_metrics
+from aadhi_research.backtest.metrics import Segment, build_metrics, round_trips
 from aadhi_research.strategy.builtin import BuyAndHold, build_strategy
 from aadhi_research.strategy.sdk import Bar, InstrumentRules
 from aadhi_research.strategy.spec import (
@@ -71,6 +71,7 @@ class Outcome:
     segment: str
     points: list[models.EquityPoint] = field(default_factory=list)
     fills: list[models.BacktestFill] = field(default_factory=list)
+    trades: list[models.BacktestTrade] = field(default_factory=list)
 
     def result_hash(self, fingerprint: str) -> str:
         return sha256_hex(
@@ -83,6 +84,7 @@ class Outcome:
                 "segment": self.segment,
                 "points": self.points,
                 "fills": self.fills,
+                "trades": self.trades,
             }
         )
 
@@ -170,6 +172,7 @@ class _Runner:
             benchmark=Segment(start, end, initial, [baseline]) if baseline else None,
             stressed=Segment(start, end, initial, stressed) if stressed else None,
             fee_schedule_version=self.inputs.cost.version,
+            participation_cap_pct=self.inputs.cost.participation_cap_pct,
         )
 
     def window(self, chosen: Mapping[str, Scalar], *, trade_from: datetime | None, end: datetime | None) -> models.BacktestMetrics:  # fmt: skip
@@ -231,7 +234,10 @@ def execute(inputs: Inputs) -> Outcome:
             stressed=[stressed], baseline=baseline,
         )  # fmt: skip
         points, fills = _curve([main], baseline, inputs.currency)
-        return Outcome(in_sample, None, [], assess(in_sample, None), "IN_SAMPLE", points, fills)
+        return Outcome(
+            in_sample, None, [], assess(in_sample, None), "IN_SAMPLE", points, fills,
+            round_trips(main, fold=None, sample="IN"),
+        )  # fmt: skip
 
     folds = inputs.folds or 0
     size = len(timeline) // (folds + 1)
@@ -291,6 +297,11 @@ def execute(inputs: Inputs) -> Outcome:
     return Outcome(
         in_sample, out_of_sample, records, assess(in_sample, out_of_sample), "OUT_OF_SAMPLE",
         points, fills,
+        [
+            trade
+            for record, test in zip(records, tests, strict=True)
+            for trade in round_trips(test, fold=record.fold, sample="OUT")
+        ],
     )  # fmt: skip
 
 

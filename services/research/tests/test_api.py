@@ -217,7 +217,7 @@ def test_a_backtest_is_queued_then_finishes_with_a_labelled_result(world: World)
     done = world.backtest(world.ready())
     assert done["status"] == "SUCCEEDED" and done["simulated"] is True
     assert done["finished_at"] and done["failure_reason"] is None
-    assert done["attempts_before_this"] == 0 and done["engine_version"] == "backtest-engine@1.0.0"
+    assert done["attempts_before_this"] == 0 and done["engine_version"] == "backtest-engine@1.1.0"
     assert done["data_source"] == "SYNTHETIC" and done["interval"] == "1d"
     result = done["in_sample"]
     assert result["net_pnl"]["currency"] == "INR" and result["benchmark_return_pct"] is not None

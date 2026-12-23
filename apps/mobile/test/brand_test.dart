@@ -29,7 +29,7 @@ void main() {
   test('V3-05.12: the backend address comes from the brand domain', () {
     final brand = loadBrand();
     final config = AppConfig.resolve(brand: brand, override: '', release: true);
-    expect(config.apiBaseUrl, 'https://${brand.domain}/api');
+    expect(config.apiBaseUrl, 'https://api.${brand.domain}');
   });
 
   test('a release build refuses a backend that is not HTTPS; a debug build may use a local one', () {

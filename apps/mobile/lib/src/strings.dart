@@ -1,5 +1,5 @@
 import 'package:aadhi_contracts/api.dart' as api;
-import 'package:aadhi_sdk/aadhi_sdk.dart' show Decimal;
+import 'package:aadhi_sdk/aadhi_sdk.dart' show Decimal, Rounding;
 
 import 'api/backend.dart';
 
@@ -392,6 +392,50 @@ abstract final class Strings {
   static const positiveNumber = 'Enter a number above zero.';
   static const noBot = 'No bot may trade this account';
   static const noBotDetail = 'A bot needs an approved mandate with a capital limit, a loss limit and an end date.';
+  static const myLists = 'My lists';
+  static const list = 'List';
+  static const myListsIntro = 'Instruments you follow, in your own order. Only you see your lists.';
+  static const newList = 'New list';
+  static const noLists = 'No lists yet';
+  static const emptyList = 'Nothing in this list yet';
+  static const addInstrument = 'Add an instrument';
+  static const addToList = 'Add to a list';
+  static const removeFromList = 'Remove from this list';
+  static const moveUp = 'Move up';
+  static const moveDown = 'Move down';
+  static const rename = 'Rename';
+  static const deleteList = 'Delete list';
+  static String deleteListDetail(String name) =>
+      'The list “$name” is deleted for good. The instruments themselves are not affected.';
+  static String instrumentCount(int count) => count == 1 ? '1 instrument' : '$count instruments';
+  static String changeInList(String symbol) => 'Change $symbol in this list';
+  static const priceAlerts = 'Price alerts';
+  static const priceAlertsIntro =
+      'The server watches the price, also when this app is closed, and marks the alert here once the price is reached. '
+      'It never places an order.';
+  static const noPriceAlerts = 'No price alerts yet';
+  static const noPriceAlertsDetail = 'Open an instrument under Markets to set one.';
+  static const newPriceAlert = 'New price alert';
+  static const setPriceAlert = 'Set a price alert';
+  static const risesTo = 'Rises to';
+  static const fallsTo = 'Falls to';
+  static const noteToSelf = 'Note to yourself (optional)';
+  static const watchUntil = 'Watch until (optional)';
+  static const watchAgain = 'Watch again';
+  static const alertPrice = 'Price';
+  static const save = 'Save';
+  static const delete = 'Delete';
+  static String onTheTick(String tick) => 'Prices move in steps of $tick.';
+  static String priceAlertRule(api.PriceAlertCondition condition, String price) => switch (condition) {
+    api.PriceAlertCondition.ABOVE => 'When it rises to $price or more',
+    api.PriceAlertCondition.BELOW => 'When it falls to $price or less',
+  };
+  static String priceAlertStatus(api.PriceAlertStatus status) => switch (status) {
+    api.PriceAlertStatus.ACTIVE => 'Watching',
+    api.PriceAlertStatus.TRIGGERED => 'Reached',
+    api.PriceAlertStatus.EXPIRED => 'Expired',
+  };
+  static String reachedAt(DateTime at, String price) => 'Reached ${moment(at)} at $price';
   static const alerts = 'Alerts';
   static const alertsUnknown = 'Alerts could not be read';
   static String alertsUnseen(int count) => count == 0 ? alerts : 'Alerts, $count not seen yet';
@@ -412,6 +456,82 @@ abstract final class Strings {
   static String alertEnded(DateTime at) => 'Ended ${moment(at)}';
   static String alertSeen(DateTime at) => 'Seen ${moment(at)}';
   static const seeTheOrder = 'See the order';
+  static const bots = 'Bots';
+  static const bot = 'Bot';
+  static const botsIntro =
+      'A bot follows one saved version of a strategy with simulated money. It runs on the server and keeps running '
+      'when this app is closed.';
+  static const noBots = 'No bots on this account';
+  static const newBot = 'New bot';
+  static const newBotIntro =
+      'A bot works inside a permission: which rules, on which instruments, how much and until when.';
+  static const noPermissionYet = 'No approved permission yet';
+  static const noPermissionYetDetail = 'Propose one here. Once it is approved, the bot can be made.';
+  static const botPermission = 'Bot permission';
+  static const capitalAtMost = 'Capital, at most';
+  static const botCapitalHint = 'The most the bot may have invested. It never uses anything else on the account.';
+  static const capitalWithinPermission = 'Enter a number above zero, and not more than the permission allows.';
+  static const makeBot = 'Make the bot';
+  static const makeBotDetail = 'It does nothing until you start it.';
+  static const whenItLooks = 'When it looks for new prices';
+  static const marketHours = 'NSE and BSE hours';
+  static const allTheTime = 'All the time';
+  static const startBot = 'Start';
+  static const startBotDetail =
+      'It then places simulated orders inside its permission, without asking each time. Any result can be a loss.';
+  static const resumeBot = 'Resume';
+  static const resumeBotDetail = 'It carries on from the next prices. It stays as it is while trading is halted.';
+  static const pauseBot = 'Pause';
+  static const pauseBotDetail = 'It decides nothing new. Orders already waiting stay in the market.';
+  static const stopBot = 'Stop';
+  static const stopBotDetail = 'Its waiting orders are cancelled. What it holds is kept, not sold.';
+  static const nextLook = 'Looks again';
+  static const lastDecision = 'Last decision';
+  static const botMoney = 'The bot’s own money';
+  static const botMoneyDetail =
+      'The realised result is after every cost charged on its trades. What the bot still holds is not in it.';
+  static const costsPaid = 'Costs paid';
+  static const botActivity = 'What it did, and why';
+  static const noBotActivity = 'Nothing yet.';
+  static const howItRuns = 'How it runs';
+  static const stateTitle = 'State';
+  static const waitingOrders = 'Orders waiting';
+  static const madeAt = 'Made';
+  static const botRunsOnServer = 'It runs on the server and keeps running when this app is closed.';
+  static String holds(String symbol) => 'Holds $symbol';
+
+  /// An average is a division and may never end, so past four decimals it is rounded and says so.
+  static String holdingAt(String quantity, api.Money average) {
+    final exact = Decimal.tryParse(average.amount);
+    final rounded = exact?.quantizeToStep(Decimal.parse('0.0001'), Rounding.halfEven);
+    final about = exact != rounded;
+    return '${amount(quantity)} at ${about ? 'about ' : ''}'
+        '${money(about ? api.Money(amount: '$rounded', currency: average.currency) : average)} each';
+  }
+
+  static String needsAttention(String summary) => 'Needs attention: $summary';
+  static String botState(api.BotState state) => switch (state) {
+    api.BotState.STOPPED => 'Stopped',
+    api.BotState.STARTING => 'Starting',
+    api.BotState.RUNNING => 'Running',
+    api.BotState.PAUSED => 'Paused',
+    api.BotState.HALTED => 'Halted',
+    api.BotState.ERROR => 'Error',
+  };
+  static String botOutcome(api.BotActivityOutcomeEnum outcome) => switch (outcome) {
+    api.BotActivityOutcomeEnum.ORDERED => 'Order placed',
+    api.BotActivityOutcomeEnum.NO_ACTION => 'Nothing to do',
+    api.BotActivityOutcomeEnum.SKIPPED => 'Skipped',
+    api.BotActivityOutcomeEnum.HALTED => 'Halted',
+    api.BotActivityOutcomeEnum.FAILED => 'Failed',
+    api.BotActivityOutcomeEnum.CONTROL => 'State changed',
+  };
+  static String botSchedule(api.BotSchedule schedule) => switch (schedule.kind) {
+    api.BotScheduleKindEnum.CONTINUOUS => allTheTime,
+    api.BotScheduleKindEnum.MARKET_HOURS => marketHours,
+    api.BotScheduleKindEnum.INTERVAL => 'Every ${schedule.intervalSeconds} seconds',
+    api.BotScheduleKindEnum.CRON => 'At set times: ${schedule.cron} (${schedule.timezone})',
+  };
   static const newBotPermission = 'New bot permission';
   static const botPermissionIntro =
       'This says what a bot may do on this account, and until when. It allows nothing until it is approved. '
@@ -1091,6 +1211,33 @@ abstract final class Strings {
     api.AbsenceReason.NOT_PROVIDED => 'Not in the source',
     api.AbsenceReason.REDACTED => 'Hidden',
     api.AbsenceReason.UNVERIFIABLE => 'Cannot be checked',
+  };
+
+  // Where an account stands against its loss limits.
+
+  static String todayAgainstLimits(String account) => 'Today against the limits: $account';
+  static const dayResult = 'Result of the day';
+  static const dayLoss = 'Loss of the day';
+  static const fallFromPeak = 'Fall from the peak';
+  static String ofLimit(String used, String limit) => '$used of $limit';
+  static String riskDaySince(DateTime start, String zone) => 'The risk day began ${moment(start)} ($zone).';
+
+  static String riskState(api.RiskStatusStateEnum state) => switch (state) {
+    api.RiskStatusStateEnum.OK => 'Within the limits',
+    api.RiskStatusStateEnum.NEAR_LIMIT => 'Near a limit',
+    api.RiskStatusStateEnum.REACHED => 'Limit reached',
+    _ => 'Not known',
+  };
+
+  static String riskStateDetail(api.RiskStatusStateEnum state) => switch (state) {
+    api.RiskStatusStateEnum.NEAR_LIMIT => '80% or more of a loss limit is used.',
+    api.RiskStatusStateEnum.REACHED => 'Orders that add risk are refused.',
+    _ => 'Orders that add risk are refused until the figures are known.',
+  };
+
+  static String riskUnknown(api.RiskStatusUnknownReasonEnum reason) => switch (reason) {
+    api.RiskStatusUnknownReasonEnum.ACCOUNT_VALUE_UNAVAILABLE => 'What the account is worth cannot be read now.',
+    _ => 'The account holds a currency the limits cannot be measured in.',
   };
 
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.

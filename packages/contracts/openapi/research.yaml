@@ -129,6 +129,15 @@ paths:
       parameters: [{ name: backtest_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Equity curve., content: { application/json: { schema: { $ref: '#/components/schemas/BacktestEquityCurve' } } } }
+  /v1/backtests/{backtest_id}/trades:
+    get:
+      operationId: getBacktestTrades
+      summary: 'Every completed simulated trade of a backtest, entry to exit, with its return before and after costs.'
+      x-phase: beta
+      x-req: [V3-08.08]
+      parameters: [{ name: backtest_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Trades., content: { application/json: { schema: { $ref: '#/components/schemas/BacktestTrades' } } } }
   /v1/opportunities:
     get:
       operationId: listOpportunities
@@ -297,6 +306,14 @@ components:
         return_high_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Upper end of the same range. }
         stressed_net_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Net result of the same run with every cost doubled. }
         exposure_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Share of bars with an open position. }
+        volatility_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Deviation of the daily results, annualised. Empty when there are too few days.' }
+        sortino: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Like Sharpe, but only losing days count as risk. Empty when there are too few days or no losing day.' }
+        profit_factor: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Money made on winning closes divided by money lost on losing closes, after costs. Empty when nothing was closed at a loss.' }
+        turnover: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Value traded divided by the average equity: how many times the capital changed hands over the period.' }
+        cost_burden_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: All costs as a percentage of the starting capital. Compare with return_pct. }
+        benchmark_excess_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: return_pct less benchmark_return_pct. }
+        peak_participation_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The largest share of a bar's volume that one simulated fill took. }
+        capacity_estimate: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'Rough capital at which the largest order would reach the cost model''s share-of-volume limit, if order sizes grew with capital. An estimate from the tested period only, not a promise of what the market will absorb.' }
     BacktestFold:
       type: object
       description: One walk-forward step. Parameters are chosen on the training window only and then run once on the test window that follows it.
@@ -387,6 +404,37 @@ components:
         order_type: { type: string, enum: [MARKET, LIMIT, STOP] }
         reason: { type: string }
         partial: { type: boolean }
+    BacktestTrade:
+      type: object
+      description: 'One completed simulated trade, a buy matched with the sale that closed it, oldest purchase first. Never a real order.'
+      required: [instrument_id, side, entry_time, exit_time, entry_price, exit_price, quantity, net_return, gross_return, sample]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        side: { allOf: [{ $ref: '#/components/schemas/Side' }], description: Side of the entry. }
+        entry_time: { $ref: '#/components/schemas/Timestamp' }
+        exit_time: { $ref: '#/components/schemas/Timestamp' }
+        entry_price: { $ref: '#/components/schemas/DecimalString' }
+        exit_price: { $ref: '#/components/schemas/DecimalString' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        net_return: { $ref: '#/components/schemas/DecimalString', description: 'Result after spread, slippage and fees, as a signed fraction of the entry value at the price before costs.' }
+        gross_return: { $ref: '#/components/schemas/DecimalString', description: The same before any cost. }
+        fold: { type: integer, nullable: true, description: Walk-forward step the trade belongs to. Empty for a single run. }
+        sample: { type: string, enum: [IN, OUT], description: OUT when the trade was made on data the parameters were not chosen on. }
+    BacktestTrades:
+      type: object
+      x-carries-results: true
+      required: [backtest_id, strategy_version_id, currency, trades, simulated]
+      properties:
+        backtest_id: { $ref: '#/components/schemas/Id' }
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        interval: { allOf: [{ $ref: '#/components/schemas/CandleInterval' }], nullable: true }
+        dataset_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Version of the price data the run read. }
+        gate_version: { type: string, nullable: true }
+        verdict: { allOf: [{ $ref: '#/components/schemas/BacktestVerdict' }], nullable: true }
+        trades: { type: array, items: { $ref: '#/components/schemas/BacktestTrade' } }
+        trades_truncated: { type: boolean }
+        simulated: { type: boolean }
     BacktestEquityCurve:
       type: object
       x-carries-results: true

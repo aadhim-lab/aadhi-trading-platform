@@ -1049,6 +1049,7 @@ class Workspace:
             await asyncio.sleep(0.05)
         assert done["status"] == "SUCCEEDED", done
         await p.call("getBacktestEquityCurve", who, backtest_id=queued["backtest_id"])
+        await p.call("getBacktestTrades", who, backtest_id=queued["backtest_id"])
         for name in ("listStrategies", "listBacktests"):
             await p.call(name, who)
         await p.call("getStrategy", who, strategy_id=strategies[0])
@@ -1174,44 +1175,55 @@ class Workspace:
         still = await self.halt(who)
         self.twins[lifted["halt_id"]] = still["halt_id"]
 
+    async def strategy_version(self, spec: dict[str, Any], kind: str, name: str) -> str:
+        """A saved strategy with one version, which a bot can run."""
+        p, who = self.platform, self.manager
+        made = await p.call("createStrategy", who, json={"name": name, "kind": kind, "spec": spec})
+        version = await p.call(
+            "createStrategyVersion", who, strategy_id=made["strategy_id"], json={"spec": spec}
+        )
+        self._own(made["strategy_id"], version["strategy_version_id"], account=False)
+        return str(version["strategy_version_id"])
+
+    async def mandate(self, version: str, **terms: Any) -> str:
+        """Permission for one strategy version to trade the account, approved by the officer."""
+        p = self.platform
+        wanted = {
+            "account_id": self.account, "strategy_version_ids": [version],
+            "instrument_ids": [self.instrument], "mode": "PAPER",
+            "max_capital": {"amount": "50000", "currency": "INR"},
+            "max_loss": {"amount": "5000", "currency": "INR"},
+            "expires_at": (p.market_clock() + timedelta(days=5)).isoformat(), **terms,
+        }  # fmt: skip
+        made = await p.call("createMandate", self.manager, json=wanted)
+        self._own(made["mandate_id"])
+        await p.call("approveMandate", self.officer, mandate_id=made["mandate_id"])
+        return str(made["mandate_id"])
+
+    async def bot(self, version: str, mandate: str, name: str = "Bot", **fields: Any) -> str:
+        """A bot of the manager. It does nothing until somebody starts it."""
+        made = await self.platform.call(
+            "createBot", self.manager,
+            json={"name": name, "account_id": self.account, "strategy_version_id": version,
+                  "mandate_id": mandate, "instrument_ids": [self.instrument],
+                  "schedule": {"kind": "CONTINUOUS"},
+                  "parameters": {"capital": {"amount": "20000", "currency": "INR"}}, **fields},
+        )  # fmt: skip
+        self._own(made["bot_id"])
+        return str(made["bot_id"])
+
     async def _run_bots(self) -> None:
         """Two bots on a strategy version of their own, under an approved mandate. One is
         started and stopped; no candle closes meanwhile, so neither sends an order."""
         p, who = self.platform, self.manager
         templates = await p.call("listStrategyTemplates", who)
         template = next(t for t in templates["items"] if t["kind"] == "TREND_FOLLOWING")
-        strategy = await p.call(
-            "createStrategy", who,
-            json={"name": "Trend for a bot", "kind": template["kind"], "spec": template["spec"]},
-        )  # fmt: skip
-        version = await p.call(
-            "createStrategyVersion", who, strategy_id=strategy["strategy_id"],
-            json={"spec": template["spec"]},
-        )  # fmt: skip
-        version_id = version["strategy_version_id"]
-        self._own(strategy["strategy_id"], version_id, account=False)
-        mandate = await p.call(
-            "createMandate", who,
-            json={"account_id": self.account, "strategy_version_ids": [version_id],
-                  "instrument_ids": [self.instrument], "mode": "PAPER",
-                  "max_capital": {"amount": "50000", "currency": "INR"},
-                  "max_loss": {"amount": "5000", "currency": "INR"},
-                  "expires_at": (p.market_clock() + timedelta(days=5)).isoformat()},
-        )  # fmt: skip
-        self._own(mandate["mandate_id"])
-        await p.call("approveMandate", self.officer, mandate_id=mandate["mandate_id"])
+        version = await self.strategy_version(template["spec"], template["kind"], "Trend for a bot")
+        mandate = await self.mandate(version)
         bots = [
-            (await p.call(
-                "createBot", who,
-                json={"name": name, "account_id": self.account, "strategy_version_id": version_id,
-                      "mandate_id": mandate["mandate_id"], "instrument_ids": [self.instrument],
-                      "schedule": {"kind": "CONTINUOUS"},
-                      "parameters": {"capital": {"amount": "20000", "currency": "INR"}}},
-            ))["bot_id"]
-            for name in ("Trend bot", "Trend bot, second")
-        ]  # fmt: skip
+            await self.bot(version, mandate, name) for name in ("Trend bot", "Trend bot, second")
+        ]
         self.twins[bots[0]] = bots[1]
-        self._own(*bots)
         await p.call("listBots", who)
         await p.call("getBot", who, bot_id=bots[0])
         for action in ("start", "stop"):
@@ -1221,6 +1233,12 @@ class Workspace:
         """The halts of the step before reached the alert list through the real relay."""
         p, who = self.platform, self.manager
         await p.deliver()
+        # What an open app is told about: every result this workspace produced so far.
+        assert {
+            body["events"][0]["event_type"] for _, body in p.deliveries["control"]
+            if body["events"][0]["tenant_id"] == self.tenant_id
+        } >= {"order.state/v1", "trade.fill/v1", "ledger.posted/v1", "risk.decision/v1", "risk.halt/v1"}  # fmt: skip
+        await p.call("createStreamTicket", who)
         found = (await p.call("listAlerts", who))["items"]
         halts = {a["status"]: a["alert_id"] for a in found if a["kind"] == "HALT"}
         assert set(halts) == {"OPEN", "RESOLVED"}, found

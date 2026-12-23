@@ -14,8 +14,9 @@ from fastapi import FastAPI
 
 from aadhi_control import __version__
 from aadhi_control.context import Control
-from aadhi_control.routes import accounts, alerts, auth, trail, workspace
+from aadhi_control.routes import accounts, alerts, auth, stream, trail, workspace
 from aadhi_control.settings import Settings
+from aadhi_control.stream import Hub
 
 SERVICE = "control"
 OUTBOX = OutboxTable(order_by="position")
@@ -63,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             trail.internal,
             alerts.router,
             alerts.internal,
+            stream.router,
         ],
         readiness_checks={"database": control.ready},
         token_verifier=control.verifier,
@@ -74,12 +76,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "required secrets are not configured; the service is not ready and issues nothing",
             extra={"fields": {"missing": control.settings.missing_secrets}},
         )
-    app.state.idempotency_exempt_paths = auth.IDEMPOTENCY_EXEMPT | {"/internal/v1/service-tokens"}
+    app.state.idempotency_exempt_paths = auth.IDEMPOTENCY_EXEMPT | {
+        "/internal/v1/service-tokens",
+        stream.TICKET_PATH,
+    }
 
     async def close_database() -> None:
         if control.database is not None:
             await control.database.close()
 
+    app.state.stream = None
+    if control.database is not None and control.settings.database_url is not None:
+        hub = Hub(control.database, control.settings.database_url)
+        app.state.stream = hub
+        app.router.on_startup.append(hub.start)
+        app.router.on_shutdown.append(hub.stop)
     attach_relay(app, outbox_relay(control))
     app.router.on_shutdown.append(close_database)
     return app

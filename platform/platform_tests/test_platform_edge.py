@@ -7,9 +7,11 @@ own name, so each test sees exactly where a request went.
 
 from __future__ import annotations
 
+import base64
 import http.client
 import importlib.util
 import json
+import os
 import socket
 import subprocess
 import threading
@@ -55,6 +57,14 @@ def _stand_in(name: str) -> tuple[ThreadingHTTPServer, int]:
         protocol_version = "HTTP/1.1"
 
         def _answer(self) -> None:
+            if self.headers.get("Upgrade") == "websocket":
+                self.send_response(101)
+                self.send_header("Connection", "Upgrade")
+                self.send_header("Upgrade", "websocket")
+                self.end_headers()
+                self.wfile.write(f"{name} {self.path}\n".encode())
+                self.close_connection = True
+                return
             length = int(self.headers.get("Content-Length") or 0)
             if length:
                 self.rfile.read(length)
@@ -82,6 +92,7 @@ class Edge:
     web: int
     api: int
     gateway: int
+    log: Path
 
     def call(
         self, port: int, method: str, path: str, headers: dict[str, str] | None = None
@@ -119,7 +130,7 @@ def edge(caddy: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Edge]
         server, port = _stand_in(name)
         servers.append(server)
         env[f"AADHI_UPSTREAM_{name.upper()}"] = f"127.0.0.1:{port}"
-    running = Edge(web=_free_port(), api=_free_port(), gateway=_free_port())
+    running = Edge(web=_free_port(), api=_free_port(), gateway=_free_port(), log=work / "caddy.log")
     env["AADHI_SITE_ADDRESS"] = f"http://127.0.0.1:{running.web}"
     env["AADHI_API_ADDRESS"] = f"http://127.0.0.1:{running.api}"
     env["AADHI_GATEWAY_LISTEN"] = f"http://127.0.0.1:{running.gateway}"
@@ -229,6 +240,28 @@ def test_web_address_sends_everything_to_the_web_app(edge: Edge) -> None:
     assert headers["x-frame-options"] == "DENY"
     assert "max-age=" in headers["strict-transport-security"]
     assert "server" not in headers
+
+
+@pytest.mark.parametrize("port_of", ["web", "api"])
+def test_the_live_connection_reaches_its_service_and_its_ticket_is_not_logged(
+    edge: Edge, port_of: str
+) -> None:
+    ticket = f"st1.secret-of-{port_of}"
+    with socket.create_connection(("127.0.0.1", getattr(edge, port_of)), timeout=10) as sock:
+        sock.sendall(
+            f"GET /v1/stream?ticket={ticket}&x=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+            f"Sec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\n\r\n".encode()
+        )
+        got = b""
+        while chunk := sock.recv(4096):
+            got += chunk
+    assert got.startswith(b"HTTP/1.1 101 ")
+    assert f"control /v1/stream?ticket={ticket}&x=1".encode() in got
+    deadline = time.monotonic() + 10
+    while "ticket=hidden" not in (text := edge.log.read_text()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert "ticket=hidden" in text and ticket not in text
 
 
 def test_what_a_client_says_about_itself_is_not_passed_on(edge: Edge) -> None:
