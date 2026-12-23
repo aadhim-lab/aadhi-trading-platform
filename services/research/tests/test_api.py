@@ -425,3 +425,35 @@ async def test_the_http_price_source_reads_every_page_and_maps_failures() -> Non
 def test_the_app_can_be_built_as_deployed() -> None:
     client = TestClient(create_app())
     assert client.get("/readyz").json()["checks"] == {"voro_store": True, "store": True}
+
+
+@pytest.mark.req("V3-13.05")
+def test_a_version_can_be_read_by_its_own_id_and_by_the_order_manager(world: World) -> None:
+    """The bot runtime knows only the version ID. It reads the frozen specification and
+    whether the strategy is suspended, and can change nothing."""
+    strategy = world.strategy()
+    version = world.version(strategy["strategy_id"])
+    path = f"/v1/strategy-versions/{version['strategy_version_id']}"
+    found = world.client.get(path, headers=world.headers(key=None))
+    assert found.status_code == 200, found.text
+    assert found.json()["version"] == version
+    assert (
+        found.json()["kind"] == "TREND_FOLLOWING" and found.json()["status"] == strategy["status"]
+    )
+
+    def service(tenant: str, *scopes: str) -> dict[str, str]:
+        token = world.tokens.token(tenant_id=tenant, actor_type="SERVICE", roles=[], scopes=list(scopes))  # fmt: skip
+        return {"Authorization": f"Bearer {token}"}
+
+    assert world.client.get(path, headers=service(world.tenant, "service:oms")).json() == found.json()  # fmt: skip
+    assert world.client.get(path, headers=service(world.tenant, "service:ledger")).status_code == 403  # fmt: skip
+    assert world.client.get(path, headers=service(world.other_tenant, "service:oms")).status_code == 404  # fmt: skip
+    # Reading is all a service may do.
+    made = world.client.post(
+        f"/v1/strategies/{strategy['strategy_id']}/versions",
+        json={"spec": TREND_SPEC},
+        headers=service(world.tenant, "service:oms") | {"Idempotency-Key": "research-service-key-0001"},
+    )  # fmt: skip
+    assert made.status_code == 403
+    world.client.post(f"/v1/strategies/{strategy['strategy_id']}/suspend", headers=world.headers(R.RISK_OFFICER))  # fmt: skip
+    assert world.client.get(path, headers=world.headers(key=None)).json()["status"] == "SUSPENDED"
