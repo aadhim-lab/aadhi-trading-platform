@@ -18,6 +18,7 @@ from pathlib import Path
 
 from aadhi_contracts import models
 from aadhi_sdk.db import Database, migrate
+from aadhi_sdk.db import migrations_directory as migrations_folder
 from aadhi_sdk.ids import new_id
 
 from aadhi_control import audit, identity, policy, security
@@ -28,11 +29,10 @@ OPERATOR = "operator-cli"
 
 
 def migrations_directory() -> Path:
-    for parent in Path(__file__).resolve().parents:
-        candidate = parent / "migrations"
-        if (candidate / "0001_identity.sql").exists():
-            return candidate
-    raise RuntimeError("the control service's migrations folder was not found")
+    directory = migrations_folder("control")
+    if directory is None:
+        raise RuntimeError("the control service's migrations folder was not found")
+    return directory
 
 
 async def create_workspace(

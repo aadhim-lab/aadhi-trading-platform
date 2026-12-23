@@ -1,0 +1,134 @@
+# Alerts of the beta server. Each one names what the owner sees and links to the runbook
+# section that says what to do (docs/runbooks/alerts.md).
+groups:
+  - name: availability
+    rules:
+      - alert: ServiceNotReady
+        expr: probe_success{job="service-ready"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} is not ready"
+          description: "{{ $labels.service }} has not answered ready for 2 minutes. Risk fails closed: while risk or control is down, no order intent is released."
+          runbook: docs/runbooks/alerts.md#servicenotready
+      - alert: WebDown
+        expr: probe_success{job="web"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "The web app does not answer"
+          runbook: docs/runbooks/alerts.md#webdown
+      - alert: PublicAddressDown
+        expr: probe_success{job="public"} == 0
+        for: 3m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} is not reachable over HTTPS"
+          runbook: docs/runbooks/alerts.md#publicaddressdown
+      - alert: CertificateExpiresSoon
+        expr: (probe_ssl_earliest_cert_expiry{job="public"} - time()) < 14 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "The certificate of {{ $labels.instance }} expires in under 14 days"
+          runbook: docs/runbooks/alerts.md#certificateexpiressoon
+      - alert: MonitoringTargetDown
+        expr: up == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Monitoring cannot reach {{ $labels.job }}"
+          runbook: docs/runbooks/alerts.md#monitoringtargetdown
+
+  - name: edge
+    rules:
+      - alert: ManyServerErrors
+        expr: |
+          sum(rate(caddy_http_request_duration_seconds_count{code=~"5.."}[5m]))
+            / clamp_min(sum(rate(caddy_http_request_duration_seconds_count[5m])), 1) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 5% of requests fail with a server error"
+          runbook: docs/runbooks/alerts.md#manyservererrors
+      - alert: ManyRefusedRequests
+        expr: sum(rate(caddy_http_request_duration_seconds_count{code="429"}[5m])) > 5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "The rate limit is refusing more than 5 requests a second"
+          description: "Either an attack on sign-in or a client in a loop."
+          runbook: docs/runbooks/alerts.md#manyrefusedrequests
+
+  - name: server
+    rules:
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.15
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Less than 15% of the disk is free"
+          runbook: docs/runbooks/alerts.md#diskalmostfull
+      - alert: MemoryAlmostFull
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 10% of memory is available"
+          runbook: docs/runbooks/alerts.md#memoryalmostfull
+      - alert: ClockNotSynchronised
+        expr: node_timex_sync_status == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "The server clock is not synchronised"
+          description: "Sign-in codes, tokens and every recorded decision depend on the time."
+          runbook: docs/runbooks/alerts.md#clocknotsynchronised
+
+  - name: database
+    rules:
+      - alert: DatabaseDown
+        expr: pg_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL does not answer"
+          runbook: docs/runbooks/alerts.md#databasedown
+      - alert: DatabaseConnectionsHigh
+        expr: sum(pg_stat_activity_count) / scalar(pg_settings_max_connections) > 0.8
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 80% of database connections are in use"
+          runbook: docs/runbooks/alerts.md#databaseconnectionshigh
+
+  - name: backup
+    rules:
+      - alert: BackupTooOld
+        expr: (time() - aadhi_backup_last_success_timestamp_seconds) > 26 * 3600
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "No successful backup for more than 26 hours"
+          runbook: docs/runbooks/alerts.md#backuptooold
+      - alert: BackupNeverRan
+        expr: absent(aadhi_backup_last_success_timestamp_seconds)
+        for: 26h
+        labels: { severity: critical }
+        annotations:
+          summary: "No backup has ever succeeded on this server"
+          runbook: docs/runbooks/alerts.md#backuptooold
+      - alert: BackupNotOffsite
+        expr: (time() - aadhi_backup_last_offsite_timestamp_seconds) > 26 * 3600 or absent(aadhi_backup_last_offsite_timestamp_seconds)
+        for: 26h
+        labels: { severity: warning }
+        annotations:
+          summary: "No backup has reached the second location for more than 26 hours"
+          runbook: docs/runbooks/alerts.md#backupnotoffsite
+      - alert: RestoreTestTooOld
+        expr: (time() - aadhi_restore_test_last_success_timestamp_seconds) > 8 * 86400 or absent(aadhi_restore_test_last_success_timestamp_seconds)
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "No backup has been proven restorable for more than 8 days"
+          runbook: docs/runbooks/alerts.md#restoretesttooold

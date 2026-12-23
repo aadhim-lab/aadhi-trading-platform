@@ -1,0 +1,78 @@
+# What is watched on the beta server. Services expose /readyz (ready means: its database
+# and its keys are usable), so the first signal for every service is "is it ready", asked
+# every 15 seconds from inside the private network.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: server
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  - job_name: database
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: edge
+    static_configs:
+      - targets: ["gateway:8080"]
+
+  # One probe per service, on its readiness endpoint.
+  - job_name: service-ready
+    metrics_path: /probe
+    params:
+      module: [ready]
+    static_configs:
+      - targets:
+          - http://control:8000/readyz
+          - http://data:8000/readyz
+          - http://ingress:8000/readyz
+          - http://ledger:8000/readyz
+          - http://oms:8000/readyz
+          - http://passport:8000/readyz
+          - http://replay:8000/readyz
+          - http://research:8000/readyz
+          - http://risk:8000/readyz
+          - http://tca:8000/readyz
+    relabel_configs: &probe
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        regex: "https?://([^:/]+).*"
+        target_label: service
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # The web app as the edge serves it inside the server.
+  - job_name: web
+    metrics_path: /probe
+    params:
+      module: [ready]
+    static_configs:
+      - targets: ["http://web:3000/sign-in"]
+    relabel_configs: *probe
+
+  # The public addresses, from outside the private network: certificate, HTTPS and the
+  # sign-in keys. The file is written by deploy.sh from the brand file.
+  - job_name: public
+    metrics_path: /probe
+    params:
+      module: [public]
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/public.yml"]
+    relabel_configs: *probe

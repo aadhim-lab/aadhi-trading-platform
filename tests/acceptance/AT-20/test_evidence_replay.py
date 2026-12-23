@@ -300,7 +300,7 @@ async def test_replay_has_no_order_side_effects_and_no_order_access(bench: Bench
     assert await bench.events(candidate["decision_id"]) == before, (
         "a replay adds no event to the decision"
     )
-    announced = await bench.store.outbox()
+    announced = await bench.store.outbox(TENANT)
     assert [e["event_type"] for e in announced] == ["replay.completed/v1"] * 3
     assert all(e["producer"] == "replay" and e["simulated"] is True for e in announced)
 

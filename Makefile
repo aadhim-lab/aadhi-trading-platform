@@ -63,6 +63,9 @@ tracker-sync: evidence ## Set the status and evidence columns of docs/tracker fr
 
 check: contracts-check lint typecheck test ## Everything CI runs except Dart
 
+edge-routes: ## Generate the edge proxy's routing table from the contract (platform/edge/routes.caddy)
+	$(UV) run python platform/edge/generate_routes.py > platform/edge/routes.caddy
+
 dev-up: ## Start local PostgreSQL, Redis and Redpanda
 	docker compose -f platform/compose/docker-compose.dev.yml up -d --wait
 

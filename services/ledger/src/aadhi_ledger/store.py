@@ -1,0 +1,382 @@
+"""What the ledger stores, and the in-memory store.
+
+All access goes through a transaction opened for one tenant. The service logic is written
+once against ``Tx``; ``MemoryStore`` (here) and ``PostgresStore`` (``pg.py``) implement it.
+The memory store is for tests and local development: it keeps nothing across a restart.
+
+Three kinds of data, kept apart on purpose:
+
+- **Facts, append-only.** Delivered events (``inbox``), trades, and ledger entries. Nothing
+  here is ever changed or removed; PostgreSQL refuses it with a trigger.
+- **Read models, rebuilt from the facts.** A position per instrument, and for each trade
+  the posting group that currently books it. These are replaced when a late or corrected
+  trade changes them, and could be thrown away and rebuilt from the trades.
+- **Work in progress.** The outbox of events to publish, reports and reconciliation cases.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from collections.abc import AsyncIterator, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+from typing import Protocol
+
+from aadhi_contracts import models
+from aadhi_contracts.base import DecimalStr
+from pydantic import BaseModel
+
+__all__ = [
+    "AccountRecord",
+    "BookingRef",
+    "InboxRow",
+    "LedgerStore",
+    "LotRecord",
+    "MemoryStore",
+    "PositionRecord",
+    "ReportRecord",
+    "TradeRecord",
+    "Tx",
+]
+
+
+class TradeRecord(BaseModel):
+    """One execution as the ledger keeps it. Never changed after it is written."""
+
+    trade_id: str
+    account_id: str
+    instrument_id: str
+    side: models.Side
+    quantity: DecimalStr
+    price: DecimalStr
+    currency: str
+    multiplier: DecimalStr
+    executed_at: datetime
+    source_type: str  # IMPORTED_TRADE or FILL
+    source_event_id: str
+    source_confidence: models.SourceConfidence
+    simulated: bool
+    ordinal: int = 0
+    fees: list[tuple[str, DecimalStr]] = []
+    supersedes: str | None = None
+    order_id: str | None = None
+    broker_trade_id: str | None = None
+    broker_order_id: str | None = None
+    import_id: str | None = None
+    venue: str | None = None
+    natural_key: str | None = None
+    """What makes a fill unique at its venue: venue, account and execution ID."""
+    recorded_at: datetime
+
+
+class LotRecord(BaseModel):
+    trade_id: str
+    opened_at: datetime
+    quantity: DecimalStr
+    cost: DecimalStr
+
+
+class PositionRecord(BaseModel):
+    """Read model: one instrument in one account after all its trades."""
+
+    account_id: str
+    instrument_id: str
+    currency: str
+    multiplier: DecimalStr
+    quantity: DecimalStr
+    cost_basis: DecimalStr
+    average_cost: DecimalStr
+    realized_pnl: DecimalStr
+    fees: DecimalStr
+    lots: list[LotRecord]
+    trade_count: int
+    source_confidence: models.SourceConfidence
+    simulated: bool
+    imported_only: bool
+    last_trade_at: datetime
+    updated_at: datetime
+
+
+class AccountRecord(BaseModel):
+    account_id: str
+    base_currency: str
+    cost_basis_method: str
+    opened_at: datetime
+    kind: str | None = None
+    """PAPER or IMPORTED once the control service has announced the account; None while
+    the ledger has only seen its trades."""
+
+
+class InboxRow(BaseModel):
+    event_id: str
+    event_type: str
+    account_id: str
+    status: str  # APPLIED, IGNORED or PARKED
+    reason: str | None = None
+    envelope: dict[str, object]
+    received_at: datetime
+
+
+class ReportRecord(BaseModel):
+    report: models.Report
+    idempotency_key: str
+    request_hash: str
+    created_by: str
+    media_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class BookingRef:
+    posting_group_id: str
+    digest: str
+
+
+class Tx(Protocol):
+    """One transaction for one tenant. Everything in it commits or nothing does."""
+
+    async def lock_account(self, account_id: str) -> None:
+        """Serialise changes to one account until the transaction ends."""
+
+    async def get_account(self, account_id: str) -> AccountRecord | None: ...
+    async def put_account(self, account: AccountRecord) -> None: ...
+
+    async def inbox_known(self, event_ids: Sequence[str]) -> set[str]:
+        """Of the given events, those already dealt with. A parked event is not: it is
+        tried again when it is delivered again."""
+
+    async def inbox_add(self, rows: Sequence[InboxRow]) -> None:
+        """Record what happened to each event. Replaces the row of a parked event."""
+
+    async def known_trades(
+        self, account_id: str, trade_ids: Sequence[str], natural_keys: Sequence[str]
+    ) -> tuple[dict[str, str], set[str]]:
+        """Of the given trade IDs, those recorded for the account (with their instrument);
+        and of the given natural keys, those already recorded."""
+
+    async def insert_trades(self, trades: Sequence[TradeRecord]) -> None: ...
+    async def trades(
+        self, account_id: str, instrument_id: str | None = None
+    ) -> list[TradeRecord]: ...
+
+    async def bookings(self, account_id: str, instrument_id: str) -> dict[str, BookingRef]:
+        """For each trade of the instrument that is booked now: its posting group."""
+
+    async def set_booking(
+        self, account_id: str, instrument_id: str, trade_id: str, ref: BookingRef | None
+    ) -> None: ...
+
+    async def insert_groups(self, groups: Sequence[models.PostingGroup]) -> None: ...
+    async def group_entries(self, posting_group_id: str) -> list[models.LedgerEntry]: ...
+    async def list_entries(
+        self, account_id: str, before: int | None, limit: int
+    ) -> list[tuple[int, models.LedgerEntry]]:
+        """Newest first. ``before`` is the position of the last entry of the previous page."""
+
+    async def all_entries(self, account_id: str) -> list[models.LedgerEntry]:
+        """Every entry of the account, oldest first."""
+
+    async def put_position(self, position: PositionRecord) -> None: ...
+    async def positions(self, account_id: str) -> list[PositionRecord]: ...
+
+    async def add_case(self, case: models.ReconciliationCase) -> None: ...
+    async def open_cases(self, account_id: str) -> list[models.ReconciliationCase]: ...
+    async def resolve_cases(self, source_event_id: str) -> None:
+        """Close the cases opened for an event that has now been booked."""
+
+    async def balances(self, account_id: str) -> dict[str, Decimal]:
+        """Debits less credits for each ledger account of the trading account."""
+
+    async def reserve_sequences(self, partition_key: str, count: int) -> int:
+        """Reserve ``count`` event sequence numbers; returns the first."""
+
+    async def add_events(self, events: Sequence[models.EventEnvelope]) -> None: ...
+    async def list_events(self) -> list[models.EventEnvelope]: ...
+
+    async def report_by_key(self, idempotency_key: str) -> ReportRecord | None: ...
+    async def insert_report(self, record: ReportRecord, content: bytes) -> None: ...
+    async def get_report(self, report_id: str) -> tuple[ReportRecord, bytes] | None: ...
+    async def list_reports(self) -> list[ReportRecord]:
+        """Newest first."""
+
+
+class LedgerStore(Protocol):
+    def transaction(self, tenant_id: str) -> AbstractAsyncContextManager[Tx]: ...
+    async def ready(self) -> bool: ...
+
+
+# -- in memory ------------------------------------------------------------------------
+
+
+@dataclass
+class _Tenant:
+    accounts: dict[str, AccountRecord] = field(default_factory=dict)
+    inbox: dict[str, InboxRow] = field(default_factory=dict)
+    trades: list[TradeRecord] = field(default_factory=list)
+    bookings: dict[tuple[str, str], dict[str, BookingRef]] = field(default_factory=dict)
+    entries: list[models.LedgerEntry] = field(default_factory=list)
+    positions: dict[tuple[str, str], PositionRecord] = field(default_factory=dict)
+    cases: list[models.ReconciliationCase] = field(default_factory=list)
+    sequences: dict[str, int] = field(default_factory=dict)
+    events: list[models.EventEnvelope] = field(default_factory=list)
+    reports: dict[str, tuple[ReportRecord, bytes]] = field(default_factory=dict)
+
+
+class _MemoryTx:
+    def __init__(self, data: _Tenant) -> None:
+        self._d = data
+
+    async def lock_account(self, account_id: str) -> None:
+        return None  # the store-wide lock already serialises everything
+
+    async def get_account(self, account_id: str) -> AccountRecord | None:
+        return self._d.accounts.get(account_id)
+
+    async def put_account(self, account: AccountRecord) -> None:
+        self._d.accounts[account.account_id] = account
+
+    async def inbox_known(self, event_ids: Sequence[str]) -> set[str]:
+        return {
+            event_id
+            for event_id in event_ids
+            if event_id in self._d.inbox and self._d.inbox[event_id].status != "PARKED"
+        }
+
+    async def inbox_add(self, rows: Sequence[InboxRow]) -> None:
+        for row in rows:
+            self._d.inbox[row.event_id] = row
+
+    async def known_trades(
+        self, account_id: str, trade_ids: Sequence[str], natural_keys: Sequence[str]
+    ) -> tuple[dict[str, str], set[str]]:
+        ids, keys = set(trade_ids), set(natural_keys)
+        mine = [t for t in self._d.trades if t.account_id == account_id]
+        return (
+            {t.trade_id: t.instrument_id for t in mine if t.trade_id in ids},
+            {t.natural_key for t in mine if t.natural_key is not None and t.natural_key in keys},
+        )
+
+    async def insert_trades(self, trades: Sequence[TradeRecord]) -> None:
+        self._d.trades.extend(trades)
+
+    async def trades(self, account_id: str, instrument_id: str | None = None) -> list[TradeRecord]:
+        return [
+            t
+            for t in self._d.trades
+            if t.account_id == account_id
+            and (instrument_id is None or t.instrument_id == instrument_id)
+        ]
+
+    async def bookings(self, account_id: str, instrument_id: str) -> dict[str, BookingRef]:
+        return dict(self._d.bookings.get((account_id, instrument_id), {}))
+
+    async def set_booking(
+        self, account_id: str, instrument_id: str, trade_id: str, ref: BookingRef | None
+    ) -> None:
+        current = self._d.bookings.setdefault((account_id, instrument_id), {})
+        if ref is None:
+            current.pop(trade_id, None)
+        else:
+            current[trade_id] = ref
+
+    async def insert_groups(self, groups: Sequence[models.PostingGroup]) -> None:
+        for group in groups:
+            self._d.entries.extend(group.entries)
+
+    async def group_entries(self, posting_group_id: str) -> list[models.LedgerEntry]:
+        return [e for e in self._d.entries if e.posting_group_id == posting_group_id]
+
+    async def list_entries(
+        self, account_id: str, before: int | None, limit: int
+    ) -> list[tuple[int, models.LedgerEntry]]:
+        numbered = [
+            (n, e)
+            for n, e in enumerate(self._d.entries, start=1)
+            if e.account_id == account_id and (before is None or n < before)
+        ]
+        return list(reversed(numbered))[:limit]
+
+    async def all_entries(self, account_id: str) -> list[models.LedgerEntry]:
+        return [e for e in self._d.entries if e.account_id == account_id]
+
+    async def put_position(self, position: PositionRecord) -> None:
+        self._d.positions[(position.account_id, position.instrument_id)] = position
+
+    async def positions(self, account_id: str) -> list[PositionRecord]:
+        found = [p for (account, _), p in self._d.positions.items() if account == account_id]
+        return sorted(found, key=lambda p: p.instrument_id)
+
+    async def add_case(self, case: models.ReconciliationCase) -> None:
+        self._d.cases.append(case)
+
+    async def open_cases(self, account_id: str) -> list[models.ReconciliationCase]:
+        return [c for c in self._d.cases if c.account_id == account_id and c.status.value == "OPEN"]
+
+    async def resolve_cases(self, source_event_id: str) -> None:
+        self._d.cases = [
+            c.model_copy(update={"status": models.ReconciliationCaseStatus.RESOLVED})
+            if c.source_event_id == source_event_id
+            else c
+            for c in self._d.cases
+        ]
+
+    async def balances(self, account_id: str) -> dict[str, Decimal]:
+        totals: dict[str, Decimal] = {}
+        for e in self._d.entries:
+            if e.account_id == account_id:
+                signed = e.amount.amount if e.direction.value == "DEBIT" else -e.amount.amount
+                totals[e.ledger_account] = totals.get(e.ledger_account, Decimal(0)) + signed
+        return totals
+
+    async def reserve_sequences(self, partition_key: str, count: int) -> int:
+        first = self._d.sequences.get(partition_key, 0) + 1
+        self._d.sequences[partition_key] = first + count - 1
+        return first
+
+    async def add_events(self, events: Sequence[models.EventEnvelope]) -> None:
+        self._d.events.extend(events)
+
+    async def list_events(self) -> list[models.EventEnvelope]:
+        return list(self._d.events)
+
+    async def report_by_key(self, idempotency_key: str) -> ReportRecord | None:
+        for record, _ in self._d.reports.values():
+            if record.idempotency_key == idempotency_key:
+                return record
+        return None
+
+    async def insert_report(self, record: ReportRecord, content: bytes) -> None:
+        self._d.reports[record.report.report_id] = (record, content)
+
+    async def get_report(self, report_id: str) -> tuple[ReportRecord, bytes] | None:
+        return self._d.reports.get(report_id)
+
+    async def list_reports(self) -> list[ReportRecord]:
+        return [record for record, _ in reversed(self._d.reports.values())]
+
+
+class MemoryStore:
+    def __init__(self) -> None:
+        self._tenants: dict[str, _Tenant] = {}
+        self._lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def transaction(self, tenant_id: str) -> AsyncIterator[Tx]:
+        if not tenant_id:
+            raise ValueError("a transaction needs a tenant")
+        async with self._lock:
+            before = copy.deepcopy(self._tenants.get(tenant_id))
+            data = self._tenants.setdefault(tenant_id, _Tenant())
+            try:
+                yield _MemoryTx(data)
+            except BaseException:
+                if before is None:
+                    self._tenants.pop(tenant_id, None)
+                else:
+                    self._tenants[tenant_id] = before
+                raise
+
+    async def ready(self) -> bool:
+        return True

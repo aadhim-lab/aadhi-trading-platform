@@ -1,0 +1,30 @@
+# The tools the platform tests drive for real (platform/platform_tests): the edge proxy with its
+# rate-limit module, and age. With AADHI_PLATFORM_TOOLS=required a missing tool fails those
+# tests instead of skipping them.
+name: Platform test tools
+description: Install the edge proxy and age for platform/platform_tests
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version: "1.26"
+        cache: false
+    - uses: actions/cache@v4
+      id: caddy
+      with:
+        path: ~/.local/bin/caddy
+        key: caddy-2.11.9-ratelimit-5625512f24f6-${{ runner.os }}
+    - if: steps.caddy.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7
+        mkdir -p ~/.local/bin
+        "$(go env GOPATH)/bin/xcaddy" build v2.11.9 \
+          --with github.com/mholt/caddy-ratelimit@5625512f24f6f59d6f64fb3aafe5eecff0b286db \
+          --output ~/.local/bin/caddy
+    - shell: bash
+      run: |
+        sudo apt-get update -q && sudo apt-get install -y -q age
+        echo "AADHI_CADDY=$HOME/.local/bin/caddy" >> "$GITHUB_ENV"
+        echo "AADHI_PLATFORM_TOOLS=required" >> "$GITHUB_ENV"

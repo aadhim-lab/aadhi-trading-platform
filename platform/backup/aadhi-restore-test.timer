@@ -1,0 +1,10 @@
+[Unit]
+Description=Prove that the newest backup can be restored
+
+[Timer]
+OnCalendar=*-*-* 21:00:00
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target
