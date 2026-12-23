@@ -53,6 +53,8 @@ from aadhi_ingress.resolver import DataServiceResolver
 from aadhi_ledger.main import create_app as ledger_app
 from aadhi_ledger.pg import PostgresStore as BookStore
 from aadhi_ledger.ports import DataServiceMarket
+from aadhi_oms.bots.core import Bots
+from aadhi_oms.bots.ports import HttpPrices, HttpStrategies
 from aadhi_oms.main import OUTBOX as ORDER_OUTBOX
 from aadhi_oms.main import create_app as oms_app
 from aadhi_oms.orders import worker as order_worker
@@ -563,7 +565,12 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
             risk=HttpRisk("http://risk", tokens("oms"), transport=_Route(p, "risk")),
             passport=HttpPassport("http://passport", tokens("oms"), transport=_Route(p, "passport")),
         )  # fmt: skip
-        p.apps["oms"] = oms_app(p.oms)
+        bots = Bots(
+            p.oms,
+            strategies=HttpStrategies("http://research", tokens("oms"), transport=_Route(p, "research")),
+            prices=HttpPrices("http://data", tokens("oms"), transport=_Route(p, "data")),
+        )  # fmt: skip
+        p.apps["oms"] = oms_app(p.oms, bots)
         await order_worker.recover(p.oms)
 
     p.restart_oms = start_oms
@@ -813,11 +820,13 @@ class Workspace:
         try:
             await self._administer()
             await self._look_at_markets()
+            await self._keep_watch()
             await self._import_history()
             await self._research()
             await self._decide()
             await self._trade()
-            await self._control_risk()
+            await self._run_bots()
+            await self._control_risk()  # ends with the account halted
             await self._see_alerts()
         finally:
             p.record = None
@@ -897,6 +906,34 @@ class Workspace:
             params={"instrument_id": self.instrument, "interval": "1m",
                     "from": (until - timedelta(minutes=30)).isoformat(), "to": until.isoformat()},
         )  # fmt: skip
+
+    async def _keep_watch(self) -> None:
+        """Watchlists and price alerts. One of each is kept, so there is something for the
+        isolation tests to fail to reach. The alert's level is far from the market: it must
+        not fire while those tests compare what is stored."""
+        p, who = self.platform, self.manager
+        for name in ("Morning", "Spare"):
+            watchlist = await p.call(
+                "createWatchlist", who, json={"name": name, "instrument_ids": [self.instrument]}
+            )
+        self._own(watchlist["watchlist_id"], account=False)
+        await p.call("deleteWatchlist", who, watchlist_id=watchlist["watchlist_id"])
+        kept = (await p.call("listWatchlists", who))["items"][0]["watchlist_id"]
+        self._own(kept, account=False)
+        await p.call("getWatchlist", who, watchlist_id=kept)
+        await p.call(
+            "replaceWatchlist", who, watchlist_id=kept,
+            json={"name": "Evening", "instrument_ids": []}, headers={"If-Match": '"1"'},
+        )  # fmt: skip
+        level = {"instrument_id": self.instrument, "condition": "ABOVE", "price": "900000000000"}
+        for _ in range(2):
+            alert = await p.call("createPriceAlert", who, json=level)
+        self._own(alert["price_alert_id"], account=False)
+        await p.call("deletePriceAlert", who, price_alert_id=alert["price_alert_id"])
+        kept = (await p.call("listPriceAlerts", who))["items"][0]["price_alert_id"]
+        self._own(kept, account=False)
+        await p.call("getPriceAlert", who, price_alert_id=kept)
+        await p.call("rearmPriceAlert", who, price_alert_id=kept)
 
     async def _import_history(self) -> None:
         p, who = self.platform, self.manager
@@ -1090,6 +1127,8 @@ class Workspace:
         p, who, officer = self.platform, self.manager, self.officer
         oms = await p.service("oms", self.tenant_id)
         await p.call("getRiskPolicy", who, account_id=self.account)
+        standing = await p.call("getRiskStatus", who, account_id=self.account)
+        assert standing["simulated"] is True and standing["state"] in ("OK", "NEAR_LIMIT", "REACHED", "UNKNOWN")  # fmt: skip
         await p.call(
             "updateRiskPolicy", officer, account_id=self.account, headers={"If-Match": '"1"'},
             json=limits(),
@@ -1141,6 +1180,49 @@ class Workspace:
         )  # fmt: skip
         still = await self.halt(who)
         self.twins[lifted["halt_id"]] = still["halt_id"]
+
+    async def _run_bots(self) -> None:
+        """Two bots on a strategy version of their own, under an approved mandate. One is
+        started and stopped; no candle closes meanwhile, so neither sends an order."""
+        p, who = self.platform, self.manager
+        templates = await p.call("listStrategyTemplates", who)
+        template = next(t for t in templates["items"] if t["kind"] == "TREND_FOLLOWING")
+        strategy = await p.call(
+            "createStrategy", who,
+            json={"name": "Trend for a bot", "kind": template["kind"], "spec": template["spec"]},
+        )  # fmt: skip
+        version = await p.call(
+            "createStrategyVersion", who, strategy_id=strategy["strategy_id"],
+            json={"spec": template["spec"]},
+        )  # fmt: skip
+        version_id = version["strategy_version_id"]
+        self._own(strategy["strategy_id"], version_id, account=False)
+        mandate = await p.call(
+            "createMandate", who,
+            json={"account_id": self.account, "strategy_version_ids": [version_id],
+                  "instrument_ids": [self.instrument], "mode": "PAPER",
+                  "max_capital": {"amount": "50000", "currency": "INR"},
+                  "max_loss": {"amount": "5000", "currency": "INR"},
+                  "expires_at": (p.market_clock() + timedelta(days=5)).isoformat()},
+        )  # fmt: skip
+        self._own(mandate["mandate_id"])
+        await p.call("approveMandate", self.officer, mandate_id=mandate["mandate_id"])
+        bots = [
+            (await p.call(
+                "createBot", who,
+                json={"name": name, "account_id": self.account, "strategy_version_id": version_id,
+                      "mandate_id": mandate["mandate_id"], "instrument_ids": [self.instrument],
+                      "schedule": {"kind": "CONTINUOUS"},
+                      "parameters": {"capital": {"amount": "20000", "currency": "INR"}}},
+            ))["bot_id"]
+            for name in ("Trend bot", "Trend bot, second")
+        ]  # fmt: skip
+        self.twins[bots[0]] = bots[1]
+        self._own(*bots)
+        await p.call("listBots", who)
+        await p.call("getBot", who, bot_id=bots[0])
+        for action in ("start", "stop"):
+            await p.call("controlBot", who, bot_id=bots[0], action=action)
 
     async def _see_alerts(self) -> None:
         """The halts of the step before reached the alert list through the real relay."""

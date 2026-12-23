@@ -12,6 +12,8 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/price_history.dart';
 import 'emergency_stop.dart';
+import 'price_alerts.dart';
+import 'watchlists.dart';
 
 /// Instruments and their latest prices, as the market data service reports them.
 ///
@@ -50,6 +52,8 @@ class _MarketsSectionState extends State<MarketsSection> {
     _search.dispose();
     super.dispose();
   }
+
+  void _open(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
 
   void _searchChanged(String _) {
     _debounce?.cancel();
@@ -111,6 +115,23 @@ class _MarketsSectionState extends State<MarketsSection> {
             ),
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Wrap(
+            children: [
+              TextButton.icon(
+                onPressed: () => _open(WatchlistsScreen(session: widget.session, onTrade: widget.onTrade)),
+                icon: const Icon(Icons.star_outline),
+                label: const Text(Strings.myLists),
+              ),
+              TextButton.icon(
+                onPressed: () => _open(PriceAlertsScreen(session: widget.session)),
+                icon: const Icon(Icons.add_alert_outlined),
+                label: const Text(Strings.priceAlerts),
+              ),
+            ],
+          ),
+        ),
         if (_loading) const LinearProgressIndicator(minHeight: 2) else const SizedBox(height: 2),
         Expanded(
           child: RefreshIndicator(
@@ -127,7 +148,7 @@ class _MarketsSectionState extends State<MarketsSection> {
                 for (final instrument in _instruments)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: _InstrumentCard(
+                    child: InstrumentCard(
                       instrument: instrument,
                       quote: _quotes[instrument.instrumentId],
                       onTap: () => Navigator.of(context).push(
@@ -155,8 +176,9 @@ class _MarketsSectionState extends State<MarketsSection> {
   }
 }
 
-class _InstrumentCard extends StatelessWidget {
-  const _InstrumentCard({required this.instrument, required this.quote, required this.onTap});
+/// One instrument with its latest price and where that price came from.
+class InstrumentCard extends StatelessWidget {
+  const InstrumentCard({super.key, required this.instrument, required this.quote, required this.onTap});
 
   final api.Instrument instrument;
   final api.Quote? quote;
@@ -229,6 +251,19 @@ class InstrumentScreen extends StatefulWidget {
 
 class _InstrumentScreenState extends State<InstrumentScreen> {
   final _history = GlobalKey<PriceHistoryState>();
+
+  void _open(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+
+  /// Once an alert is set, the list of alerts shows that it is watched.
+  Future<void> _newAlert() async {
+    final made = await Navigator.of(context).push(
+      MaterialPageRoute<api.PriceAlert>(
+        builder: (_) => PriceAlertFormScreen(session: widget.session, instrument: _instrument),
+      ),
+    );
+    if (mounted && made != null) _open(PriceAlertsScreen(session: widget.session));
+  }
+
   late api.Instrument _instrument = widget.instrument;
   api.Quote? _quote;
   ApiFailure? _failure;
@@ -303,7 +338,23 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
                 const SizedBox(height: 12),
                 FilledButton(onPressed: () => widget.onTrade(instrument), child: const Text(Strings.trade)),
               ],
-              const SizedBox(height: 12),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => _open(AddToListScreen(session: widget.session, instrument: instrument)),
+                    icon: const Icon(Icons.star_outline),
+                    label: const Text(Strings.addToList),
+                  ),
+                  if (instrument.status == api.InstrumentStatusEnum.ACTIVE)
+                    TextButton.icon(
+                      onPressed: _newAlert,
+                      icon: const Icon(Icons.add_alert_outlined),
+                      label: const Text(Strings.setPriceAlert),
+                    ),
+                ],
+              ),
               if (_loading) const LinearProgressIndicator(minHeight: 2),
               if (_failure != null) FailureView(failure: _failure!, onRetry: _load, compact: true),
               if (quote != null) ...[

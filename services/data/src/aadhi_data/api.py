@@ -9,12 +9,14 @@ from aadhi_contracts import models
 from aadhi_contracts.base import IdStr
 from aadhi_sdk.auth import CurrentPrincipal
 from aadhi_sdk.errors import ApiError
-from fastapi import APIRouter, Query
+from aadhi_sdk.idempotency import key_of
+from fastapi import APIRouter, Header, Query, Request, Response
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
 
 from aadhi_data.market import MarketService
+from aadhi_data.personal import PersonalService
 
-__all__ = ["build_router"]
+__all__ = ["build_personal_router", "build_router"]
 
 _IDS = TypeAdapter(list[IdStr])
 
@@ -94,3 +96,116 @@ def build_router(service: MarketService) -> APIRouter:
 
 def _utc(moment: datetime) -> datetime:
     return moment.astimezone(UTC)
+
+
+def _etag(watchlist: models.Watchlist) -> str:
+    return f'"{watchlist.version}"'
+
+
+def build_personal_router(service: PersonalService) -> APIRouter:
+    """Watchlists and price alerts. The owner is always the verified caller."""
+    router = APIRouter(prefix="/v1/markets", tags=["markets"])
+
+    @router.get("/watchlists", response_model=models.WatchlistList, operation_id="listWatchlists")
+    async def list_watchlists(principal: CurrentPrincipal) -> models.WatchlistList:
+        return await service.list_watchlists(principal)
+
+    @router.post(
+        "/watchlists",
+        response_model=models.Watchlist,
+        status_code=201,
+        operation_id="createWatchlist",
+    )
+    async def create_watchlist(
+        principal: CurrentPrincipal,
+        body: models.WatchlistInput,
+        request: Request,
+        response: Response,
+    ) -> models.Watchlist:
+        created = await service.create_watchlist(principal, body, key_of(request))
+        response.headers["ETag"] = _etag(created)
+        return created
+
+    @router.get(
+        "/watchlists/{watchlist_id}",
+        response_model=models.Watchlist,
+        operation_id="getWatchlist",
+    )
+    async def get_watchlist(
+        principal: CurrentPrincipal, watchlist_id: IdStr, response: Response
+    ) -> models.Watchlist:
+        found = await service.get_watchlist(principal, watchlist_id)
+        response.headers["ETag"] = _etag(found)
+        return found
+
+    @router.put(
+        "/watchlists/{watchlist_id}",
+        response_model=models.Watchlist,
+        operation_id="replaceWatchlist",
+    )
+    async def replace_watchlist(
+        principal: CurrentPrincipal,
+        watchlist_id: IdStr,
+        body: models.WatchlistInput,
+        response: Response,
+        if_match: Annotated[str, Header(max_length=128)],
+    ) -> models.Watchlist:
+        changed = await service.replace_watchlist(principal, watchlist_id, body, if_match)
+        response.headers["ETag"] = _etag(changed)
+        return changed
+
+    @router.delete("/watchlists/{watchlist_id}", status_code=204, operation_id="deleteWatchlist")
+    async def delete_watchlist(principal: CurrentPrincipal, watchlist_id: IdStr) -> Response:
+        await service.delete_watchlist(principal, watchlist_id)
+        return Response(status_code=204)
+
+    @router.get(
+        "/price-alerts", response_model=models.PriceAlertPage, operation_id="listPriceAlerts"
+    )
+    async def list_alerts(
+        principal: CurrentPrincipal,
+        status: models.PriceAlertStatus | None = None,
+        cursor: Annotated[str | None, Query(max_length=512)] = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    ) -> models.PriceAlertPage:
+        return await service.list_alerts(principal, status=status, cursor=cursor, limit=limit)
+
+    @router.post(
+        "/price-alerts",
+        response_model=models.PriceAlert,
+        status_code=201,
+        operation_id="createPriceAlert",
+    )
+    async def create_alert(
+        principal: CurrentPrincipal, body: models.PriceAlertInput, request: Request
+    ) -> models.PriceAlert:
+        return await service.create_alert(principal, body, key_of(request))
+
+    @router.get(
+        "/price-alerts/{price_alert_id}",
+        response_model=models.PriceAlert,
+        operation_id="getPriceAlert",
+    )
+    async def get_alert(principal: CurrentPrincipal, price_alert_id: IdStr) -> models.PriceAlert:
+        return await service.get_alert(principal, price_alert_id)
+
+    @router.delete(
+        "/price-alerts/{price_alert_id}", status_code=204, operation_id="deletePriceAlert"
+    )
+    async def delete_alert(principal: CurrentPrincipal, price_alert_id: IdStr) -> Response:
+        await service.delete_alert(principal, price_alert_id)
+        return Response(status_code=204)
+
+    @router.post(
+        "/price-alerts/{price_alert_id}/rearm",
+        response_model=models.PriceAlert,
+        operation_id="rearmPriceAlert",
+    )
+    async def rearm_alert(
+        principal: CurrentPrincipal,
+        price_alert_id: IdStr,
+        body: models.PriceAlertRearm | None = None,
+    ) -> models.PriceAlert:
+        return await service.rearm_alert(principal, price_alert_id, body)
+
+    return router

@@ -32,7 +32,11 @@ Future<void> openSection(WidgetTester tester, String section) async {
   if (tab.evaluate().isEmpty) {
     await tester.tap(find.widgetWithText(NavigationDestination, Strings.more));
     await settle(tester);
-    await tester.tap(find.widgetWithText(ListTile, section));
+    // The list under More is longer than a small screen.
+    final entry = find.widgetWithText(ListTile, section);
+    final list = find.ancestor(of: find.byType(ListTile), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(entry, 100, scrollable: list);
+    await tester.tap(entry);
   } else {
     await tester.tap(tab);
   }
@@ -104,6 +108,7 @@ class FakeServer {
   List<Map<String, dynamic>> instruments = [instrumentJson()];
   List<Map<String, dynamic>> quotes = [quoteJson()];
   Map<String, List<Map<String, dynamic>>> candles = {};
+  List<Map<String, dynamic>> alerts = [];
   Map<String, dynamic> portfolio = portfolioJson();
   List<Map<String, dynamic>> positions = [positionJson()];
 
@@ -114,6 +119,7 @@ class FakeServer {
   /// The risk service: stops in the order made, limits, mandates and decisions.
   List<Map<String, dynamic>> halts = [];
   Map<String, dynamic>? riskPolicy = riskPolicyJson();
+  Map<String, dynamic> riskStatus = riskStatusJson();
   Map<String, String>? refusedLimit;
   List<Map<String, dynamic>> mandates = [];
   List<Map<String, dynamic>> decisions = [];
@@ -313,6 +319,18 @@ class FakeServer {
               if (ids.contains(quote['instrument_id'])) quote,
           ],
         });
+      case '/v1/alerts':
+        if (!authorised) return _problem(401);
+        final open = [
+          for (final a in alerts)
+            if (a['status'] == 'OPEN') a,
+        ];
+        return _json(200, {
+          'items': request.url.queryParameters['status'] == 'OPEN' ? open : alerts,
+          'next_cursor': null,
+          'open_count': open.length,
+          'unacknowledged_count': open.where((a) => a['acknowledged_at'] == null).length,
+        });
       case '/v1/markets/candles':
         if (!authorised) return _problem(401);
         final interval = request.url.queryParameters['interval']!;
@@ -356,6 +374,9 @@ class FakeServer {
                 : h,
         ];
         return _json(200, halts.first);
+      }
+      if (path.startsWith('/v1/risk/status/')) {
+        return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskStatus);
       }
       if (path == '/v1/risk/events') return _json(200, {'items': decisions, 'next_cursor': null});
       if (path == '/v1/mandates' && posted) {
@@ -477,7 +498,7 @@ class FakeServer {
       );
 }
 
-const testBaseUrl = 'https://api.test/api';
+const testBaseUrl = 'https://api.test';
 
 ({SessionController session, FakeServer server, MemorySessionStore store, FakeDeviceAuth auth}) buildSession({
   bool signedIn = false,
@@ -497,6 +518,32 @@ const testBaseUrl = 'https://api.test/api';
     clock: clock,
   );
   return (session: session, server: server, store: store, auth: auth);
+}
+
+Map<String, dynamic> riskStatusJson({
+  String state = 'OK',
+  String? unknown,
+  String result = '-1200.00',
+  String loss = '1200.00',
+}) {
+  Map<String, dynamic>? inr(String amount) => unknown == null ? {'amount': amount, 'currency': 'INR'} : null;
+  return {
+    'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+    'state': state,
+    'unknown_reason': unknown,
+    'policy_version': 3,
+    'day_start': '2026-12-22T18:30:00Z',
+    'time_zone': 'Asia/Kolkata',
+    'day_start_equity': inr('500000.00'),
+    'equity': inr('498800.00'),
+    'day_pnl': inr(result),
+    'daily_loss': inr(loss),
+    'max_daily_loss': {'amount': '15000.00', 'currency': 'INR'},
+    'drawdown_pct': unknown == null ? '0.24' : null,
+    'max_drawdown_pct': '10',
+    'as_of': '2026-12-23T10:00:00Z',
+    'simulated': true,
+  };
 }
 
 Map<String, dynamic> meJson({bool liveTradingEnabled = false}) => {

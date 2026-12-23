@@ -1,0 +1,205 @@
+"""A bot's own book: the cash it was given, what it holds, its resting orders and what its
+strategy remembers.
+
+The account may hold other positions and other bots. A bot sees and sizes on its own book
+only, so it can never sell what it did not buy or spend more than it was given. The book is
+updated from fills the order manager recorded, each fill once. All arithmetic is exact.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+from aadhi_research.strategy.indicators import CONTEXT
+from aadhi_research.strategy.sdk import OpenOrder, Position
+
+__all__ = ["Book", "Holding", "Working"]
+
+_ZERO = Decimal(0)
+
+
+def _d(value: Any) -> Decimal:
+    return Decimal(str(value))
+
+
+def _s(value: Decimal) -> str:
+    return format(value, "f")
+
+
+@dataclass
+class Holding:
+    quantity: Decimal
+    cost: Decimal
+    """What the units held cost in total, costs of buying included."""
+    highest_close: Decimal
+
+    @property
+    def average_cost(self) -> Decimal:
+        return CONTEXT.divide(self.cost, self.quantity)
+
+
+@dataclass
+class Working:
+    """An order of the bot that is not known to have ended."""
+
+    order_id: str
+    tag: str
+    instrument_id: str
+    side: str
+    order_type: str
+    price: Decimal | None
+    quantity: Decimal
+    reserve: Decimal
+    """Cash set aside per unit for a buy that has not filled yet."""
+    filled: Decimal = _ZERO
+    fills_seen: int = 0
+    reason: str = ""
+
+    @property
+    def remaining(self) -> Decimal:
+        return self.quantity - self.filled
+
+
+@dataclass
+class Book:
+    cash: Decimal
+    realised: Decimal = _ZERO
+    fees: Decimal = _ZERO
+    step: int = 0
+    holdings: dict[str, Holding] = field(default_factory=dict)
+    working: dict[str, Working] = field(default_factory=dict)
+    strategy_state: dict[str, Any] = field(default_factory=dict)
+    rejections: int = 0
+    """Orders risk refused in a row."""
+
+    # -- what the strategy sees ----------------------------------------------------------
+
+    def available_cash(self, *, without_tag: str | None = None) -> Decimal:
+        held_back = sum(
+            (w.remaining * w.reserve for w in self.working.values()
+             if w.side == "BUY" and (without_tag is None or w.tag != without_tag)),
+            _ZERO,
+        )  # fmt: skip
+        return max(self.cash - held_back, _ZERO)
+
+    def sellable(self, instrument_id: str, *, without_tag: str | None = None) -> Decimal:
+        """Units held that no resting sell order already speaks for."""
+        holding = self.holdings.get(instrument_id)
+        if holding is None:
+            return _ZERO
+        promised = sum(
+            (w.remaining for w in self.working.values()
+             if w.side == "SELL" and w.instrument_id == instrument_id
+             and (without_tag is None or w.tag != without_tag)),
+            _ZERO,
+        )  # fmt: skip
+        return max(holding.quantity - promised, _ZERO)
+
+    def equity(self, closes: dict[str, Decimal]) -> Decimal:
+        return self.cash + sum(
+            (h.quantity * closes.get(i, h.average_cost) for i, h in self.holdings.items()), _ZERO
+        )
+
+    def positions(self) -> dict[str, Position]:
+        return {
+            i: Position(h.quantity, h.average_cost, h.highest_close)
+            for i, h in self.holdings.items()
+        }
+
+    def open_orders(self) -> list[OpenOrder]:
+        return [
+            OpenOrder(w.tag, w.instrument_id, w.side, w.order_type, w.price or _ZERO, w.remaining)  # type: ignore[arg-type]
+            for w in self.working.values()
+            if w.tag
+        ]
+
+    def by_tag(self, tag: str) -> Working | None:
+        return next((w for w in self.working.values() if w.tag == tag), None)
+
+    def mark(self, closes: dict[str, Decimal]) -> None:
+        for instrument_id, holding in self.holdings.items():
+            close = closes.get(instrument_id)
+            if close is not None and close > holding.highest_close:
+                holding.highest_close = close
+
+    # -- fills ---------------------------------------------------------------------------
+
+    def apply_fill(self, order: Working, quantity: Decimal, price: Decimal, fees: Decimal) -> Decimal | None:  # fmt: skip
+        """Book one fill. Returns the net result of the units sold, or None for a buy."""
+        order.filled += quantity
+        order.fills_seen += 1
+        self.fees += fees
+        holding = self.holdings.get(order.instrument_id)
+        if order.side == "BUY":
+            paid = quantity * price + fees
+            self.cash -= paid
+            if holding is None:
+                self.holdings[order.instrument_id] = Holding(quantity, paid, price)
+            else:
+                holding.quantity += quantity
+                holding.cost += paid
+            return None
+        proceeds = quantity * price - fees
+        self.cash += proceeds
+        if holding is None:  # never expected: a bot sells only what it holds
+            self.realised += proceeds
+            return proceeds
+        sold = min(quantity, holding.quantity)
+        cost = holding.cost if sold == holding.quantity else holding.average_cost * sold
+        result = proceeds - cost
+        self.realised += result
+        holding.quantity -= sold
+        holding.cost -= cost
+        if holding.quantity <= 0:
+            del self.holdings[order.instrument_id]
+        return result
+
+    # -- storage -------------------------------------------------------------------------
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "cash": _s(self.cash),
+            "realised": _s(self.realised),
+            "fees": _s(self.fees),
+            "step": self.step,
+            "rejections": self.rejections,
+            "holdings": {
+                i: {"quantity": _s(h.quantity), "cost": _s(h.cost), "highest_close": _s(h.highest_close)}
+                for i, h in self.holdings.items()
+            },
+            "working": {
+                w.order_id: {
+                    "tag": w.tag, "instrument_id": w.instrument_id, "side": w.side,
+                    "order_type": w.order_type, "price": _s(w.price) if w.price is not None else None,
+                    "quantity": _s(w.quantity), "reserve": _s(w.reserve), "filled": _s(w.filled),
+                    "fills_seen": w.fills_seen, "reason": w.reason,
+                }
+                for w in self.working.values()
+            },
+            "strategy_state": self.strategy_state,
+        }  # fmt: skip
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> Book:
+        return cls(
+            cash=_d(data["cash"]),
+            realised=_d(data.get("realised", "0")),
+            fees=_d(data.get("fees", "0")),
+            step=int(data.get("step", 0)),
+            rejections=int(data.get("rejections", 0)),
+            holdings={
+                i: Holding(_d(h["quantity"]), _d(h["cost"]), _d(h["highest_close"]))
+                for i, h in data.get("holdings", {}).items()
+            },
+            working={
+                order_id: Working(
+                    order_id, w["tag"], w["instrument_id"], w["side"], w["order_type"],
+                    _d(w["price"]) if w["price"] is not None else None, _d(w["quantity"]),
+                    _d(w["reserve"]), _d(w["filled"]), int(w["fills_seen"]), w.get("reason", ""),
+                )
+                for order_id, w in data.get("working", {}).items()
+            },
+            strategy_state=dict(data.get("strategy_state", {})),
+        )  # fmt: skip
