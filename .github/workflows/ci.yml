@@ -209,8 +209,8 @@ jobs:
         run: docker compose -f docker-compose.server.yml config --quiet
       - name: The monitoring and alert files are valid
         run: |
-          mkdir -p /tmp/targets && echo '[]' > /tmp/targets/public.yml
-          docker run --rm --entrypoint promtool -v "$PWD/platform/monitoring:/etc/prometheus:ro" -v /tmp/targets:/etc/prometheus/targets:ro \
+          mkdir -p /tmp/monitoring/targets && cp platform/monitoring/*.yml /tmp/monitoring/ && echo '[]' > /tmp/monitoring/targets/public.yml
+          docker run --rm --entrypoint promtool -v /tmp/monitoring:/etc/prometheus:ro \
             prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
           docker run --rm --entrypoint amtool -v "$PWD/platform/monitoring:/cfg:ro" \
             prom/alertmanager:v0.35.1 check-config /cfg/alertmanager.example.yml
