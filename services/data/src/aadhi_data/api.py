@@ -33,9 +33,19 @@ def build_router(service: MarketService) -> APIRouter:
         cursor: Annotated[str | None, Query(max_length=512)] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 50,
     ) -> models.InstrumentPage:
-        return service.list_instruments(
+        return await service.list_instruments(
             principal, q=q, asset_class=asset_class, venue=venue, cursor=cursor, limit=limit
         )
+
+    @router.post(
+        "/instruments",
+        response_model=models.InstrumentRegistrationResult,
+        operation_id="registerInstruments",
+    )
+    async def register_instruments(
+        principal: CurrentPrincipal, body: models.InstrumentRegistrationRequest
+    ) -> models.InstrumentRegistrationResult:
+        return await service.register_instruments(principal, body)
 
     @router.get(
         "/instruments/{instrument_id}",
@@ -45,7 +55,7 @@ def build_router(service: MarketService) -> APIRouter:
     async def get_instrument(
         principal: CurrentPrincipal, instrument_id: IdStr
     ) -> models.Instrument:
-        return service.get_instrument(principal, instrument_id)
+        return await service.get_instrument(principal, instrument_id)
 
     @router.get("/quotes", response_model=models.QuoteList, operation_id="getQuotes")
     async def get_quotes(
