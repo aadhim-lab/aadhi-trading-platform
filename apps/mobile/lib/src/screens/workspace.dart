@@ -18,6 +18,7 @@ import 'new_account.dart';
 import 'opportunities.dart';
 import 'portfolio.dart';
 import 'risk.dart';
+import 'strategies.dart';
 import 'trade.dart';
 
 /// The signed-in app: the simulated strip, the current section, and the navigation bar.
@@ -107,6 +108,13 @@ class _WorkspaceState extends State<Workspace> {
             _MoreSection(
               onAccounts: () => _open(AccountsScreen(session: session, picker: widget.picker, onImported: _imported)),
               onRisk: _openRisk,
+              onStrategies: () => _open(
+                SectionScreen(
+                  title: Strings.strategies,
+                  session: session,
+                  child: StrategiesSection(session: session),
+                ),
+              ),
               onOpportunities: () => _open(
                 SectionScreen(
                   title: Strings.opportunities,
@@ -182,6 +190,7 @@ class _MoreSection extends StatelessWidget {
   const _MoreSection({
     required this.onAccounts,
     required this.onRisk,
+    required this.onStrategies,
     required this.onOpportunities,
     required this.onCosts,
     required this.onSettings,
@@ -189,6 +198,7 @@ class _MoreSection extends StatelessWidget {
 
   final VoidCallback onAccounts;
   final VoidCallback onRisk;
+  final VoidCallback onStrategies;
   final VoidCallback onOpportunities;
   final VoidCallback onCosts;
   final VoidCallback onSettings;
@@ -199,6 +209,7 @@ class _MoreSection extends StatelessWidget {
       for (final (icon, label, open) in [
         (Icons.account_balance_wallet_outlined, Strings.accounts, onAccounts),
         (Icons.shield_outlined, Strings.risk, onRisk),
+        (Icons.account_tree_outlined, Strings.strategies, onStrategies),
         (Icons.lightbulb_outline, Strings.opportunities, onOpportunities),
         (Icons.receipt_long_outlined, Strings.costs, onCosts),
         (Icons.settings_outlined, Strings.settings, onSettings),

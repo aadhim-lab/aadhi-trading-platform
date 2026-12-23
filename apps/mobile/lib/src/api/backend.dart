@@ -326,6 +326,24 @@ class Backend {
   Future<api.TcaReportPage> costReports(String accountId, {int limit = 50}) =>
       _signedIn(() => _tca.listOrderTca(accountId, limit: limit));
 
+  // Strategies and their tests on past prices. The app reads them and can stop one; writing
+  // rules and starting tests is done in the web app.
+
+  Future<api.StrategyPage> strategies({int limit = 50}) => _signedIn(() => _research.listStrategies(limit: limit));
+
+  Future<api.Strategy> strategy(String strategyId) => _signedIn(() => _research.getStrategy(strategyId));
+
+  Future<api.Strategy> suspendStrategy(String strategyId, {required String key}) =>
+      _signedIn(() => _research.suspendStrategy(strategyId, key));
+
+  Future<api.BacktestPage> backtests(String strategyId, {int limit = 25}) =>
+      _signedIn(() => _research.listBacktests(strategyId: strategyId, limit: limit));
+
+  Future<api.Backtest> backtest(String backtestId) => _signedIn(() => _research.getBacktest(backtestId));
+
+  Future<api.BacktestEquityCurve> equityCurve(String backtestId) =>
+      _signedIn(() => _research.getBacktestEquityCurve(backtestId));
+
   // The signed record of why something was accepted or refused.
 
   Future<api.DecisionPassport> decision(String decisionId) =>
