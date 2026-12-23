@@ -39,13 +39,13 @@ def test_an_approval_holds_exposure_until_the_order_is_done(world: World) -> Non
     rid = held["reservation_id"]
 
     confirmed = world.step(rid, "confirm", intent_hash=decision["intent_hash"])
-    assert confirmed.status_code == 200 and confirmed.json()["status"] == "WORKING"
-    assert world.step(rid, "confirm", intent_hash=decision["intent_hash"]).json()["status"] == "WORKING"  # fmt: skip
+    assert confirmed.status_code == 200 and confirmed.json()["confirmed"] is True
+    assert world.step(rid, "confirm", intent_hash=decision["intent_hash"]).json()["confirmed"] is True  # fmt: skip
 
     part = world.step(rid, "release", reason="PARTIALLY_FILLED", fill_quantity="4",
                       fill_price="99.50", venue_execution_id="exec-1")  # fmt: skip
     assert part.status_code == 200, part.text
-    assert part.json()["status"] == "WORKING"
+    assert part.json()["confirmed"] is True
     assert part.json()["remaining_quantity"] == "6" and part.json()["remaining_notional"]["amount"] == "600.00"  # fmt: skip
     # The same fill reported again changes nothing.
     again = world.step(rid, "release", reason="PARTIALLY_FILLED", fill_quantity="4",
@@ -187,7 +187,7 @@ def test_an_unknown_order_keeps_its_reservation_and_blocks_new_exposure(world: W
     assert world.step(rid, "confirm", intent_hash=decision["intent_hash"]).status_code == 409
     # Reconciliation finds the order at the venue: it works on, and the account is free again.
     found = world.step(rid, "confirm", intent_hash=decision["intent_hash"], evidence_ref="venue-order-7")  # fmt: skip
-    assert found.json()["status"] == "WORKING"
+    assert found.json()["confirmed"] is True
     assert world.reserve()["outcome"] == "APPROVED"
     # Or it is lost again and reconciliation proves it never arrived.
     world.step(rid, "unknown", evidence_ref="ord_timeout")
@@ -205,7 +205,7 @@ def test_a_fill_proves_an_unknown_order_and_a_late_fill_is_never_lost(world: Wor
     world.step(rid, "unknown", evidence_ref="ord_timeout")
     fill = world.step(rid, "release", reason="PARTIALLY_FILLED", fill_quantity="3",
                       fill_price="100.00", venue_execution_id="exec-1")  # fmt: skip
-    assert fill.json()["status"] == "WORKING" and fill.json()["remaining_quantity"] == "7"
+    assert fill.json()["confirmed"] is True and fill.json()["remaining_quantity"] == "7"
     assert world.step(rid, "release", reason="CANCELED").json()["status"] == "RELEASED"
     # A fill that was already on its way when the cancel went out still counts.
     late = world.step(rid, "release", reason="PARTIALLY_FILLED", fill_quantity="2",

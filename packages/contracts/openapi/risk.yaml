@@ -128,7 +128,7 @@ paths:
       summary: Internal. Recheck just before the order is sent. Refused if the approval expired or a halt came in since.
       description: >-
         The order manager calls this after the decision is recorded and immediately before it sends the order.
-        A confirmed reservation is WORKING and holds until it is released. A refusal releases the reservation,
+        A confirmed reservation holds until it is released. A refusal releases the reservation,
         and the order must not be sent.
       x-phase: beta
       x-internal: true
@@ -136,7 +136,7 @@ paths:
       parameters: [{ name: reservation_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ReservationConfirm' } } } }
       responses:
-        '200': { description: Reservation confirmed and WORKING., content: { application/json: { schema: { $ref: '#/components/schemas/RiskReservation' } } } }
+        '200': { description: Reservation confirmed., content: { application/json: { schema: { $ref: '#/components/schemas/RiskReservation' } } } }
   /internal/v1/risk/reservations/{reservation_id}/unknown:
     post:
       operationId: markRiskReservationUnknown
@@ -237,9 +237,10 @@ components:
     RiskReservation:
       type: object
       description: >-
-        Exposure held for one approved intent. HELD is the short-lived approval; WORKING means the order was
-        confirmed for sending and the reservation holds until released; LOCKED_UNKNOWN means the outcome of
-        the submission is unknown and only reconciliation evidence can release it.
+        Exposure held for one approved intent. HELD with `confirmed` false is the short-lived approval. HELD
+        with `confirmed` true means the order was confirmed for sending and the reservation holds until it is
+        released. LOCKED_UNKNOWN means the outcome of the submission is unknown and only reconciliation
+        evidence can release it.
       required: [reservation_id, account_id, intent_hash, reserved_notional, remaining_notional, status, expires_at]
       properties:
         reservation_id: { $ref: '#/components/schemas/Id' }
@@ -249,7 +250,8 @@ components:
         remaining_notional: { $ref: '#/components/schemas/Money' }
         reserved_quantity: { $ref: '#/components/schemas/DecimalString' }
         remaining_quantity: { $ref: '#/components/schemas/DecimalString' }
-        status: { type: string, enum: [HELD, WORKING, LOCKED_UNKNOWN, RELEASED, CONSUMED, EXPIRED] }
+        status: { type: string, enum: [HELD, LOCKED_UNKNOWN, RELEASED, CONSUMED, EXPIRED] }
+        confirmed: { type: boolean, description: True once the order manager confirmed the reservation just before sending. A confirmed reservation does not expire. }
         expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: End of the approval. A HELD reservation that is not confirmed by then expires and holds nothing. }
     ReservationConfirm:
       type: object
@@ -257,7 +259,7 @@ components:
       additionalProperties: false
       properties:
         intent_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], description: Hash of the intent about to be sent. It must be the intent that was approved. }
-        evidence_ref: { type: string, nullable: true, maxLength: 200, description: Needed only to bring a LOCKED_UNKNOWN reservation back to WORKING after reconciliation found the order at the venue. }
+        evidence_ref: { type: string, nullable: true, maxLength: 200, description: Needed only to bring a LOCKED_UNKNOWN reservation back to confirmed after reconciliation found the order at the venue. }
     ReservationUnknown:
       type: object
       required: [evidence_ref]
@@ -274,11 +276,11 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string, enum: [REJECTED, CANCELED, EXPIRED, FILLED, PARTIALLY_FILLED] }
-        release_notional: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Optional cross-check. When given it must equal what the risk engine releases. }
+        release_notional: { $ref: '#/components/schemas/Money' }
         fill_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Required for FILLED and PARTIALLY_FILLED. }
         fill_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Required for FILLED and PARTIALLY_FILLED. }
         venue_execution_id: { type: string, nullable: true, maxLength: 128, description: Required for FILLED and PARTIALLY_FILLED. }
-        evidence_ref: { type: string, nullable: true, maxLength: 200, description: Order state or fill that justifies the release. }
+        evidence_ref: { type: string, nullable: true, description: Order state or fill that justifies the release. }
     RiskDecision:
       type: object
       description: The risk engine's verdict on one exact intent. An approval is short-lived and bound to the intent hash, account and policy version.

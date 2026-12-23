@@ -70,7 +70,9 @@ def reservation_model(row: dict[str, Any]) -> models.RiskReservation:
             "remaining_notional": {"amount": row["remaining_notional"], "currency": currency},
             "reserved_quantity": row["reserved_quantity"],
             "remaining_quantity": row["remaining_quantity"],
-            "status": row["status"],
+            # WORKING is the stored state of a confirmed reservation. On the wire it is HELD + confirmed.
+            "status": "HELD" if row["status"] == "WORKING" else row["status"],
+            "confirmed": row["status"] == "WORKING",
             "expires_at": row["expires_at"],
         }
     )
