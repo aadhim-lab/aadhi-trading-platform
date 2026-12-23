@@ -182,6 +182,25 @@ services:
       postgres: { condition: service_healthy }
       control: { condition: service_healthy }
 
+  # The AI gateway and its agents (ADR 0034). It is on the private network only, so it has
+  # no route to an outside model: none is called until a provider key, a monthly budget
+  # and the egress network are added here together, as one reviewed change.
+  assistant:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/assistant:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+    secrets:
+      - { source: database_url_assistant, target: database_url }
+      # Made for every service alike. The assistant does not read it: it asks the other
+      # services as the person asking, never as itself.
+      - { source: service_secret_assistant, target: service_secret }
+    networks: [backend]
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
   replay:
     <<: *hardened
     image: ${AADHI_REGISTRY:?}/replay:${AADHI_RELEASE:?}
@@ -408,6 +427,7 @@ secrets:
   control_service_secret_hashes: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/control_service_secret_hashes" }
   risk_signing_key: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/risk_signing_key" }
   passport_keys: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/passport_keys" }
+  database_url_assistant: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_assistant" }
   database_url_control: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_control" }
   database_url_data: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_data" }
   database_url_ingress: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_ingress" }
@@ -418,6 +438,7 @@ secrets:
   database_url_research: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_research" }
   database_url_risk: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_risk" }
   database_url_tca: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_tca" }
+  service_secret_assistant: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_assistant" }
   service_secret_control: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_control" }
   service_secret_data: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_data" }
   service_secret_ingress: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_ingress" }

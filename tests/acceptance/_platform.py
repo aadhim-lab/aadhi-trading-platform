@@ -36,6 +36,11 @@ import httpx
 import psycopg
 import yaml
 from aadhi_adapter_paper.venue import PaperVenue
+from aadhi_assistant.evidence import READS as ASSISTANT_READS
+from aadhi_assistant.main import create_app as assistant_app
+from aadhi_assistant.pg import PostgresStore as RunStore
+from aadhi_assistant.providers import Provider, RulesProvider
+from aadhi_assistant.settings import GatewaySettings
 from aadhi_contracts import models, operations
 from aadhi_control import cli as control_cli
 from aadhi_control import security
@@ -96,7 +101,7 @@ from fastapi import FastAPI
 log = logging.getLogger("aadhi.acceptance")
 REPO = Path(__file__).resolve().parents[2]
 SERVICES = (
-    "control", "data", "ingress", "ledger", "oms", "passport", "replay", "research", "risk", "tca",
+    "assistant", "control", "data", "ingress", "ledger", "oms", "passport", "replay", "research", "risk", "tca",
 )  # fmt: skip
 SERVER = REPO / "platform/compose/docker-compose.server.yml"
 
@@ -225,6 +230,7 @@ class Platform:
     passport_keys: dict[str, Any]
     restart_passport: Callable[[dict[str, Any]], Awaitable[None]]
     restart_oms: Callable[[], Awaitable[None]]
+    restart_assistant: Callable[..., Awaitable[None]]
 
     def __init__(self, database: testing.TestDatabase, wall: list[float]) -> None:
         self.database = database
@@ -238,6 +244,7 @@ class Platform:
         """What was sent to each service's event intake: the bearer token used, and the body."""
         self.record: list[Sent] | None = None
         self.down: set[str] = set()
+        self.assistant_requests: list[tuple[str, str, str]] = []
         """Services nobody can reach at the moment."""
 
     # -- clocks ----------------------------------------------------------------------
@@ -575,6 +582,32 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
 
     p.restart_oms = start_oms
     await p.restart_oms()
+    runs = RunStore(db("assistant"))
+    read_by_assistant = sorted({_BY_ID[name].owner for name in ASSISTANT_READS})
+
+    async def seen_from_assistant(request: httpx.Request) -> None:
+        p.assistant_requests.append(
+            (request.method, request.url.host, request.headers.get("authorization", ""))
+        )
+
+    reads = {
+        owner: client(owner, event_hooks={"request": [seen_from_assistant]})
+        for owner in read_by_assistant
+    }
+
+    async def start_assistant(
+        provider: Provider | None = None, settings: GatewaySettings | None = None
+    ) -> None:
+        """The assistant as it is deployed without a provider account, unless a test gives
+        it a model of its own. It is handed no service token and no way to get one."""
+        p.apps["assistant"] = assistant_app(
+            store=runs, provider=provider or RulesProvider(), clients=reads,
+            settings=settings or GatewaySettings(None, "No outside model is configured."),
+            token_verifier=verifier(),
+        )  # fmt: skip
+
+    p.restart_assistant = start_assistant
+    await p.restart_assistant()
     p.http = {service: client(service) for service in p.apps}
 
     async def seen(request: httpx.Request) -> None:
@@ -615,6 +648,7 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
             risk_db,
             order_db,
             costs,
+            runs,
         ):
             await store.close()
         control_db = p.apps["control"].state.control.database
@@ -829,6 +863,7 @@ class Workspace:
             await self._run_bots()
             await self._control_risk()  # ends with the account halted
             await self._see_alerts()
+            await self._ask_the_assistant()
         finally:
             p.record = None
         await p.deliver()
@@ -1108,6 +1143,28 @@ class Workspace:
         )
         await p.call("cancelOrder", who, order_id=cancelled["order_id"])
         self.twins |= {old["order_id"]: still["order_id"], cancelled["order_id"]: still["order_id"]}
+
+    async def _ask_the_assistant(self) -> None:
+        """Runs about an account and about a decision. Both belong to an account, so the
+        isolation tests can ask for them as people who may not see it."""
+        p, who = self.platform, self.manager
+        await p.call("listAssistantAgents", who)
+        about_account = await p.call(
+            "createAssistantRun", who,
+            json={"agent_id": "RISK_ASSISTANT", "account_id": self.account},
+        )  # fmt: skip
+        orders = await p.call("listOrders", who)
+        decision = next(o["intent"]["decision_id"] for o in orders["items"])
+        about_decision = await p.call(
+            "createAssistantRun", who,
+            json={"agent_id": "SUPPORT_EXPLAINER", "decision_id": decision},
+        )  # fmt: skip
+        for run in (about_account, about_decision):
+            assert run["status"] == "COMPLETED" and run["simulated"] is True, run
+            assert run["statements"] and run["sources"], run
+            self._own(run["run_id"])
+        await p.call("getAssistantRun", who, run_id=about_account["run_id"])
+        await p.call("getAssistantUsage", self.admin)
 
     async def _learn_costs(self) -> None:
         """Cost analysis has told VORO what the fill cost; a person reviews the comparison."""
