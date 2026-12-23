@@ -3,3 +3,25 @@
 ADAPTER = "zerodha"
 KIND = "IMPORT"
 __version__ = "0.1.0"
+
+from aadhi_adapter_zerodha.tradebook import (  # noqa: E402
+    FileRejected,
+    InstrumentLookup,
+    Limits,
+    TradebookFile,
+    TradebookRow,
+    ZerodhaTradebookParser,
+    read_tradebook,
+)
+
+__all__ = [
+    "ADAPTER",
+    "KIND",
+    "FileRejected",
+    "InstrumentLookup",
+    "Limits",
+    "TradebookFile",
+    "TradebookRow",
+    "ZerodhaTradebookParser",
+    "read_tradebook",
+]

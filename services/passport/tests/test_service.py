@@ -220,14 +220,120 @@ def test_the_pending_stage_is_the_furthest_one_reached(world: Any) -> None:
 # -- who may write and who may read -------------------------------------------------------
 
 
-def test_only_a_service_with_the_append_scope_may_sign(world: Any) -> None:
+def test_only_a_platform_service_may_sign(world: Any) -> None:
     candidate = world.candidate()
-    for token in ["trader", "compliance", "svc-no-scope"]:
+    for token in ["trader", "compliance", "svc-no-scope", "replay"]:
         refused = world.append(
             candidate["decision_id"], "CANDIDATE_ADMITTED", candidate, token=token
         )
         assert (refused.status_code, refused.json()["code"]) == (403, "FORBIDDEN")
     assert world.client.post("/internal/v1/passport/events", json={}).status_code == 400
+
+
+def test_each_service_records_only_its_own_part_of_a_decision(world: Any) -> None:
+    """Separation of duties: the proposer cannot approve, record risk, an order or a fill."""
+    candidate = world.candidate()
+    decision_id = candidate["decision_id"]
+    approval = {"decision_code": "APPROVED", "reason_codes": ["OK"], "decided_by": "risk@1"}
+    order = {"order_id": new_id("order"), "state": "ACKNOWLEDGED"}
+    steps: list[tuple[str, str, dict[str, Any]]] = [
+        ("research", "CANDIDATE_ADMITTED", candidate),
+        ("research", "VALIDATION_ATTESTED", world.attestation(candidate)),
+        ("research", "ELIGIBILITY_CHECKED", {"eligibility_status": "ELIGIBLE", "reason_codes": ["OK"]}),
+        ("research", "PROPOSED", {"cost_estimate_ref": "cost-9"}),
+        ("risk", "RISK_DECIDED", world.risk()),
+        ("risk", "DECISION_MADE", approval),
+        ("oms", "ORDER_STATE", order),
+        ("oms", "FILL", {"fill_id": new_id("fill"), "order_id": order["order_id"]}),
+        ("ledger", "RECONCILED", {"status": "RECONCILED", "outcome_ref": "out-1"}),
+    ]  # fmt: skip
+    everyone = ["research", "risk", "oms", "ledger", "replay"]
+    for writer, event_type, payload in steps:
+        for other in everyone:
+            if other == writer:
+                continue
+            refused = world.append(decision_id, event_type, payload, token=other)
+            assert (refused.status_code, refused.json()["code"]) == (403, "FORBIDDEN"), (
+                f"{other} must not record {event_type}"
+            )
+        world.must_append(decision_id, event_type, payload, token=writer)
+    assert verify_manifest(world.manifest(decision_id), world.keys)["valid"]
+
+
+def test_the_proposing_service_may_decline_but_never_approve(world: Any) -> None:
+    decision_id, _ = world.admitted()
+    for code in ("APPROVED", "REVIEW"):
+        refused = world.append(
+            decision_id, "DECISION_MADE", {"decision_code": code, "reason_codes": ["OK"]},
+            token="research",
+        )  # fmt: skip
+        assert refused.status_code == 403
+    world.must_append(decision_id, "DECISION_MADE", NO_TRADE, token="research")
+
+
+def test_the_order_manager_admits_only_a_hand_placed_order(world: Any) -> None:
+    """A manual paper order has no strategy behind it. The order manager may open its
+    record, and nothing else that belongs to the proposing or deciding services."""
+    claims = {
+        "model_version": None, "confidence": None, "gross_edge": None, "net_edge": None,
+        "feature_snapshot_id": None,
+    }  # fmt: skip
+    manual = world.candidate(strategy_version="manual-order@1", **claims)
+    decision_id = manual["decision_id"]
+
+    strategy = world.candidate()
+    assert (
+        world.append(
+            strategy["decision_id"], "CANDIDATE_ADMITTED", strategy, token="oms"
+        ).status_code
+        == 403
+    )
+    dressed_up = world.candidate(strategy_version="manual-order@1")  # still claims an edge
+    for token in ("oms", "research"):
+        assert (
+            world.append(
+                dressed_up["decision_id"], "CANDIDATE_ADMITTED", dressed_up, token=token
+            ).status_code
+            == 403
+        )
+    for other in ("research", "risk", "ledger", "replay"):
+        assert (
+            world.append(decision_id, "CANDIDATE_ADMITTED", manual, token=other).status_code == 403
+        )
+
+    world.must_append(decision_id, "CANDIDATE_ADMITTED", manual, token="oms")
+    for event_type, payload in [
+        ("VALIDATION_ATTESTED", world.attestation(manual)),
+        ("ELIGIBILITY_CHECKED", {"eligibility_status": "ELIGIBLE", "reason_codes": ["OK"]}),
+        ("PROPOSED", {}),
+        ("RISK_DECIDED", world.risk()),
+        ("DECISION_MADE", {"decision_code": "APPROVED", "reason_codes": ["OK"]}),
+        ("DECISION_MADE", NO_TRADE),
+    ]:
+        assert world.append(decision_id, event_type, payload, token="oms").status_code == 403
+    order = {"order_id": new_id("order"), "state": "WORKING"}
+    # No order before risk has approved, for a manual order like any other.
+    assert world.append(decision_id, "ORDER_STATE", order, token="oms").status_code == 409
+    world.must_append(decision_id, "RISK_DECIDED", world.risk(), token="risk")
+    world.must_append(
+        decision_id,
+        "DECISION_MADE",
+        {"decision_code": "APPROVED", "reason_codes": ["OK"]},
+        token="risk",
+    )
+    world.must_append(decision_id, "ORDER_STATE", order, token="oms")
+    assert verify_manifest(world.manifest(decision_id), world.keys)["valid"]
+
+
+def test_a_correction_is_recorded_by_the_service_that_owns_the_event(world: Any) -> None:
+    decision_id, _ = world.approved()
+    target = 4  # the risk decision
+    correction = {"reason": "wrong policy version recorded", "payload": world.risk()}
+    for other in ("research", "oms", "ledger", "replay"):
+        refused = world.append(
+            decision_id, "CORRECTION", correction, supersedes=target, token=other
+        )
+        assert refused.status_code == 403
 
 
 def test_the_tenant_comes_from_the_token_and_other_tenants_see_nothing(world: Any) -> None:
@@ -504,7 +610,7 @@ async def test_concurrent_writers_never_share_a_sequence_number(memory_world: An
     service = world.client.app.state.passport
     principal = Principal(
         subject=new_id("user"), tenant_id=world.tenant, roles=frozenset(), mfa=True,
-        mode_ceiling=models.ExecutionMode.PAPER, scopes=frozenset({"passport:append"}), actor_type="SERVICE",
+        mode_ceiling=models.ExecutionMode.PAPER, scopes=frozenset({"service:research"}), actor_type="SERVICE",
     )  # fmt: skip
 
     async def write(n: int) -> dict[str, Any]:
