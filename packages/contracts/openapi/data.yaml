@@ -1,0 +1,146 @@
+# Owner: services/data (WP-04, WP-06). Instruments, market data and quality checks.
+paths:
+  /v1/markets/instruments:
+    get:
+      operationId: listInstruments
+      summary: Search the instrument master.
+      x-phase: beta
+      x-req: [V3-13.02]
+      parameters:
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 64 } }
+        - { name: asset_class, in: query, required: false, schema: { $ref: '#/components/schemas/AssetClass' } }
+        - { name: venue, in: query, required: false, schema: { type: string } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Instruments., content: { application/json: { schema: { $ref: '#/components/schemas/InstrumentPage' } } } }
+  /v1/markets/instruments/{instrument_id}:
+    get:
+      operationId: getInstrument
+      summary: One instrument with its trading rules.
+      x-phase: beta
+      parameters: [{ name: instrument_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Instrument., content: { application/json: { schema: { $ref: '#/components/schemas/Instrument' } } } }
+  /v1/markets/quotes:
+    get:
+      operationId: getQuotes
+      summary: Latest quotes with a freshness flag. Stale quotes are returned marked, never hidden.
+      x-phase: beta
+      x-req: [V3-13.02]
+      parameters:
+        - { name: instrument_ids, in: query, required: true, style: form, explode: false, schema: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/Id' } } }
+      responses:
+        '200': { description: Quotes., content: { application/json: { schema: { $ref: '#/components/schemas/QuoteList' } } } }
+  /v1/markets/candles:
+    get:
+      operationId: getCandles
+      summary: Historical OHLCV candles.
+      x-phase: beta
+      parameters:
+        - { name: instrument_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: interval, in: query, required: true, schema: { $ref: '#/components/schemas/CandleInterval' } }
+        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Timestamp' } }
+        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Timestamp' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Candles., content: { application/json: { schema: { $ref: '#/components/schemas/CandlePage' } } } }
+components:
+  schemas:
+    DataSource:
+      type: string
+      description: Where prices come from. SYNTHETIC is generated data; LICENSED needs a data licence on file.
+      enum: [SYNTHETIC, USER_HISTORY, EXCHANGE_PUBLIC_INTERNAL, LICENSED]
+    Instrument:
+      type: object
+      required: [instrument_id, symbol, venue, asset_class, quote_currency, tick_size, lot_size, status, data_source]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        symbol: { type: string, example: RELIANCE }
+        name: { type: string }
+        venue: { type: string, example: NSE }
+        asset_class: { $ref: '#/components/schemas/AssetClass' }
+        base_currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true, description: Base asset for pairs such as BTC in BTC/INR. }
+        quote_currency: { $ref: '#/components/schemas/Currency' }
+        isin: { type: string, nullable: true }
+        tick_size: { $ref: '#/components/schemas/DecimalString' }
+        lot_size: { $ref: '#/components/schemas/DecimalString' }
+        min_quantity: { $ref: '#/components/schemas/DecimalString' }
+        min_notional: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        contract_multiplier: { $ref: '#/components/schemas/DecimalString' }
+        expiry: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        calendar: { type: string, example: XNSE, description: Trading calendar ID. `24x7` for crypto. }
+        status: { type: string, enum: [ACTIVE, SUSPENDED, DELISTED] }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+    InstrumentPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Instrument' } }
+        next_cursor: { type: string, nullable: true }
+    Quote:
+      type: object
+      required: [instrument_id, as_of, received_at, stale, data_source, sequence]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        bid: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        ask: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        last: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        bid_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        ask_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        volume: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        currency: { $ref: '#/components/schemas/Currency' }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        received_at: { $ref: '#/components/schemas/Timestamp' }
+        stale: { type: boolean, description: True when the quote is older than the freshness limit. Stale quotes block new orders. }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        sequence: { type: integer, format: int64 }
+    QuoteList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Quote' } }
+    CandleInterval:
+      type: string
+      enum: [1m, 5m, 15m, 1h, 1d]
+    Candle:
+      type: object
+      required: [start, open, high, low, close, volume]
+      properties:
+        start: { $ref: '#/components/schemas/Timestamp' }
+        open: { $ref: '#/components/schemas/DecimalString' }
+        high: { $ref: '#/components/schemas/DecimalString' }
+        low: { $ref: '#/components/schemas/DecimalString' }
+        close: { $ref: '#/components/schemas/DecimalString' }
+        volume: { $ref: '#/components/schemas/DecimalString' }
+    CandlePage:
+      type: object
+      required: [instrument_id, interval, data_source, items]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        interval: { $ref: '#/components/schemas/CandleInterval' }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        items: { type: array, items: { $ref: '#/components/schemas/Candle' } }
+        next_cursor: { type: string, nullable: true }
+    DataQualityIssue:
+      type: object
+      required: [instrument_id, kind, detected_at]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [GAP, OUT_OF_ORDER, STALE, CROSSED_BOOK, OUTLIER, RECONNECT] }
+        detected_at: { $ref: '#/components/schemas/Timestamp' }
+        detail: { type: string }
+x-events:
+  market.quote/v1:
+    description: Normalised quote update.
+    payload: Quote
+    partition_key: instrument_id
+    classification: INTERNAL
+    tenant_scoped: false
+  market.quality/v1:
+    description: A data quality problem was detected on a feed.
+    payload: DataQualityIssue
+    partition_key: instrument_id
+    classification: INTERNAL
+    tenant_scoped: false

@@ -1,0 +1,301 @@
+# Owner: services/risk (WP-12). Deterministic, fail-closed, separate identity. AI cannot raise a limit.
+paths:
+  /v1/mandates:
+    get:
+      operationId: listMandates
+      summary: Mandates for the tenant's accounts.
+      x-phase: beta
+      parameters:
+        - { name: account_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Mandates., content: { application/json: { schema: { $ref: '#/components/schemas/MandatePage' } } } }
+    post:
+      operationId: createMandate
+      summary: Propose bounded permissions for a strategy on an account.
+      x-phase: beta
+      x-req: [V3-13.07]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MandateCreate' } } } }
+      responses:
+        '201': { description: Mandate proposed., content: { application/json: { schema: { $ref: '#/components/schemas/Mandate' } } } }
+  /v1/mandates/{mandate_id}/approve:
+    post:
+      operationId: approveMandate
+      summary: Approve a proposed mandate. In organisations the approver must differ from the proposer.
+      x-phase: beta
+      x-req: [V3-13.07]
+      parameters: [{ name: mandate_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Approved., content: { application/json: { schema: { $ref: '#/components/schemas/Mandate' } } } }
+  /v1/mandates/{mandate_id}/revoke:
+    post:
+      operationId: revokeMandate
+      summary: Revoke a mandate at once. Always available.
+      x-phase: beta
+      parameters: [{ name: mandate_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Revoked., content: { application/json: { schema: { $ref: '#/components/schemas/Mandate' } } } }
+  /v1/risk/policies/{account_id}:
+    get:
+      operationId: getRiskPolicy
+      summary: Current risk limits for an account.
+      x-phase: beta
+      parameters: [{ $ref: '#/components/parameters/AccountIdPath' }]
+      responses:
+        '200':
+          description: Policy.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/RiskPolicy' } } }
+    put:
+      operationId: updateRiskPolicy
+      summary: Change risk limits. Creates a new policy version; needs If-Match.
+      x-phase: beta
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { $ref: '#/components/parameters/IfMatch' }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RiskLimits' } } } }
+      responses:
+        '200':
+          description: New policy version.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/RiskPolicy' } } }
+  /v1/risk/halts:
+    get:
+      operationId: listHalts
+      summary: Active and past halts.
+      x-phase: beta
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Halts., content: { application/json: { schema: { $ref: '#/components/schemas/HaltPage' } } } }
+    post:
+      operationId: createHalt
+      summary: Kill switch. Denies new exposure in the given scope at once and cancels resting orders where feasible.
+      x-phase: beta
+      x-req: [V3-13.11]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/HaltCreate' } } } }
+      responses:
+        '201': { description: Halt active., content: { application/json: { schema: { $ref: '#/components/schemas/Halt' } } } }
+  /v1/risk/halts/{halt_id}/resume:
+    post:
+      operationId: resumeHalt
+      summary: Controlled resume with a recorded approval. Never automatic.
+      x-phase: beta
+      x-req: [V3-13.11]
+      parameters: [{ name: halt_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/HaltResume' } } } }
+      responses:
+        '200': { description: Halt lifted., content: { application/json: { schema: { $ref: '#/components/schemas/Halt' } } } }
+  /v1/risk/events:
+    get:
+      operationId: listRiskEvents
+      summary: Risk decisions and breaches, newest first.
+      x-phase: beta
+      x-req: [V3-13.12]
+      parameters:
+        - { name: account_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: outcome, in: query, required: false, schema: { $ref: '#/components/schemas/RiskOutcome' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Risk decisions., content: { application/json: { schema: { $ref: '#/components/schemas/RiskDecisionPage' } } } }
+  /internal/v1/risk/reservations:
+    post:
+      operationId: reserveRisk
+      summary: Internal. The order manager asks risk to check an intent and reserve exposure atomically.
+      x-phase: beta
+      x-internal: true
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderIntent' } } } }
+      responses:
+        '200': { description: Decision. A rejection is a normal 200 with outcome REJECTED., content: { application/json: { schema: { $ref: '#/components/schemas/RiskDecision' } } } }
+  /internal/v1/risk/reservations/{reservation_id}/release:
+    post:
+      operationId: releaseRiskReservation
+      summary: Internal. Release or reduce a reservation after a validated reject, cancel, expiry or fill.
+      x-phase: beta
+      x-internal: true
+      parameters: [{ name: reservation_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ReservationRelease' } } } }
+      responses:
+        '200': { description: Reservation after release., content: { application/json: { schema: { $ref: '#/components/schemas/RiskReservation' } } } }
+components:
+  schemas:
+    RiskLimits:
+      type: object
+      description: Hard limits. Missing optional limits mean the stricter platform default applies, never no limit.
+      required: [max_order_notional, max_position_notional, max_gross_exposure, max_daily_loss, max_drawdown_pct, max_leverage]
+      additionalProperties: false
+      properties:
+        max_order_notional: { $ref: '#/components/schemas/Money' }
+        max_position_notional: { $ref: '#/components/schemas/Money' }
+        max_gross_exposure: { $ref: '#/components/schemas/Money' }
+        max_concentration_pct: { $ref: '#/components/schemas/DecimalString' }
+        max_daily_loss: { $ref: '#/components/schemas/Money' }
+        max_drawdown_pct: { $ref: '#/components/schemas/DecimalString' }
+        max_leverage: { $ref: '#/components/schemas/DecimalString' }
+        max_orders_per_minute: { type: integer, minimum: 1 }
+        max_quote_age_ms: { type: integer, minimum: 1 }
+        price_collar_pct: { $ref: '#/components/schemas/DecimalString' }
+    RiskPolicy:
+      type: object
+      required: [policy_id, account_id, version, limits, effective_from, created_by]
+      properties:
+        policy_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        version: { type: integer, minimum: 1 }
+        limits: { $ref: '#/components/schemas/RiskLimits' }
+        effective_from: { $ref: '#/components/schemas/Timestamp' }
+        created_by: { $ref: '#/components/schemas/Id' }
+    MandateCreate:
+      type: object
+      required: [account_id, strategy_version_ids, instrument_ids, mode, max_capital, max_loss, expires_at]
+      additionalProperties: false
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        strategy_version_ids: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Id' } }
+        instrument_ids: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Id' } }
+        venue_ids: { type: array, items: { type: string } }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        max_capital: { $ref: '#/components/schemas/Money' }
+        max_loss: { $ref: '#/components/schemas/Money' }
+        max_leverage: { $ref: '#/components/schemas/DecimalString' }
+        time_windows: { type: array, items: { type: string, example: 'Mon-Fri 09:15-15:30 Asia/Kolkata' } }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+    Mandate:
+      type: object
+      description: Bounded, revocable permission for strategies to act on an account. Scope cannot grow without a new approval.
+      required: [mandate_id, account_id, version, status, terms, proposed_by, created_at]
+      properties:
+        mandate_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        version: { type: integer, minimum: 1 }
+        status: { type: string, enum: [PROPOSED, APPROVED, REVOKED, EXPIRED] }
+        terms: { $ref: '#/components/schemas/MandateCreate' }
+        terms_hash: { $ref: '#/components/schemas/Sha256' }
+        proposed_by: { $ref: '#/components/schemas/Id' }
+        approved_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        approved_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        revoked_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+    MandatePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Mandate' } }
+        next_cursor: { type: string, nullable: true }
+    RiskOutcome:
+      type: string
+      enum: [APPROVED, REJECTED]
+    RiskCheck:
+      type: object
+      required: [check, passed]
+      properties:
+        check: { type: string, example: max_order_notional }
+        passed: { type: boolean }
+        limit: { type: string, nullable: true }
+        observed: { type: string, nullable: true }
+    RiskReservation:
+      type: object
+      required: [reservation_id, account_id, intent_hash, reserved_notional, remaining_notional, status, expires_at]
+      properties:
+        reservation_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        intent_hash: { $ref: '#/components/schemas/Sha256' }
+        reserved_notional: { $ref: '#/components/schemas/Money' }
+        remaining_notional: { $ref: '#/components/schemas/Money' }
+        status: { type: string, enum: [HELD, LOCKED_UNKNOWN, RELEASED, CONSUMED, EXPIRED] }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+    ReservationRelease:
+      type: object
+      required: [reason, release_notional]
+      additionalProperties: false
+      properties:
+        reason: { type: string, enum: [REJECTED, CANCELED, EXPIRED, FILLED, PARTIALLY_FILLED] }
+        release_notional: { $ref: '#/components/schemas/Money' }
+        evidence_ref: { type: string, description: Order state or fill that justifies the release. }
+    RiskDecision:
+      type: object
+      description: The risk engine's verdict on one exact intent. An approval is short-lived and bound to the intent hash, account and policy version.
+      x-carries-results: true
+      required: [risk_decision_id, account_id, intent_id, intent_hash, outcome, reason_codes, checks, policy_version, kill_epoch, decided_at, mode, simulated]
+      properties:
+        risk_decision_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        intent_id: { $ref: '#/components/schemas/Id' }
+        intent_hash: { $ref: '#/components/schemas/Sha256' }
+        outcome: { $ref: '#/components/schemas/RiskOutcome' }
+        reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        checks: { type: array, items: { $ref: '#/components/schemas/RiskCheck' } }
+        reservation: { allOf: [{ $ref: '#/components/schemas/RiskReservation' }], nullable: true }
+        policy_version: { type: integer }
+        mandate_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        kill_epoch: { type: integer, format: int64, description: Kill-switch epoch seen at decision time. A later epoch voids the approval. }
+        decided_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
+    RiskDecisionPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/RiskDecision' } }
+        next_cursor: { type: string, nullable: true }
+    HaltScope:
+      type: string
+      description: PLATFORM halts need the platform support role. USER-level halts cover TENANT, ACCOUNT, STRATEGY or BOT.
+      enum: [PLATFORM, TENANT, ACCOUNT, STRATEGY, BOT]
+    HaltCreate:
+      type: object
+      required: [scope, reason]
+      additionalProperties: false
+      properties:
+        scope: { $ref: '#/components/schemas/HaltScope' }
+        scope_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: 'Account, strategy or bot ID. Not used for PLATFORM or TENANT.' }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        cancel_open_orders: { type: boolean, default: true }
+    HaltResume:
+      type: object
+      required: [approval_note, reconciliation_confirmed]
+      additionalProperties: false
+      properties:
+        approval_note: { type: string, minLength: 1, maxLength: 500 }
+        reconciliation_confirmed: { type: boolean }
+    Halt:
+      type: object
+      required: [halt_id, scope, status, reason, kill_epoch, created_by, created_at, open_orders_at_halt, cancel_requests_sent]
+      properties:
+        halt_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        scope: { $ref: '#/components/schemas/HaltScope' }
+        scope_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        status: { type: string, enum: [ACTIVE, RESUMED] }
+        reason: { type: string }
+        kill_epoch: { type: integer, format: int64 }
+        created_by: { type: string }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        open_orders_at_halt: { type: integer }
+        cancel_requests_sent: { type: integer }
+        unresolved_exposure: { type: boolean, default: false, description: True while any order is still open or unknown. A halt does not claim positions are closed. }
+        resumed_by: { type: string, nullable: true }
+        resumed_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+    HaltPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Halt' } }
+        next_cursor: { type: string, nullable: true }
+x-events:
+  risk.decision/v1:
+    description: The risk engine approved or rejected an intent.
+    payload: RiskDecision
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  risk.halt/v1:
+    description: A halt was created or lifted. Every strategy, bot and router instance must honour it.
+    payload: Halt
+    partition_key: halt_id
+    classification: CONFIDENTIAL
+    tenant_scoped: false

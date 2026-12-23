@@ -1,0 +1,20 @@
+# Decision records
+
+One file per architecture decision, numbered in order. A record is short: the context, the
+decision, and what follows from it. Accepted records are not edited; a later record
+supersedes them and says so.
+
+| No. | Decision |
+|---|---|
+| [0001](0001-monorepo-and-folder-ownership.md) | One repository, one owner per folder |
+| [0002](0002-contract-first-generated-code-not-committed.md) | Contract first; generated code is not committed |
+| [0003](0003-exact-money.md) | Money is exact: decimals with currency, strings on the wire |
+| [0004](0004-technology-stack.md) | Technology stack for the beta |
+| [0005](0005-tenancy-and-data-ownership.md) | Tenant from the token; one schema and role per service; row-level security |
+| [0006](0006-live-trading-lock.md) | Live trading is locked off in code |
+| [0007](0007-events-and-canonical-hashing.md) | One event envelope, owned topics, one canonical hash |
+| [0008](0008-identifiers-time-and-idempotency.md) | Identifiers, time and idempotency |
+| [0009](0009-ci-pipeline.md) | Pipeline: what runs on every pull request |
+| [0010](0010-brand-in-one-place.md) | Brand in one configuration file |
+
+Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.

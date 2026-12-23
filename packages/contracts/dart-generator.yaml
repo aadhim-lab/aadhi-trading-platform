@@ -1,0 +1,13 @@
+# Settings for the generated Dart API client used by apps/mobile (see scripts/generate.py).
+additionalProperties:
+  pubName: aadhi_contracts
+  pubDescription: AADHI Quant AI API client, generated from packages/contracts/openapi
+  pubVersion: 0.1.0
+  hideGenerationTimestamp: true
+# Exact decimals must stay strings in Dart. Without this the generator would turn every
+# price, quantity and amount into a double. generate.py fails if a double ever appears.
+typeMappings:
+  decimal: String
+  number: String
+  double: String
+  float: String

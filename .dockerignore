@@ -1,0 +1,16 @@
+.git
+.venv
+node_modules
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/.dart_tool
+apps
+docs
+tests
+packages/contracts/dist
+packages/contracts/ts
+packages/sdk/ts
+packages/sdk/dart
+.env
+.env.*

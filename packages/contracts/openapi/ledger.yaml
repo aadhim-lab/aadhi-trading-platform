@@ -1,0 +1,178 @@
+# Owner: services/ledger (WP-07). Immutable double-entry ledger, positions, portfolio, P&L, reports.
+paths:
+  /v1/accounts/{account_id}/portfolio:
+    get:
+      operationId: getPortfolio
+      summary: Equity, cash, exposure and P&L for an account.
+      x-phase: beta
+      x-req: [V3-13.04]
+      parameters: [{ $ref: '#/components/parameters/AccountIdPath' }]
+      responses:
+        '200': { description: Portfolio., content: { application/json: { schema: { $ref: '#/components/schemas/Portfolio' } } } }
+  /v1/accounts/{account_id}/positions:
+    get:
+      operationId: listPositions
+      summary: Open positions for an account.
+      x-phase: beta
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Positions., content: { application/json: { schema: { $ref: '#/components/schemas/PositionPage' } } } }
+  /v1/accounts/{account_id}/ledger:
+    get:
+      operationId: listLedgerEntries
+      summary: Ledger entries, newest first.
+      x-phase: beta
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Ledger entries., content: { application/json: { schema: { $ref: '#/components/schemas/LedgerEntryPage' } } } }
+  /v1/reports:
+    get:
+      operationId: listReports
+      summary: Generated reports and exports.
+      x-phase: beta
+      x-req: [V3-13.12]
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Reports., content: { application/json: { schema: { $ref: '#/components/schemas/ReportPage' } } } }
+    post:
+      operationId: createReport
+      summary: Request a report (P&L, trades, journal). Runs asynchronously.
+      x-phase: beta
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ReportRequest' } } } }
+      responses:
+        '202': { description: Report queued., content: { application/json: { schema: { $ref: '#/components/schemas/Report' } } } }
+components:
+  schemas:
+    LedgerEntry:
+      type: object
+      description: One line of a posting group. Entries are never edited; corrections are new entries.
+      required: [entry_id, posting_group_id, account_id, ledger_account, direction, amount, posted_at, source_type, source_id, simulated]
+      properties:
+        entry_id: { $ref: '#/components/schemas/Id' }
+        posting_group_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        ledger_account: { type: string, example: 'cash:INR' }
+        direction: { type: string, enum: [DEBIT, CREDIT] }
+        amount: { $ref: '#/components/schemas/Money' }
+        posted_at: { $ref: '#/components/schemas/Timestamp' }
+        source_type: { type: string, enum: [FILL, IMPORTED_TRADE, FEE, TAX, DEPOSIT, WITHDRAWAL, ADJUSTMENT, CORRECTION] }
+        source_id: { type: string }
+        reverses_entry_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        simulated: { type: boolean }
+    PostingGroup:
+      type: object
+      description: A set of entries that balances to zero in every currency.
+      x-carries-results: true
+      required: [posting_group_id, account_id, entries, posted_at, simulated]
+      properties:
+        posting_group_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        entries: { type: array, minItems: 2, items: { $ref: '#/components/schemas/LedgerEntry' } }
+        posted_at: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
+    LedgerEntryPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LedgerEntry' } }
+        next_cursor: { type: string, nullable: true }
+    Position:
+      type: object
+      x-carries-results: true
+      required: [account_id, instrument_id, quantity, average_cost, realized_pnl, as_of, simulated]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        average_cost: { $ref: '#/components/schemas/Money' }
+        market_price: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        market_value: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        unrealized_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        realized_pnl: { $ref: '#/components/schemas/Money' }
+        price_stale: { type: boolean, default: false }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
+    PositionPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Position' } }
+        next_cursor: { type: string, nullable: true }
+    Portfolio:
+      type: object
+      x-carries-results: true
+      required: [account_id, base_currency, cash, equity, gross_exposure, net_exposure, realized_pnl, unrealized_pnl, fees_paid, reconciliation_status, as_of, mode, simulated]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        base_currency: { $ref: '#/components/schemas/Currency' }
+        cash: { type: array, items: { $ref: '#/components/schemas/Money' } }
+        equity: { $ref: '#/components/schemas/Money' }
+        gross_exposure: { $ref: '#/components/schemas/Money' }
+        net_exposure: { $ref: '#/components/schemas/Money' }
+        realized_pnl: { $ref: '#/components/schemas/Money' }
+        unrealized_pnl: { $ref: '#/components/schemas/Money' }
+        fees_paid: { $ref: '#/components/schemas/Money' }
+        reconciliation_status: { type: string, enum: [RECONCILED, PENDING, EXCEPTION, NOT_APPLICABLE] }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
+    ReconciliationCase:
+      type: object
+      required: [case_id, account_id, kind, status, opened_at]
+      properties:
+        case_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [POSITION_MISMATCH, CASH_MISMATCH, UNKNOWN_FILL, UNKNOWN_ORDER, DUPLICATE_FILL] }
+        status: { type: string, enum: [OPEN, RESOLVED] }
+        detail: { type: string }
+        opened_at: { $ref: '#/components/schemas/Timestamp' }
+    ReportRequest:
+      type: object
+      required: [kind, format]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [PNL, TRADES, JOURNAL, LEDGER, TCA_SUMMARY] }
+        format: { type: string, enum: [CSV, PDF, JSON] }
+        account_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+    Report:
+      type: object
+      x-carries-results: true
+      required: [report_id, kind, format, status, created_at, simulated]
+      properties:
+        report_id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string }
+        format: { type: string }
+        status: { type: string, enum: [QUEUED, RUNNING, READY, FAILED] }
+        download_url: { type: string, nullable: true }
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
+    ReportPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Report' } }
+        next_cursor: { type: string, nullable: true }
+x-events:
+  ledger.posted/v1:
+    description: A balanced posting group was written.
+    payload: PostingGroup
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  reconcile.exception/v1:
+    description: Reconciliation found a difference that needs review. Blocks new exposure on the account.
+    payload: ReconciliationCase
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
