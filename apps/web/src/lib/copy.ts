@@ -15,6 +15,7 @@ export const copy = {
   more: "More",
   accounts: "Accounts",
   risk: "Risk",
+  decision: "Decision record",
   audit: "Audit trail",
   people: "People",
   settings: "Settings",
@@ -273,3 +274,45 @@ const RISK_CHECK: Record<string, string> = {
 export function riskCheckText(check: string): string {
   return RISK_CHECK[check] ?? humanize(check);
 }
+
+export const DECISION: Record<Schemas["DecisionCode"], string> = {
+  RECEIVED: "Received",
+  VALIDATING: "Being checked",
+  ELIGIBILITY_CHECKED: "Eligibility checked",
+  PROPOSED: "Proposed",
+  APPROVED: "Approved",
+  REVIEW: "Waiting for a person",
+  NO_TRADE: "No trade",
+  REJECTED: "Rejected",
+  EXPIRED: "Expired",
+};
+
+export const RECORD_EVENT: Record<Schemas["PassportEventType"], string> = {
+  CANDIDATE_ADMITTED: "Request received",
+  VALIDATION_ATTESTED: "Validation recorded",
+  ELIGIBILITY_CHECKED: "Eligibility checked",
+  PROPOSED: "Proposal sent to risk",
+  RISK_DECIDED: "Risk check done",
+  DECISION_MADE: "Decision made",
+  ORDER_STATE: "Order changed",
+  FILL: "Order filled",
+  RECONCILED: "Checked against the ledger",
+  CORRECTION: "Correction added",
+};
+
+export const RECORD_FORMAT: Record<Schemas["PassportExportFormat"], string> = {
+  JSON_MANIFEST: "Signed record (JSON)",
+  PDF: "PDF",
+  CSV: "CSV",
+};
+
+export const VERIFICATION: Record<Schemas["PassportVerification"]["status"], string> = {
+  VALID: "Every signature is valid and nothing is missing.",
+  TAMPERED: "An event was altered after it was signed.",
+  EVENT_MISSING: "An event is missing.",
+  REORDERED: "The events are not in their original order.",
+  UNKNOWN_KEY: "An event was signed with a key that is not known.",
+  REVOKED_KEY: "An event was signed with a key that was withdrawn.",
+  BAD_SIGNATURE: "A signature does not match.",
+  UNSUPPORTED_VERSION: "This record has a version that cannot be checked.",
+};

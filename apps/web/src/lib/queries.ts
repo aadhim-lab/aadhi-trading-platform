@@ -1,6 +1,6 @@
 "use client";
 
-import { newIdempotencyKey, unwrap, type Schemas } from "@aadhi/contracts";
+import { unwrap, type Schemas } from "@aadhi/contracts";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isProblem, useApi } from "./api";
 import { OPEN_ORDER_STATES } from "./copy";
@@ -505,10 +505,7 @@ export function useDecideMandate() {
 export function usePreviewOrder() {
   const api = useApi();
   return useMutation({
-    mutationFn: async (body: Schemas["OrderRequest"]) =>
-      // The contract asks for no key here, but the order service refuses a request without
-      // one. A new key each time, so a repeat reads today's price and not a stored answer.
-      unwrap(await api.POST("/v1/orders/preview", { headers: { "Idempotency-Key": newIdempotencyKey() }, body })),
+    mutationFn: async (body: Schemas["OrderRequest"]) => unwrap(await api.POST("/v1/orders/preview", { body })),
   });
 }
 
@@ -605,5 +602,64 @@ export function useReplaceOrder() {
         }),
       ),
     onSettled: (order) => void changed(order),
+  });
+}
+
+export function useDecisionPassport(decisionId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["decision", decisionId] as const,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/decisions/{decision_id}/passport", { params: { path: { decision_id: decisionId } }, signal })),
+  });
+}
+
+export function useDecisionTimeline(decisionId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["decision-timeline", decisionId] as const,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/decisions/{decision_id}/timeline", { params: { path: { decision_id: decisionId } }, signal })),
+  });
+}
+
+export function useCreateExport(decisionId: string) {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["PassportExportRequest"]; key: string }) =>
+      unwrap(
+        await api.POST("/v1/decisions/{decision_id}/exports", {
+          params: { path: { decision_id: decisionId }, header: { "Idempotency-Key": key } },
+          body,
+        }),
+      ),
+  });
+}
+
+export function useExport(exportId: string) {
+  const api = useApi();
+  return useQuery<Schemas["PassportExport"]>({
+    queryKey: ["export", exportId],
+    enabled: exportId !== "",
+    refetchInterval: (query) => (query.state.data && query.state.data.status !== "QUEUED" ? false : 1_500),
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/exports/{export_id}", { params: { path: { export_id: exportId } }, signal })),
+  });
+}
+
+/** Read the signed file back and have its hashes, order and signatures checked. */
+export function useVerifyExport() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async (exportId: string) => {
+      const manifest = unwrap(
+        await api.GET("/v1/exports/{export_id}/files/{export_format}", {
+          params: { path: { export_id: exportId, export_format: "JSON_MANIFEST" } },
+        }),
+      );
+      return unwrap(await api.POST("/v1/passport/verify", { body: manifest as Schemas["PassportManifest"] }));
+    },
   });
 }

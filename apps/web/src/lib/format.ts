@@ -78,3 +78,9 @@ export function plainDecimal(text: string): string {
 export function isMultipleOf(value: string, step: string): boolean {
   return Decimal.from(value).quantizeToStep(step, "DOWN").equals(value);
 }
+
+/** A limit or an observed value from a risk check: a number grouped for reading, or the text as sent. */
+export function formatFact(value: string | null | undefined): string {
+  if (value === null || value === undefined) return "not known";
+  return /^-?\d+(\.\d+)?$/.test(value) ? formatQuantity(value) : value;
+}
