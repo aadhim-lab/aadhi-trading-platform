@@ -4,8 +4,8 @@
 #   sudo platform/server/deploy.sh <commit>            deploy that commit
 #   sudo platform/server/deploy.sh <commit> --rollback  go back to it (no migrations run)
 #
-# The commit must be on the main branch and its images must have been built by the
-# pipeline. Steps: take a backup, check out the commit, pull its images, make missing
+# The commit must be on the main branch and its images must have been built by the Images
+# workflow. Steps: take a backup, check out the commit, pull its images, make missing
 # secrets, start the database, run each service's migrations, start everything, wait until
 # every service says it is ready. If a service does not become ready the script says so and
 # exits non-zero; rollback.sh then returns to the release that ran before.
