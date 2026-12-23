@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from aadhi_adapter_coindcx import VENUE as COINDCX
+from aadhi_adapter_coindcx import CoinDCXFeed
 from aadhi_contracts import models
 from aadhi_sdk.auth import TokenVerifier
 from aadhi_sdk.db import database_from_env
@@ -45,16 +47,27 @@ def create_app(
     sink = event_sink or MemoryEventSink()
     events = MarketEvents(sink)
     monitor = QualityMonitor(on_issue=events.quality, on_quote=events.quote)
+    exchange_feed: CoinDCXFeed | None = None
     if feeds is None:
         seed = os.environ.get("AADHI_DATA_SYNTHETIC_SEED", "aadhi-synthetic-market")
         feeds = {
             models.DataSource.SYNTHETIC: SyntheticFeed(master, SyntheticMarket(seed), clock=clock)
         }
+        if os.environ.get("AADHI_DATA_COINDCX_ENABLED", "").strip().lower() == "true":
+            # Off unless switched on. Its prices are served only to callers holding the
+            # internal scope (entitlements.py), whatever this switch says.
+            exchange_feed = CoinDCXFeed(
+                [i for i in master.all() if i.venue == COINDCX], clock=clock
+            )
+            feeds[models.DataSource.EXCHANGE_PUBLIC_INTERNAL] = exchange_feed
     registry = registry or _default_registry()
     service = MarketService(master, feeds, monitor, registry=registry, clock=clock)
 
     async def feeds_ready() -> bool:
-        return all([await feed.health() for feed in feeds.values()])
+        # An exchange being down must not take the simulated market out of service: its
+        # quotes go stale and say so. Readiness follows the synthetic feed.
+        synthetic = feeds.get(models.DataSource.SYNTHETIC)
+        return synthetic is None or await synthetic.health()
 
     app = create_service(
         SERVICE,
@@ -63,6 +76,8 @@ def create_app(
         token_verifier=token_verifier or verifier_from_env(),
         readiness_checks={"instruments": _has(master), "feeds": feeds_ready},
     )
+    if exchange_feed is not None:
+        app.router.on_shutdown.append(exchange_feed.aclose)
     closer = getattr(registry, "close", None)
     if closer is not None:
         app.router.on_shutdown.append(closer)

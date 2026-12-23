@@ -1,0 +1,27 @@
+# Copy to /etc/aadhi/alertmanager/alertmanager.yml on the server and fill in where alerts go. That file
+# is not in git because it holds the sending account's credential (as a file path).
+route:
+  receiver: owner
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: owner
+      repeat_interval: 1h
+
+receivers:
+  - name: owner
+    email_configs:
+      - to: owner@example.com
+        from: alerts@example.com
+        smarthost: smtp.example.com:587
+        auth_username: alerts@example.com
+        auth_password_file: /etc/aadhi/alertmanager/smtp-password
+        send_resolved: true
+
+inhibit_rules:
+  # When the database is down, the services that need it are not reported one by one.
+  - source_matchers: ['alertname="DatabaseDown"']
+    target_matchers: ['alertname="ServiceNotReady"']

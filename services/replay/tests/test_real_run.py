@@ -22,6 +22,7 @@ from aadhi_control.main import create_app as create_control_app
 from aadhi_control.settings import Settings
 from aadhi_passport import cli as passport_cli
 from aadhi_passport.keys import KeyRing, generate_signing_key
+from aadhi_passport.main import OUTBOX as PASSPORT_OUTBOX
 from aadhi_passport.main import create_app as create_passport_app
 from aadhi_passport.pgstore import PostgresPassportStore
 from aadhi_passport.verifier import verify_manifest
@@ -39,15 +40,24 @@ from aadhi_sdk import testing
 from aadhi_sdk.db import Database, migrate
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
-from aadhi_sdk.tokens import JwksUrlKeySource, JwtTokenVerifier, ServiceTokenClient
+from aadhi_sdk.outbox import HttpDelivery, OutboxRelay
+from aadhi_sdk.service import create_service
+from aadhi_sdk.tokens import (
+    JwksUrlKeySource,
+    JwtTokenVerifier,
+    ServiceTokenClient,
+    require_service,
+)
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi import APIRouter, Depends
 
 pytestmark = [
     pytest.mark.req("V3-06.25", "V3-27.01", "V3-27.13", "V3-28.09", "V3-13.15"),
     pytest.mark.at("AT-20"),
 ]
 
-SERVICES = ("research", "replay", "risk", "oms")
+FROM_PASSPORT = Depends(require_service("passport"))
+SERVICES = ("research", "replay", "risk", "oms", "passport")
 
 
 async def new_tenant(control_db: Database, database: testing.TestDatabase) -> str:
@@ -76,6 +86,7 @@ class Platform:
     research: httpx.AsyncClient
     replay: httpx.AsyncClient
     stores: dict[str, Any]
+    verifier: Any
     tokens: dict[str, ServiceTokenClient]
     keys: KeyRing
     tenant: str
@@ -199,6 +210,7 @@ async def platform(database: testing.TestDatabase) -> AsyncIterator[Platform]:
             research,
             replay,
             {"passport": store, "research": candidates, "replay": jobs},
+            verifier,
             tokens,
             keys,
             tenant,
@@ -328,3 +340,57 @@ async def test_evidence_is_scoped_to_the_tenant_in_the_token(platform: Platform)
         f"/v1/decisions/{candidate['decision_id']}/timeline", headers=headers
     )
     assert seen.status_code == 404
+
+
+async def test_stored_events_are_delivered_to_a_subscribed_service(platform: Platform) -> None:
+    """The relay reads the Passport's real outbox and delivers each event to a subscriber
+    with the Passport service's own token; the subscriber takes the tenant from that token."""
+    received: list[tuple[str, dict[str, Any]]] = []
+    router = APIRouter()
+
+    @router.post("/internal/v1/audit-copy/events")
+    async def intake(body: dict[str, Any], principal: Any = FROM_PASSPORT) -> dict[str, int]:
+        received.extend((principal.tenant_id, event) for event in body["events"])
+        return {"received": len(body["events"])}
+
+    subscriber = create_service("tca", routers=[router], token_verifier=platform.verifier())
+    subscriber.state.idempotency_exempt_paths = {"/internal/v1/audit-copy/events"}
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=subscriber))
+    delivery = HttpDelivery(
+        {"passport.event/v1": ["http://tca/internal/v1/audit-copy/events"]},
+        platform.tokens["passport"].token_for,
+        client,
+    )
+    relay = OutboxRelay(
+        platform.stores["passport"].database, delivery, table=PASSPORT_OUTBOX, topics=delivery.topics
+    )  # fmt: skip
+    await relay.drain()  # whatever earlier tests left behind
+    received.clear()
+
+    candidate = await platform.submit(confidence="0.30")
+    owed = await platform.stores["passport"].outbox(platform.tenant)
+    assert len(owed) == 4, "candidate, eligibility, attestation and the decision"
+
+    result = await relay.drain()
+    assert (result.published, result.failed) == (4, 0)
+    assert [tenant for tenant, _ in received] == [platform.tenant] * 4
+    events = [event for _, event in received]
+    assert [e["sequence"] for e in events] == [0, 1, 2, 3], "in the order they were signed"
+    assert {e["partition_key"] for e in events} == {candidate["decision_id"]}
+    assert all(e["payload"]["signature"] and e["simulated"] is True for e in events)
+    assert await platform.stores["passport"].outbox(platform.tenant) == []
+    assert (await relay.drain()).published == 0
+
+    # A subscriber that is down loses nothing: the events wait and arrive afterwards.
+    await platform.submit(confidence="0.30")
+    broken = HttpDelivery(
+        {"passport.event/v1": ["http://tca/internal/v1/not-there"]},
+        platform.tokens["passport"].token_for,
+        client,
+    )
+    stuck = await OutboxRelay(
+        platform.stores["passport"].database, broken, table=PASSPORT_OUTBOX
+    ).run_once()
+    assert (stuck.published, stuck.failed, stuck.waiting) == (0, 1, 3)
+    assert (await relay.drain()).published == 4 and len(received) == 8
+    await client.aclose()

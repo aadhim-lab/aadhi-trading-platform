@@ -19,9 +19,9 @@ Marks quotes stale instead of hiding them. Stale or missing prices block new ord
 
 ## Status
 
-Built (WP-04 and decision record 0016): all five contract operations.
+Built (WP-04 and decision record 0016): all five contract operations. WP-06: the CoinDCX price feed.
 
-- **Instrument master** (`instruments.py`, `seed/instruments.json`, `calendars.py`): 63
+- **Instrument master** (`instruments.py`, `seed/instruments.json`, `calendars.py`): 69
   instruments with tick, lot, minimum quantity, currency, calendar and ISIN. Search by symbol
   prefix, name or ISIN, with paging.
 - **Synthetic market** (`synthetic/`): deterministic candles (1m, 5m, 15m, 1h, 1d) and
@@ -35,6 +35,10 @@ Built (WP-04 and decision record 0016): all five contract operations.
   records an NSE or BSE security named in a user's own tradebook, by venue and ISIN, for
   that user's tenant only. The result is marked `provisional`, has no price and is hidden
   from every other tenant. See decision record 0016.
+- **Exchange prices** (`adapters/coindcx`): CoinDCX public quotes and candles for six
+  markets on venue `COINDCX`. Off unless `AADHI_DATA_COINDCX_ENABLED=true`, and served only
+  to callers holding the internal scope. If the exchange is down its quotes go stale and
+  the simulated market is unaffected.
 - **Fault injection** (`synthetic/faults.py`): `FaultyFeed` for the AT-03 cases.
 
 Not built yet: the message-bus sink (events go to an in-memory sink until the platform bus
@@ -57,6 +61,7 @@ Check `stale` on every quote: a stale quote must block a new order. Check `data_
 
 | Variable | Meaning |
 |---|---|
+| `AADHI_DATA_COINDCX_ENABLED` | `true` switches on the CoinDCX price feed for internal testers. Off by default. |
 | `AADHI_DATABASE_URL` | PostgreSQL for registered instruments. Without it, development keeps them in memory and production refuses registration with 503 while prices keep working. |
 
 ## Run

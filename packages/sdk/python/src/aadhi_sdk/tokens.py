@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from pydantic import ValidationError
 
 from aadhi_sdk.auth import CurrentPrincipal, Principal
+from aadhi_sdk.config import secret
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import PREFIXES
 
@@ -332,10 +333,10 @@ class ServiceTokenClient:
     @classmethod
     def from_env(cls, service: str) -> ServiceTokenClient | None:
         url = os.environ.get("AADHI_CONTROL_URL", "").strip()
-        secret = os.environ.get("AADHI_SERVICE_SECRET", "").strip()
-        if not url or not secret:
+        service_secret = secret("AADHI_SERVICE_SECRET")
+        if not url or not service_secret:
             return None
-        return cls(url, service=service, secret=secret)
+        return cls(url, service=service, secret=service_secret)
 
     async def token_for(self, tenant_id: str) -> str:
         """A bearer token for acting on ``tenant_id``. Raises 503 if control cannot answer."""
