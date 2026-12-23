@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Prove that the release images start and work together, with the real server scripts.
+#
+#   sudo platform/ci/stack-check.sh --throwaway-machine
+#
+# ONLY for a machine that is thrown away afterwards (the pipeline's): it writes /etc/aadhi,
+# /var/lib/aadhi and /opt/aadhi and takes ports 80 and 443. It refuses a machine that
+# bootstrap.sh prepared. Run `make contracts edge-routes` first.
+#
+# It builds every image, puts them in a registry on this machine, and then does what the
+# owner does on the server, with the same scripts: deploy (secrets, database, migrations,
+# every service ready), open the site and the API, create a workspace, back up, restore the
+# backup, deploy the next release and roll back. Building an image does not show that it
+# starts; this does.
+#
+# What differs from the server: bootstrap.sh is not run (it would harden this machine), and
+# the domain is a .localhost one, so the certificate is made locally and no request goes to
+# a certificate authority. Nothing here is secret: every key is made for this run.
+set -euo pipefail
+SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=platform/server/lib.sh
+. "$SOURCE/platform/server/lib.sh"
+
+[ "${1:-}" = "--throwaway-machine" ] || die "usage: stack-check.sh --throwaway-machine   (never on a real server)"
+need_root
+for path in "$AADHI_STATE" "$AADHI_ETC" "$AADHI_REPO"; do
+  [ ! -e "$path" ] || die "$path exists: this is not a throwaway machine, or the check already ran here"
+done
+
+DOMAIN="quant.localhost"
+REGISTRY_IMAGE="registry:2.8.3"
+export AADHI_REGISTRY="localhost:5000/aadhi"
+WORK="$(mktemp -d)"
+ORIGIN="$WORK/origin"
+
+git_check() { git -c user.name=stack-check -c user.email=stack-check@example.com -C "$ORIGIN" "$@"; }
+
+on_exit() {
+  status=$?
+  if [ "$status" -ne 0 ] && [ -n "${AADHI_RELEASE:-}" ]; then
+    say "The check failed. State of every container, and the end of the logs:"
+    export AADHI_DOMAIN="$DOMAIN" AADHI_ACME_EMAIL="ops@example.com"
+    compose ps -a || true
+    compose logs --no-color --tail 40 || true
+  fi
+  rm -rf "$WORK"
+  exit "$status"
+}
+trap on_exit EXIT
+
+say "Making a repository that holds this commit, with a local domain"
+mkdir -p "$ORIGIN"
+git -c safe.directory='*' -C "$SOURCE" archive HEAD | tar -x -C "$ORIGIN"
+sed -i -E "s/(\"domain\": *\")[^\"]*\"/\1$DOMAIN\"/" "$ORIGIN/packages/brand/brand.json"
+grep -q "\"$DOMAIN\"" "$ORIGIN/packages/brand/brand.json" || die "could not set the domain"
+git init -q -b main "$ORIGIN"
+git_check add -A
+git_check commit -q -m "stack check"
+first="$(git_check rev-parse HEAD)"
+git_check commit -q --allow-empty -m "stack check, next release"
+second="$(git_check rev-parse HEAD)"
+# Generated files are not in git, but the images are built from them.
+for generated in packages/contracts/python/src/aadhi_contracts/_generated \
+  packages/contracts/ts/src/generated platform/edge/routes.caddy; do
+  [ -e "$SOURCE/$generated" ] || die "$generated is missing: run 'make contracts edge-routes' first"
+  cp -r "$SOURCE/$generated" "$ORIGIN/$generated"
+done
+
+say "Building every image"
+docker run -d --name stack-check-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE" >/dev/null
+build() {
+  local image="$1" recipe=service
+  case "$image" in web | edge) recipe="$image" ;; esac
+  docker build -q -f "$ORIGIN/platform/docker/$recipe.Dockerfile" \
+    --build-arg "SERVICE=$image" --build-arg "COMMIT=$first" \
+    -t "$AADHI_REGISTRY/$image:$first" -t "$AADHI_REGISTRY/$image:$second" "$ORIGIN" \
+    > "$WORK/$image.log" 2>&1 || { cat "$WORK/$image.log"; return 1; }
+  docker push -q "$AADHI_REGISTRY/$image:$first" >/dev/null
+  docker push -q "$AADHI_REGISTRY/$image:$second" >/dev/null
+  say "built $image"
+}
+build control # first and alone: the others share its layers
+builds=()
+for image in $AADHI_SERVICES web edge; do
+  [ "$image" != control ] || continue
+  build "$image" &
+  builds+=("$!")
+done
+for pid in "${builds[@]}"; do wait "$pid" || die "an image did not build"; done
+
+say "Preparing the folders and settings that bootstrap.sh and the owner make"
+install -d -m 0750 "$AADHI_ETC"
+install -d -m 0711 "$AADHI_SECRETS_DIR"
+install -d -m 0755 "$AADHI_ETC/alertmanager" "$AADHI_STATE" "$AADHI_STATE/metrics" "$AADHI_STATE/prometheus-targets"
+printf 'AADHI_REGISTRY=%s\nAADHI_ACME_EMAIL=ops@example.com\n' "$AADHI_REGISTRY" > "$AADHI_ETC/server.env"
+install -m 0644 "$SOURCE/platform/monitoring/alertmanager.example.yml" "$AADHI_ETC/alertmanager/alertmanager.yml"
+echo unused | install -m 0400 -o 65534 /dev/stdin "$AADHI_ETC/alertmanager/smtp-password"
+age-keygen -y <(age-keygen 2>/dev/null) > "$AADHI_ETC/backup-recipients.txt"
+date -u +%Y-%m-%dT%H:%M:%SZ > "$AADHI_STATE/bootstrapped"
+mkdir -p "$(dirname "$AADHI_REPO")"
+git clone -q "$ORIGIN" "$AADHI_REPO"
+
+export AADHI_RELEASE="$first"
+say "FIRST DEPLOYMENT"
+"$AADHI_REPO/platform/server/deploy.sh" "$first"
+
+# deploy.sh asked each service whether it is ready. Here: every container of the stack,
+# edge, web and monitoring included, is running, stays running and calls itself healthy.
+settled() {
+  local id state bad
+  for _ in $(seq 1 30); do
+    bad=""
+    for id in $(docker ps -aq --filter label=com.docker.compose.project=aadhi-quant); do
+      state="$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}} {{.RestartCount}}' "$id")"
+      [ "$state" = "running healthy 0" ] || bad="$bad $(docker inspect -f '{{.Name}}' "$id")($state)"
+    done
+    [ -n "$bad" ] || return 0
+    sleep 3
+  done
+  die "not running and healthy:$bad"
+}
+expect() { # expect <status> <url>
+  local got=""
+  for _ in $(seq 1 20); do
+    got="$(curl -ks -o /dev/null -w '%{http_code}' --connect-timeout 3 \
+      --resolve "$DOMAIN:443:127.0.0.1" --resolve "api.$DOMAIN:443:127.0.0.1" "$2" || true)"
+    if [ "$got" = "$1" ]; then say "$2 answered $got"; return 0; fi
+    sleep 2
+  done
+  die "$2 answered $got, expected $1"
+}
+working() {
+  settled
+  expect 200 "https://$DOMAIN/sign-in"
+  expect 200 "https://api.$DOMAIN/v1/auth/jwks"
+  expect 401 "https://api.$DOMAIN/v1/orders"
+  expect 404 "https://api.$DOMAIN/internal/v1/service-tokens"
+}
+working
+
+say "Creating a workspace"
+"$AADHI_REPO/platform/server/operator.sh" create-workspace --name "Stack check" --kind ORGANIZATION \
+  --admin-email admin@example.com > /dev/null
+
+say "BACKUP AND RESTORE"
+"$AADHI_REPO/platform/backup/backup.sh"
+"$AADHI_REPO/platform/backup/restore-test.sh"
+
+say "NEXT RELEASE"
+export AADHI_RELEASE="$second"
+"$AADHI_REPO/platform/server/deploy.sh" "$second"
+working
+
+say "ROLL BACK"
+export AADHI_RELEASE="$first"
+"$AADHI_REPO/platform/server/rollback.sh"
+working
+[ "$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2-)" = "$first --rollback" ] \
+  || die "the roll back was not recorded"
+
+"$AADHI_REPO/platform/server/status.sh"
+say "Every image starts, and deploy, backup, restore, next release and roll back work."
