@@ -18,6 +18,7 @@ from fastapi import FastAPI
 
 from aadhi_passport import __version__
 from aadhi_passport.api import IDEMPOTENCY_EXEMPT, build_router
+from aadhi_passport.keyhistory import attach_key_history
 from aadhi_passport.keys import KeyRing, SigningKey, load_keys
 from aadhi_passport.pgstore import PostgresPassportStore
 from aadhi_passport.service import PassportService
@@ -84,6 +85,8 @@ def create_app(
     app.state.idempotency_exempt_paths = IDEMPOTENCY_EXEMPT
     app.state.passport = service
     if store is None and isinstance(passport_store, PostgresPassportStore):
+        # Keep the public key history with the evidence, and read back what the file lost.
+        attach_key_history(app, passport_store.database, keys)
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
         attach_relay(app, relay_from_env(SERVICE, passport_store.database, table=OUTBOX))
     close = getattr(passport_store, "close", None)

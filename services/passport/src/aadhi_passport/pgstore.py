@@ -25,6 +25,7 @@ from aadhi_passport.store import (
     BuildEvent,
     Event,
     IdempotencyMismatch,
+    SigningKeyNotActive,
     StoredExport,
     StoreUnavailable,
 )
@@ -38,9 +39,14 @@ def _text(value: Any) -> str:
 
 @contextmanager
 def _store_errors() -> Iterator[None]:
-    """Report every database fault as ``StoreUnavailable``; let everything else through."""
+    """Report every database fault as ``StoreUnavailable``; let everything else through,
+    including data the database refuses."""
     try:
         yield
+    except psycopg.DataError:
+        # Text the database cannot hold, such as a NUL character in an ID, is the caller's
+        # mistake and not a fault of the store. The shared service answers it with 422.
+        raise
     except psycopg.Error as exc:
         raise StoreUnavailable(type(exc).__name__) from exc
     except ApiError as exc:
@@ -133,6 +139,7 @@ class PostgresPassportStore:
                 sequence = event["sequence"]
                 if sequence != len(chain):
                     raise RuntimeError("an event must take the next sequence number")
+                await self._require_active_key(conn, event["signing_key_id"])
 
                 await conn.execute(
                     "INSERT INTO passport.passport_events (tenant_id, decision_id, sequence, "
@@ -175,6 +182,33 @@ class PostgresPassportStore:
                     [tenant_id, decision_id, sequence, _text(envelope)],
                 )
                 return event
+
+    @staticmethod
+    async def _require_active_key(conn: Any, key_id: str) -> None:
+        """Refuse to keep an event signed with a key the stored history has ended.
+
+        The row stays share-locked until this transaction ends, so a rotation that retires
+        the key waits for this event and sets the key's end after it. A key the history
+        does not list (a store used without the service's start-up) is not checked.
+        """
+        row = await (
+            await conn.execute(
+                "SELECT status FROM passport.signing_keys WHERE key_id = %s FOR SHARE", [key_id]
+            )
+        ).fetchone()
+        if row is not None and row["status"] != "ACTIVE":
+            raise SigningKeyNotActive(f"signing key {key_id} is {row['status']}")
+
+    async def signing_key_usable(self, key_id: str) -> bool:
+        """False once the stored key history has retired or revoked the key."""
+        with _store_errors():
+            async with self._db.no_tenant() as conn:
+                row = await (
+                    await conn.execute(
+                        "SELECT status FROM passport.signing_keys WHERE key_id = %s", [key_id]
+                    )
+                ).fetchone()
+        return row is None or row["status"] == "ACTIVE"
 
     async def outbox(self, tenant_id: str) -> list[dict[str, Any]]:
         with _store_errors():

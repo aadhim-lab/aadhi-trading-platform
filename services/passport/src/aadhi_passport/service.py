@@ -211,8 +211,16 @@ class PassportService:
         if existing is not None:
             return self._export_view(existing)
 
+        signer = self._require_signer()
+        usable = getattr(self._store, "signing_key_usable", None)
+        try:
+            if usable is not None and not await usable(signer.key_id):
+                # The key history has ended this key; a manifest signed now would not verify.
+                raise ApiError.dependency_unavailable("The Passport signing key")
+        except StoreUnavailable:
+            raise ApiError.dependency_unavailable("The Passport store") from None
         now = self._clock()
-        manifest = self._require_signer().sign_manifest(decision_id, events, now)
+        manifest = signer.sign_manifest(decision_id, events, now)
         export_id = new_id("export")
         files: dict[str, bytes] = {}
         failure: str | None = None
