@@ -21,5 +21,6 @@ supersedes them and says so.
 | [0015](0015-market-data-sources-and-the-synthetic-market.md) | Market data sources and the synthetic market |
 | [0016](0016-instruments-registered-from-a-users-own-records.md) | Instruments registered from a user's own records |
 | [0018](0018-risk-engine-reservations-and-halts.md) | Risk engine: pure rules, reservations under one lock, halts that persist |
+| [0020](0020-ledger-booking-by-replay.md) | The ledger books by replaying trades, and never infers cash or prices |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.
