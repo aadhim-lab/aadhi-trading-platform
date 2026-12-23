@@ -58,6 +58,7 @@ class BacktestScreen extends StatefulWidget {
 class _BacktestScreenState extends State<BacktestScreen> {
   late final _test = Loader(widget.session, () => widget.session.backend.backtest(widget.backtestId));
   late final _curve = Loader(widget.session, () => widget.session.backend.equityCurve(widget.backtestId));
+  late final _completed = Loader(widget.session, () => widget.session.backend.backtestTrades(widget.backtestId));
   ForegroundTimer? _timer;
 
   @override
@@ -72,6 +73,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
     _timer?.dispose();
     _test.dispose();
     _curve.dispose();
+    _completed.dispose();
     super.dispose();
   }
 
@@ -176,8 +178,15 @@ class _BacktestScreenState extends State<BacktestScreen> {
       ),
       _Part(
         title: Strings.results,
-        children: [_MetricsTable(inSample: inSample, outOfSample: test.outOfSample)],
+        children: [
+          _MetricsTable(inSample: inSample, outOfSample: test.outOfSample),
+          if ((test.outOfSample ?? inSample).capacityEstimate != null) ...[
+            const SizedBox(height: 8),
+            Text(Strings.capacityNote, style: small),
+          ],
+        ],
       ),
+      _trades(),
       if (test.folds.isNotEmpty)
         _Part(title: Strings.stepByStep, children: [for (final fold in test.folds) _fold(context, fold)]),
       _Part(
@@ -246,6 +255,68 @@ class _BacktestScreenState extends State<BacktestScreen> {
         Strings.fillCosts(Strings.amount(fill.costs, currency)),
         Strings.humanise(fill.reason),
         Strings.moment(fill.at),
+      ].join('\n'),
+    ),
+  );
+
+  /// Read when asked for: a long test has thousands.
+  Widget _trades() => ListenableBuilder(
+    listenable: _completed,
+    builder: (context, _) => _completed.value == null && _completed.failure == null && !_completed.loading
+        ? _Part(
+            title: Strings.completedTrades,
+            children: [
+              const Text(Strings.completedTradesIntro),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton(onPressed: _completed.load, child: const Text(Strings.showTrades)),
+              ),
+            ],
+          )
+        : LoaderCard<api.BacktestTrades>(
+            title: Strings.completedTrades,
+            simulated: true,
+            loader: _completed,
+            builder: (context, list) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(Strings.completedTradesIntro),
+                if (list.tradesTruncated ?? false) const WarningNote(Strings.tradesCut),
+                if (list.trades.isEmpty)
+                  const Text(Strings.noCompletedTrades)
+                else if (list.trades.length < 4)
+                  for (final trade in list.trades) _trade(trade, list.currency)
+                else
+                  SizedBox(
+                    height: 420,
+                    child: ListView.builder(
+                      itemCount: list.trades.length,
+                      itemBuilder: (context, index) => _trade(list.trades[index], list.currency),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+  );
+
+  Widget _trade(api.BacktestTrade trade, String currency) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    title: InstrumentBuilder(
+      backend: widget.session.backend,
+      id: trade.instrumentId,
+      builder: (context, instrument) => Text(
+        '${instrument?.symbol ?? trade.instrumentId}: ${Strings.tradeReturn(trade.netReturn, trade.grossReturn)}',
+      ),
+    ),
+    subtitle: Text(
+      [
+        Strings.tradePrices(
+          Strings.amount(trade.quantity),
+          Strings.amount(trade.entryPrice),
+          Strings.amount(trade.exitPrice, currency),
+        ),
+        Strings.tradeSpan(trade.entryTime, trade.exitTime),
+        Strings.tradeSample(trade.sample, trade.fold),
       ].join('\n'),
     ),
   );
@@ -324,6 +395,14 @@ class _MetricsTable extends StatelessWidget {
     (Strings.largestFall, (m) => Strings.percent(m.maxDrawdownPct)),
     (Strings.tradesLabel, (m) => '${m.trades}'),
     (Strings.winningTrades, (m) => Strings.percent(m.winRatePct)),
+    (Strings.againstHold, (m) => Strings.percent(m.benchmarkExcessPct)),
+    (Strings.costBurden, (m) => Strings.percent(m.costBurdenPct)),
+    (Strings.volatility, (m) => Strings.percent(m.volatilityPct)),
+    (Strings.sortino, (m) => m.sortino ?? Strings.unknownAmount),
+    (Strings.profitFactor, (m) => m.profitFactor ?? Strings.unknownAmount),
+    (Strings.turnover, (m) => m.turnover ?? Strings.unknownAmount),
+    (Strings.shareOfVolume, (m) => Strings.percent(m.peakParticipationPct)),
+    (Strings.capacity, (m) => m.capacityEstimate == null ? Strings.unknownAmount : Strings.money(m.capacityEstimate)),
   ];
 
   @override
