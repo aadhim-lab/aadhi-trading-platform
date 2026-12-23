@@ -130,7 +130,10 @@ class FakeServer {
   bool riskRefuses = false;
   final dropOnce = <String>{};
 
-  /// Fixed answers of read-only services, by path. A function is given the query.
+  /// Changes refused until a fresh code was confirmed, as `PUT /v1/...`.
+  final needsCode = <String>{};
+
+  /// Fixed answers by path, or by method and path. A function is given the query.
   final answers = <String, Map<String, dynamic> Function(Map<String, String> query)>{};
 
   /// Paths that answer 503.
@@ -369,7 +372,10 @@ class FakeServer {
       }
       return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskPolicy!);
     }
-    if (answers[path] case final answer?) {
+    if (needsCode.contains('${request.method} $path') && authorised && !steppedUp) {
+      return _problem(401, code: 'MFA_REQUIRED');
+    }
+    if (answers['${request.method} $path'] ?? answers[path] case final answer?) {
       return authorised ? _json(200, answer(request.url.queryParameters)) : _problem(401);
     }
     if (path.startsWith('/v1/decisions/')) {

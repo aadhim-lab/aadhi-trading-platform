@@ -11,7 +11,9 @@ import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
 import 'backtest.dart';
+import 'backtest_form.dart';
 import 'emergency_stop.dart';
+import 'strategy_form.dart';
 
 /// The workspace's strategies: their rules, their tests on past prices, and stopping one.
 class StrategiesSection extends StatefulWidget {
@@ -41,13 +43,21 @@ class _StrategiesSectionState extends State<StrategiesSection> {
     super.dispose();
   }
 
-  Future<void> _open(api.Strategy strategy) async {
+  Future<void> _open(String strategyId) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => StrategyScreen(session: widget.session, strategyId: strategy.strategyId),
+        builder: (_) => StrategyScreen(session: widget.session, strategyId: strategyId),
       ),
     );
     if (mounted) await _strategies.load();
+  }
+
+  Future<void> _new() async {
+    final created = await Navigator.of(context)
+        .push(MaterialPageRoute<String>(builder: (_) => NewStrategyScreen(session: widget.session)));
+    if (!mounted) return;
+    // Without an answer the strategy may still have been saved, so the list is read again.
+    created == null ? await _strategies.load() : await _open(created);
   }
 
   @override
@@ -60,6 +70,10 @@ class _StrategiesSectionState extends State<StrategiesSection> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(Strings.strategiesIntro),
+          if (widget.session.me?.buildsStrategies ?? false) ...[
+            const SizedBox(height: 16),
+            FilledButton(onPressed: _new, child: const Text(Strings.newStrategy)),
+          ],
           LoaderCard<api.StrategyPage>(
             title: Strings.strategies,
             loader: _strategies,
@@ -73,7 +87,7 @@ class _StrategiesSectionState extends State<StrategiesSection> {
                 for (final strategy in page.items)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    onTap: () => _open(strategy),
+                    onTap: () => _open(strategy.strategyId),
                     title: Text(strategy.name),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -140,6 +154,8 @@ class _StrategyScreenState extends State<StrategyScreen> {
   late final _strategy = Loader(widget.session, () => widget.session.backend.strategy(widget.strategyId));
   late final _tests = Loader(widget.session, () => widget.session.backend.backtests(widget.strategyId, limit: _limit));
 
+  late final _version = Submission(widget.session);
+
   @override
   void initState() {
     super.initState();
@@ -148,6 +164,7 @@ class _StrategyScreenState extends State<StrategyScreen> {
 
   @override
   void dispose() {
+    _version.dispose();
     _strategy.dispose();
     _tests.dispose();
     super.dispose();
@@ -159,6 +176,24 @@ class _StrategyScreenState extends State<StrategyScreen> {
   Future<void> _open(Widget screen) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
     if (mounted) await _refresh();
+  }
+
+  Future<void> _test(api.Strategy strategy, api.StrategyVersion version) async {
+    final started = await Navigator.of(context).push(
+      MaterialPageRoute<api.Backtest>(
+        builder: (_) =>
+            BacktestFormScreen(session: widget.session, version: version, heldOut: strategy.holdoutFrom != null),
+      ),
+    );
+    if (!mounted) return;
+    if (started == null) return _refresh();
+    await _open(BacktestScreen(session: widget.session, backtestId: started.backtestId, version: version.version));
+  }
+
+  Future<void> _saveFirst(String strategyId, Map<String, Object> spec) async {
+    final backend = widget.session.backend;
+    final saved = await _version.send(strategyId, (key) => backend.createStrategyVersion(strategyId, spec, key: key));
+    if (mounted && saved != null) await _refresh();
   }
 
   /// The research service enforces this.
@@ -220,6 +255,8 @@ class _StrategyScreenState extends State<StrategyScreen> {
   Widget _rules(BuildContext context, api.Strategy strategy) {
     final small = Theme.of(context).textTheme.bodySmall;
     final latest = strategy.versions.lastOrNull;
+    final draft = strategy.draftSpec;
+    final mayBuild = widget.session.me?.buildsStrategies ?? false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -227,14 +264,42 @@ class _StrategyScreenState extends State<StrategyScreen> {
         const SizedBox(height: 8),
         Text(latest == null ? Strings.noVersion : Strings.versionSaved(latest.version, latest.createdAt), style: small),
         if (strategy.holdoutFrom != null) Text(Strings.heldBack(strategy.holdoutFrom!), style: small),
-        if (_maySuspend(strategy))
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton(
-              onPressed: () => _open(_SuspendScreen(session: widget.session, strategy: strategy)),
-              child: const Text(Strings.suspend),
+        if (mayBuild && latest == null && draft != null)
+          ListenableBuilder(
+            listenable: _version,
+            builder: (context, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 8),
+                const Text(Strings.saveFirstVersionDetail),
+                if (_version.failure != null) FailureView(failure: _version.failure!, compact: true),
+                FilledButton(
+                  onPressed: _version.busy ? null : () => _saveFirst(strategy.strategyId, draft),
+                  child: const Text(Strings.saveFirstVersion),
+                ),
+                if (_version.busy) const LinearProgressIndicator(minHeight: 2),
+              ],
             ),
           ),
+        if (mayBuild && latest != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: FilledButton(onPressed: () => _test(strategy, latest), child: const Text(Strings.testOnPast)),
+          ),
+        Wrap(
+          children: [
+            if (mayBuild && draft != null)
+              TextButton(
+                onPressed: () => _open(ChangeRulesScreen(session: widget.session, strategy: strategy)),
+                child: const Text(Strings.changeTheRules),
+              ),
+            if (_maySuspend(strategy))
+              TextButton(
+                onPressed: () => _open(_SuspendScreen(session: widget.session, strategy: strategy)),
+                child: const Text(Strings.suspend),
+              ),
+          ],
+        ),
       ],
     );
   }

@@ -573,9 +573,9 @@ abstract final class Strings {
   };
 
   static const strategiesIntro =
-      'Trading rules, tested on past prices before they go anywhere near an account. Write and test them in the web app.';
+      'Write trading rules and test them on past prices before they go anywhere near an account.';
   static const noStrategies = 'No strategies yet';
-  static const noStrategiesDetail = 'Strategies written in the web app appear here.';
+  static const noStrategiesDetail = 'Start from a template. Each one says when it makes sense and when it loses money.';
   static const theRules = 'The rules';
   static const noSummary = 'No summary was given.';
   static const noVersion = 'No version saved yet.';
@@ -786,6 +786,136 @@ abstract final class Strings {
       (final from?, final last?) => range(day(from), last),
     };
   }
+
+  static const people = 'People';
+  static const peopleIntro =
+      'Who can use this workspace and what each person may do. A workspace admin has no right to trade by that role alone.';
+  static const personalWorkspace = 'This is a personal workspace: it has one person, whose roles are fixed.';
+  static const members = 'Members';
+  static const you = 'You';
+  static const twoStepOn = 'Two-step sign-in is on';
+  static const twoStepOff = 'Two-step sign-in is not set up';
+  static const changeRoles = 'Roles';
+  static const remove = 'Remove';
+  static const accountsMayUse = 'Accounts they may use';
+  static const noAccountsGiven = 'No accounts given yet';
+  static const invitations = 'Invitations';
+  static const noInvitations = 'No invitations';
+  static const inviteSomeone = 'Invite someone';
+  static const createInvitation = 'Create invitation';
+  static const copyLink = 'Copy link';
+  static const invitationLost =
+      'The invitation was created, but its link did not reach this phone and is never shown twice. '
+      'Create it again: the new link replaces the old one.';
+  static const rolesNote =
+      'Some roles cannot be held together, so that nobody approves their own work. The server checks this.';
+  static const rolesSignOut = 'New roles take effect at once: the person signs in again.';
+  static const accountsSignOut = 'The change takes effect at once: the person signs in again.';
+  static const operatorRole = 'This person holds a role that only the platform operator can change.';
+  static const saveRoles = 'Save roles';
+  static const saveAccounts = 'Save accounts';
+  static const removeTitle = 'Remove from workspace';
+  static const keep = 'Keep';
+  static const confirmAndContinue = 'Confirm and continue';
+  static const codeRefused = 'That code was not accepted. Wait for the next one and try again.';
+
+  static String rolesOf(String name) => 'Roles of $name';
+  static String accountsOf(String name) => 'Accounts of $name';
+  static String removePerson(String name) => 'Remove $name';
+  static String removeDetail(String name) =>
+      '$name will be signed out everywhere and lose access to this workspace. '
+      'Bots and orders are not changed by this.';
+  static String joined(DateTime time) => 'Joined ${moment(time)}';
+  static String validUntilTime(DateTime time) => 'Valid until ${moment(time)}';
+  static String invitationReady(String email, DateTime until) =>
+      'Invitation created for $email. Send them this link privately. '
+      'It is shown only now and works once, until ${moment(until)}.';
+
+  static String invitationStatus(api.InvitationStatusEnum status) => switch (status) {
+    api.InvitationStatusEnum.PENDING => 'Waiting',
+    api.InvitationStatusEnum.ACCEPTED => 'Accepted',
+    api.InvitationStatusEnum.REVOKED => 'Withdrawn',
+    api.InvitationStatusEnum.EXPIRED => 'Expired',
+  };
+
+  static const audit = 'Audit';
+  static const auditIntro =
+      'Every change is recorded here and cannot be edited. Each record carries the hash of the one before it.';
+  static const auditRecords = 'Audit records';
+  static const checkIntegrity = 'Check integrity';
+  static const filterByAction = 'Filter by action';
+  static const apply = 'Apply';
+  static const noRecords = 'No records yet';
+  static const noRecordsHere = 'No records match this filter';
+
+  static String actor(api.AuditEventActorTypeEnum type, String id) =>
+      'By ${switch (type) {
+        api.AuditEventActorTypeEnum.USER => 'person',
+        api.AuditEventActorTypeEnum.SERVICE => 'service',
+        api.AuditEventActorTypeEnum.SYSTEM => 'system',
+      }} $id';
+  static String auditTarget(String type, String? id) => 'On $type${id == null ? '' : ' $id'}';
+  static String recordHash(String hash) => 'Record hash ${hash.substring(0, 8)}…${hash.substring(hash.length - 8)}';
+  static String auditIntact(int count) => 'Intact. $count records were checked and the chain is unbroken.';
+  static String auditBroken(String? at, int count) =>
+      'Broken. The chain fails at record ${at ?? 'unknown'} after $count records. Tell your compliance officer.';
+
+  static const newStrategy = 'New strategy';
+  static const newStrategyIntro =
+      'Start from a template or describe the rules in your own words. Saving a strategy places no order.';
+  static const useThis = 'Use this';
+  static const whenItLoses = 'When it loses money';
+  static const ownWords = 'In your own words';
+  static const ownWordsDetail =
+      'Write when to buy and when to sell. You see how it was understood before anything is saved.';
+  static const describeRules = 'Describe the rules';
+  static const rulesHint =
+      'For example: Buy when the 20-day average crosses above the 50-day average, '
+      'sell when it crosses below, stop loss 5%.';
+  static const checkRules = 'Check the rules';
+  static const saveStrategy = 'Save strategy';
+  static const saveNewVersion = 'Save as a new version';
+  static const saveFirstVersion = 'Save version 1';
+  static const saveFirstVersionDetail = 'A test runs on a saved version, so its result always belongs to exact rules.';
+  static const rulesRead = 'This is how the rules read';
+  static const rulesUnusable = 'These rules cannot be used yet';
+  static const notUnderstood = 'Not understood, so left out';
+  static const nameToSave = 'Give it a name to save it.';
+  static const changeTheRules = 'Change the rules';
+  static const changeRulesNote =
+      'New rules have no evidence yet, whatever the old version showed. Earlier tests stay with the old version.';
+  static const cannotChangeRules = 'These rules cannot be changed here. Create a new strategy instead.';
+  static const targetShares = 'Target share of each instrument';
+  static const share = 'Share (%)';
+  static const restInCash = 'Whatever is left stays in cash.';
+  static const enterValue = 'Enter a value.';
+  static const aboveZero = 'Enter a number above zero.';
+  static const testOnPast = 'Test on past prices';
+  static const runTest = 'Run the test';
+  static const testKindLabel = 'Kind of test';
+  static const walkForward = 'Walk-forward';
+  static const singleRun = 'Single run';
+  static const walkForwardHint =
+      'Tunes on one stretch and judges on the next, which it has not seen. Only this can count as evidence.';
+  static const singleRunHint =
+      'One run over the whole period. Quick, but it proves nothing about data it has not seen.';
+  static const steps = 'Number of steps';
+  static const stepsWrong = 'Enter a whole number from 2 to 50.';
+  static const costsToAssume = 'Costs to assume';
+  static const whatThisAssumes = 'What this assumes';
+  static const noCostModel = 'No cost model covers this instrument, so it cannot be tested.';
+  static const holdBack = 'Hold back prices from';
+  static const holdBackHint =
+      'Optional. Keeps the newest prices unseen for a final check. '
+      'Once set, no test of this strategy can read them.';
+  static const holdBackWrong = 'Must be between the first and the last day.';
+  static const testDaysWrong = 'The last day must be after the first day.';
+
+  static String startingMoneyIn(String? currency) => currency == null ? startingMoney : '$startingMoney ($currency)';
+  static String atLeast(String limit) => 'At least $limit.';
+  static String atMost(String limit) => 'At most $limit.';
+  static String tries(List<String> values) =>
+      'A walk-forward test tries several values and keeps the best on past data: ${values.join('. ')}.';
 
   static String multipleOf(String step) => 'Must be a multiple of $step.';
   static String placeSimulated(api.Side side) => 'Place simulated ${Strings.side(side).toLowerCase()} order';
