@@ -184,3 +184,55 @@ def test_outside_development_the_service_needs_its_database(
     assert isinstance(main.store_from_env(), PostgresCandidateStore)
     with TestClient(main.create_app()) as client:
         assert client.get("/readyz").json()["checks"]["voro_store"] is True
+
+
+@pytest.mark.req("V3-06.18", "V3-09.16")
+async def test_the_first_request_for_a_signal_owns_it_and_a_repeat_gets_that_decision(
+    store: CandidateStore,
+) -> None:
+    from aadhi_research.voro.ports import SIGNAL_OWNER
+
+    tenant, other_tenant = new_id("tenant"), new_id("tenant")
+    first = draft()
+    assert await store.begin(tenant, "voro-key-0001", "h1", first, signal_key="sig-a") == first
+    # The owner's own retry is an ordinary retry.
+    assert await store.begin(tenant, "voro-key-0001", "h1", draft(), signal_key="sig-a") == first
+
+    # Another request for the same signal is handed the owner's draft and keeps nothing.
+    repeat = await store.begin(tenant, "voro-key-0002", "h2", draft(), signal_key="sig-a")
+    assert repeat == {**first, SIGNAL_OWNER: "voro-key-0001"}
+    # So its key is still free for a different signal.
+    other = draft()
+    assert await store.begin(tenant, "voro-key-0002", "h3", other, signal_key="sig-b") == other
+
+    # Once the owner's decision is finished, a repeat gets the finished evidence.
+    record = {"candidate": first["final"], "simulated": True}
+    await store.complete(tenant, "voro-key-0001", record, envelopes(record))
+    late = await store.begin(tenant, "voro-key-0003", "h4", draft(), signal_key="sig-a")
+    assert late["record"] == record and late[SIGNAL_OWNER] == "voro-key-0001"
+
+    # A signal is one tenant's. The same name elsewhere is a different signal.
+    theirs = draft()
+    assert (
+        await store.begin(other_tenant, "voro-key-0001", "h1", theirs, signal_key="sig-a") == theirs
+    )
+    # Without a signal name nothing is compared.
+    unnamed = draft()
+    assert await store.begin(tenant, "voro-key-0004", "h5", unnamed) == unnamed
+
+
+@pytest.mark.req("V3-06.18", "V3-09.16")
+async def test_twenty_submissions_of_one_signal_at_once_make_one_decision(
+    store: CandidateStore,
+) -> None:
+    tenant = new_id("tenant")
+    results = await asyncio.gather(
+        *(
+            store.begin(tenant, f"voro-race-{n:04d}", f"h{n}", draft(), signal_key="sig-race")
+            for n in range(20)
+        )
+    )
+    decisions = {result["candidate"]["decision_id"] for result in results}
+    assert len(decisions) == 1, "every submission was handed the same decision"
+    owners = [result for result in results if "signal_owner" not in result]
+    assert len(owners) == 1

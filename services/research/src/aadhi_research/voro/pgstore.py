@@ -14,7 +14,12 @@ import psycopg
 from aadhi_sdk.db import Database
 from psycopg.types.json import Jsonb
 
-from aadhi_research.voro.ports import IdempotencyMismatch, _decode_cursor, _encode_cursor
+from aadhi_research.voro.ports import (
+    SIGNAL_OWNER,
+    IdempotencyMismatch,
+    _decode_cursor,
+    _encode_cursor,
+)
 
 __all__ = ["PostgresCandidateStore"]
 
@@ -43,15 +48,44 @@ class PostgresCandidateStore:
             return False
 
     async def begin(
-        self, tenant_id: str, idempotency_key: str, request_hash: str, draft: Record
+        self,
+        tenant_id: str,
+        idempotency_key: str,
+        request_hash: str,
+        draft: Record,
+        *,
+        signal_key: str | None = None,
     ) -> Record:
         async with self._db.tenant(tenant_id) as conn:
+            if signal_key is not None:
+                # Waits for a concurrent first submission of the same signal to commit.
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    [f"{tenant_id}:{signal_key}"],
+                )
+                owner = await (
+                    await conn.execute(
+                        "SELECT s.idempotency_key, r.draft FROM voro_signals s "
+                        "JOIN voro_requests r USING (tenant_id, idempotency_key) "
+                        "WHERE s.tenant_id = %s AND s.signal_key = %s",
+                        [tenant_id, signal_key],
+                    )
+                ).fetchone()
+                if owner is not None and owner["idempotency_key"] != idempotency_key:
+                    theirs: Record = json.loads(owner["draft"])
+                    return {**theirs, SIGNAL_OWNER: owner["idempotency_key"]}
             # The first writer's draft wins; everyone else reads it back.
             await conn.execute(
                 "INSERT INTO voro_requests (tenant_id, idempotency_key, request_hash, draft) "
                 "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
                 [tenant_id, idempotency_key, request_hash, _text(draft)],
             )
+            if signal_key is not None:
+                await conn.execute(
+                    "INSERT INTO voro_signals (tenant_id, signal_key, idempotency_key) "
+                    "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                    [tenant_id, signal_key, idempotency_key],
+                )
             row = await (
                 await conn.execute(
                     "SELECT request_hash, draft FROM voro_requests "

@@ -10,6 +10,7 @@ import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
+import '../widgets/price_history.dart';
 import 'emergency_stop.dart';
 
 /// Instruments and their latest prices, as the market data service reports them.
@@ -214,7 +215,7 @@ class PriceSourceLabel extends StatelessWidget {
   }
 }
 
-/// One instrument: its latest quote and the rules an order for it must follow.
+/// One instrument: its latest quote, its price history and the rules an order for it must follow.
 class InstrumentScreen extends StatefulWidget {
   const InstrumentScreen({super.key, required this.session, required this.instrument, required this.onTrade});
 
@@ -227,6 +228,7 @@ class InstrumentScreen extends StatefulWidget {
 }
 
 class _InstrumentScreenState extends State<InstrumentScreen> {
+  final _history = GlobalKey<PriceHistoryState>();
   late api.Instrument _instrument = widget.instrument;
   api.Quote? _quote;
   ApiFailure? _failure;
@@ -286,7 +288,10 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
       ),
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _load,
+          onRefresh: () async {
+            _history.currentState?.reload();
+            await _load();
+          },
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -326,6 +331,7 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
                 ),
               ] else if (!_loading && _failure == null)
                 Text(Strings.noPrice, style: theme.textTheme.titleMedium),
+              PriceHistory(key: _history, session: widget.session, instrument: instrument),
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
                 child: Text(Strings.tradingRules, style: theme.textTheme.titleSmall),

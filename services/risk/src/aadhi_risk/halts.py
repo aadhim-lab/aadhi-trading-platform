@@ -26,7 +26,7 @@ from aadhi_sdk.ids import ID_PATTERN, PREFIXES, new_id
 from aadhi_sdk.service import trace_id
 from fastapi import APIRouter, Query, Request, Response
 
-from aadhi_risk import engine
+from aadhi_risk import audit, engine
 from aadhi_risk.context import (
     LIMIT_SETTERS,
     OVERSEERS,
@@ -170,6 +170,21 @@ async def list_halts(
     )
 
 
+def _audited(row: dict[str, Any]) -> dict[str, Any]:
+    """A halt as the audit trail keeps it."""
+    return {
+        "status": row["status"],
+        "scope": row["scope"],
+        "scope_id": row["scope_id"],
+        "reason": row["reason"],
+        "kill_epoch": row["kill_epoch"],
+        "cancel_open_orders": row["cancel_open_orders"],
+        "created_by": row["created_by"],
+        "resumed_by": row.get("resumed_by"),
+        "resume_note": row.get("resume_note"),
+    }
+
+
 async def create(risk: Risk, conn: Connection, principal: Principal, body: models.HaltCreate) -> models.Halt:  # fmt: skip
     """Store the halt in ``conn``'s transaction, or return the one already active there."""
     scope = body.scope.value
@@ -241,6 +256,11 @@ async def create(risk: Risk, conn: Connection, principal: Principal, body: model
         new_event("risk.halt/v1", halt, producer="risk", correlation_id=trace_id() or halt_id,
                   sequence=0, tenant_id=tenant, event_time=now, simulated=True),
     )  # fmt: skip
+    # Stored with the halt, delivered afterwards: the halt never waits for the audit store.
+    await audit.note(
+        conn, risk, principal, action="risk.halt.created", resource_type="halt",
+        resource_id=halt_id, before=None, after=_audited(row),
+    )  # fmt: skip
     return halt
 
 
@@ -302,6 +322,7 @@ async def resume_halt(
                     "Orders with an unknown outcome must be reconciled before this halt is lifted.",
                     reason_codes=["UNKNOWN_ORDER"],
                 )  # fmt: skip
+            active = row
             row = await (
                 await conn.execute(
                     """
@@ -315,6 +336,10 @@ async def resume_halt(
             if row is None:
                 raise RuntimeError("the halt was not updated")
             halt = await _halt_model(conn, row)
+            await audit.note(
+                conn, risk, principal, action="risk.halt.resumed", resource_type="halt",
+                resource_id=halt_id, before=_audited(active), after=_audited(row),
+            )  # fmt: skip
             await queue_event(
                 conn,
                 new_event("risk.halt/v1", halt, producer="risk", correlation_id=trace_id() or halt_id,
