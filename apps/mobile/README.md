@@ -24,7 +24,8 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 | `lib/src/brand/` | Reads `brand.json`; builds the light and dark themes from it |
 | `lib/src/api/backend.dart` | The one way to the backend: generated client, bearer token, contract errors |
 | `lib/src/session/` | Sign-in steps, session renewal, Keystore and Keychain storage, app lock with biometrics |
-| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Portfolio, Accounts, Settings |
+| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Portfolio, Accounts, Settings, and importing trades |
+| `lib/src/imports/` | Choosing a tradebook file and sending it to be read, then confirmed |
 | `lib/src/strings.dart` | Every word the app shows, shared with the web app's wording |
 | `tool/sync_brand.dart` | Copies the brand into the app and makes the launcher icons |
 | `test/` | Tests; names carry the requirement or rule they prove |
@@ -41,6 +42,10 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
   token, held in the Android Keystore or the iPhone Keychain and erased on sign-out.
 - The user, tenant, roles and what is switched on come from `GET /v1/me`. The app does not
   read them out of the token.
+- Anything opened from the workspace uses the workspace's own navigator, so the app lock and
+  the app-switcher cover are always on top of it.
+- A change is sent with an idempotency key that is kept until it succeeds, so trying again
+  after a lost answer does not repeat it.
 - A section is added to the navigation bar only when it shows real answers from the server.
 
 ## Brand and store identifiers
@@ -61,4 +66,4 @@ signing outside the repository (`android/key.properties` for Android, which is i
   email and password, authenticator code or recovery code, first-time authenticator setup,
   renewal with single-use refresh tokens, and sign-out that revokes the session on the server.
 - Signed store builds, which wait for the Google and Apple developer accounts.
-- Charts, imports, trading, strategy, Passport and risk sections, which arrive with their services.
+- Charts, trading, strategy, Passport and risk sections, which arrive with their services.

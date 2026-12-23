@@ -60,7 +60,7 @@ void main() {
     expect(find.text(Strings.notTracked), findsOneWidget);
     expect(find.text(Strings.noMarketValue), findsOneWidget);
     expect(find.text('Positions value: ${Strings.noLicensedPrice}'), findsOneWidget);
-    expect(find.textContaining('Imported by you'), findsOneWidget);
+    expect(find.textContaining('not checked with the broker'), findsOneWidget);
 
     // The ledger's unvalued placeholders must not reach the screen.
     expect(find.text(Strings.equity), findsNothing);

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:aadhi_contracts/api.dart' as api;
 import 'package:http/http.dart' as http;
@@ -43,6 +45,7 @@ class Backend {
     _control = api.ControlApi(_client);
     _data = api.DataApi(_client);
     _ledger = api.LedgerApi(_client);
+    _ingress = api.IngressApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -50,7 +53,11 @@ class Backend {
   late final api.ControlApi _control;
   late final api.DataApi _data;
   late final api.LedgerApi _ledger;
+  late final api.IngressApi _ingress;
   final Duration timeout;
+
+  /// A 10 MB file on a slow connection needs longer than an ordinary call.
+  static const uploadTimeout = Duration(minutes: 2);
   String? _accessToken;
 
   String get baseUrl => _client.basePath;
@@ -94,6 +101,51 @@ class Backend {
 
   Future<api.AccountPage> accounts({String? cursor}) => _signedIn(() => _control.listAccounts(cursor: cursor));
 
+  /// Every account the caller may see, across pages.
+  Future<List<api.Account>> allAccounts() async {
+    final all = <api.Account>[];
+    String? cursor;
+    do {
+      final page = await accounts(cursor: cursor);
+      all.addAll(page.items);
+      cursor = page.items.isEmpty ? null : page.nextCursor;
+    } while (cursor != null);
+    return all;
+  }
+
+  // Changes. Each takes an idempotency key the caller keeps for as long as it is trying to
+  // do the same thing, so a repeat after a lost answer returns the first result.
+
+  Future<api.Account> createImportedAccount({required String name, required String key}) => _signedIn(
+    () => _control.createAccount(
+      key,
+      api.AccountCreate(name: name, kind: api.AccountKind.IMPORTED, broker: 'zerodha', baseCurrency: 'INR'),
+    ),
+  );
+
+  /// Uploads a tradebook to be read. Nothing is added to the account until [confirmImport].
+  Future<api.ImportJob> createImport({
+    required String accountId,
+    required api.ImportSource source,
+    required String fileName,
+    required Uint8List bytes,
+    required String key,
+  }) => _signedIn(
+    // The file part is built inside the call: a multipart body can be sent only once.
+    () =>
+        _ingress.createImport(key, accountId, source, http.MultipartFile.fromBytes('file', bytes, filename: fileName)),
+    limit: uploadTimeout,
+  );
+
+  Future<api.ImportJob> confirmImport({required String importId, required String key}) =>
+      _signedIn(() => _ingress.confirmImport(importId, key), limit: uploadTimeout);
+
+  static final _random = Random.secure();
+
+  /// A new idempotency key. Not an entity ID: those are only ever created by the server.
+  static String newIdempotencyKey() =>
+      'mobile-${List.generate(16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
+
   Future<api.InstrumentPage> instruments({String? query, String? cursor}) => _signedIn(
     () => _data.listInstruments(q: query == null || query.isEmpty ? null : query, cursor: cursor, limit: 50),
   );
@@ -110,12 +162,12 @@ class Backend {
 
   /// A signed-in call. When the access token has expired it is renewed once and the call
   /// is repeated. Only reads and idempotent requests go through here, so a repeat is safe.
-  Future<T> _signedIn<T>(Future<T?> Function() request) async {
+  Future<T> _signedIn<T>(Future<T?> Function() request, {Duration? limit}) async {
     try {
-      return await _call(request);
+      return await _call(request, limit: limit);
     } on ApiFailure catch (failure) {
       if (!failure.isUnauthenticated || !await renewAccess()) rethrow;
-      return _call(request);
+      return _call(request, limit: limit);
     }
   }
 
@@ -127,9 +179,9 @@ class Backend {
     return _renewal ??= renew().whenComplete(() => _renewal = null);
   }
 
-  Future<T> _call<T>(Future<T?> Function() request) async {
+  Future<T> _call<T>(Future<T?> Function() request, {Duration? limit}) async {
     try {
-      final result = await request().timeout(timeout);
+      final result = await request().timeout(limit ?? timeout);
       if (result == null) {
         throw const ApiFailure(kind: ApiFailureKind.unexpected, detail: 'The server sent an empty answer.');
       }

@@ -121,7 +121,8 @@ void main() {
     expect(find.text('Asha Rao'), findsOneWidget);
     expect(find.text('${Strings.workspace}: Rao Family Office'), findsOneWidget);
     expect(find.text(Strings.liveTradingOff), findsOneWidget);
-    expect(find.text('Paper trading'), findsNWidgets(2)); // the mode ceiling and the surface
+    expect(find.text('Paper'), findsOneWidget); // the mode ceiling
+    expect(find.text('Paper trading'), findsOneWidget); // the surface
     expect(find.text('${Strings.notAvailableYet} · Live trading disabled'), findsOneWidget);
   });
 
@@ -130,7 +131,7 @@ void main() {
     await pumpApp(tester, t.session);
     await press(tester, find.widgetWithText(NavigationDestination, Strings.accounts));
     expect(find.text('Practice account'), findsOneWidget);
-    expect(find.text('Paper account · INR · Paper trading · Active'), findsOneWidget);
+    expect(find.text('Paper account · INR · Paper · Active'), findsOneWidget);
     expect(find.byType(SimulatedBadge), findsOneWidget);
   });
 
