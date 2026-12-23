@@ -289,6 +289,117 @@ async def _stored(conn: Connection, intent: models.OrderIntent) -> dict[str, Any
     return decision
 
 
+async def _evaluate(
+    conn: Connection,
+    intent: models.OrderIntent,
+    book: dict[str, Any],
+    facts: tuple[models.Instrument | None, dict[str, models.Quote], AccountValue | None],
+    now: datetime,
+) -> tuple[engine.Verdict, dict[str, Any] | None]:
+    """Load everything risk holds about the account and run the rules. Called under the
+    account's lock. Returns the verdict and the policy it was checked against."""
+    instrument, quotes, value = facts
+    policy = await policies.latest_policy(conn, intent.account_id)
+    limits = effective(models.RiskLimits.model_validate(policy["limits"])) if policy else None
+    mandate_row = None
+    if intent.mandate_id is not None:
+        mandate_row = await (
+            await conn.execute("SELECT * FROM mandates WHERE mandate_id = %s", [intent.mandate_id])
+        ).fetchone()
+    counts = await (
+        await conn.execute(
+            """
+            SELECT
+              (SELECT count(*) FROM risk_decisions
+                WHERE account_id = %(a)s AND decided_at > %(since)s) AS recent,
+              (SELECT count(*) FROM reservations
+                WHERE account_id = %(a)s AND status = 'LOCKED_UNKNOWN') AS unknown,
+              (SELECT count(*) FROM risk_decisions
+                WHERE account_id = %(a)s AND client_order_id = %(c)s
+                  AND outcome = 'APPROVED') AS duplicates
+            """,
+            {
+                "a": intent.account_id,
+                "c": intent.client_order_id,
+                "since": now - timedelta(minutes=1),
+            },
+        )
+    ).fetchone()
+    if counts is None:
+        raise RuntimeError("counts were not returned")
+    quote = quotes.get(intent.instrument_id)
+    verdict = engine.evaluate(
+        engine.Inputs(
+            intent=intent,
+            now=now,
+            limits=limits,
+            instrument=_instrument_facts(instrument) if instrument else None,
+            quote=_quote_facts(quote) if quote else None,
+            account=await _account_facts(conn, book, value, now),
+            exposures=await _exposures(conn, intent.account_id, quotes, now),
+            halts=await halts.active_halts(conn),
+            mandate=mandates.mandate_facts(mandate_row) if mandate_row else None,
+            orders_last_minute=int(counts["recent"]),
+            unknown_orders=int(counts["unknown"]),
+            duplicate=int(counts["duplicates"]) > 0,
+        )
+    )
+    return verdict, policy
+
+
+async def _held_instruments(conn: Connection, account_id: str) -> list[str]:
+    rows = await (
+        await conn.execute(
+            "SELECT instrument_id FROM positions WHERE account_id = %s AND quantity <> 0",
+            [account_id],
+        )
+    ).fetchall()
+    return [row["instrument_id"] for row in rows]
+
+
+def _checks(verdict: engine.Verdict) -> list[dict[str, Any]]:
+    return [
+        {"check": c.name, "passed": c.passed, "limit": c.limit, "observed": c.observed}
+        for c in verdict.checks
+    ]
+
+
+@router.post("/internal/v1/risk/preview", response_model=models.RiskPreview)
+async def preview_risk(
+    intent: models.OrderIntent, principal: OrderManager, risk: RiskDep
+) -> models.RiskPreview:
+    """The same checks as a decision, with nothing kept: no reservation, no decision, no
+    change to any mark. The transaction is rolled back whatever the outcome."""
+    tenant = principal.tenant_id
+    if intent.tenant_id != tenant:
+        raise ApiError.forbidden("The intent belongs to another tenant.")
+    async with risk.db.tenant(tenant) as conn:
+        held = await _held_instruments(conn, intent.account_id)
+    facts = await _outside_facts(risk, intent, held)
+    async with risk.db.tenant(tenant) as conn:
+        now = risk.clock()
+        book = await lock_account(conn, tenant, intent.account_id)
+        await _expire_unconfirmed(conn, intent.account_id, now)
+        verdict, policy = await _evaluate(conn, intent, book, facts, now)
+        await conn.rollback()
+    quote = facts[1].get(intent.instrument_id)
+    reserve = verdict.reserve
+    return models.RiskPreview.model_validate(
+        {
+            "would_be_accepted": verdict.approved,
+            "reason_codes": list(verdict.reason_codes),
+            "checks": _checks(verdict),
+            "estimated_notional": (
+                {"amount": reserve.notional, "currency": reserve.currency} if reserve else None
+            ),
+            "policy_version": int(policy["version"]) if policy else 0,
+            "quote_stale": quote is None or quote.stale,
+            "mode": intent.mode,
+            "simulated": True,
+        }
+    )
+
+
 @router.post("/internal/v1/risk/reservations", response_model=models.RiskDecision)
 async def reserve_risk(
     intent: models.OrderIntent, request: Request, principal: OrderManager, risk: RiskDep
@@ -301,15 +412,10 @@ async def reserve_risk(
     key = idempotency.key_of(request)
     async with risk.db.tenant(tenant) as conn:
         earlier = await _stored(conn, intent)
-        rows = await (
-            await conn.execute(
-                "SELECT instrument_id FROM positions WHERE account_id = %s AND quantity <> 0",
-                [intent.account_id],
-            )
-        ).fetchall()
+        held_instruments = await _held_instruments(conn, intent.account_id)
     if earlier is not None:
         return Response(models.RiskDecision.model_validate(earlier).model_dump_json(), media_type="application/json")  # fmt: skip
-    instrument, quotes, value = await _outside_facts(risk, intent, [r["instrument_id"] for r in rows])  # fmt: skip
+    facts = await _outside_facts(risk, intent, held_instruments)
 
     async with risk.db.tenant(tenant) as conn:
         replay = await idempotency.begin(conn, tenant, key, "reserveRisk", intent)
@@ -322,53 +428,7 @@ async def reserve_risk(
         now = risk.clock()
         await _expire_unconfirmed(conn, intent.account_id, now)
 
-        policy = await policies.latest_policy(conn, intent.account_id)
-        limits = effective(models.RiskLimits.model_validate(policy["limits"])) if policy else None
-        mandate_row = None
-        if intent.mandate_id is not None:
-            mandate_row = await (
-                await conn.execute(
-                    "SELECT * FROM mandates WHERE mandate_id = %s", [intent.mandate_id]
-                )
-            ).fetchone()
-        counts = await (
-            await conn.execute(
-                """
-                SELECT
-                  (SELECT count(*) FROM risk_decisions
-                    WHERE account_id = %(a)s AND decided_at > %(since)s) AS recent,
-                  (SELECT count(*) FROM reservations
-                    WHERE account_id = %(a)s AND status = 'LOCKED_UNKNOWN') AS unknown,
-                  (SELECT count(*) FROM risk_decisions
-                    WHERE account_id = %(a)s AND client_order_id = %(c)s
-                      AND outcome = 'APPROVED') AS duplicates
-                """,
-                {
-                    "a": intent.account_id,
-                    "c": intent.client_order_id,
-                    "since": now - timedelta(minutes=1),
-                },
-            )
-        ).fetchone()
-        if counts is None:
-            raise RuntimeError("counts were not returned")
-        quote = quotes.get(intent.instrument_id)
-        verdict = engine.evaluate(
-            engine.Inputs(
-                intent=intent,
-                now=now,
-                limits=limits,
-                instrument=_instrument_facts(instrument) if instrument else None,
-                quote=_quote_facts(quote) if quote else None,
-                account=await _account_facts(conn, book, value, now),
-                exposures=await _exposures(conn, intent.account_id, quotes, now),
-                halts=await halts.active_halts(conn),
-                mandate=mandates.mandate_facts(mandate_row) if mandate_row else None,
-                orders_last_minute=int(counts["recent"]),
-                unknown_orders=int(counts["unknown"]),
-                duplicate=int(counts["duplicates"]) > 0,
-            )
-        )
+        verdict, policy = await _evaluate(conn, intent, book, facts, now)
 
         expires_at = min(now + timedelta(seconds=risk.settings.approval_ttl_seconds), intent.expires_at)  # fmt: skip
         reservation: models.RiskReservation | None = None
@@ -422,10 +482,7 @@ async def reserve_risk(
                 "intent_hash": intent.intent_hash,
                 "outcome": "APPROVED" if verdict.approved else "REJECTED",
                 "reason_codes": list(verdict.reason_codes),
-                "checks": [
-                    {"check": c.name, "passed": c.passed, "limit": c.limit, "observed": c.observed}
-                    for c in verdict.checks
-                ],
+                "checks": _checks(verdict),
                 "reservation": reservation,
                 "policy_version": int(policy["version"]) if policy else 0,
                 "mandate_id": intent.mandate_id,

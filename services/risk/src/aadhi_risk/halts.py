@@ -78,6 +78,7 @@ async def _halt_model(conn: Connection, row: dict[str, Any]) -> models.Halt:
             "kill_epoch": row["kill_epoch"],
             "created_by": row["created_by"],
             "created_at": row["created_at"],
+            "cancel_open_orders": row["cancel_open_orders"],
             "open_orders_at_halt": row["open_orders_at_halt"],
             "cancel_requests_sent": int(counts["canceled"]) if counts else 0,
             "unresolved_exposure": bool(counts and counts["open"]) and row["status"] == "ACTIVE",

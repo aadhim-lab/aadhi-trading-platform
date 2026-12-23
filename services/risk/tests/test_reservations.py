@@ -326,3 +326,22 @@ def test_one_tenant_never_sees_or_touches_another_tenants_risk_data(world: World
         updated = conn.execute("UPDATE reservations SET status = 'RELEASED' WHERE reservation_id = %s",
                                [decision["reservation"]["reservation_id"]])  # fmt: skip
         assert updated.rowcount == 0
+
+
+@pytest.mark.req("V3-13.08")
+def test_a_preview_runs_every_check_and_keeps_nothing(world: World) -> None:
+    world.set_policy(max_order_notional="5000")
+    url = "/internal/v1/risk/preview"
+    fine = world.client.post(url, headers=world.oms, json=world.intent(quantity="10").to_wire())
+    assert fine.status_code == 200, fine.text
+    assert fine.json()["would_be_accepted"] is True and fine.json()["reason_codes"] == ["OK"]
+    assert fine.json()["estimated_notional"] == {"amount": "1000.00", "currency": "INR"}
+    assert fine.json()["quote_stale"] is False and fine.json()["simulated"] is True
+    big = world.client.post(url, headers=world.oms, json=world.intent(quantity="60").to_wire())
+    assert big.json()["would_be_accepted"] is False and big.json()["reason_codes"] == ["RISK_LIMIT"]
+    world.h.market.stale.add(world.instrument)
+    stale = world.client.post(url, headers=world.oms, json=world.intent().to_wire()).json()
+    assert stale["quote_stale"] is True and stale["estimated_notional"] is None
+    assert world.client.post(url, headers=world.trader, json=world.intent().to_wire()).status_code == 403  # fmt: skip
+    for table in ("risk_decisions", "reservations", "outbox", "account_books"):
+        assert world.sql(f"SELECT count(*) FROM {table} WHERE tenant_id = %s", [world.tenant])[0][0] == (1 if table == "account_books" else 0), table  # fmt: skip

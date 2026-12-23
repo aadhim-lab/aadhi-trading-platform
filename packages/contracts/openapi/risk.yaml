@@ -111,6 +111,17 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderIntent' } } } }
       responses:
         '200': { description: Decision. A rejection is a normal 200 with outcome REJECTED., content: { application/json: { schema: { $ref: '#/components/schemas/RiskDecision' } } } }
+  /internal/v1/risk/preview:
+    post:
+      operationId: previewRisk
+      summary: Internal. Run every risk check on an intent without deciding it. Reserves nothing and records no decision.
+      x-phase: beta
+      x-internal: true
+      x-idempotent: false
+      x-req: [V3-13.08]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderIntent' } } } }
+      responses:
+        '200': { description: What the decision would be right now., content: { application/json: { schema: { $ref: '#/components/schemas/RiskPreview' } } } }
   /internal/v1/risk/reservations/{reservation_id}/confirm:
     post:
       operationId: confirmRiskReservation
@@ -289,6 +300,20 @@ components:
         expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
         simulated: { type: boolean }
+    RiskPreview:
+      type: object
+      description: What the risk engine would decide for an intent at this moment. Not a decision and not an approval.
+      x-carries-results: true
+      required: [would_be_accepted, reason_codes, checks, policy_version, quote_stale, mode, simulated]
+      properties:
+        would_be_accepted: { type: boolean }
+        reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        checks: { type: array, items: { $ref: '#/components/schemas/RiskCheck' } }
+        estimated_notional: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: What an approval would hold back. Null when it cannot be worked out. }
+        policy_version: { type: integer }
+        quote_stale: { type: boolean }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
     RiskDecisionPage:
       type: object
       required: [items]
@@ -328,6 +353,7 @@ components:
         kill_epoch: { type: integer, format: int64 }
         created_by: { type: string }
         created_at: { $ref: '#/components/schemas/Timestamp' }
+        cancel_open_orders: { type: boolean, default: true, description: Whether the order manager cancels resting orders in the scope. }
         open_orders_at_halt: { type: integer }
         cancel_requests_sent: { type: integer }
         unresolved_exposure: { type: boolean, default: false, description: True while any order is still open or unknown. A halt does not claim positions are closed. }
