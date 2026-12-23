@@ -40,7 +40,7 @@ def _from_env() -> Oms:
     def url(name: str) -> str:
         return os.environ.get(name, "").strip()
 
-    risk_url, passport_url, data_url = url("AADHI_RISK_URL"), url("AADHI_PASSPORT_URL"), url("AADHI_DATA_URL")  # fmt: skip
+    risk_url, passport_url, data_url = url("AADHI_RISK_URL"), url("AADHI_PASSPORT_URL"), url("AADHI_DATA_SERVICE_URL")  # fmt: skip
     market = HttpMarket(data_url, tokens) if data_url and tokens else None
     return Oms(
         database=database_from_env(SERVICE),

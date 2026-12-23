@@ -8,6 +8,7 @@ scenarios:
     proves: "A request repeated with the same idempotency key creates one order"
     evidence: automated
     due: beta
+    closes: [V3-10.05]
   - id: AT-05.02
     proves: "A venue event delivered twice is applied once"
     evidence: automated
@@ -16,6 +17,7 @@ scenarios:
     proves: "A venue timeout marks the order UNKNOWN; it is reconciled, never retried blindly"
     evidence: automated
     due: beta
+    closes: [V3-10.06]
   - id: AT-05.04
     proves: "A fill that arrives late, after a timeout or cancel request, is applied and reconciled"
     evidence: automated
@@ -28,10 +30,12 @@ scenarios:
     proves: "Partial fills add up exactly and the remaining quantity is right"
     evidence: automated
     due: beta
+    closes: [V3-10.02]
   - id: AT-05.07
     proves: "Across all of these faults no duplicate economic order reaches the venue"
     evidence: automated
     due: beta
+    closes: [V3-10.01]
   - id: AT-05.08
     proves: "The same faults handled against a broker's sandbox"
     evidence: external

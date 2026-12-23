@@ -104,7 +104,7 @@ class Risk:
     @classmethod
     def from_env(cls) -> Risk:
         tokens = ServiceTokenClient.from_env(SERVICE)
-        data_url = os.environ.get("AADHI_DATA_URL", "").strip()
+        data_url = os.environ.get("AADHI_DATA_SERVICE_URL", "").strip()
         ledger_url = os.environ.get("AADHI_LEDGER_URL", "").strip()
         passport_url = os.environ.get("AADHI_PASSPORT_URL", "").strip()
         pem = _secret("AADHI_RISK_SIGNING_KEY")
