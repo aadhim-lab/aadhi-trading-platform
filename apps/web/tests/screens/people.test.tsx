@@ -51,7 +51,7 @@ describe("people screen (V3-03.07, V3-03.11)", () => {
     await user.click(within(dialog).getByLabelText("Trading operator"));
     await user.click(within(dialog).getByRole("button", { name: "Save roles" }));
     expect(await within(dialog).findByText(/cannot be held by the same person/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/SEPARATION_OF_DUTIES/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Separation of duties/)).toBeInTheDocument();
     expect(api.state.members[1]!.roles).toEqual(["RESEARCHER"]);
   });
 

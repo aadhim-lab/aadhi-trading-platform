@@ -68,3 +68,13 @@ export function formatAge(iso: string, now: number): string {
 export function shorten(value: string, head = 10, tail = 6): string {
   return value.length <= head + tail + 1 ? value : `${value.slice(0, head)}…${value.slice(-tail)}`;
 }
+
+/** What a person typed as a number, without grouping commas or spaces. */
+export function plainDecimal(text: string): string {
+  return text.replaceAll(/[,\s]/g, "");
+}
+
+/** True when `value` is a whole number of `step`s. Exact, never through a float. */
+export function isMultipleOf(value: string, step: string): boolean {
+  return Decimal.from(value).quantizeToStep(step, "DOWN").equals(value);
+}

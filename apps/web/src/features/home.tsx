@@ -152,7 +152,7 @@ function TradingStatusCard() {
   );
 }
 
-const ORDER_TONE: Partial<Record<Order["state"], Tone>> = {
+export const ORDER_TONE: Partial<Record<Order["state"], Tone>> = {
   UNKNOWN: "warning",
   PARTIALLY_FILLED: "accent",
   WORKING: "accent",
