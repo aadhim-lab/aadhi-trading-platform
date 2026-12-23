@@ -334,3 +334,62 @@ def test_risk_learns_of_an_unknown_order_at_once_even_if_the_venue_stays_silent(
     assert world.get(lost["order_id"])["state"] == "REJECTED"
     world.h.pump()
     assert world.held() == []
+
+
+@pytest.mark.req("V3-10.01", "V3-11.02")
+def test_an_automated_order_names_its_bot_and_mandate_and_needs_a_valid_one(world: World) -> None:
+    from datetime import timedelta
+
+    from aadhi_contracts import models
+    from aadhi_oms.orders.core import Origin
+    from aadhi_sdk.ids import new_id
+
+    strategy, bot = new_id("strategy_version"), new_id("bot")
+    admin = world.h.user(world.tenant, models.Role.TENANT_ADMIN, account=world.account)
+    officer = world.h.user(world.tenant, models.Role.RISK_OFFICER, account=world.account)
+    terms = {
+        "account_id": world.account, "strategy_version_ids": [strategy],
+        "instrument_ids": [world.instrument], "venue_ids": ["PAPER"], "mode": "PAPER",
+        "max_capital": {"amount": "50000", "currency": "INR"},
+        "max_loss": {"amount": "5000", "currency": "INR"},
+        "time_windows": ["Mon-Sun 00:00-23:59 Asia/Kolkata"],
+        "expires_at": (world.h.clock() + timedelta(days=30)).isoformat(),
+    }  # fmt: skip
+    proposed = world.h.risk_client.post("/v1/mandates", headers=admin | world.h.key(), json=terms)
+    assert proposed.status_code == 201, proposed.text
+    mandate = proposed.json()["mandate_id"]
+
+    def place(origin: Origin) -> dict[str, Any]:
+        request = models.OrderRequest.model_validate(world.h.request(world.account, world.instrument, type="MARKET"))  # fmt: skip
+        row, created = world.h.run(world.h.oms.create(world.tenant, request, origin=origin))
+        assert created
+        world.h.run(world.h.oms.process(world.tenant, row["order_id"], manual=True))
+        return world.get(row["order_id"])
+
+    origin = Origin("BOT", bot, strategy, mandate)
+    early = place(origin)  # the mandate is proposed, not approved
+    assert early["state"] == "RISK_REJECTED" and early["reason_codes"] == ["INELIGIBLE"]
+    approved = world.h.risk_client.post(f"/v1/mandates/{mandate}/approve", headers=officer | world.h.key())  # fmt: skip
+    assert approved.status_code == 200, approved.text
+    order = place(origin)
+    assert order["state"] == "FILLED"
+    assert (order["intent"]["source"], order["intent"]["bot_id"]) == ("BOT", bot)
+    assert (order["intent"]["strategy_version_id"], order["intent"]["mandate_id"]) == (
+        strategy,
+        mandate,
+    )
+    other = place(Origin("BOT", bot, new_id("strategy_version"), mandate))  # not what was mandated
+    unknown = place(Origin("REBALANCE", bot, strategy, new_id("mandate")))
+    assert other["state"] == unknown["state"] == "RISK_REJECTED"
+    with pytest.raises(ValueError):
+        Origin("MANUAL", bot, strategy, mandate)
+    with pytest.raises(ValueError):
+        Origin("BOT", bot, strategy, "")
+
+    # The public order API cannot claim an origin: the fields are not part of a request.
+    body = world.h.request(world.account, world.instrument, type="MARKET")
+    for claim in ({"bot_id": bot}, {"mandate_id": mandate}, {"source": "BOT"}, {"strategy_version_id": strategy}):  # fmt: skip
+        refused = world.h.client.post("/v1/orders", headers=world.trader | world.h.key(), json=body | claim)  # fmt: skip
+        assert refused.status_code in (400, 422), refused.text
+    plain = world.submit(type="MARKET")
+    assert plain["intent"]["source"] == "MANUAL" and plain["intent"].get("bot_id") is None
