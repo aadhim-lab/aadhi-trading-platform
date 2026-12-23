@@ -4,6 +4,7 @@ simulated venue. Only the strategy registry and the candles are stand-ins."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -77,6 +78,7 @@ class Candles:
         self.h = harness
         self.series: dict[str, list[models.Candle]] = {}
         self.down = False
+        self.asked: list[tuple[datetime, datetime]] = []
 
     async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
         if self.down:
@@ -86,7 +88,11 @@ class Candles:
     async def candles(self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime) -> list[models.Candle]:  # fmt: skip
         if self.down:
             raise Unavailable("data")
-        return [c for c in self.series.get(instrument_id, []) if start <= c.start < end]
+        self.asked.append((start, end))
+        found = [c for c in self.series.get(instrument_id, []) if start <= c.start < end]
+        if len(found) > 10_000:  # the real reader gives up after 20 pages of 500
+            raise Unavailable("candles: too many pages")
+        return found
 
 
 class BotWorld:
@@ -958,3 +964,27 @@ def test_a_bot_halted_by_the_kill_switch_is_still_halted_after_a_restart(world: 
     assert len(world.orders(bot_id)) == 1
     world.act(bot_id, "resume", expect=409)
     world.act(bot_id, "start", expect=409)
+
+
+@pytest.mark.req("V3-04.12")
+def test_a_bot_on_one_minute_candles_of_a_market_open_all_day_reads_only_what_it_needs(world: BotWorld) -> None:  # fmt: skip
+    world.history(*["100"] * (60 * 24 * 30))  # thirty days, every minute
+    bot_id = world.started(DCA)["bot_id"]
+    assert world.tick(bot_id) == "ORDERED"
+    asked = world.prices.asked
+    assert len(asked) == 1 and asked[0][1] - asked[0][0] < timedelta(hours=2)
+
+
+@pytest.mark.req("V3-04.12")
+def test_a_bot_reads_further_back_when_the_market_was_closed(world: BotWorld) -> None:
+    world.history(*["100"] * 80)
+    recent = world.prices.series[world.instrument]
+    # The first fifty candles belong to a session three days earlier.
+    world.prices.series[world.instrument] = [
+        c.model_copy(update={"start": c.start - timedelta(days=3)}) for c in recent[:50]
+    ] + recent[50:]
+    bot_id = world.started(DCA)["bot_id"]
+    assert world.tick(bot_id) == "ORDERED"
+    asked = world.prices.asked
+    assert len(asked) > 1 and asked[-1][0] <= recent[0].start - timedelta(days=3)
+    assert all(later[1] == earlier[0] for earlier, later in itertools.pairwise(asked))

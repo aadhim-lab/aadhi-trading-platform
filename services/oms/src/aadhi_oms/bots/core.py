@@ -148,6 +148,13 @@ def _closed_bars(candles: list[models.Candle], interval: timedelta, now: datetim
     return out
 
 
+# How far back candles are looked for: a market open six hours on five days a week has
+# about one candle where a market open all day has six, and a closure of several days
+# (a holiday week) must not leave a bot without history.
+_SPARSEST = 8
+_CLOSED_DAYS = timedelta(days=7)
+
+
 def _too_old(bar_at: datetime, interval: timedelta, now: datetime) -> bool:
     """Whether a candle closed too long ago to act on, or to finish a plan made on it."""
     limit = timedelta(days=4) if interval >= timedelta(days=1) else interval * 4
@@ -614,6 +621,28 @@ class Bots:
         await self._cancel_unprocessed(row)
         return state
 
+    async def _recent_candles(
+        self, tenant: str, instrument_id: str, name: str, interval: timedelta, lookback: int, now: datetime
+    ) -> list[models.Candle]:  # fmt: skip
+        """The newest ``lookback`` candles, read backwards from now.
+
+        A market open all day fills the first window. A market with nights, weekends and
+        holidays needs older windows, each twice as long, until there are enough candles or
+        the furthest point worth reading is reached. The cost follows the number of candles
+        wanted, never the candle size.
+        """
+        assert self.prices is not None
+        furthest = now - interval * lookback * _SPARSEST - _CLOSED_DAYS
+        found: dict[datetime, models.Candle] = {}
+        end, window = now, interval * (lookback + 2)
+        while True:
+            start = max(end - window, furthest)
+            for candle in await self.prices.candles(tenant, instrument_id, name, start, end):
+                found[candle.start] = candle
+            if len(found) >= lookback or start <= furthest:
+                return [found[at] for at in sorted(found)]
+            end, window = start, window * 2
+
     async def _pass(self, row: Row, now: datetime) -> str:
         tenant, bot_id = row["tenant_id"], row["bot_id"]
         book = Book.from_json(row["book"])
@@ -653,10 +682,9 @@ class Bots:
         strategy = self._strategy(row, book, fills)
         longest = max((s.period for s in strategy.indicators.values()), default=1)
         lookback = min(max(longest * 3 + 10, 60), 1000)
-        start = now - interval * lookback - timedelta(days=lookback * 3 // 7 + 4)
         bars: dict[str, list[Bar]] = {}
         for instrument_id in instrument_ids:
-            candles = await self.prices.candles(tenant, instrument_id, spec.interval.value, start, now)  # fmt: skip
+            candles = await self._recent_candles(tenant, instrument_id, spec.interval.value, interval, lookback, now)  # fmt: skip
             series = _closed_bars(candles, interval, now)
             if series:
                 bars[instrument_id] = series
