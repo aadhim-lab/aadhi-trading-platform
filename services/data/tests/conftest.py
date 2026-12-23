@@ -13,6 +13,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 
 TENANT = new_id("tenant")
+OTHER_TENANT = new_id("tenant")
 USER = new_id("user")
 
 
@@ -33,13 +34,13 @@ class FakeVerifier:
     """Stands in for the control service's verifier (WP-02). The token text picks the claims."""
 
     async def verify(self, token: str) -> models.AccessTokenClaims:
-        scopes = {"trader": [], "tester": [EXCHANGE_INTERNAL_SCOPE]}
+        scopes = {"trader": [], "tester": [EXCHANGE_INTERNAL_SCOPE], "stranger": []}
         if token not in scopes:
             raise ApiError.unauthenticated("Token is not valid.")
         now = int(time.time())
         return models.AccessTokenClaims(
             iss="control", sub=USER, aud="aadhi", exp=now + 300, iat=now, jti="j",
-            tenant_id=TENANT, roles=[models.Role.RETAIL_TRADER], scopes=scopes[token], mfa=True,
+            tenant_id=OTHER_TENANT if token == "stranger" else TENANT, roles=[models.Role.RETAIL_TRADER], scopes=scopes[token], mfa=True,
             mode_ceiling=models.ExecutionMode.PAPER, actor_type="USER",
         )  # fmt: skip
 
@@ -54,6 +55,17 @@ def trader() -> dict[str, str]:
 def tester() -> dict[str, str]:
     """One of our own testers, allowed to see exchange prices."""
     return {"Authorization": "Bearer tester"}
+
+
+@pytest.fixture
+def stranger() -> dict[str, str]:
+    """A signed-in user of a different tenant."""
+    return {"Authorization": "Bearer stranger"}
+
+
+@pytest.fixture
+def tenants() -> tuple[str, str]:
+    return TENANT, OTHER_TENANT
 
 
 @pytest.fixture

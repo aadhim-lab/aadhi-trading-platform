@@ -72,19 +72,26 @@ def _check(instrument: models.Instrument) -> None:
         raise ValueError(f"{where}: a derivative needs an expiry")
 
 
-def _encode_cursor(key: tuple[str, str]) -> str:
+SortKey = tuple[str, str, str]  # (venue, symbol, instrument_id)
+
+
+def _encode_cursor(key: SortKey) -> str:
     return base64.urlsafe_b64encode(json.dumps(key).encode()).decode().rstrip("=")
 
 
-def _decode_cursor(cursor: str) -> tuple[str, str]:
+def _decode_cursor(cursor: str) -> SortKey:
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
-        venue, symbol = json.loads(base64.urlsafe_b64decode(padded.encode()))
+        venue, symbol, instrument_id = json.loads(base64.urlsafe_b64decode(padded.encode()))
     except Exception:
         raise ValueError("cursor is not valid") from None
-    if not isinstance(venue, str) or not isinstance(symbol, str):
+    if not all(isinstance(part, str) for part in (venue, symbol, instrument_id)):
         raise ValueError("cursor is not valid")
-    return venue, symbol
+    return venue, symbol, instrument_id
+
+
+def _sort_key(instrument: models.Instrument) -> SortKey:
+    return instrument.venue, instrument.symbol, instrument.instrument_id
 
 
 class InstrumentMaster:
@@ -131,6 +138,12 @@ class InstrumentMaster:
     def by_symbol(self, venue: str, symbol: str) -> models.Instrument | None:
         return self._by_key.get((venue, symbol))
 
+    def by_isin(self, venue: str, isin: str) -> models.Instrument | None:
+        for instrument in self._by_id.values():
+            if instrument.venue == venue and instrument.isin == isin:
+                return instrument
+        return None
+
     def profile(self, instrument_id: str) -> SyntheticProfile | None:
         return self._profiles.get(instrument_id)
 
@@ -146,19 +159,20 @@ class InstrumentMaster:
         sources: frozenset[models.DataSource] | None = None,
         cursor: str | None = None,
         limit: int = 50,
+        extra: Sequence[models.Instrument] = (),
     ) -> tuple[list[models.Instrument], str | None]:
         """One page ordered by venue then symbol, and the cursor of the next page.
 
         ``q`` matches the start of the symbol, an exact ISIN, or any part of the name,
-        ignoring case. ``sources`` limits the result to what the caller may see.
+        ignoring case. ``sources`` limits the result to what the caller may see. ``extra``
+        are the caller's own registered instruments, searched together with the master.
         """
         after = _decode_cursor(cursor) if cursor else None
         needle = (q or "").strip().casefold()
         page: list[models.Instrument] = []
-        for key in sorted(self._by_key):
-            if after is not None and key <= after:
+        for item in sorted([*self._by_id.values(), *extra], key=_sort_key):
+            if after is not None and _sort_key(item) <= after:
                 continue
-            item = self._by_key[key]
             if sources is not None and item.data_source not in sources:
                 continue
             if venue is not None and item.venue.casefold() != venue.casefold():
@@ -172,8 +186,7 @@ class InstrumentMaster:
             ):
                 continue
             if len(page) == limit:
-                last = page[-1]
-                return page, _encode_cursor((last.venue, last.symbol))
+                return page, _encode_cursor(_sort_key(page[-1]))
             page.append(item)
         return page, None
 

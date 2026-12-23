@@ -1,4 +1,4 @@
-# 0016. The beta server: one machine, prepared in the repository, deployed by a person
+# 0017. The beta server: one machine, prepared in the repository, deployed by a person
 
 Status: Accepted, 23 December 2026
 

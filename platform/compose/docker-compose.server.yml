@@ -1,4 +1,4 @@
-# The beta server: everything on one machine (docs/adr/0016-beta-server.md).
+# The beta server: everything on one machine (docs/adr/0017-beta-server.md).
 #
 # Nothing here is started by hand. platform/server/deploy.sh checks out a commit, fills the
 # few variables below from packages/brand/brand.json and /etc/aadhi/server.env, runs the

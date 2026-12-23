@@ -173,7 +173,7 @@ jobs:
 
   platform:
     name: Platform
-    # The server setup (platform/, ADR 0016): scripts are linted, the stack and monitoring
+    # The server setup (platform/, ADR 0017): scripts are linted, the stack and monitoring
     # files are checked by the tools that will read them, and the edge and web images are
     # built. Nothing is pushed or deployed from a pull request.
     runs-on: ubuntu-24.04

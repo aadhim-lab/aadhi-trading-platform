@@ -3,7 +3,7 @@
 Owner: WP-03 (server setup, deployment, backups, monitoring) and WP-20 (release).
 
 Everything needed to run the beta on one server of its own (decision record
-[0016](../docs/adr/0016-beta-server.md)). **Nothing in this folder deploys by itself**: a
+[0017](../docs/adr/0017-beta-server.md)). **Nothing in this folder deploys by itself**: a
 person runs the scripts on the new server, following
 [docs/runbooks/first-deploy.md](../docs/runbooks/first-deploy.md). The beta trades in
 simulation only, and no file here can change that.
