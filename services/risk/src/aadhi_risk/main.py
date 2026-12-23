@@ -36,8 +36,6 @@ def create_app(risk: Risk | None = None) -> FastAPI:
         configure_logging=risk is None,
     )
     app.state.risk = state
-    # A preview changes nothing, so it needs no idempotency key.
-    app.state.idempotency_exempt_paths = frozenset({"/internal/v1/risk/preview"})
 
     async def close_database() -> None:
         if state.database is not None:
