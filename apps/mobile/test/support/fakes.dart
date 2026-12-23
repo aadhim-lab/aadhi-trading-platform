@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:aadhi_mobile/src/api/backend.dart';
 import 'package:aadhi_mobile/src/brand/brand.dart';
 import 'package:aadhi_mobile/src/imports/tradebook_picker.dart';
+import 'package:aadhi_mobile/src/reports/file_sharer.dart';
 import 'package:aadhi_mobile/src/session/session_controller.dart';
 import 'package:aadhi_mobile/src/session/stores.dart';
 import 'package:aadhi_mobile/src/strings.dart';
@@ -875,3 +876,15 @@ Map<String, dynamic> positionJson({bool valued = true, bool simulated = true}) =
   'as_of': '2026-12-23T10:15:00Z',
   'simulated': simulated,
 };
+
+/// Keeps what was handed to the phone's share panel, or fails as a phone without one does.
+class FakeSharer implements FileSharer {
+  final shared = <({String name, String type, Uint8List bytes})>[];
+  bool broken = false;
+
+  @override
+  Future<void> share({required String name, required String type, required Uint8List bytes, Rect? origin}) async {
+    if (broken) throw const FormatException('no share panel');
+    shared.add((name: name, type: type, bytes: bytes));
+  }
+}
