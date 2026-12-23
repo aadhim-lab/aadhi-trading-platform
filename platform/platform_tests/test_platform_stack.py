@@ -202,15 +202,55 @@ def test_every_alert_says_what_it_means_and_what_to_do() -> None:
         "DatabaseDown",
         "BackupTooOld",
         "RestoreTestTooOld",
+        "ChangeLogNotShipped",
+        "RecoveryTestTooOld",
         "CertificateExpiresSoon",
         "DiskAlmostFull",
     } <= set(names)
     # The timestamps the backup alerts read are the ones the scripts write.
-    scripts = (PLATFORM / "backup" / "backup.sh").read_text() + (
-        PLATFORM / "backup" / "restore-test.sh"
-    ).read_text()
+    scripts = "".join(p.read_text() for p in (PLATFORM / "backup").glob("*.sh"))
     for metric in re.findall(r"aadhi_[a-z_]+_seconds", json.dumps(rules)):
         assert metric in scripts, metric
+
+
+@pytest.mark.req("V3-17.10")
+@pytest.mark.at("AT-10")
+def test_the_database_hands_over_its_log_often_enough_for_the_recovery_target() -> None:
+    """At most 5 minutes of data may be lost: up to a minute until a piece is closed, up to
+    a minute until the timer runs, and an alarm when nothing was shipped for 5 minutes."""
+    command = CONTAINERS["postgres"]["command"]
+    assert "archive_mode=on" in command and "archive_timeout=60" in command
+    assert any(str(v).endswith("/wal:/wal") for v in CONTAINERS["postgres"]["volumes"])
+    backup = PLATFORM / "backup"
+    assert "OnCalendar=minutely" in (backup / "aadhi-log.timer").read_text()
+    alarm = next(
+        rule
+        for group in yaml.safe_load((PLATFORM / "monitoring" / "alerts.yml").read_text())["groups"]
+        for rule in group["rules"]
+        if rule["alert"] == "ChangeLogNotShipped"
+    )
+    assert "> 300" in alarm["expr"] and alarm["labels"]["severity"] == "critical"
+    # Every timer is installed, switched on, and runs a script that exists.
+    bootstrap = (PLATFORM / "server" / "bootstrap.sh").read_text()
+    enabled = next(
+        line for line in bootstrap.splitlines() if line.startswith("systemctl enable aadhi-")
+    )
+    for timer in backup.glob("*.timer"):
+        assert timer.name in enabled and bootstrap.count(timer.name) == 2, timer.name
+        service = timer.with_suffix(".service")
+        assert f"backup/{service.name}" in bootstrap
+        for script in re.findall(r"^ExecStart=/opt/aadhi/repo/(\S+)", service.read_text(), re.M):
+            assert (REPO / script).stat().st_mode & 0o111, script
+
+
+def test_every_event_routed_to_the_control_service_is_one_it_takes() -> None:
+    from aadhi_contracts import topics
+    from aadhi_control.alerts import SOURCES
+
+    routes = json.loads(CONTAINERS["control"]["environment"]["AADHI_EVENT_ROUTES"])
+    routed = {topic for topic, urls in routes.items() if any("//control:" in u for u in urls)}
+    assert routed == set(SOURCES)
+    assert {topic: topics.TOPICS[topic].owner for topic in routed} == SOURCES
 
 
 # Settings a service reads that the stack leaves out on purpose, and why that is right.

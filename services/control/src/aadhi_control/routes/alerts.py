@@ -121,9 +121,8 @@ async def acknowledge_alert(
             ).fetchone()
             if row is None:
                 raise RuntimeError("the alert was not updated")
-            await stream.hint(
-                conn, caller.tenant_id, [(models.StreamTopic.alerts, row["account_id"])]
-            )
+            changed = stream.Hint(models.StreamTopic.alerts, row["account_id"])
+            await stream.hint(conn, caller.tenant_id, [changed])
             await audit.append(
                 conn,
                 tenant_id=caller.tenant_id,

@@ -88,6 +88,7 @@ from aadhi_risk.signing import HaltSigner
 from aadhi_risk.testing import limits, make_intent
 from aadhi_sdk import canonical, conformance, testing
 from aadhi_sdk.db import Database, migrate
+from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import Rounding, quantize_to_step
 from aadhi_sdk.outbox import ROUTES_ENV, HttpDelivery, OutboxRelay, OutboxTable
@@ -871,7 +872,14 @@ class Workspace:
 
     async def _administer(self) -> None:
         p, admin = self.platform, self.admin
-        for name in ("getMe", "getTenant", "listMembers", "listSessions", "listAccounts"):
+        for name in (
+            "getMe",
+            "getTenant",
+            "getEligibility",
+            "listMembers",
+            "listSessions",
+            "listAccounts",
+        ):
             await p.call(name, admin)
         extra = await p.call(
             "createAccount", self.manager,
@@ -1322,12 +1330,24 @@ class Workspace:
             if body["events"][0]["tenant_id"] == self.tenant_id
         } >= {"order.state/v1", "trade.fill/v1", "ledger.posted/v1", "risk.decision/v1", "risk.halt/v1"}  # fmt: skip
         await p.call("createStreamTicket", who)
+        today = datetime.now(UTC).date()
+        used = await p.call(
+            "getUsage",
+            self.admin,
+            params={"from": str(today - timedelta(days=1)), "to": str(today + timedelta(days=1))},
+        )
+        assert {t["meter"] for t in used["totals"] if t["quantity"]} >= {
+            "ORDER_CHECKS",
+            "FILLS",
+            "IMPORTS",
+        }, used
         found = (await p.call("listAlerts", who))["items"]
         halts = {a["status"]: a["alert_id"] for a in found if a["kind"] == "HALT"}
         assert set(halts) == {"OPEN", "RESOLVED"}, found
         self._own(*(a["alert_id"] for a in found))
         self.twins[halts["RESOLVED"]] = halts["OPEN"]
         await p.call("acknowledgeAlert", who, alert_id=halts["RESOLVED"])
+        await self._see_price_notices()
         risk = await p.service("risk", self.tenant_id)
         heard = next(
             body for _, body in p.deliveries["control"]
@@ -1336,6 +1356,34 @@ class Workspace:
         )  # fmt: skip
         again = await p.call("applyAlertEvents", risk, json=heard)
         assert again["ignored"] == 1, again
+
+    async def _see_price_notices(self) -> None:
+        """Two prices this person asked to watch were reached, as the data service reports it."""
+        p, who = self.platform, self.manager
+        now = datetime.now(UTC)
+        events = []
+        for _ in range(2):
+            reached = models.PriceAlert.model_validate(
+                {
+                    "price_alert_id": new_id("price_alert"), "user_id": who.user_id,
+                    "instrument_id": new_id("instrument"), "symbol": "SIMBANK", "venue": "SIM",
+                    "condition": "ABOVE", "price": "120.00", "currency": "INR",
+                    "status": "TRIGGERED", "created_at": now, "triggered_at": now,
+                    "triggered_price": "120.35", "data_source": "SYNTHETIC", "simulated": True,
+                }
+            )  # fmt: skip
+            events.append(
+                new_event(
+                    "market.alert.triggered/v1", reached, producer="data", correlation_id="t",
+                    sequence=0, tenant_id=self.tenant_id,
+                ).to_wire()
+            )  # fmt: skip
+        data = await p.service("data", self.tenant_id)
+        await p.call("applyAlertEvents", data, json={"events": events})
+        seen, kept = (n["notice_id"] for n in (await p.call("listPriceNotices", who))["items"])
+        self._own(seen, kept, account=False)
+        self.twins[seen] = kept
+        await p.call("acknowledgePriceNotice", who, notice_id=seen)
 
     async def halt(self, who: Caller) -> dict[str, Any]:
         halt: dict[str, Any] = await self.platform.call(

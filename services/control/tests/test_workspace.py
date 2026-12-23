@@ -6,6 +6,7 @@ import jwt
 import psycopg
 import pytest
 from aadhi_contracts import models
+from aadhi_sdk import eligibility
 
 from .conftest import World, key
 
@@ -263,3 +264,15 @@ def test_accounts_are_paper_or_import_only_and_money_is_exact(world: World) -> N
     payload = events[0][0]["payload"]
     assert payload["starting_cash"] == {"amount": "250000.50", "currency": "INR"}
     assert payload["simulated"] is True and events[0][0]["tenant_id"] == owner.tenant_id
+
+
+@pytest.mark.req("V3-06.02", "V3-02.01")
+def test_the_eligibility_table_is_published_as_enforced_and_unconfirmed(world: World) -> None:
+    person = world.new_workspace("INDIVIDUAL")
+    response = world.client.get("/v1/eligibility", headers=person.auth)
+    assert response.status_code == 200, response.text
+    table = models.EligibilityMatrix.model_validate(response.json())
+    assert table.legal_review == "UNCONFIRMED" and table.version == eligibility.VERSION
+    shown = {(r.asset_class, r.mode, r.prices): r.allowed for r in table.items}
+    assert shown == {(r.asset_class, r.mode, r.prices): r.allowed for r in eligibility.matrix()}
+    assert world.client.get("/v1/eligibility").status_code == 401
