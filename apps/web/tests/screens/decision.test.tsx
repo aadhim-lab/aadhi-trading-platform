@@ -117,3 +117,37 @@ describe("signed copy (V3-28.08)", () => {
     expect(screen.queryByText(/is valid/)).not.toBeInTheDocument();
   });
 });
+
+describe("running a decision again (V3-13.15)", () => {
+  function proposed(): FakeApi {
+    const api = refused();
+    api.state.decisions[DECISION]!.passport.strategy_version = "sv_01jg2m4t6y8a0c2e4g6j8m0p2r";
+    return api;
+  }
+
+  it("is not offered for an order a person placed, which has no rules to run again", async () => {
+    renderScreen(<DecisionScreen decisionId={DECISION} />, refused());
+    expect(await screen.findByText("A person, by hand")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run it again" })).not.toBeInTheDocument();
+  });
+
+  it("asks for an evidence replay and says what it found", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<DecisionScreen decisionId={DECISION} />, proposed());
+    await user.click(await screen.findByRole("button", { name: "Run it again" }));
+    expect(await screen.findByText("Same decision again")).toBeInTheDocument();
+    expect(screen.getByText("The same inputs give the same decision.")).toBeInTheDocument();
+    expect(api.requests.find((item) => item.path === "/v1/replays")!.body).toEqual({ decision_id: DECISION, replay_type: "EVIDENCE", seed: 0 });
+  });
+
+  it("names what did not match", async () => {
+    const user = userEvent.setup();
+    const api = proposed();
+    api.state.replay = { status: "MISMATCHED", detail: "The replay gave another answer.", differences: ["net_edge"] };
+    renderScreen(<DecisionScreen decisionId={DECISION} />, api);
+    await user.click(await screen.findByRole("button", { name: "Run it again" }));
+    expect(await screen.findByText("Different decision")).toBeInTheDocument();
+    expect(screen.getByText(/Did not match: Net edge/)).toBeInTheDocument();
+    expect(screen.queryByText("Same decision again")).not.toBeInTheDocument();
+  });
+});

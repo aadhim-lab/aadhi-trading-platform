@@ -37,6 +37,21 @@ describe("markets screen", () => {
     expect(last.query.get("asset_class")).toBe("EQUITY");
   });
 
+  it("starts with the simulated market and searches everywhere", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<MarketsScreen />);
+    await screen.findByRole("table", { name: "Instruments" });
+    const asked = () => api.requests.filter((item) => item.path === "/v1/markets/instruments").at(-1)!.query;
+    expect(asked().get("venue")).toBe("SIM");
+    await user.click(screen.getByRole("button", { name: "Show every instrument" }));
+    await waitFor(() => expect(asked().get("venue")).toBeNull());
+    await user.click(await screen.findByRole("button", { name: "Show the simulated market" }));
+    await user.type(screen.getByLabelText("Search"), "INFY");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(asked().get("q")).toBe("INFY"));
+    expect(asked().get("venue")).toBeNull();
+  });
+
   it("keeps the list and says prices are missing when quotes fail", async () => {
     const { api } = renderScreen(<MarketsScreen />, undefined);
     api.failNext("GET", "/v1/markets/quotes", { status: 500, code: "INTERNAL" });

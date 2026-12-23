@@ -285,6 +285,9 @@ export interface InstrumentFilter {
   venue: string;
 }
 
+/** The venue whose instruments have prices and take paper orders. */
+export const PRICED_VENUE = "SIM";
+
 export function useInstruments(filter: InstrumentFilter) {
   const api = useApi();
   return useInfiniteQuery({
@@ -886,5 +889,26 @@ export function useCreateReport() {
     mutationFn: async ({ body, key }: { body: Schemas["ReportRequest"]; key: string }) =>
       unwrap(await api.POST("/v1/reports", { params: { header: { "Idempotency-Key": key } }, body })),
     onSettled: () => queries.invalidateQueries({ queryKey: ["reports"] }),
+  });
+}
+
+export function useCreateReplay() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["ReplayRequest"]; key: string }) =>
+      unwrap(await api.POST("/v1/replays", { params: { header: { "Idempotency-Key": key } }, body })),
+  });
+}
+
+/** Follows a replay until it has finished. One that finished at once is not asked for again. */
+export function useReplay(started: Schemas["ScenarioJob"] | undefined) {
+  const api = useApi();
+  const running = (job: Schemas["ScenarioJob"] | undefined) => job?.status === "QUEUED" || job?.status === "RUNNING";
+  return useQuery<Schemas["ScenarioJob"]>({
+    queryKey: ["replay", started?.replay_id],
+    enabled: running(started),
+    refetchInterval: (query) => (query.state.data && !running(query.state.data) ? false : 1_500),
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/replays/{replay_id}", { params: { path: { replay_id: started?.replay_id ?? "" } }, signal })),
   });
 }

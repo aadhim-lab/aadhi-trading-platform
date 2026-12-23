@@ -50,7 +50,7 @@ export function NewStrategyScreen() {
                   <div className="space-y-3 text-sm">
                     <p>{template.description}</p>
                     <Risks risks={template.risks} />
-                    <Button onClick={() => setChosen(template)} aria-label={`Use ${template.title}`}>
+                    <Button onClick={() => setChosen(template)} aria-label={`Use this: ${template.title}`}>
                       Use this
                     </Button>
                   </div>

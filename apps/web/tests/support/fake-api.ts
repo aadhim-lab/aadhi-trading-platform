@@ -87,6 +87,8 @@ export interface FakeState {
   costSummaries: Record<string, S["TcaSummary"]>;
   costReports: Record<string, S["TcaReport"][]>;
   reports: S["Report"][];
+  /** What running a decision again answers. */
+  replay: Partial<S["ScenarioJob"]>;
   strategies: S["Strategy"][];
   opportunities: S["DecisionEvidence"][];
   templates: S["StrategyTemplate"][];
@@ -282,6 +284,7 @@ export function seed(): FakeState {
     costSummaries: {},
     costReports: {},
     reports: [],
+    replay: {},
     strategies: [],
     opportunities: [],
     templates: [],
@@ -775,6 +778,22 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/tca/orders" && method === "GET") {
         return json({ items: state.costReports[url.searchParams.get("account_id") ?? ""] ?? [] } satisfies S["TcaReportPage"]);
+      }
+      if (path === "/v1/replays" && method === "POST") {
+        const input = body as S["ReplayRequest"];
+        const job: S["ScenarioJob"] = {
+          replay_id: id("rpl"),
+          decision_id: input.decision_id,
+          replay_type: input.replay_type,
+          status: "MATCHED",
+          input_manifest_hash: "d".repeat(64),
+          detail: "The same inputs give the same decision.",
+          differences: [],
+          created_at: T0,
+          simulated: true,
+          ...state.replay,
+        };
+        return remember(job, 202);
       }
       if (path === "/v1/reports" && method === "GET") return json({ items: state.reports } satisfies S["ReportPage"]);
       if (path === "/v1/reports" && method === "POST") {

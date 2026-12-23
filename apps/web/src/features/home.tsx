@@ -1,7 +1,9 @@
 "use client";
 
 import type { Schemas } from "@aadhi/contracts";
+import { TriangleAlert } from "lucide-react";
 import Link from "next/link";
+import type { Route } from "next";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -18,9 +20,11 @@ import {
   ORDER_STATE,
   copy,
   humanize,
+  reasonText,
+  riskCheckText,
 } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
-import { useBots, useHalts, useMe, useOrders, usePortfolio, useRiskEvents } from "@/lib/queries";
+import { PRICED_VENUE, useBots, useHalts, useInstruments, useMe, useOrders, usePortfolio, useQuotes, useRiskEvents, useRiskPolicy } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 import { PortfolioSummary } from "./portfolio-summary";
 
@@ -66,6 +70,7 @@ export function HomeScreen() {
         <Badge>{MODE[account.mode]} mode</Badge>
         {account.simulated ? <SimulatedBadge /> : null}
       </PageHeader>
+      <AttentionCard account={account} />
       <div className="grid gap-4 lg:grid-cols-3">
         <PortfolioCard accountId={id} />
         <TradingStatusCard />
@@ -74,6 +79,77 @@ export function HomeScreen() {
         <RiskDecisionsCard accountId={id} />
       </div>
     </>
+  );
+}
+
+/** What a person should look at first. Only what the services report; when nothing does, nothing is shown. */
+function AttentionCard({ account }: { account: Schemas["Account"] }) {
+  const id = account.account_id;
+  const orders = useOrders(id);
+  const portfolio = usePortfolio(id);
+  const policy = useRiskPolicy(id);
+  const bots = useBots(id);
+  const unknown = orders.data?.filter((order) => order.state === "UNKNOWN").length ?? 0;
+  const items: Array<{ key: string; text: string; href: Route; action: string }> = [];
+  if (account.kind === "PAPER" && policy.data === null) {
+    items.push({ key: "limits", text: "No risk limits are set, so no order can be placed yet.", href: "/risk", action: "Set limits" });
+  }
+  if (unknown > 0) {
+    items.push({
+      key: "unknown",
+      text: `The outcome of ${unknown === 1 ? "1 order" : `${unknown} orders`} is not known. Do not send it again.`,
+      href: "/trade",
+      action: "See orders",
+    });
+  }
+  if (portfolio.data?.reconciliation_status === "EXCEPTION") {
+    items.push({ key: "books", text: "The books of this account do not agree and need a review.", href: "/portfolio", action: "See portfolio" });
+  }
+  for (const bot of bots.data ?? []) {
+    if (bot.state === "HALTED" || bot.state === "ERROR") {
+      items.push({ key: bot.bot_id, text: `${bot.name}: ${bot.state_reason ?? BOT_STATE[bot.state]}`, href: "/risk", action: "See risk" });
+    }
+  }
+  if (items.length === 0) return null;
+  return (
+    <section aria-label="Needs your attention" className="mb-4 rounded-xl bg-warning-soft px-4 py-3 text-warning">
+      <h2 className="flex items-center gap-2 text-sm font-semibold">
+        <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
+        Needs your attention
+      </h2>
+      <ul className="mt-1 divide-y divide-warning/20">
+        {items.map((item) => (
+          <li key={item.key} className="flex flex-wrap items-center justify-between gap-x-4 py-1.5 text-sm">
+            <span>{item.text}</span>
+            <Link href={item.href} className="inline-flex min-h-11 items-center font-medium underline underline-offset-4 sm:min-h-0">
+              {item.action}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** How many of the simulated market's prices are current. Markets that are closed count as not current. */
+function PricesRow() {
+  const instruments = useInstruments({ q: "", assetClass: "", venue: PRICED_VENUE });
+  const ids = instruments.data?.pages[0]?.items.map((item) => item.instrument_id) ?? [];
+  const quotes = useQuotes(ids);
+  const current = quotes.data?.filter((quote) => quote.last && !quote.stale).length ?? 0;
+  return (
+    <li className="flex items-start justify-between gap-3">
+      <span>Simulated prices</span>
+      {instruments.isError || quotes.isError ? (
+        <Badge tone="warning">Unknown</Badge>
+      ) : !quotes.data ? (
+        <span className="text-fg-muted">Checking…</span>
+      ) : (
+        <Badge tone={current === 0 ? "warning" : "neutral"} title="The others are out of date, for example because their market is closed.">
+          {current} of {quotes.data.length} current
+        </Badge>
+      )}
+    </li>
   );
 }
 
@@ -125,6 +201,7 @@ function TradingStatusCard() {
             <Badge tone="positive">Not active</Badge>
           )}
         </li>
+        <PricesRow />
         <li className="flex items-start justify-between gap-3">
           <span>Live trading</span>
           <Badge tone="simulated">{me.data?.live_trading_enabled ? "On" : "Off"}</Badge>
@@ -271,7 +348,7 @@ export const RISK_COLUMNS: ReadonlyArray<Column<RiskDecision>> = [
   {
     key: "reasons",
     header: "Reasons",
-    cell: (decision) => decision.reason_codes.map(humanize).join(", ") || "None given",
+    cell: (decision) => decision.reason_codes.filter((code) => code !== "OK").map(reasonText).join(", ") || "Within the limits",
   },
   {
     key: "failed",
@@ -279,7 +356,7 @@ export const RISK_COLUMNS: ReadonlyArray<Column<RiskDecision>> = [
     cell: (decision) =>
       decision.checks
         .filter((check) => !check.passed)
-        .map((check) => humanize(check.check))
+        .map((check) => riskCheckText(check.check))
         .join(", ") || "None",
   },
   { key: "policy", header: "Policy version", numeric: true, cell: (decision) => decision.policy_version },
