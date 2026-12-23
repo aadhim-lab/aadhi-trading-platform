@@ -690,3 +690,149 @@ export function useVerifyExport() {
     },
   });
 }
+
+export function useStrategies() {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["strategies"] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["StrategyPage"]) => page.next_cursor ?? null,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/strategies", { params: { query: { limit: 50, ...(pageParam ? { cursor: pageParam } : {}) } }, signal }),
+      ),
+  });
+}
+
+export function useStrategy(strategyId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["strategy", strategyId] as const,
+    enabled: strategyId !== "",
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/strategies/{strategy_id}", { params: { path: { strategy_id: strategyId } }, signal })),
+  });
+}
+
+export function useStrategyTemplates() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["strategy-templates"] as const,
+    staleTime: 3_600_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/strategy-templates", { signal })).items,
+  });
+}
+
+/** Have rules or a description checked and read back. Nothing is saved. */
+export function usePreviewStrategy() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async (body: Schemas["StrategyPreviewRequest"]) => unwrap(await api.POST("/v1/strategies/preview", { body })),
+  });
+}
+
+export function useCreateStrategy() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["StrategyCreate"]; key: string }) =>
+      unwrap(await api.POST("/v1/strategies", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["strategies"] }),
+  });
+}
+
+/** Freeze rules as a version. A version never changes; new rules make a new one. */
+export function useCreateStrategyVersion(strategyId: string) {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["StrategyVersionCreate"]; key: string }) =>
+      unwrap(
+        await api.POST("/v1/strategies/{strategy_id}/versions", {
+          params: { path: { strategy_id: strategyId }, header: { "Idempotency-Key": key } },
+          body,
+        }),
+      ),
+    onSettled: async () => {
+      await queries.invalidateQueries({ queryKey: ["strategy", strategyId] });
+      await queries.invalidateQueries({ queryKey: ["strategies"] });
+    },
+  });
+}
+
+export function useSuspendStrategy(strategyId: string) {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async (key: string) =>
+      unwrap(
+        await api.POST("/v1/strategies/{strategy_id}/suspend", {
+          params: { path: { strategy_id: strategyId }, header: { "Idempotency-Key": key } },
+        }),
+      ),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["strategy", strategyId] }),
+  });
+}
+
+export function useCostModels() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["cost-models"] as const,
+    staleTime: 3_600_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/cost-models", { signal })).items,
+  });
+}
+
+const ACTIVE_BACKTEST: ReadonlySet<Schemas["Backtest"]["status"]> = new Set(["QUEUED", "RUNNING"]);
+
+export function useBacktests(strategyId: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["backtests", strategyId] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["BacktestPage"]) => page.next_cursor ?? null,
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((page) => page.items.some((item) => ACTIVE_BACKTEST.has(item.status))) ? 2_000 : false,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/backtests", {
+          params: { query: { strategy_id: strategyId, limit: 25, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useBacktest(backtestId: string) {
+  const api = useApi();
+  return useQuery<Schemas["Backtest"]>({
+    queryKey: ["backtest", backtestId],
+    refetchInterval: (query) => (query.state.data && !ACTIVE_BACKTEST.has(query.state.data.status) ? false : 1_500),
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/backtests/{backtest_id}", { params: { path: { backtest_id: backtestId } }, signal })),
+  });
+}
+
+export function useEquityCurve(backtestId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["equity-curve", backtestId] as const,
+    staleTime: 3_600_000,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/backtests/{backtest_id}/equity-curve", { params: { path: { backtest_id: backtestId } }, signal })),
+  });
+}
+
+export function useCreateBacktest() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["BacktestRequest"]; key: string }) =>
+      unwrap(await api.POST("/v1/backtests", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSettled: async () => {
+      await queries.invalidateQueries({ queryKey: ["backtests"] });
+      // A held-out period may have been locked with this run.
+      await queries.invalidateQueries({ queryKey: ["strategy"] });
+    },
+  });
+}
