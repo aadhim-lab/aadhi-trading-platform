@@ -1,0 +1,200 @@
+"use client";
+
+import { unwrap, type Schemas } from "@aadhi/contracts";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useApi } from "./api";
+
+/** How often live figures are re-read until the stream is connected. */
+const LIVE_MS = 10_000;
+
+export const keys = {
+  me: ["me"] as const,
+  accounts: ["accounts"] as const,
+  portfolio: (accountId: string) => ["portfolio", accountId] as const,
+  orders: (accountId: string) => ["orders", accountId] as const,
+  bots: (accountId: string) => ["bots", accountId] as const,
+  halts: ["halts"] as const,
+  riskEvents: (accountId: string) => ["risk-events", accountId] as const,
+  audit: (action: string) => ["audit", action] as const,
+};
+
+export function useMe() {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.me,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/me", { signal })),
+    staleTime: 60_000,
+  });
+}
+
+export function useAccounts() {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.accounts,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/accounts", { params: { query: { limit: 200 } }, signal })).items,
+    staleTime: 30_000,
+  });
+}
+
+export function usePortfolio(accountId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.portfolio(accountId ?? ""),
+    enabled: accountId !== null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/portfolio", {
+          params: { path: { account_id: accountId! } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useOrders(accountId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.orders(accountId ?? ""),
+    enabled: accountId !== null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/orders", { params: { query: { account_id: accountId!, limit: 100 } }, signal }))
+        .items,
+  });
+}
+
+export function useBots(accountId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.bots(accountId ?? ""),
+    enabled: accountId !== null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/bots", { params: { query: { account_id: accountId!, limit: 100 } }, signal })).items,
+  });
+}
+
+export function useHalts() {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.halts,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/risk/halts", { params: { query: { limit: 100 } }, signal })).items,
+  });
+}
+
+export function useRiskEvents(accountId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.riskEvents(accountId ?? ""),
+    enabled: accountId !== null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/risk/events", { params: { query: { account_id: accountId!, limit: 20 } }, signal }),
+      ).items,
+  });
+}
+
+export function useAuditEvents(action: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: keys.audit(action),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["AuditEventPage"]) => page.next_cursor ?? null,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/audit/events", {
+          params: {
+            query: { limit: 50, ...(action ? { action } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useCreateAccount() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["AccountCreate"]; key: string }) =>
+      unwrap(await api.POST("/v1/accounts", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSuccess: () => queries.invalidateQueries({ queryKey: keys.accounts }),
+  });
+}
+
+export function useCreateHalt() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["HaltCreate"]; key: string }) =>
+      unwrap(await api.POST("/v1/risk/halts", { params: { header: { "Idempotency-Key": key } }, body })),
+    // Whatever happened, read the halts again: the screen must show the server's truth.
+    onSettled: () => queries.invalidateQueries(),
+  });
+}
+
+export function useResumeHalt() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ haltId, body, key }: { haltId: string; body: Schemas["HaltResume"]; key: string }) =>
+      unwrap(
+        await api.POST("/v1/risk/halts/{halt_id}/resume", {
+          params: { path: { halt_id: haltId }, header: { "Idempotency-Key": key } },
+          body,
+        }),
+      ),
+    onSettled: () => queries.invalidateQueries(),
+  });
+}
+
+export function useInstrument(instrumentId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["instrument", instrumentId] as const,
+    staleTime: 3_600_000,
+    retry: false,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/markets/instruments/{instrument_id}", {
+          params: { path: { instrument_id: instrumentId } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useSessions() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["sessions"] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/sessions", { signal })).items,
+  });
+}
+
+export function useRevokeSession() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ sessionId, key }: { sessionId: string; key: string }) => {
+      const result = await api.DELETE("/v1/sessions/{session_id}", {
+        params: { path: { session_id: sessionId }, header: { "Idempotency-Key": key } },
+      });
+      if (result.error !== undefined) unwrap(result);
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["sessions"] }),
+  });
+}
+
+export function useAuditIntegrity() {
+  const api = useApi();
+  // Runs only when asked: it recomputes the whole hash chain on the server.
+  return useMutation({
+    mutationFn: async () => unwrap(await api.GET("/v1/audit/integrity")),
+  });
+}

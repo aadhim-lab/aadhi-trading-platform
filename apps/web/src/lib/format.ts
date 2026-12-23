@@ -1,0 +1,70 @@
+import { Decimal, Money, type MoneyWire } from "@aadhi/sdk";
+
+export type Sign = "gain" | "loss" | "flat";
+
+export function signOf(amount: Decimal): Sign {
+  if (amount.isZero) return "flat";
+  return amount.isNegative ? "loss" : "gain";
+}
+
+/** "₹1,250.50". Digits come from the exact decimal string, never from a float. */
+export function formatMoney(wire: MoneyWire, locale?: string): string {
+  return Money.fromWire(wire).format(locale);
+}
+
+/**
+ * A profit or loss amount with an explicit sign, so it never relies on colour:
+ * "+₹120.00", "−₹45.10", "₹0.00".
+ */
+export function formatSignedMoney(wire: MoneyWire, locale?: string): { text: string; sign: Sign } {
+  const money = Money.fromWire(wire);
+  const sign = signOf(money.amount);
+  const body = new Money(money.amount.abs(), money.currency).format(locale);
+  const prefix = sign === "gain" ? "+" : sign === "loss" ? "\u2212" : "";
+  return { text: `${prefix}${body}`, sign };
+}
+
+/** A quantity as the exact decimal the server sent, with grouping only on the whole part. */
+export function formatQuantity(value: string, locale = "en-IN"): string {
+  const decimal = Decimal.from(value);
+  const [whole = "0", fraction] = decimal.abs().toString().split(".");
+  const grouped = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(BigInt(whole));
+  const sign = decimal.isNegative && !decimal.isZero ? "\u2212" : "";
+  return fraction ? `${sign}${grouped}.${fraction}` : `${sign}${grouped}`;
+}
+
+/** True when the text is a plain positive decimal the API accepts, like "100000" or "0.5". */
+export function isPositiveDecimal(text: string): boolean {
+  if (!/^(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(text)) return false;
+  return !Decimal.from(text).isZero;
+}
+
+const DATE_TIME = new Intl.DateTimeFormat("en-IN", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+  timeZoneName: "short",
+});
+
+export function formatDateTime(iso: string): string {
+  return DATE_TIME.format(new Date(iso));
+}
+
+/** "just now", "12 s ago", "4 min ago", "3 h ago", "2 d ago". */
+export function formatAge(iso: string, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));
+  if (seconds < 5) return "just now";
+  if (seconds < 60) return `${seconds} s ago`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  return `${Math.floor(seconds / 86400)} d ago`;
+}
+
+/** A long ID or hash shortened for a table cell; the full value stays in the title. */
+export function shorten(value: string, head = 10, tail = 6): string {
+  return value.length <= head + tail + 1 ? value : `${value.slice(0, head)}…${value.slice(-tail)}`;
+}
