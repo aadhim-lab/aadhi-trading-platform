@@ -60,6 +60,15 @@ paths:
           description: New policy version.
           headers: { ETag: { $ref: '#/components/headers/ETag' } }
           content: { application/json: { schema: { $ref: '#/components/schemas/RiskPolicy' } } }
+  /v1/risk/status/{account_id}:
+    get:
+      operationId: getRiskStatus
+      summary: Today's loss and the fall from the peak of an account against its limits, from the same figures the risk check uses to refuse orders.
+      x-phase: beta
+      x-req: [V3-11.07]
+      parameters: [{ $ref: '#/components/parameters/AccountIdPath' }]
+      responses:
+        '200': { description: Status., content: { application/json: { schema: { $ref: '#/components/schemas/RiskStatus' } } } }
   /v1/risk/halts:
     get:
       operationId: listHalts
@@ -185,6 +194,27 @@ components:
         limits: { $ref: '#/components/schemas/RiskLimits' }
         effective_from: { $ref: '#/components/schemas/Timestamp' }
         created_by: { $ref: '#/components/schemas/Id' }
+    RiskStatus:
+      type: object
+      description: Where an account stands against its loss limits now. A figure that cannot be known is null and `unknown_reason` says why; it is never shown as zero.
+      required: [account_id, state, policy_version, day_start, time_zone, max_daily_loss, max_drawdown_pct, as_of, simulated]
+      additionalProperties: false
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        state: { type: string, enum: [OK, NEAR_LIMIT, REACHED, UNKNOWN], description: 'REACHED: a loss limit is reached and risk refuses new exposure. NEAR_LIMIT: 80% or more of a limit is used. UNKNOWN: the figures are not known, and risk refuses new exposure until they are.' }
+        unknown_reason: { type: string, nullable: true, enum: [ACCOUNT_VALUE_UNAVAILABLE, CURRENCY_NOT_SUPPORTED, null], description: Why the figures are null. Null when they are known. }
+        policy_version: { type: integer, minimum: 1 }
+        day_start: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When the risk day began. }
+        time_zone: { type: string, description: The time zone the risk day is counted in., example: Asia/Kolkata }
+        day_start_equity: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: What the account was worth when risk last saw it before the day began. The day's result is measured from it. }
+        equity: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        day_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Signed result of the day so far. }
+        daily_loss: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: "The day's loss. Zero when the day is up; never negative." }
+        max_daily_loss: { $ref: '#/components/schemas/Money' }
+        drawdown_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Fall from the highest equity risk has seen. A percentage.' }
+        max_drawdown_pct: { $ref: '#/components/schemas/DecimalString' }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
     MandateCreate:
       type: object
       required: [account_id, strategy_version_ids, instrument_ids, mode, max_capital, max_loss, expires_at]
