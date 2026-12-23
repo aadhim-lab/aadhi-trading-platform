@@ -1,0 +1,213 @@
+"use client";
+
+import { LogOut, OctagonX } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState, type ReactNode } from "react";
+import { SimulatedBadge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { EmergencyStopButton } from "@/features/emergency-stop";
+import { ApiProvider } from "@/lib/api";
+import { brand } from "@/lib/brand";
+import { cn } from "@/lib/cn";
+import { HALT_SCOPE, copy } from "@/lib/copy";
+import { useHalts, useMe } from "@/lib/queries";
+import { AccountProvider, useAccount } from "./account-context";
+import { Logo } from "./logo";
+import { isCurrent, visibleNav } from "./nav";
+
+function toSignIn(): void {
+  // A full page load on purpose: it drops everything this page held in memory.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign("/sign-in");
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <ApiProvider onSignedOut={toSignIn}>
+      <AccountProvider>
+        <Frame>{children}</Frame>
+      </AccountProvider>
+    </ApiProvider>
+  );
+}
+
+/** The layout every signed-in screen shares. Tests render it with their own providers. */
+export function Frame({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const me = useMe();
+  const items = visibleNav(me.data?.membership.roles);
+
+  return (
+    <div className="flex min-h-dvh flex-col lg:flex-row">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-raised focus:px-4 focus:py-2 focus:shadow-pop"
+      >
+        Skip to content
+      </a>
+
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-subtle lg:flex">
+        <Link href="/" className="flex h-16 items-center px-5">
+          <Logo className="h-8 w-auto" />
+        </Link>
+        <nav aria-label="Main" className="flex-1 space-y-1 px-3 py-2">
+          {items.map(({ href, label, icon: Icon }) => {
+            const current = isCurrent(href, pathname);
+            return (
+              <Link
+                key={href}
+                href={href}
+                aria-current={current ? "page" : undefined}
+                className={cn(
+                  "flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium",
+                  current ? "bg-accent-soft text-accent-text" : "text-fg-muted hover:bg-muted hover:text-fg",
+                )}
+              >
+                <Icon aria-hidden="true" className="size-4.5" />
+                {label}
+              </Link>
+            );
+          })}
+        </nav>
+        <p className="border-t border-line px-5 py-4 text-xs leading-relaxed text-fg-muted">{brand.legalNotice}</p>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <SimulationBar />
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-bg/95 px-4 backdrop-blur lg:h-16 lg:px-6">
+          <Link href="/" className="lg:hidden" aria-label={copy.home}>
+            <Logo variant="mark" className="size-8" />
+          </Link>
+          <AccountSwitcher />
+          <div className="ml-auto flex items-center gap-2">
+            <EmergencyStopButton compact />
+            <UserMenu />
+          </div>
+        </header>
+        <HaltBanner />
+        <main id="main" tabIndex={-1} className="flex-1 px-4 pt-5 pb-24 outline-none lg:px-6 lg:pb-10">
+          <div className="mx-auto w-full max-w-6xl">{children}</div>
+        </main>
+      </div>
+
+      <nav
+        aria-label="Main"
+        className="fixed inset-x-0 bottom-0 z-20 flex border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+      >
+        {items.map(({ href, label, icon: Icon }) => {
+          const current = isCurrent(href, pathname);
+          return (
+            <Link
+              key={href}
+              href={href}
+              aria-current={current ? "page" : undefined}
+              className={cn(
+                "flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[0.6875rem] font-medium",
+                current ? "text-accent-text" : "text-fg-muted",
+              )}
+            >
+              <Icon aria-hidden="true" className="size-5" />
+              <span className="max-w-full truncate">{label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
+
+/** On every signed-in screen: what you see is simulated (execution plan rule 7). */
+function SimulationBar() {
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 bg-simulated-soft px-4 py-1.5 text-xs font-medium text-simulated">
+      <SimulatedBadge className="bg-transparent px-0 font-bold uppercase tracking-wide" />
+      <span>
+        {copy.paperOnly}. {copy.liveOff}.
+      </span>
+    </div>
+  );
+}
+
+function AccountSwitcher() {
+  const { accounts, account, select, isLoading, error } = useAccount();
+  if (isLoading) return <span className="text-sm text-fg-muted">Loading accounts…</span>;
+  if (error) return <span className="text-sm text-negative">Accounts unavailable</span>;
+  const open = accounts?.filter((item) => item.status !== "CLOSED") ?? [];
+  if (open.length === 0 || !account) {
+    return (
+      <Link href="/accounts" className="text-sm font-medium text-accent-text underline underline-offset-4">
+        Create a paper account
+      </Link>
+    );
+  }
+  return (
+    <label className="flex min-w-0 items-center gap-2 text-sm">
+      <span className="sr-only sm:not-sr-only sm:text-fg-muted">Account</span>
+      <select
+        value={account.account_id}
+        onChange={(event) => select(event.target.value)}
+        className="min-h-11 max-w-[11rem] truncate rounded-lg border border-line-strong bg-raised px-2 text-sm font-medium sm:min-h-9 sm:max-w-xs"
+      >
+        {open.map((item) => (
+          <option key={item.account_id} value={item.account_id}>
+            {item.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function HaltBanner() {
+  const halts = useHalts();
+  const active = halts.data?.filter((halt) => halt.status === "ACTIVE") ?? [];
+  if (active.length === 0) return null;
+  const first = active[0]!;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-negative-soft px-4 py-2 text-sm text-negative lg:px-6">
+      <OctagonX aria-hidden="true" className="size-4 shrink-0" />
+      <p className="font-semibold">
+        Trading is stopped: {HALT_SCOPE[first.scope].toLowerCase()}
+        {active.length > 1 ? ` and ${active.length - 1} more` : ""}
+      </p>
+      <Link href="/risk" className="font-medium underline underline-offset-4">
+        Review on the Risk screen
+      </Link>
+    </div>
+  );
+}
+
+function UserMenu() {
+  const me = useMe();
+  const [leaving, setLeaving] = useState(false);
+
+  async function signOut() {
+    setLeaving(true);
+    try {
+      await fetch("/session/sign-out", { method: "POST" });
+    } finally {
+      toSignIn();
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      {me.data ? (
+        <Link href="/settings" className="hidden max-w-40 truncate text-sm font-medium hover:underline md:block">
+          {me.data.user.display_name}
+        </Link>
+      ) : null}
+      <Button
+        variant="ghost"
+        size="sm"
+        busy={leaving}
+        onClick={() => void signOut()}
+        icon={<LogOut aria-hidden="true" className="size-4" />}
+        aria-label={copy.signOut}
+      >
+        <span className="hidden xl:inline">{copy.signOut}</span>
+      </Button>
+    </div>
+  );
+}
