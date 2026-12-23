@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/loader.dart';
 import '../brand/app_theme.dart';
+import '../orders/order_flow.dart';
 import '../risk/authority.dart';
 import '../risk/limit_fields.dart';
 import '../session/session_controller.dart';
@@ -11,6 +12,7 @@ import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
 import 'emergency_stop.dart';
+import 'mandate_form.dart';
 import 'risk_forms.dart';
 
 /// Emergency stops, an account's limits, what bots may do, and the latest risk decisions.
@@ -238,6 +240,20 @@ class _AccountRiskState extends State<_AccountRisk> {
     if (mounted) await changed.load();
   }
 
+  /// A person who may approve it themselves goes straight on to review it.
+  Future<void> _propose() async {
+    final proposed = await Navigator.of(context).push(
+      MaterialPageRoute<api.Mandate>(
+        builder: (_) => MandateFormScreen(session: widget.session, account: widget.account),
+      ),
+    );
+    if (!mounted) return;
+    if (proposed != null && (widget.session.me?.canApprove(proposed) ?? false)) {
+      return _open(MandateScreen(session: widget.session, mandate: proposed, approve: true), _mandates);
+    }
+    await _mandates.load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final account = widget.account;
@@ -248,9 +264,18 @@ class _AccountRiskState extends State<_AccountRisk> {
         LoaderCard<List<api.Mandate>>(
           title: Strings.botPermissionsFor(account.name),
           loader: _mandates,
-          builder: (context, mandates) => mandates.isEmpty
-              ? const _Empty(Strings.noBot, Strings.noBotDetail)
-              : Column(children: [for (final m in mandates) _mandate(context, m)]),
+          builder: (context, mandates) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (mandates.isEmpty) const _Empty(Strings.noBot, Strings.noBotDetail),
+              for (final m in mandates) _mandate(context, m),
+              if (account.simulated && (widget.session.me?.canTrade ?? false))
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton(onPressed: _propose, child: const Text(Strings.newBotPermission)),
+                ),
+            ],
+          ),
         ),
         LoaderCard<List<api.RiskDecision>>(
           title: Strings.decisionsFor(account.name),
