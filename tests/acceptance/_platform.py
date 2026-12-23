@@ -1064,6 +1064,9 @@ class Workspace:
         again = await p.call("applyCostObservations", tca, json=analysed)
         assert again["applied"] == 0 and again["duplicates"] == again["received"], again
         terms = await p.call("getInstrument", self.manager, instrument_id=self.instrument)
+        # The simulated venue stamps a fill a moment ahead (its latency). A window cannot
+        # end in the future, so the fill is in it only once that moment has passed.
+        p.advance(seconds=1)
         now = p.market_clock()
         made = await p.call(
             "createCostCalibration", officer,
