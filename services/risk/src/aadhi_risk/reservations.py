@@ -385,7 +385,7 @@ async def preview_risk(
         verdict, policy = await _evaluate(conn, intent, book, facts, now)
         await conn.rollback()
     quote = facts[1].get(intent.instrument_id)
-    reserve = verdict.reserve
+    reserve = verdict.estimate
     return models.RiskPreview.model_validate(
         {
             "would_be_accepted": verdict.approved,
