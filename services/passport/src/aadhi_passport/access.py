@@ -7,8 +7,10 @@ service that proposes cannot also record a risk decision, an approval, an order 
     research  the candidate, its attestation and eligibility, the proposal, and a decision
               not to trade. VORO never approves.
     risk      the risk decision and the final decision, including an approval.
-    oms       order states and fills; and the candidate of an order a person placed by hand,
-              which has no strategy behind it (see ``is_manual_candidate``).
+    oms       order states and fills; the candidate of an order a person placed by hand,
+              which has no strategy behind it (see ``is_manual_candidate``); and the
+              candidate of an order a rule bot placed, which follows fixed rules and has no
+              forecast to validate (see ``is_rule_bot_candidate``).
     ledger    reconciliation.
 
 A correction may be recorded only by a service that could have recorded the event it
@@ -23,13 +25,16 @@ from typing import Any, Final
 from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.errors import ApiError
+from aadhi_sdk.ids import is_valid_id
 from aadhi_sdk.tokens import service_scope
 
 __all__ = [
+    "BOT_POLICY_PREFIX",
     "MANUAL_STRATEGY_PREFIX",
     "WRITERS",
     "check_writer",
     "is_manual_candidate",
+    "is_rule_bot_candidate",
     "services_of",
 ]
 
@@ -75,6 +80,28 @@ def is_manual_candidate(payload: Mapping[str, Any]) -> bool:
     )
 
 
+BOT_POLICY_PREFIX: Final = "bot-rules@"
+# A rule bot (grid, DCA, trend following and the like) acts on fixed rules. It has no
+# forecast, so besides the strategy claims it may not carry a forecast, a calibration or a
+# validator's verdict: nothing in its record may read as a model's judgement.
+_BOT_FORBIDDEN: Final = (*_STRATEGY_CLAIMS, "forecast_range", "calibration_ref", "validator_result")
+
+
+def _names_bot_rules(payload: Mapping[str, Any]) -> bool:
+    return str(payload.get("policy_version", "")).startswith(BOT_POLICY_PREFIX)
+
+
+def is_rule_bot_candidate(payload: Mapping[str, Any]) -> bool:
+    """A candidate that stands for an order a rule bot placed: its policy is
+    ``bot-rules@<n>``, its strategy version is the ID of a stored strategy version, and it
+    claims no model, signal, edge, confidence, forecast or validation."""
+    return (
+        _names_bot_rules(payload)
+        and is_valid_id(payload.get("strategy_version"), "strategy_version")
+        and all(payload.get(name) is None for name in _BOT_FORBIDDEN)
+    )
+
+
 def services_of(principal: Principal) -> frozenset[str]:
     """The platform services this token speaks for. Empty for a person."""
     if principal.actor_type != "SERVICE":
@@ -89,9 +116,14 @@ def _may_write(
     if event_type is T.CANDIDATE_ADMITTED:
         # A hand-placed order is admitted by the order manager and by nobody else; anything
         # that names the manual strategy but carries strategy claims is refused for all.
-        if is_manual_candidate(payload):
+        names_manual = str(payload.get("strategy_version", "")).startswith(MANUAL_STRATEGY_PREFIX)
+        if names_manual and _names_bot_rules(payload):
+            allowed = frozenset()  # an order is a person's or a bot's, not both
+        elif is_manual_candidate(payload) or is_rule_bot_candidate(payload):
             allowed = services & {"oms"}
-        elif str(payload.get("strategy_version", "")).startswith(MANUAL_STRATEGY_PREFIX):
+        elif names_manual or _names_bot_rules(payload):
+            # Names the manual strategy or the bot rules but carries claims that neither
+            # may make: refused for every service, the proposing one included.
             allowed = frozenset()
     if event_type is T.DECISION_MADE and payload.get("decision_code") not in _ABSTENTIONS:
         allowed &= {"risk"}
