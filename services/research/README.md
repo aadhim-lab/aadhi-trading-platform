@@ -38,6 +38,16 @@ The only fee schedule so far is `paper-assumed@1`: assumed, deliberately high co
 simulated venue, not any broker's tariff. A venue's own schedule is added to `ScheduleBook`
 when that venue is connected. 
 
+A candidate for venue `NSE` or `BSE` (shares and ETFs, in INR) is costed from the shared
+published schedule in `aadhi_sdk.fees`, the same one cost analysis uses, so both show the
+same charges for the same trade. A candidate does not say whether it is held overnight, so
+it is costed as a delivery trade bought and sold again, the dearer case, with the
+depository charge on the sale as its own line. Slippage is not a published rate and stays
+assumed; the recorded version names both (`zerodha-equity@2026-12-23+slippage-assumed@1`).
+The rates are read from the broker's public page and are not confirmed by the account
+owner. The evidence says so in `cost_basis`. A trade the published schedule does not cover
+(derivatives, another currency) gets no estimate, never zero. 
+
 VORO calls the Passport service at `AADHI_PASSPORT_URL` with this service's own token, which
 it gets from the control service (`AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET`). If any of the
 three is missing it refuses every submission. Only the strategy runtime's token
@@ -80,8 +90,15 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   kept and counted; `backtest.completed/v1` on finish. Prices come from the data service
   named by `AADHI_DATA_SERVICE_URL`, with the caller's token.
 
-Open: the PostgreSQL store (records are in memory until then), the message-bus sink for the
-outbox, and promotion and evaluations (Phase 2 operations). VORO's fee schedule and the
+- **Storage** (`strategy/pgstore.py`, `migrations/0003_strategy_backtest.sql`): strategies,
+  versions, backtests, curves and idempotency keys in PostgreSQL under row-level security,
+  on the same connection pool as VORO. A finished backtest and its event are written in one
+  transaction, and the outbox relay delivers the event. Without a database, memory is used
+  in development and tests; anywhere else the service is not ready and refuses the work. A
+  run cut off by a restart is closed as `FAILED` after 30 minutes, so it stops counting
+  against the tenant.
+
+Open: promotion and evaluations (Phase 2 operations). VORO's fee schedule and the
 backtest cost models are separate for now and should become one when the TCA service exists.
 
 ## Status

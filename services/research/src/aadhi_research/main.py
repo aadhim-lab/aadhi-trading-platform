@@ -20,8 +20,13 @@ from aadhi_research.backtest import api as backtest_api
 from aadhi_research.backtest.data import HttpMarketData, MarketData, UnavailableMarketData
 from aadhi_research.backtest.service import BacktestService
 from aadhi_research.strategy import api as strategy_api
+from aadhi_research.strategy.pgstore import PostgresResearchStore
 from aadhi_research.strategy.service import StrategyService
-from aadhi_research.strategy.store import InMemoryResearchStore, ResearchStore
+from aadhi_research.strategy.store import (
+    InMemoryResearchStore,
+    ResearchStore,
+    UnavailableResearchStore,
+)
 from aadhi_research.voro.api import build_router as build_voro_router
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import (
@@ -80,6 +85,20 @@ def market_from_env() -> tuple[MarketPort | None, httpx.AsyncClient | None]:
     return HttpMarketPort(client, tokens.token_for), client
 
 
+def research_store_from_env(candidate_store: CandidateStore | None = None) -> ResearchStore:
+    """PostgreSQL when ``AADHI_DATABASE_URL`` is set, on the connection pool VORO already
+    opened when there is one. Without it, memory in development and tests only; anywhere
+    else the store refuses every call rather than keep work it would lose at a restart."""
+    if isinstance(candidate_store, PostgresCandidateStore):
+        return PostgresResearchStore(candidate_store.database)
+    database = database_from_env(SERVICE)
+    if database is not None:
+        return PostgresResearchStore(database)
+    if os.environ.get("AADHI_ENV", "development") in _LOCAL_ENVIRONMENTS:
+        return InMemoryResearchStore()
+    return UnavailableResearchStore()
+
+
 def backtest_market_from_env() -> MarketData:
     """Prices for backtests, read from the data service with the caller's own token. The
     address is ``AADHI_DATA_SERVICE_URL``. Without it a deployed service uses the default
@@ -105,8 +124,8 @@ def create_app(
     (``store_from_env``, ``passport_from_env``). If it has no store or no Passport service
     it refuses every submission.
 
-    Without a ``store`` strategies and backtests are kept in memory, which suits development
-    only. Without a ``market`` prices are read from the data service named by
+    Without a ``store`` strategies and backtests are kept where ``research_store_from_env``
+    says. Without a ``market`` prices are read from the data service named by
     ``AADHI_DATA_SERVICE_URL`` (``backtest_market_from_env``)."""
     client: httpx.AsyncClient | None = None
     market_client: httpx.AsyncClient | None = None
@@ -129,7 +148,7 @@ def create_app(
         ping = getattr(candidate_store, "ping", None)
         return candidate_store is not None and (ping is None or bool(await ping()))
 
-    research_store = store or InMemoryResearchStore()
+    research_store = store or research_store_from_env(candidate_store)
     if market is None:
         market = backtest_market_from_env()
     options: dict[str, Any] = {"clock": clock} if clock is not None else {}
@@ -156,8 +175,13 @@ def create_app(
     if isinstance(candidate_store, PostgresCandidateStore):
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
         attach_relay(app, relay_from_env(SERVICE, candidate_store.database))
-    close = getattr(candidate_store, "close", None)
-    if close is not None:
+    # One pool may serve both stores; it is closed once.
+    closing: dict[int, Any] = {}
+    for kept in (candidate_store, research_store if store is None else None):
+        close = getattr(kept, "close", None)
+        if close is not None:
+            closing[id(getattr(kept, "database", kept))] = close
+    for close in closing.values():
         app.router.on_shutdown.append(close)
     return app
 

@@ -13,7 +13,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
@@ -54,6 +54,9 @@ MAX_POINTS: Final = 2_000
 MAX_FILLS: Final = 5_000
 _SECONDS: Final = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 _ACTIVE: Final = ("QUEUED", "RUNNING")
+# The work ceilings keep a run to minutes. A run still unfinished after this long was cut off,
+# for example by a restart of the service, and is closed as failed.
+STALE_AFTER: Final = timedelta(minutes=30)
 
 
 def _utc_now() -> datetime:
@@ -169,7 +172,10 @@ class BacktestService:
                 raise ApiError.validation(f"Cost model {cost.version} does not cover {instrument.symbol}.")  # fmt: skip
 
         earlier = await self._store.list_backtests(tenant, strategy.strategy_id)
-        active = [b for b in await self._store.list_backtests(tenant) if b.status.value in _ACTIVE]
+        everything = [
+            await self._settle(tenant, b) for b in await self._store.list_backtests(tenant)
+        ]
+        active = [b for b in everything if b.status.value in _ACTIVE]
         if len(active) >= MAX_ACTIVE_PER_TENANT:
             raise ApiError.rate_limited(30)
         backtest = models.Backtest(
@@ -223,15 +229,14 @@ class BacktestService:
             backtest.equity_curve_url = f"/v1/backtests/{backtest_id}/equity-curve"
             curve = {"segment": outcome.segment, "points": outcome.points, "fills": outcome.fills}
         backtest.finished_at = self._clock()
-        await self._store.put_backtest(tenant, backtest, curve)
+        self._sequence += 1
+        event = new_event("backtest.completed/v1", backtest, producer=SERVICE, correlation_id=backtest_id,
+                          sequence=self._sequence, tenant_id=tenant, event_time=backtest.finished_at)  # fmt: skip
+        # The result and the event that announces it are stored together.
+        await self._store.put_backtest(tenant, backtest, curve, event)
         if backtest.assessment is not None and backtest.assessment.verdict is models.BacktestVerdict.PASSES_RESEARCH_GATE:  # fmt: skip
             assert backtest.strategy_id is not None
             await self._strategies.mark_validated(tenant, backtest.strategy_id, backtest.request.strategy_version_id)  # fmt: skip
-        self._sequence += 1
-        await self._store.add_event(
-            new_event("backtest.completed/v1", backtest, producer=SERVICE, correlation_id=backtest_id,
-                      sequence=self._sequence, tenant_id=tenant, event_time=backtest.finished_at)
-        )  # fmt: skip
 
     async def _simulate(
         self, principal: Principal, token: str, backtest: models.Backtest
@@ -295,13 +300,30 @@ class BacktestService:
         backtest = await self._store.get_backtest(principal.tenant_id, backtest_id)
         if backtest is None:
             raise ApiError.not_found("Backtest")
+        return await self._settle(principal.tenant_id, backtest)
+
+    async def _settle(self, tenant: str, backtest: models.Backtest) -> models.Backtest:
+        """Close a run that was cut off. Nothing will finish it, and left as it is it would
+        count against the tenant's running tests for ever."""
+        if backtest.status.value not in _ACTIVE:
+            return backtest
+        now = self._clock()
+        if now - backtest.created_at < STALE_AFTER:
+            return backtest
+        backtest.status = type(backtest.status)("FAILED")
+        backtest.failure_reason = "The backtest was interrupted before it finished. Start it again."
+        backtest.finished_at = now
+        await self._store.put_backtest(tenant, backtest)
         return backtest
 
     async def list(
         self, principal: Principal, strategy_id: str | None, cursor: str | None, limit: int
     ) -> models.BacktestPage:
         require_read(principal)
-        found = await self._store.list_backtests(principal.tenant_id, strategy_id)
+        found = [
+            await self._settle(principal.tenant_id, b)
+            for b in await self._store.list_backtests(principal.tenant_id, strategy_id)
+        ]
         items, following = page(found, [b.backtest_id for b in found], cursor, limit)
         return models.BacktestPage(items=items, next_cursor=following, simulated=True)
 

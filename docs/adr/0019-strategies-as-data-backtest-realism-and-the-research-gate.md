@@ -71,5 +71,6 @@ that cannot be reproduced. The owner handed the technical decisions to the build
   margin are not modelled; a strategy that needs them cannot be expressed yet.
 - The gate's thresholds are a fixed first version, not a calibrated one. Changing them means
   a new gate version, and results name the version that judged them.
-- Strategies and backtests are kept in memory until the PostgreSQL store is added; the
-  running service loses them on restart until then.
+- Strategies and backtests are kept in PostgreSQL. A backtest runs inside the service
+  process, so a restart cuts a running one off; it is closed as failed after 30 minutes and
+  has to be started again.
