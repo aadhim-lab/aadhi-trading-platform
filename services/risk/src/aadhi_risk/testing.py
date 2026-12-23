@@ -62,6 +62,9 @@ class FakeMarket:
         self.instruments: dict[str, models.Instrument] = {}
         self.prices: dict[str, tuple[Decimal, Decimal]] = {}
         self.stale: set[str] = set()
+        self.liquidity: dict[str, dict[str, str]] = {}
+        """Per instrument, any of ``bid_size``, ``ask_size`` and ``volume``. A feed that
+        gives none of them is the default."""
         self.quote_age = timedelta(0)
         self.down = False
 
@@ -131,6 +134,7 @@ class FakeMarket:
                     "data_source": "SYNTHETIC",
                     "sequence": 1,
                 }
+                | self.liquidity.get(instrument_id, {})
             )
         return found
 

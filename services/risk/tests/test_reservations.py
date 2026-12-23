@@ -454,3 +454,22 @@ def test_placing_and_cancelling_over_and_over_is_stopped(world: World) -> None:
     live = world.sql("SELECT reservation_id FROM reservations WHERE account_id = %s AND status = 'HELD' ORDER BY created_at LIMIT 1", [world.account])[0][0]  # fmt: skip
     assert world.step(live, "release", reason="CANCELED").status_code == 200
     assert failed(world.reserve(quantity="1", limit_price="99.00")) == {"orders_per_instrument_per_day"}  # fmt: skip
+
+
+@pytest.mark.req("V3-11.06")
+def test_risk_reads_size_and_volume_from_the_feed_and_refuses_what_the_market_cannot_take(world: World) -> None:  # fmt: skip
+    world.set_policy()
+    world.h.market.liquidity[world.instrument] = {"bid_size": "40", "ask_size": "40", "volume": "300"}  # fmt: skip
+    large = world.reserve(type="MARKET", quantity="41")
+    assert large["outcome"] == "REJECTED"
+    assert failed(large) == {"max_depth_participation_pct", "max_volume_participation_pct"}
+    assert large["reason_codes"] == ["RISK_LIMIT"] and large["simulated"] is True
+    shown = {c["check"]: c for c in large["checks"]}
+    assert shown["max_depth_participation_pct"]["observed"] == "102.5000"
+    assert world.reserve(type="MARKET", quantity="30")["outcome"] == "APPROVED"
+    # Where the platform requires the figures, a feed that leaves them out is a refusal.
+    del world.h.market.liquidity[world.instrument]
+    assert world.reserve(type="MARKET", quantity="1")["outcome"] == "APPROVED"
+    world.h.risk.settings = Settings(require_liquidity_data=True)
+    blind = world.reserve(type="MARKET", quantity="1")
+    assert blind["outcome"] == "REJECTED" and blind["reason_codes"] == ["STALE_DATA"]
