@@ -1,6 +1,240 @@
 # Owner: services/control (WP-02). Sign-in, tenants, roles, accounts, audit, brand.
-# WP-02 adds the sign-in and MFA flows here.
+#
+# Sign-in in short (docs/adr/0011-sign-in-sessions-and-service-identity.md):
+#   1. acceptInvitation   the invited person sets a name and a password (the beta is by invitation)
+#   2. signIn             email and password; never returns API tokens, only a short-lived mfa_token
+#   3. startTotpEnrolment + confirmTotpEnrolment   first sign-in: enrol an authenticator app
+#      verifyMfa          later sign-ins: a code from the app, or a recovery code
+#   4. refreshSession     rotates the refresh token; a reused one revokes the whole session
+#   5. signOut            revokes the session
+# Every API access token therefore belongs to a session that passed multi-factor sign-in.
 paths:
+  /v1/auth/jwks:
+    get:
+      operationId: getJwks
+      summary: Public keys that verify access tokens. Every service reads these.
+      security: []
+      x-phase: beta
+      x-req: [V3-06.01]
+      responses:
+        '200': { description: Key set., content: { application/json: { schema: { $ref: '#/components/schemas/Jwks' } } } }
+  /v1/auth/invitations/accept:
+    post:
+      operationId: acceptInvitation
+      summary: Accept an invitation by setting a display name and a password.
+      security: []
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-06.01, V3-03.07]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/InvitationAccept' } } } }
+      responses:
+        '201': { description: 'Account created. Sign in next.', content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+  /v1/auth/sign-in:
+    post:
+      operationId: signIn
+      summary: 'First step of sign-in: email and password. Returns an mfa_token for the second step, never API tokens.'
+      security: []
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-06.01, V3-15.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SignInRequest' } } } }
+      responses:
+        '200': { description: Password accepted. A second factor is needed., content: { application/json: { schema: { $ref: '#/components/schemas/SignInResult' } } } }
+  /v1/auth/mfa/totp:
+    post:
+      operationId: startTotpEnrolment
+      summary: 'First sign-in only: get the secret to add to an authenticator app.'
+      security: []
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-15.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TotpEnrolmentStart' } } } }
+      responses:
+        '200': { description: Secret to enrol., content: { application/json: { schema: { $ref: '#/components/schemas/TotpEnrolment' } } } }
+  /v1/auth/mfa/totp/confirm:
+    post:
+      operationId: confirmTotpEnrolment
+      summary: Confirm the authenticator app with a code. Returns recovery codes once, and the session tokens.
+      security: []
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-15.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TotpEnrolmentConfirm' } } } }
+      responses:
+        '200': { description: Enrolled and signed in., content: { application/json: { schema: { $ref: '#/components/schemas/TotpEnrolmentResult' } } } }
+  /v1/auth/mfa/verify:
+    post:
+      operationId: verifyMfa
+      summary: 'Second step of sign-in: a code from the authenticator app, or one recovery code.'
+      security: []
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-15.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MfaVerify' } } } }
+      responses:
+        '200': { description: Signed in., content: { application/json: { schema: { $ref: '#/components/schemas/TokenPair' } } } }
+  /v1/auth/refresh:
+    post:
+      operationId: refreshSession
+      summary: Exchange a refresh token for new tokens. The old refresh token stops working; using it again revokes the session.
+      security: []
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-06.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RefreshRequest' } } } }
+      responses:
+        '200': { description: New tokens., content: { application/json: { schema: { $ref: '#/components/schemas/TokenPair' } } } }
+  /v1/auth/sign-out:
+    post:
+      operationId: signOut
+      summary: Revoke the session the refresh token belongs to. Always answers 204.
+      security: []
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-06.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RefreshRequest' } } } }
+      responses:
+        '204': { description: Signed out. }
+  /v1/auth/step-up:
+    post:
+      operationId: stepUp
+      summary: Confirm a fresh authenticator code before a sensitive change. Lasts a few minutes for this session.
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-15.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StepUp' } } } }
+      responses:
+        '200': { description: Confirmed., content: { application/json: { schema: { $ref: '#/components/schemas/StepUpResult' } } } }
+  /v1/auth/password:
+    post:
+      operationId: changePassword
+      summary: Change the password. Needs step-up. Signs out every other session.
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-15.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PasswordChange' } } } }
+      responses:
+        '204': { description: Changed. }
+  /v1/sessions:
+    get:
+      operationId: listSessions
+      summary: The caller's own sessions and devices.
+      x-phase: beta
+      x-req: [V3-06.01]
+      responses:
+        '200': { description: Sessions., content: { application/json: { schema: { $ref: '#/components/schemas/SessionList' } } } }
+  /v1/sessions/{session_id}:
+    delete:
+      operationId: revokeSession
+      summary: Sign one of the caller's own sessions out.
+      x-phase: beta
+      x-req: [V3-06.01]
+      parameters: [{ name: session_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '204': { description: Revoked. }
+  /v1/tenant:
+    get:
+      operationId: getTenant
+      summary: The caller's workspace.
+      x-phase: beta
+      x-req: [V3-06.01]
+      responses:
+        '200': { description: Workspace., content: { application/json: { schema: { $ref: '#/components/schemas/Tenant' } } } }
+  /v1/members:
+    get:
+      operationId: listMembers
+      summary: People in the workspace with their roles and account assignments. Workspace administrators only.
+      x-phase: beta
+      x-req: [V3-03.07, V3-03.10]
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Members., content: { application/json: { schema: { $ref: '#/components/schemas/MemberPage' } } } }
+  /v1/members/{user_id}:
+    delete:
+      operationId: removeMember
+      summary: Remove a person from the workspace and sign them out everywhere. Needs step-up.
+      x-phase: beta
+      x-req: [V3-03.07]
+      parameters: [{ $ref: '#/components/parameters/UserIdPath' }]
+      responses:
+        '204': { description: Removed. }
+  /v1/members/{user_id}/roles:
+    put:
+      operationId: replaceMemberRoles
+      summary: Set a member's roles. Needs step-up. Nobody changes their own roles, and conflicting duties are refused.
+      x-phase: beta
+      x-req: [V3-03.07, V3-03.10, V3-03.11]
+      parameters: [{ $ref: '#/components/parameters/UserIdPath' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MemberRolesReplace' } } } }
+      responses:
+        '200': { description: Updated member., content: { application/json: { schema: { $ref: '#/components/schemas/Member' } } } }
+  /v1/members/{user_id}/accounts:
+    put:
+      operationId: replaceMemberAccounts
+      summary: Set which accounts a member may act on. Needs step-up.
+      x-phase: beta
+      x-req: [V3-03.07, V3-03.10]
+      parameters: [{ $ref: '#/components/parameters/UserIdPath' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MemberAccountsReplace' } } } }
+      responses:
+        '200': { description: Updated member., content: { application/json: { schema: { $ref: '#/components/schemas/Member' } } } }
+  /v1/invitations:
+    get:
+      operationId: listInvitations
+      summary: Invitations to the workspace. Workspace administrators only.
+      x-phase: beta
+      x-req: [V3-03.07]
+      responses:
+        '200': { description: Invitations., content: { application/json: { schema: { $ref: '#/components/schemas/InvitationList' } } } }
+    post:
+      operationId: createInvitation
+      summary: Invite a person to the workspace with roles. The invitation token is shown once.
+      x-phase: beta
+      x-req: [V3-03.07]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/InvitationCreate' } } } }
+      responses:
+        '201': { description: Invitation with its one-time token., content: { application/json: { schema: { $ref: '#/components/schemas/InvitationIssued' } } } }
+  /v1/invitations/{invitation_id}:
+    delete:
+      operationId: revokeInvitation
+      summary: Withdraw an invitation that was not accepted yet.
+      x-phase: beta
+      x-req: [V3-03.07]
+      parameters: [{ name: invitation_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '204': { description: Withdrawn. }
+  /v1/audit/integrity:
+    get:
+      operationId: verifyAuditTrail
+      summary: Recompute the hash chain of the workspace's audit trail and report whether it is intact.
+      x-phase: beta
+      x-req: [V3-15.02]
+      responses:
+        '200': { description: Result of the check., content: { application/json: { schema: { $ref: '#/components/schemas/AuditIntegrity' } } } }
+  /internal/v1/service-tokens:
+    post:
+      operationId: issueServiceToken
+      summary: A service proves its own identity and gets a short-lived token to act for one tenant. Not reachable from outside.
+      security: []
+      x-internal: true
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-06.25]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ServiceTokenGrant' } } } }
+      responses:
+        '200': { description: Service token., content: { application/json: { schema: { $ref: '#/components/schemas/ServiceToken' } } } }
+  /internal/v1/audit/events:
+    post:
+      operationId: recordAuditEvent
+      summary: Another service appends a record to the audit trail of the tenant in its service token.
+      x-internal: true
+      x-phase: beta
+      x-req: [V3-15.02, V3-06.15]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AuditEventDraft' } } } }
+      responses:
+        '201': { description: Recorded., content: { application/json: { schema: { $ref: '#/components/schemas/AuditEvent' } } } }
   /v1/brand:
     get:
       operationId: getBrand
@@ -22,6 +256,7 @@ paths:
       operationId: listAccounts
       summary: Trading accounts (paper or imported) the caller may see.
       x-phase: beta
+      x-req: [V3-03.10, V3-13.13]
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/Limit' }
@@ -31,6 +266,7 @@ paths:
       operationId: createAccount
       summary: Create a paper account or an import-only account.
       x-phase: beta
+      x-req: [V3-03.10, V3-13.13]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AccountCreate' } } } }
       responses:
         '201': { description: Created., content: { application/json: { schema: { $ref: '#/components/schemas/Account' } } } }
@@ -39,6 +275,7 @@ paths:
       operationId: getAccount
       summary: One account.
       x-phase: beta
+      x-req: [V3-03.10, V3-13.13]
       parameters: [{ $ref: '#/components/parameters/AccountIdPath' }]
       responses:
         '200': { description: Account., content: { application/json: { schema: { $ref: '#/components/schemas/Account' } } } }
@@ -65,6 +302,7 @@ paths:
       operationId: listAuditEvents
       summary: Append-only audit trail for the tenant.
       x-phase: beta
+      x-req: [V3-15.02, V3-06.15]
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/Limit' }
@@ -90,7 +328,246 @@ paths:
       responses:
         '200': { description: Unit economics., content: { application/json: { schema: { $ref: '#/components/schemas/UnitEconomics' } } } }
 components:
+  parameters:
+    UserIdPath:
+      name: user_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
   schemas:
+    Jwk:
+      type: object
+      description: One public key (RFC 8037, Ed25519).
+      required: [kty, crv, x, kid, alg, use]
+      properties:
+        kty: { type: string, enum: [OKP] }
+        crv: { type: string, enum: [Ed25519] }
+        x: { type: string }
+        kid: { type: string }
+        alg: { type: string, enum: [EdDSA] }
+        use: { type: string, enum: [sig] }
+    Jwks:
+      type: object
+      required: [keys]
+      properties:
+        keys: { type: array, items: { $ref: '#/components/schemas/Jwk' } }
+    InvitationAccept:
+      type: object
+      required: [invitation_token, display_name, password]
+      additionalProperties: false
+      properties:
+        invitation_token: { type: string, minLength: 20, maxLength: 200 }
+        display_name: { type: string, minLength: 1, maxLength: 80 }
+        password: { type: string, minLength: 12, maxLength: 128, description: 'At least 12 characters. Common passwords and the email address are refused.' }
+    SignInRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 1, maxLength: 128 }
+        device_name: { type: string, maxLength: 80, description: 'Shown in the list of sessions, for example "Pixel 9" or "Chrome on Windows".' }
+    MfaMethod:
+      type: string
+      enum: [TOTP, RECOVERY_CODE]
+    SignInResult:
+      type: object
+      description: The password was right. Continue with verifyMfa, or with startTotpEnrolment when no authenticator app is enrolled yet.
+      required: [status, mfa_token, mfa_token_expires_in, methods]
+      properties:
+        status: { type: string, enum: [MFA_REQUIRED, MFA_ENROLMENT_REQUIRED] }
+        mfa_token: { type: string, description: Short-lived token for the second step only. It is not an API token. }
+        mfa_token_expires_in: { type: integer, description: Seconds. }
+        methods: { type: array, items: { $ref: '#/components/schemas/MfaMethod' } }
+    TotpEnrolmentStart:
+      type: object
+      required: [mfa_token]
+      additionalProperties: false
+      properties:
+        mfa_token: { type: string, maxLength: 2000 }
+    TotpEnrolment:
+      type: object
+      required: [secret, otpauth_uri, digits, period_seconds]
+      properties:
+        secret: { type: string, description: Base32 secret to type into an authenticator app. }
+        otpauth_uri: { type: string, description: 'The same secret as an otpauth URI, for a QR code drawn on the device.' }
+        digits: { type: integer }
+        period_seconds: { type: integer }
+    TotpEnrolmentConfirm:
+      type: object
+      required: [mfa_token, code]
+      additionalProperties: false
+      properties:
+        mfa_token: { type: string, maxLength: 2000 }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    TotpEnrolmentResult:
+      type: object
+      required: [tokens, recovery_codes]
+      properties:
+        tokens: { $ref: '#/components/schemas/TokenPair' }
+        recovery_codes: { type: array, items: { type: string }, description: Shown once. Each works one time when the authenticator app is not available. }
+    MfaVerify:
+      type: object
+      description: Send exactly one of code and recovery_code.
+      required: [mfa_token]
+      additionalProperties: false
+      properties:
+        mfa_token: { type: string, maxLength: 2000 }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+        recovery_code: { type: string, maxLength: 32 }
+    TokenPair:
+      type: object
+      required: [access_token, token_type, expires_in, refresh_token, refresh_expires_in, session_id]
+      properties:
+        access_token: { type: string, description: Send as the bearer token. Claims are described by AccessTokenClaims. }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, description: Seconds until the access token expires. }
+        refresh_token: { type: string, description: Opaque. Single use; each refresh returns a new one. }
+        refresh_expires_in: { type: integer, description: Seconds until the refresh token expires if it is not used. }
+        session_id: { $ref: '#/components/schemas/Id' }
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      additionalProperties: false
+      properties:
+        refresh_token: { type: string, maxLength: 400 }
+    StepUp:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    StepUpResult:
+      type: object
+      required: [step_up_expires_in]
+      properties:
+        step_up_expires_in: { type: integer, description: Seconds during which sensitive changes are allowed for this session. }
+    PasswordChange:
+      type: object
+      required: [current_password, new_password]
+      additionalProperties: false
+      properties:
+        current_password: { type: string, minLength: 1, maxLength: 128 }
+        new_password: { type: string, minLength: 12, maxLength: 128 }
+    Session:
+      type: object
+      required: [session_id, created_at, last_used_at, expires_at, current]
+      properties:
+        session_id: { $ref: '#/components/schemas/Id' }
+        device_name: { type: string, nullable: true }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        last_used_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+        current: { type: boolean, description: True for the session making this request. }
+    SessionList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Session' } }
+    Member:
+      type: object
+      required: [user, roles, account_ids, joined_at]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        account_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        joined_at: { $ref: '#/components/schemas/Timestamp' }
+    MemberPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Member' } }
+        next_cursor: { type: string, nullable: true }
+    MemberRolesReplace:
+      type: object
+      required: [roles]
+      additionalProperties: false
+      properties:
+        roles: { type: array, minItems: 1, maxItems: 9, uniqueItems: true, items: { $ref: '#/components/schemas/Role' } }
+    MemberAccountsReplace:
+      type: object
+      required: [account_ids]
+      additionalProperties: false
+      properties:
+        account_ids: { type: array, maxItems: 200, uniqueItems: true, items: { $ref: '#/components/schemas/Id' } }
+    InvitationCreate:
+      type: object
+      required: [email, roles]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        roles: { type: array, minItems: 1, maxItems: 9, uniqueItems: true, items: { $ref: '#/components/schemas/Role' } }
+    Invitation:
+      type: object
+      required: [invitation_id, email, roles, status, created_at, expires_at]
+      properties:
+        invitation_id: { $ref: '#/components/schemas/Id' }
+        email: { type: string, format: email }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        status: { type: string, enum: [PENDING, ACCEPTED, REVOKED, EXPIRED] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+    InvitationIssued:
+      type: object
+      required: [invitation, invitation_token]
+      properties:
+        invitation: { $ref: '#/components/schemas/Invitation' }
+        invitation_token: { type: string, description: Shown once. Give it to the invited person over a channel you trust. }
+    InvitationList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Invitation' } }
+    AuditIntegrity:
+      type: object
+      required: [intact, records_checked]
+      properties:
+        intact: { type: boolean }
+        records_checked: { type: integer }
+        head_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        first_broken_audit_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+    ServiceTokenGrant:
+      type: object
+      description: Internal only. The tenant named here is the one exception to "the tenant comes from the token" and exists because this call is what creates the token; the caller is a platform service that proved its identity, never a client.
+      required: [service, service_secret, tenant_id]
+      additionalProperties: false
+      properties:
+        service: { type: string, pattern: '^[a-z]{2,20}$' }
+        service_secret: { type: string, minLength: 32, maxLength: 200 }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+    ServiceToken:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer }
+    AuditEventDraft:
+      type: object
+      required: [actor_id, actor_type, action, resource_type, correlation_id]
+      additionalProperties: false
+      properties:
+        actor_id: { type: string, maxLength: 128 }
+        actor_type: { type: string, enum: [USER, SERVICE, SYSTEM] }
+        action: { type: string, pattern: '^[a-z_]+(\.[a-z_]+)+$', maxLength: 80, example: risk.halt.created }
+        resource_type: { type: string, maxLength: 64 }
+        resource_id: { type: string, maxLength: 128, nullable: true }
+        correlation_id: { type: string, maxLength: 128 }
+        before: { type: object, additionalProperties: true, nullable: true }
+        after: { type: object, additionalProperties: true, nullable: true }
+    AccountOpened:
+      type: object
+      description: A new account, for the services that keep books and limits for it.
+      required: [account_id, tenant_id, kind, base_currency, mode, simulated, opened_at]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        kind: { $ref: '#/components/schemas/AccountKind' }
+        base_currency: { $ref: '#/components/schemas/Currency' }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
+        starting_cash: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Simulated opening balance of a paper account. }
+        opened_at: { $ref: '#/components/schemas/Timestamp' }
     Brand:
       type: object
       required: [company_name, product_name, domain, colors, logos]
@@ -253,4 +730,10 @@ x-events:
     payload: AuditEvent
     partition_key: tenant_id
     classification: RESTRICTED
+    tenant_scoped: true
+  account.opened/v1:
+    description: An account was created. Paper accounts carry their simulated opening balance.
+    payload: AccountOpened
+    partition_key: account_id
+    classification: CONFIDENTIAL
     tenant_scoped: true
