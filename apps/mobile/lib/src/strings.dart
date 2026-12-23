@@ -180,6 +180,76 @@ abstract final class Strings {
   static const totalQuantity = 'Total quantity';
   static const changeNotConfirmed =
       'No answer came back, so the change may or may not have been made. Go back and look at your orders before changing anything again.';
+  static const opportunities = 'Opportunities';
+  static const opportunity = 'Opportunity';
+  static const opportunitiesIntro =
+      'Trades that strategies put forward and what the checks decided, including every one declined.';
+  static const decisionLabel = 'Decision';
+  static const allDecisions = 'All';
+  static const noOpportunities = 'Nothing put forward yet';
+  static const noOpportunitiesDetail = 'They appear here once a strategy runs on this account.';
+  static const noOpportunitiesHere = 'Nothing with this decision';
+  static const estimatesNote =
+      'The amounts are estimates made before any trade. They are not results and not a promise.';
+  static const sentToRisk = 'Sent to the risk check';
+  static const whatWasDecided = 'What was decided';
+  static const missingThen = 'Missing when it was decided';
+  static const estimateBefore = 'Estimate before the trade';
+  static const beforeCosts = 'Expected before costs';
+  static const allCosts = 'All costs';
+  static const afterCosts = 'Expected after costs';
+  static const cautiousAfterCosts = 'Cautious estimate after costs';
+  static const afterUncertainty = 'After allowing for uncertainty';
+  static const leastAccepted = 'Least that is accepted';
+  static const notWorkedOut = 'Not worked out';
+  static const notGiven = 'Not given';
+  static const basedOn = 'What it was based on';
+  static const middlePrice = 'Middle price';
+  static const forecastPrice = 'Forecast price';
+  static String forecastRange(String expected, String low, String high) => '$expected ($low to $high)';
+  static const confidence = 'Confidence, from 0 to 1';
+  static const seenAt = 'Seen at';
+  static const validUntil = 'Valid until';
+  static const strategyVersion = 'Strategy version';
+  static const secondCheck = 'Second check';
+  static const secondCheckAgreed = 'A separate check went through the same evidence and agreed with the decision.';
+  static const secondCheckDisagreed = 'A separate check did not agree with the decision.';
+  static const noSecondCheck = 'No second check was recorded.';
+  static String secondCheckAt(String when) =>
+      'Checked $when. This does not approve the trade; the risk check decides that.';
+
+  static const costs = 'Costs';
+  static const whatTradingCost = 'What trading cost';
+  static const noCosts = 'No costs yet';
+  static const noCostsDetail = 'They appear after the first trade of this account.';
+  static String chargesIn(String currency) => 'Charges in $currency';
+  static String partEstimated(String amount) => '$amount of this is an estimate, not confirmed.';
+  static String leftOut(int count) => count == 1
+      ? '1 order with unknown charges is not included.'
+      : '$count orders with unknown charges are not included.';
+  static const tradedValue = 'Traded value';
+  static const chargesAgainstValue = 'Charges against traded value';
+  static const bpsNote = '100 bps is 1%.';
+  static String bps(String value) => '$value bps';
+  static const ordersCounted = 'Orders counted';
+  static const unknownAmount = 'Not known';
+  static const scheduleNote = 'Estimated charges use these rates. Your contract note is the authority.';
+  static const costOfEachOrder = 'Cost of each order';
+  static const noOrderAnalysed = 'No order has been analysed yet';
+  static const whatOrderCost = 'What this order cost';
+  static const charges = 'Charges';
+  static const chargesUnknown = 'The charges of this order are not known. They are not zero.';
+  static const chargesSource = 'Source of the charges';
+  static const againstMarket = 'Against the market price when the order was placed';
+  static const againstMarketDetail = 'A positive amount is a cost to you. A negative amount is in your favour.';
+  static const priceMoved = 'Price moved before filling';
+  static const partNotFilled = 'Cost of the part not filled';
+  static const totalShortfall = 'Total shortfall';
+  static const whatWasAssumed = 'What was assumed';
+  static String calculated(String coverage, String when, String model) => '$coverage. Calculated $when, model $model.';
+  static const comparableGroups = 'Comparable groups';
+  static String ordersInGroup(int count) => count == 1 ? '1 order' : '$count orders';
+  static String averageShortfall(String value, int count) => 'Average shortfall $value over ${ordersInGroup(count)}';
   static const haveInvitation = 'I have an invitation';
   static const acceptTitle = 'Accept your invitation';
   static const invitationLink = 'Invitation link';
@@ -490,6 +560,17 @@ abstract final class Strings {
     api.PassportEventType.CORRECTION => 'Correction added',
   };
 
+  static String costSource(api.CostSource? source) => switch (source) {
+    api.CostSource.RECORDED => 'Recorded with the fill',
+    api.CostSource.SCHEDULE_ESTIMATE => 'Estimate, not confirmed',
+    api.CostSource.NONE || null => 'Not known',
+  };
+
+  static String feeBasis(api.FeeScheduleBasis basis) => switch (basis) {
+    api.FeeScheduleBasis.SOURCED => 'Read from a public page, not confirmed by you',
+    api.FeeScheduleBasis.ASSUMED => 'Placeholder rates, not confirmed',
+  };
+
   static String multipleOf(String step) => 'Must be a multiple of $step.';
   static String placeSimulated(api.Side side) => 'Place simulated ${Strings.side(side).toLowerCase()} order';
   static String checkAgainstLimit(String limit, String observed) => 'Limit $limit, this order $observed';
@@ -604,11 +685,11 @@ abstract final class Strings {
   /// Why a figure has no value. A missing figure is explained, never shown as zero.
   static String absence(api.AbsenceReason reason) => switch (reason) {
     api.AbsenceReason.NOT_APPLICABLE => 'Does not apply',
-    api.AbsenceReason.NOT_YET_AVAILABLE => noPriceYet,
+    api.AbsenceReason.NOT_YET_AVAILABLE => 'Not available yet',
     api.AbsenceReason.NOT_LICENSED => noLicensedPrice,
-    api.AbsenceReason.NOT_PROVIDED => 'Not provided',
+    api.AbsenceReason.NOT_PROVIDED => 'Not in the source',
     api.AbsenceReason.REDACTED => 'Hidden',
-    api.AbsenceReason.UNVERIFIABLE => 'Cannot be verified',
+    api.AbsenceReason.UNVERIFIABLE => 'Cannot be checked',
   };
 
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.

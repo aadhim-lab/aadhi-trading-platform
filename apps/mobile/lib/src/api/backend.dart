@@ -72,6 +72,8 @@ class Backend {
     _risk = api.RiskApi(_client);
     _oms = api.OmsApi(_client);
     _passport = api.PassportApi(_client);
+    _research = api.ResearchApi(_client);
+    _tca = api.TcaApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -83,6 +85,8 @@ class Backend {
   late final api.RiskApi _risk;
   late final api.OmsApi _oms;
   late final api.PassportApi _passport;
+  late final api.ResearchApi _research;
+  late final api.TcaApi _tca;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -308,6 +312,19 @@ class Backend {
 
   Future<api.Order> replaceOrder(String orderId, api.OrderReplace change, {required String key}) =>
       _signedIn(() => _oms.replaceOrder(orderId, key, change));
+
+  // What strategies put forward, and what trading cost. Read only.
+
+  Future<api.OpportunityPage> opportunities(String accountId, {api.DecisionCode? decision, int limit = 50}) =>
+      _signedIn(() => _research.listOpportunities(accountId: accountId, decisionCode: decision, limit: limit));
+
+  Future<api.DecisionEvidence> opportunity(String candidateId) =>
+      _signedIn(() => _research.getOpportunityEvidence(candidateId));
+
+  Future<api.TcaSummary> costSummary(String accountId) => _signedIn(() => _tca.getTcaSummary(accountId));
+
+  Future<api.TcaReportPage> costReports(String accountId, {int limit = 50}) =>
+      _signedIn(() => _tca.listOrderTca(accountId, limit: limit));
 
   // The signed record of why something was accepted or refused.
 

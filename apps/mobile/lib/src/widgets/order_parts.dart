@@ -115,11 +115,15 @@ class OrderTermsView extends StatelessWidget {
   );
 }
 
-/// Every named charge that is not zero, then the total as the server stated it.
+/// The named charges, then the total as the server stated it. A charge the source did not give
+/// is left out, never shown as zero.
 class ChargesView extends StatelessWidget {
-  const ChargesView(this.costs, {super.key});
+  const ChargesView(this.costs, {super.key, this.zeros = false});
 
   final api.CostBreakdown costs;
+
+  /// Also lists the charges that were given as zero.
+  final bool zeros;
 
   @override
   Widget build(BuildContext context) {
@@ -138,7 +142,7 @@ class ChargesView extends StatelessWidget {
     return Column(
       children: [
         for (final (label, amount) in parts)
-          if (amount != null && TypedNumber.isPositive(amount.replaceFirst('-', '')))
+          if (amount != null && (zeros || TypedNumber.isPositive(amount.replaceFirst('-', ''))))
             ValueRow(label, Strings.amount(amount, costs.currency)),
         ValueRow(Strings.chargesTotal, Strings.amount(costs.total, costs.currency)),
       ],

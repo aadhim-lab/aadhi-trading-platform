@@ -24,7 +24,7 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 | `lib/src/brand/` | Reads `brand.json`; builds the light and dark themes from it |
 | `lib/src/api/backend.dart` | The one way to the backend: generated client, bearer token, contract errors |
 | `lib/src/session/` | Sign-in steps, session renewal, Keystore and Keychain storage, app lock with biometrics |
-| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Trade, Portfolio and More (Accounts, Risk, Settings), order entry, the decision record behind an order, importing trades, and the emergency stop |
+| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Trade, Portfolio and More (Accounts, Risk, Opportunities, Costs, Settings), order entry, the decision record behind an order, opportunities, costs, importing trades, and the emergency stop |
 | `lib/src/orders/` | Placing one order: review, confirm, and finding out what happened when no answer came |
 | `lib/src/risk/` | Who may do what (to avoid offering what the risk service would refuse) and the limit fields |
 | `lib/src/imports/` | Choosing a tradebook file and sending it to be read, then confirmed |
