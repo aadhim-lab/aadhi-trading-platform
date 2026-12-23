@@ -77,6 +77,7 @@ export interface FakeState {
   ledger: Record<string, S["LedgerEntry"][]>;
   imports: S["ImportJob"][];
   policies: Record<string, S["RiskPolicy"]>;
+  riskStatus: Partial<S["RiskStatus"]> | null;
   mandates: S["Mandate"][];
   decisions: Record<string, { passport: S["DecisionPassport"]; timeline: S["DecisionTimeline"] }>;
   exports: S["PassportExport"][];
@@ -282,6 +283,7 @@ export function seed(): FakeState {
     },
     imports: [],
     policies: {},
+    riskStatus: null,
     decisions: {},
     exports: [],
     verification: { valid: true, status: "VALID", checked_events: 3 },
@@ -801,6 +803,16 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           if (version) return json({ strategy_id: item.strategy_id, name: item.name, kind: item.kind, status: item.status, version } satisfies S["StrategyVersionDetail"]);
         }
         return problem(404, "NOT_FOUND", "Strategy version not found");
+      }
+      if ((found = match(/^\/v1\/risk\/status\/([^/]+)$/))) {
+        if (!state.riskStatus) return problem(404, "NOT_FOUND", "No limits are set");
+        return json({
+          account_id: found[1]!, state: "OK", unknown_reason: null, policy_version: 1, day_start: T0, time_zone: "Asia/Kolkata",
+          day_start_equity: { amount: "1000000", currency: "INR" }, equity: { amount: "980000", currency: "INR" },
+          day_pnl: { amount: "-20000", currency: "INR" }, daily_loss: { amount: "20000", currency: "INR" }, max_daily_loss: { amount: "25000", currency: "INR" },
+          drawdown_pct: "2.0", max_drawdown_pct: "10", as_of: T0, simulated: true,
+          ...state.riskStatus,
+        } satisfies S["RiskStatus"]);
       }
       if ((found = match(/^\/v1\/risk\/policies\/([^/]+)$/))) {
         const current = state.policies[found[1]!];

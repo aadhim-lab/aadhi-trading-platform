@@ -1,4 +1,5 @@
 import type { Schemas } from "@aadhi/contracts";
+import { formatDateTime } from "./format";
 
 /**
  * Words shared with the Android and iPhone apps. Change a word here and tell the mobile
@@ -469,3 +470,22 @@ export const ASSISTANT_WITHHELD: Record<Schemas["AssistantWithheldReason"], stri
   UNKNOWN_AGENT: "it pointed to something that does not exist.",
   TOO_MANY: "there were too many.",
 };
+
+export const LOSS_STATE: Record<Schemas["RiskStatus"]["state"], { label: string; meaning: string }> = {
+  OK: { label: "Within the limits", meaning: "" },
+  NEAR_LIMIT: { label: "Near a limit", meaning: "At least 80% of a loss limit is used." },
+  REACHED: { label: "Limit reached", meaning: "Orders that add risk are refused. Orders that close a position still go through the checks." },
+  UNKNOWN: { label: "Not known", meaning: "Orders that add risk are refused until the figures are known." },
+};
+
+export const LOSS_UNKNOWN: Record<NonNullable<Schemas["RiskStatus"]["unknown_reason"]>, string> = {
+  ACCOUNT_VALUE_UNAVAILABLE: "The value of the account could not be worked out, for example because a price is out of date.",
+  CURRENCY_NOT_SUPPORTED: "The account's currency is not supported for loss limits yet.",
+};
+
+/** Words from a service, with its times and codes written for a person. */
+export function readable(text: string): string {
+  return text
+    .replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)/g, (time) => formatDateTime(time))
+    .replace(/\b[A-Z]+(?:_[A-Z0-9]+)+\b/g, (code) => code.replaceAll("_", " ").toLowerCase());
+}

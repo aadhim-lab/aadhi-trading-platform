@@ -25,8 +25,9 @@ import {
   riskCheckText,
 } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
-import { PRICED_VENUE, useBots, useHalts, useInstruments, useMe, useOrders, usePortfolio, useQuotes, useRiskEvents, useRiskPolicy } from "@/lib/queries";
+import { PRICED_VENUE, useBots, useHalts, useInstruments, useMe, useOrders, usePortfolio, useQuotes, useRiskEvents, useRiskPolicy, useRiskStatus } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
+import { LossLimitsCard } from "./loss-limits";
 import { PortfolioSummary } from "./portfolio-summary";
 
 type Order = Schemas["Order"];
@@ -75,6 +76,7 @@ export function HomeScreen() {
       <div className="grid gap-4 lg:grid-cols-3">
         <PortfolioCard accountId={id} />
         <TradingStatusCard />
+        <LossLimitsCard accountId={id} className="lg:col-span-3" />
         <OpenOrdersCard accountId={id} />
         <BotsCard accountId={id} />
         <RiskDecisionsCard accountId={id} />
@@ -89,11 +91,15 @@ function AttentionCard({ account }: { account: Schemas["Account"] }) {
   const orders = useOrders(id);
   const portfolio = usePortfolio(id);
   const policy = useRiskPolicy(id);
+  const risk = useRiskStatus(id);
   const bots = useBots(id);
   const unknown = orders.data?.filter((order) => order.state === "UNKNOWN").length ?? 0;
   const items: Array<{ key: string; text: string; href: Route; action: string }> = [];
   if (account.kind === "PAPER" && policy.data === null) {
     items.push({ key: "limits", text: "No risk limits are set, so no order can be placed yet.", href: "/risk", action: "Set limits" });
+  }
+  if (risk.data?.state === "REACHED") {
+    items.push({ key: "loss", text: "A loss limit is reached, so orders that add risk are refused.", href: "/risk", action: "See the limits" });
   }
   if (unknown > 0) {
     items.push({

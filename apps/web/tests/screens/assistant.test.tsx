@@ -32,7 +32,7 @@ describe("assistant (V3-06.06, V3-09.08)", () => {
       answering({
         sources: [source],
         statements: [
-          { kind: "FACT", text: "A daily loss of at most 25000 INR.", basis: "SOURCED", source_ids: ["S1"] },
+          { kind: "FACT", text: "Set at 2026-12-24T09:15:00.123Z. Recorded reason: MANUAL_OVERRIDE.", basis: "SOURCED", source_ids: ["S1"] },
           { kind: "OBSERVATION", text: "Smaller orders may be easier to follow.", basis: "UNSOURCED", source_ids: [] },
         ],
       }),
@@ -45,6 +45,7 @@ describe("assistant (V3-06.06, V3-09.08)", () => {
     expect(within(sourced!).queryByText("Unverified")).not.toBeInTheDocument();
     expect(within(unsourced!).getByText("Unverified")).toBeInTheDocument();
     expect(within(unsourced!).getByText(/No record backs this/)).toBeInTheDocument();
+    expect(within(sourced!).getByText("Set at 24 Dec 2026, 09:15:00 UTC. Recorded reason: manual override.")).toBeInTheDocument();
     // The service's path is for software: the link goes to the screen that shows the record.
     expect(screen.getByRole("link", { name: "Open this record's screen", hidden: true })).toHaveAttribute("href", "/risk");
     expect(screen.getAllByText("Simulated").length).toBeGreaterThan(0);

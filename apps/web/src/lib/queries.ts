@@ -471,6 +471,23 @@ export function useRiskPolicy(accountId: string) {
   });
 }
 
+/** Today's loss and the fall from the peak against the limits. Null when no limits are set. */
+export function useRiskStatus(accountId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["risk-status", accountId] as const,
+    queryFn: async ({ signal }) => {
+      try {
+        return unwrap(await api.GET("/v1/risk/status/{account_id}", { params: { path: { account_id: accountId } }, signal }));
+      } catch (error) {
+        if (isProblem(error, "NOT_FOUND")) return null;
+        throw error;
+      }
+    },
+    refetchInterval: LIVE_MS,
+  });
+}
+
 export function useUpdateRiskPolicy() {
   const api = useApi();
   const queries = useQueryClient();
@@ -486,7 +503,10 @@ export function useUpdateRiskPolicy() {
           body: change.body,
         }),
       ),
-    onSettled: (_data, _error, change) => queries.invalidateQueries({ queryKey: ["risk-policy", change.accountId] }),
+    onSettled: async (_data, _error, change) => {
+      await queries.invalidateQueries({ queryKey: ["risk-policy", change.accountId] });
+      await queries.invalidateQueries({ queryKey: ["risk-status", change.accountId] });
+    },
   });
 }
 

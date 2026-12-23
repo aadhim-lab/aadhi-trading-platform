@@ -13,7 +13,7 @@ import { MoneyText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
-import { ASSISTANT_AGENT, ASSISTANT_STATEMENT, ASSISTANT_STATUS, ASSISTANT_WITHHELD, SIDE, copy, humanize } from "@/lib/copy";
+import { ASSISTANT_AGENT, ASSISTANT_STATEMENT, ASSISTANT_STATUS, ASSISTANT_WITHHELD, SIDE, copy, humanize, readable } from "@/lib/copy";
 import { formatDateTime, formatQuantity, shorten } from "@/lib/format";
 import { useAskAssistant, useAssistantAgents, useAssistantUsage, useMe, useOrders } from "@/lib/queries";
 import { seesAssistantUsage } from "@/lib/roles";
@@ -86,56 +86,49 @@ function Ask({
   }
 
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-[22rem_minmax(0,1fr)]">
-      <div className="space-y-4">
-        <Card title="What do you want to know?">
-          <form
-            className="space-y-4"
-            noValidate
-            onSubmit={(event: FormEvent) => {
-              event.preventDefault();
-              if (subject) send(agent.agent_id, subject);
-            }}
-          >
-            <SelectField label="Topic" value={agent.agent_id} onChange={(event) => setAgentId(event.target.value as AgentId)}>
-              {agents.map((item) => (
-                <option key={item.agent_id} value={item.agent_id}>
-                  {ASSISTANT_AGENT[item.agent_id]}
-                </option>
-              ))}
-            </SelectField>
-            {agent.subject === "ACCOUNT" ? (
-              <p className="text-sm text-fg-muted">{account ? `About ${account.name}. Choose another account at the top of the page.` : "You have no account to ask about yet."}</p>
-            ) : agent.subject === "INSTRUMENT" ? (
-              instrumentId ? (
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-sm">
-                  <InstrumentName id={instrumentId} />
-                  <Button size="sm" variant="ghost" onClick={() => setInstrumentId(null)}>
-                    Change
-                  </Button>
-                </div>
-              ) : (
-                <InstrumentPicker onPick={setInstrumentId} />
-              )
+    <div className="grid items-start gap-4 xl:grid-cols-[22rem_minmax(0,1fr)] xl:grid-rows-[auto_1fr]">
+      <Card title="What do you want to know?">
+        <form
+          className="space-y-4"
+          noValidate
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            if (subject) send(agent.agent_id, subject);
+          }}
+        >
+          <SelectField label="Topic" value={agent.agent_id} onChange={(event) => setAgentId(event.target.value as AgentId)}>
+            {agents.map((item) => (
+              <option key={item.agent_id} value={item.agent_id}>
+                {ASSISTANT_AGENT[item.agent_id]}
+              </option>
+            ))}
+          </SelectField>
+          {agent.subject === "ACCOUNT" ? (
+            <p className="text-sm text-fg-muted">{account ? `About ${account.name}. Choose another account at the top of the page.` : "You have no account to ask about yet."}</p>
+          ) : agent.subject === "INSTRUMENT" ? (
+            instrumentId ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-sm">
+                <InstrumentName id={instrumentId} />
+                <Button size="sm" variant="ghost" onClick={() => setInstrumentId(null)}>
+                  Change
+                </Button>
+              </div>
             ) : (
-              <DecisionPicker accountId={account?.account_id ?? null} value={decision} onChange={setDecision} />
-            )}
-            {status.external_calls_enabled ? (
-              <TextAreaField label="Your question (optional)" maxLength={1000} value={question} onChange={(event) => setQuestion(event.target.value)} />
-            ) : null}
-            <FormError error={ask.error} />
-            <Button type="submit" variant="primary" className="w-full" busy={ask.isPending} disabled={!subject}>
-              Look into it
-            </Button>
-          </form>
-        </Card>
-        <Card title="Who answers">
-          <p className="text-sm font-medium">{status.external_calls_enabled ? `An outside AI model: ${status.model}` : "Fixed rules on this platform. No AI model is connected."}</p>
-          <p className="mt-1 text-sm text-fg-muted">{status.reason}</p>
-        </Card>
-        {showUsage ? <UsageCard /> : null}
-      </div>
-      <div aria-live="polite" className="min-w-0">
+              <InstrumentPicker onPick={setInstrumentId} />
+            )
+          ) : (
+            <DecisionPicker accountId={account?.account_id ?? null} value={decision} onChange={setDecision} />
+          )}
+          {status.external_calls_enabled ? (
+            <TextAreaField label="Your question (optional)" maxLength={1000} value={question} onChange={(event) => setQuestion(event.target.value)} />
+          ) : null}
+          <FormError error={ask.error} />
+          <Button type="submit" variant="primary" className="w-full" busy={ask.isPending} disabled={!subject}>
+            Look into it
+          </Button>
+        </form>
+      </Card>
+      <div aria-live="polite" className="min-w-0 xl:row-span-2">
         {ask.isPending ? (
           <Card>
             <Loading rows={5} label="Reading the records" />
@@ -155,6 +148,13 @@ function Ask({
             <Empty title="No answer yet">Choose a topic. Every sentence comes with the record it rests on.</Empty>
           </Card>
         )}
+      </div>
+      <div className="space-y-4">
+        <Card title="Who answers">
+          <p className="text-sm font-medium">{status.external_calls_enabled ? `An outside AI model: ${status.model}` : "Fixed rules on this platform. No AI model is connected."}</p>
+          <p className="mt-1 text-sm text-fg-muted">{status.reason}</p>
+        </Card>
+        {showUsage ? <UsageCard /> : null}
       </div>
     </div>
   );
@@ -179,6 +179,13 @@ function DecisionPicker({ accountId, value, onChange }: { accountId: string | nu
       ))}
     </SelectField>
   );
+}
+
+const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
+
+function titleOf(source: Source): string {
+  const title = readable(source.title);
+  return title.charAt(0).toUpperCase() + title.slice(1);
 }
 
 const TONE: Partial<Record<Statement["kind"], Tone>> = { WARNING: "warning", EXCEPTION_TICKET: "negative", ESCALATION_SUGGESTION: "warning" };
@@ -236,7 +243,7 @@ function Answer({ run, onAsk }: { run: Run; onAsk: (agent: AgentId) => void }) {
                     <Badge tone={TONE[statement.kind] ?? "neutral"}>{ASSISTANT_STATEMENT[statement.kind]}</Badge>
                     {unverified ? <Badge tone="warning">Unverified</Badge> : null}
                   </p>
-                  <p className="break-words">{statement.text}</p>
+                  <p className="break-words">{readable(statement.text)}</p>
                   {unverified ? (
                     <p className="text-xs text-fg-muted">No record backs this. Do not rely on it.</p>
                   ) : (
@@ -292,14 +299,14 @@ function Answer({ run, onAsk }: { run: Run; onAsk: (agent: AgentId) => void }) {
                 <li key={source.source_id} id={`${prefix}-${source.source_id}`} className="scroll-mt-20">
                   <details open={open === source.source_id} onToggle={(event) => !event.currentTarget.open && open === source.source_id && setOpen(null)}>
                     <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium">
-                      {source.source_id}: {source.title}
+                      {source.source_id}: {titleOf(source)}
                     </summary>
                     <div className="space-y-3 px-4 pb-4 text-sm">
                       <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
                         {source.fields.map((field, index) => (
                           <div key={index} className="contents">
                             <dt className="text-fg-muted">{humanize(field.name)}</dt>
-                            <dd className="min-w-0 break-words">{field.value}</dd>
+                            <dd className="min-w-0 break-words">{ISO_TIME.test(field.value) ? formatDateTime(field.value) : field.value}</dd>
                           </div>
                         ))}
                       </dl>
