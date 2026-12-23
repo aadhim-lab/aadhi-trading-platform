@@ -15,12 +15,12 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=platform/server/lib.sh
 . "$HERE/lib.sh"
-need_root
 
 COMMIT="${1:-}"
 MODE="${2:-}"
 [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "usage: deploy.sh <full 40-character commit> [--rollback]"
 [ -z "$MODE" ] || [ "$MODE" = "--rollback" ] || die "unknown option $MODE"
+need_root
 [ -f "$AADHI_STATE/bootstrapped" ] || die "this server was not prepared with bootstrap.sh"
 load_server_env
 
