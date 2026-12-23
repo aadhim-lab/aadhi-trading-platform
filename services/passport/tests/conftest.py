@@ -29,6 +29,7 @@ from aadhi_sdk.ids import new_id
 from fastapi.testclient import TestClient
 
 T0 = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
+ALL_WRITERS = ["service:research", "service:risk", "service:oms", "service:ledger"]
 
 
 def wire(moment: datetime) -> str:
@@ -265,9 +266,13 @@ def make_world(request: pytest.FixtureRequest) -> Iterator[WorldFactory]:
                 passport_store = InMemoryPassportStore()
             tenant, other, account = new_id("tenant"), new_id("tenant"), new_id("account")
             verifier = FakeVerifier()
-            verifier.add("svc", tenant, actor_type="SERVICE", scopes=["passport:append"])
+            # "svc" speaks for every writing service, so one caller can take a decision
+            # from candidate to reconciliation. Real tokens name one service each.
+            verifier.add("svc", tenant, actor_type="SERVICE", scopes=ALL_WRITERS)
+            for name in ("research", "risk", "oms", "ledger", "replay"):
+                verifier.add(name, tenant, actor_type="SERVICE", scopes=[f"service:{name}"])
             verifier.add("svc-no-scope", tenant, actor_type="SERVICE", scopes=[])
-            verifier.add("svc-other", other, actor_type="SERVICE", scopes=["passport:append"])
+            verifier.add("svc-other", other, actor_type="SERVICE", scopes=ALL_WRITERS)
             verifier.add("trader", tenant, roles=["RETAIL_TRADER"], account_ids=[account])
             verifier.add(
                 "stranger", tenant, roles=["RETAIL_TRADER"], account_ids=[new_id("account")]

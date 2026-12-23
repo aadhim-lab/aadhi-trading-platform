@@ -28,7 +28,7 @@ pytestmark = [pytest.mark.at("AT-13"), pytest.mark.req("V3-09.22", "V3-09.23", "
 TENANT, ACCOUNT = new_id("tenant"), new_id("account")
 BOT = Principal(
     subject=new_id("user"), tenant_id=TENANT, roles=frozenset(), mfa=True,
-    mode_ceiling=models.ExecutionMode.PAPER, scopes=frozenset({"voro:submit"}), actor_type="SERVICE",
+    mode_ceiling=models.ExecutionMode.PAPER, scopes=frozenset({"service:research"}), actor_type="SERVICE",
 )  # fmt: skip
 
 
@@ -39,7 +39,8 @@ class Tokens:
             {
                 "iss": "control", "sub": new_id("user"), "aud": "aadhi", "exp": now + 300, "iat": now,
                 "jti": "j", "tenant_id": TENANT, "mfa": True, "mode_ceiling": "PAPER", "roles": [],
-                "scopes": ["passport:append"], "actor_type": "SERVICE",
+                # The token text names the calling service, as a real service token does.
+                "scopes": [f"service:{token}"], "actor_type": "SERVICE",
             }
         )  # fmt: skip
 
@@ -86,7 +87,8 @@ class Bench:
         )
         return response.json()  # type: ignore[no-any-return]
 
-    async def order_attempt(self, decision_id: str) -> int:
+    async def order_attempt(self, decision_id: str, caller: str = "oms") -> int:
+        """What the Passport answers when ``caller`` tries to record an order."""
         response = await self.http.post(
             "/internal/v1/passport/events",
             json={
@@ -94,7 +96,7 @@ class Bench:
                 "event_time": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                 "payload": {"order_id": new_id("order"), "state": "WORKING"},
             },
-            headers={**self.headers, "Idempotency-Key": f"at13-order-{decision_id}"},
+            headers={"Authorization": f"Bearer {caller}", "Idempotency-Key": f"at13-order-{caller}-{decision_id}"},
         )  # fmt: skip
         return response.status_code
 
@@ -170,6 +172,8 @@ async def test_no_order_exists_or_can_be_recorded_for_a_declined_candidate(bench
     proposed = await bench.decide()
     assert proposed["decision_code"] == "PROPOSED"
     assert await bench.order_attempt(proposed["decision_id"]) == 409
+    # And VORO's own service may not record an order at all.
+    assert await bench.order_attempt(proposed["decision_id"], caller="research") == 403
 
 
 @pytest.mark.scenario("AT-13.06")

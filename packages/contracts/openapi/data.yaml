@@ -14,6 +14,15 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
       responses:
         '200': { description: Instruments., content: { application/json: { schema: { $ref: '#/components/schemas/InstrumentPage' } } } }
+    post:
+      operationId: registerInstruments
+      summary: Register securities named in the caller's own records such as an imported tradebook.
+      description: "Each security is identified by venue and ISIN, is visible to the caller's tenant only, carries no price and is marked provisional. Registering the same security again returns the same instrument."
+      x-phase: beta
+      x-req: [V3-06.04]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/InstrumentRegistrationRequest' } } } }
+      responses:
+        '200': { description: One result per item in the order given., content: { application/json: { schema: { $ref: '#/components/schemas/InstrumentRegistrationResult' } } } }
   /v1/markets/instruments/{instrument_id}:
     get:
       operationId: getInstrument
@@ -73,6 +82,35 @@ components:
         calendar: { type: string, example: XNSE, description: Trading calendar ID. `24x7` for crypto. }
         status: { type: string, enum: [ACTIVE, SUSPENDED, DELISTED] }
         data_source: { $ref: '#/components/schemas/DataSource' }
+        provisional: { type: boolean, description: "True when the record was registered from a user's own file and has not been checked against an official instrument list. Visible to that tenant only." }
+    InstrumentRegistrationItem:
+      type: object
+      required: [venue, symbol, isin]
+      additionalProperties: false
+      properties:
+        venue: { type: string, maxLength: 16, example: NSE }
+        symbol: { type: string, maxLength: 32, example: RELIANCE }
+        isin: { type: string, minLength: 12, maxLength: 12, example: INE002A01018 }
+    InstrumentRegistrationRequest:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/InstrumentRegistrationItem' } }
+    InstrumentRegistrationOutcome:
+      type: object
+      required: [venue, symbol, isin]
+      properties:
+        venue: { type: string }
+        symbol: { type: string }
+        isin: { type: string }
+        instrument: { allOf: [{ $ref: '#/components/schemas/Instrument' }], nullable: true, description: The instrument. Null when the item was refused. }
+        refused: { type: string, nullable: true, description: "Why no instrument was returned: UNSUPPORTED_VENUE, INVALID_ISIN, INVALID_SYMBOL or LIMIT_REACHED." }
+    InstrumentRegistrationResult:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/InstrumentRegistrationOutcome' } }
     InstrumentPage:
       type: object
       required: [items]

@@ -72,8 +72,10 @@ class World:
         self.tenant, self.other_tenant = new_id("tenant"), new_id("tenant")
         self.account, self.other_account = new_id("account"), new_id("account")
         tokens = Tokens()
-        tokens.add("bot", self.tenant, actor_type="SERVICE", scopes=["voro:submit"])
-        tokens.add("bot-other", self.other_tenant, actor_type="SERVICE", scopes=["voro:submit"])
+        tokens.add("bot", self.tenant, actor_type="SERVICE", scopes=["service:research"])
+        tokens.add(
+            "bot-other", self.other_tenant, actor_type="SERVICE", scopes=["service:research"]
+        )
         tokens.add("svc-no-scope", self.tenant, actor_type="SERVICE", scopes=[])
         tokens.add("trader", self.tenant, roles=["RETAIL_TRADER"], account_ids=[self.account])
         tokens.add(
@@ -83,7 +85,7 @@ class World:
         # The research service's own identity at the Passport service, one per tenant.
         for tenant in (self.tenant, self.other_tenant):
             tokens.add(
-                f"research@{tenant}", tenant, actor_type="SERVICE", scopes=["passport:append"]
+                f"research@{tenant}", tenant, actor_type="SERVICE", scopes=["service:research"]
             )
 
         key = generate_signing_key(T0 - timedelta(days=1))
@@ -396,7 +398,7 @@ def test_evidence_is_shown_only_to_those_who_may_see_the_account(world: World) -
 async def test_each_decision_is_announced_with_its_events(world: World) -> None:
     proposed = world.submit(world.submission()).json()["candidate"]
     declined = world.submit(world.submission(confidence="0.1")).json()["candidate"]
-    parsed = [parse_event(raw) for raw in await world.store.outbox()]
+    parsed = [parse_event(raw) for raw in await world.store.outbox(world.tenant)]
     kinds = [(envelope.event_type, envelope.partition_key) for envelope, _ in parsed]
     assert kinds == [
         ("opportunity.candidate/v1", proposed["decision_id"]),
@@ -421,7 +423,7 @@ async def test_each_decision_is_announced_with_its_events(world: World) -> None:
 def test_without_a_passport_service_every_submission_is_refused() -> None:
     tokens = Tokens()
     tenant = new_id("tenant")
-    tokens.add("bot", tenant, actor_type="SERVICE", scopes=["voro:submit"])
+    tokens.add("bot", tenant, actor_type="SERVICE", scopes=["service:research"])
     client = TestClient(create_app(token_verifier=tokens))
     world = World()
     refused = client.post(

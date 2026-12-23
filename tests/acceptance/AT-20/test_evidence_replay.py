@@ -54,7 +54,7 @@ class Tokens:
             {
                 "iss": "control", "sub": new_id("user"), "aud": "aadhi", "exp": now + 300, "iat": now,
                 "jti": "j", "tenant_id": TENANT, "mfa": True, "mode_ceiling": "PAPER", "roles": [],
-                "scopes": ["passport:append"], "actor_type": "SERVICE",
+                "scopes": ["service:research"], "actor_type": "SERVICE",
             }
         )  # fmt: skip
 
@@ -109,7 +109,7 @@ class Bench:
 
     async def decide(self, **overrides: Any) -> dict[str, Any]:
         record = await self.voro.submit(
-            principal("voro:submit"), self.submission(**overrides), self.key()
+            principal("service:research"), self.submission(**overrides), self.key()
         )
         return record["candidate"]  # type: ignore[no-any-return]
 
@@ -300,7 +300,7 @@ async def test_replay_has_no_order_side_effects_and_no_order_access(bench: Bench
     assert await bench.events(candidate["decision_id"]) == before, (
         "a replay adds no event to the decision"
     )
-    announced = await bench.store.outbox()
+    announced = await bench.store.outbox(TENANT)
     assert [e["event_type"] for e in announced] == ["replay.completed/v1"] * 3
     assert all(e["producer"] == "replay" and e["simulated"] is True for e in announced)
 
