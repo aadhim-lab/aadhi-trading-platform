@@ -8,9 +8,10 @@ from typing import Final, TypeVar
 
 from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
+from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
 
-__all__ = ["page", "require_read", "require_write"]
+__all__ = ["page", "request_hash", "require_read", "require_write"]
 
 R = models.Role
 _WRITE: Final = frozenset(
@@ -50,3 +51,14 @@ def page[T](items: Sequence[T], ids: Sequence[str], cursor: str | None, limit: i
     if start + limit < len(items) and chosen:
         following = base64.urlsafe_b64encode(ids[start + limit - 1].encode()).decode().rstrip("=")
     return chosen, following
+
+
+def request_hash(operation: str, *parts: object) -> str:
+    """Fingerprint of a change, for telling a retry from a different request."""
+    try:
+        return sha256_hex({"op": operation, "parts": list(parts)})
+    except TypeError:
+        # The only thing canonical JSON refuses in a request body is a floating-point number.
+        raise ApiError.validation(
+            'Send numbers that have a decimal point as strings, for example "8.5".'
+        ) from None

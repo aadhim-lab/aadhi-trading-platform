@@ -19,7 +19,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 
 from aadhi_research.strategy import SDK_VERSION, templates
-from aadhi_research.strategy.access import page, require_read, require_write
+from aadhi_research.strategy.access import page, request_hash, require_read, require_write
 from aadhi_research.strategy.describe import summarise
 from aadhi_research.strategy.drafter import DRAFTER, Draft, DraftRefused, draft
 from aadhi_research.strategy.spec import (
@@ -108,16 +108,16 @@ class StrategyService:
 
     # -- registry -----------------------------------------------------------------------
 
-    async def _replay(self, principal: Principal, key: str, request_hash: str) -> str | None:
+    async def _replay(self, principal: Principal, key: str, digest: str) -> str | None:
         try:
-            return await self._store.seen(principal.tenant_id, key, request_hash)
+            return await self._store.seen(principal.tenant_id, key, digest)
         except IdempotencyMismatch:
             raise ApiError.idempotency_conflict() from None
 
     async def create(self, principal: Principal, body: models.StrategyCreate, key: str) -> models.Strategy:  # fmt: skip
         require_write(principal)
-        request_hash = sha256_hex({"op": "createStrategy", "body": body.to_wire()})
-        if existing := await self._replay(principal, key, request_hash):
+        digest = request_hash("createStrategy", body.to_wire())
+        if existing := await self._replay(principal, key, digest):
             return await self.get(principal, existing)
         if body.kind not in SUPPORTED_KINDS:
             raise ApiError.unsupported(f"{body.kind.value} strategies are not available in this release.")  # fmt: skip
@@ -152,7 +152,7 @@ class StrategyService:
             versions=[],
         )
         await self._store.put_strategy(strategy)
-        await self._store.remember(principal.tenant_id, key, request_hash, strategy.strategy_id)
+        await self._store.remember(principal.tenant_id, key, digest, strategy.strategy_id)
         return strategy
 
     async def get(self, principal: Principal, strategy_id: str) -> models.Strategy:
@@ -172,8 +172,8 @@ class StrategyService:
         self, principal: Principal, strategy_id: str, body: models.StrategyVersionCreate, key: str
     ) -> models.StrategyVersion:
         require_write(principal)
-        request_hash = sha256_hex({"op": "createStrategyVersion", "id": strategy_id, "body": body.to_wire()})  # fmt: skip
-        if existing := await self._replay(principal, key, request_hash):
+        request = request_hash("createStrategyVersion", strategy_id, body.to_wire())
+        if existing := await self._replay(principal, key, request):
             found = await self._store.find_version(principal.tenant_id, existing)
             if found is not None:
                 return found[1]
@@ -210,7 +210,9 @@ class StrategyService:
 
         if await self._store.change_strategy(principal.tenant_id, strategy_id, add) is None:
             raise ApiError.not_found("Strategy")
-        await self._store.remember(principal.tenant_id, key, request_hash, created[0].strategy_version_id)  # fmt: skip
+        await self._store.remember(
+            principal.tenant_id, key, request, created[0].strategy_version_id
+        )
         return created[0]
 
     async def suspend(self, principal: Principal, strategy_id: str) -> models.Strategy:

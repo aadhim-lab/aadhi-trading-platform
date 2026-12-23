@@ -40,10 +40,37 @@ when that venue is connected. Open: the PostgreSQL candidate store and the servi
 the Passport call, both waiting on WP-02; until they exist the running service refuses
 submissions.
 
+## Strategies and backtests (WP-14)
+
+`aadhi_research.strategy` and `aadhi_research.backtest`
+([ADR 0018](../../docs/adr/0018-strategies-as-data-backtest-realism-and-the-research-gate.md)).
+
+- **Specification** (`strategy/spec.py`): a strategy is typed data, never code. Rule
+  strategies (trend, momentum, mean reversion, breakout, custom), grid, regular buying and
+  rebalancing. Long only. Floats, unknown fields and unsupported kinds are refused.
+- **Builder** (`strategy/templates.py`, `drafter.py`, `describe.py`): templates with their
+  editable parameters and their risks, plain language to a draft by fixed patterns, and every
+  specification read back in plain language. `POST /v1/strategies/preview` saves nothing.
+- **Registry** (`strategy/service.py`): drafts, immutable hashed versions, suspension.
+- **Engine** (`backtest/engine.py`): decisions at the close fill on the next bar; spread,
+  slippage, volume limits, tick and lot sizes, minimum orders; everything sold at the end.
+- **Costs** (`backtest/costs.py`): `in-equity-delivery-v1`, `in-crypto-spot-v1` and
+  `sim-conservative-v1`, each stored with the result that used it. `GET /v1/cost-models`.
+- **Walk-forward and gate** (`backtest/runner.py`, `gate.py`): parameters chosen on training
+  windows only; out-of-sample result, buy-and-hold baseline, doubled-cost stress run, 90%
+  range; a verdict that only `PASSES_RESEARCH_GATE` when every check holds.
+- **Jobs** (`backtest/service.py`): 202 then run; three waiting per tenant; every attempt
+  kept and counted; `backtest.completed/v1` on finish. Prices come from the data service
+  named by `AADHI_DATA_URL`, with the caller's token.
+
+Open: the PostgreSQL store (records are in memory until then), the message-bus sink for the
+outbox, and promotion and evaluations (Phase 2 operations). VORO's fee schedule and the
+backtest cost models are separate for now and should become one when the TCA service exists.
+
 ## Status
 
-Foundation only: the service starts, answers `/healthz`, `/readyz` and `/version`, and
-serves nothing else. `make conformance` lists the contract operations still to build.
+All 15 beta operations of the contract are served. `make conformance` shows the Phase 2
+operations still to build.
 
 ## Run
 

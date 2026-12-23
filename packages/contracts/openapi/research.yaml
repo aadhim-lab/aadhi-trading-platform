@@ -251,7 +251,6 @@ components:
         walk_forward_folds: { type: integer, minimum: 2, maximum: 50, nullable: true }
         holdout_from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: Start of the locked held-out period. Never used for tuning. }
         seed: { type: integer, default: 0, description: Seed of the resampling that gives the uncertainty range. }
-        interval: { allOf: [{ $ref: '#/components/schemas/CandleInterval' }], nullable: true, description: Candle size to test on. Defaults to the interval the strategy was written for. }
     BacktestMetrics:
       type: object
       description: Results after costs. Research estimates, not expected or guaranteed returns.

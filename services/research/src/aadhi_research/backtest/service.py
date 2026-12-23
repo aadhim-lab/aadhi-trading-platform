@@ -19,7 +19,6 @@ from typing import Final
 
 from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
-from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
@@ -36,7 +35,7 @@ from aadhi_research.backtest.runner import (
     fingerprint,
     planned_work,
 )
-from aadhi_research.strategy.access import page, require_read, require_write
+from aadhi_research.strategy.access import page, request_hash, require_read, require_write
 from aadhi_research.strategy.sdk import Bar, InstrumentRules
 from aadhi_research.strategy.service import StrategyService
 from aadhi_research.strategy.spec import StrategySpec
@@ -115,9 +114,9 @@ class BacktestService:
         """Check and queue a backtest. The flag is False when the key was seen before."""
         require_write(principal)
         tenant = principal.tenant_id
-        request_hash = sha256_hex({"op": "createBacktest", "body": body.to_wire()})
+        digest = request_hash("createBacktest", body.to_wire())
         try:
-            existing = await self._store.seen(tenant, key, request_hash)
+            existing = await self._store.seen(tenant, key, digest)
         except IdempotencyMismatch:
             raise ApiError.idempotency_conflict() from None
         if existing:
@@ -146,7 +145,7 @@ class BacktestService:
             raise ApiError.validation("A walk-forward test needs walk_forward_folds.")
         if not walk_forward and body.walk_forward_folds is not None:
             raise ApiError.validation("walk_forward_folds belongs to a walk-forward test only.")
-        interval = body.interval or spec.interval
+        interval = spec.interval  # the candle size is part of the strategy
         estimate = int((end - start).total_seconds()) // _SECONDS[interval.value] * len(body.instrument_ids)  # fmt: skip
         if estimate > MAX_BARS or planned_work(spec, body.mode.value, body.walk_forward_folds, estimate) > MAX_WORK * 4:  # fmt: skip
             raise ApiError.validation("The test is too large. Use larger candles, a shorter period, fewer folds or fewer tunable values.")  # fmt: skip
@@ -189,7 +188,7 @@ class BacktestService:
             simulated=True,
         )
         await self._store.put_backtest(tenant, backtest)
-        await self._store.remember(tenant, key, request_hash, backtest.backtest_id)
+        await self._store.remember(tenant, key, digest, backtest.backtest_id)
         return backtest, True
 
     # -- run ----------------------------------------------------------------------------
