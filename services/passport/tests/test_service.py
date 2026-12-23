@@ -271,6 +271,60 @@ def test_the_proposing_service_may_decline_but_never_approve(world: Any) -> None
     world.must_append(decision_id, "DECISION_MADE", NO_TRADE, token="research")
 
 
+def test_the_order_manager_admits_only_a_hand_placed_order(world: Any) -> None:
+    """A manual paper order has no strategy behind it. The order manager may open its
+    record, and nothing else that belongs to the proposing or deciding services."""
+    claims = {
+        "model_version": None, "confidence": None, "gross_edge": None, "net_edge": None,
+        "feature_snapshot_id": None,
+    }  # fmt: skip
+    manual = world.candidate(strategy_version="manual-order@1", **claims)
+    decision_id = manual["decision_id"]
+
+    strategy = world.candidate()
+    assert (
+        world.append(
+            strategy["decision_id"], "CANDIDATE_ADMITTED", strategy, token="oms"
+        ).status_code
+        == 403
+    )
+    dressed_up = world.candidate(strategy_version="manual-order@1")  # still claims an edge
+    for token in ("oms", "research"):
+        assert (
+            world.append(
+                dressed_up["decision_id"], "CANDIDATE_ADMITTED", dressed_up, token=token
+            ).status_code
+            == 403
+        )
+    for other in ("research", "risk", "ledger", "replay"):
+        assert (
+            world.append(decision_id, "CANDIDATE_ADMITTED", manual, token=other).status_code == 403
+        )
+
+    world.must_append(decision_id, "CANDIDATE_ADMITTED", manual, token="oms")
+    for event_type, payload in [
+        ("VALIDATION_ATTESTED", world.attestation(manual)),
+        ("ELIGIBILITY_CHECKED", {"eligibility_status": "ELIGIBLE", "reason_codes": ["OK"]}),
+        ("PROPOSED", {}),
+        ("RISK_DECIDED", world.risk()),
+        ("DECISION_MADE", {"decision_code": "APPROVED", "reason_codes": ["OK"]}),
+        ("DECISION_MADE", NO_TRADE),
+    ]:
+        assert world.append(decision_id, event_type, payload, token="oms").status_code == 403
+    order = {"order_id": new_id("order"), "state": "WORKING"}
+    # No order before risk has approved, for a manual order like any other.
+    assert world.append(decision_id, "ORDER_STATE", order, token="oms").status_code == 409
+    world.must_append(decision_id, "RISK_DECIDED", world.risk(), token="risk")
+    world.must_append(
+        decision_id,
+        "DECISION_MADE",
+        {"decision_code": "APPROVED", "reason_codes": ["OK"]},
+        token="risk",
+    )
+    world.must_append(decision_id, "ORDER_STATE", order, token="oms")
+    assert verify_manifest(world.manifest(decision_id), world.keys)["valid"]
+
+
 def test_a_correction_is_recorded_by_the_service_that_owns_the_event(world: Any) -> None:
     decision_id, _ = world.approved()
     target = 4  # the risk decision

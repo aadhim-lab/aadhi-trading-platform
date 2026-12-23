@@ -20,7 +20,9 @@ Trade Decision Passport: hash-chained signed events, verification and export.
   service's own token (`service:<name>`, issued by the control service) may call it, and
   each service records only its own part (`access.py`): research the candidate, attestation,
   eligibility, proposal and a decision not to trade; risk the risk decision and the final
-  decision, including an approval; the order manager order states and fills; the ledger
+  decision, including an approval; the order manager order states and fills, and the candidate of an order a person
+  placed by hand (strategy version `manual-order@<n>`, with no model, signal, edge or
+  confidence); the ledger
   reconciliation. The tenant comes from the token.
 - **Refuses.** It will not sign a live-mode candidate, a float, an event dated in the
   future, an approval without a current risk approval, an approval over an expired candidate
