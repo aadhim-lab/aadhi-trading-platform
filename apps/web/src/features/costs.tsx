@@ -12,7 +12,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { MoneyText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, Loading } from "@/components/ui/states";
-import { ABSENCE, ACCOUNT_KIND, COST_COMPONENT, COST_SOURCE, FEE_BASIS, copy, humanize } from "@/lib/copy";
+import { cohortText, ABSENCE, ACCOUNT_KIND, COST_COMPONENT, COST_SOURCE, FEE_BASIS, copy, humanize } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useCostReports, useCostSummary } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
@@ -225,7 +225,7 @@ function Schedules({ summary }: { summary: Summary }) {
 
 function CohortsCard({ summary }: { summary: Summary }) {
   const columns: ReadonlyArray<Column<Cohort>> = [
-    { key: "group", header: "Group", primary: true, cell: (cohort) => cohort.cohort },
+    { key: "group", header: "Group", primary: true, cell: (cohort) => cohortText(cohort.cohort) },
     { key: "orders", header: "Orders", numeric: true, cell: (cohort) => cohort.orders },
     {
       key: "turnover",

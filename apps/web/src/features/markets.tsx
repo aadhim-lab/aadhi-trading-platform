@@ -16,7 +16,7 @@ import { Empty, Failure, Loading } from "@/components/ui/states";
 import { cn } from "@/lib/cn";
 import { ASSET_CLASS, DATA_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
-import { useCandles, useInstrument, useInstruments, useQuotes, type InstrumentFilter } from "@/lib/queries";
+import { useCandles, useInstrument, useInstruments, useQuotes, PRICED_VENUE, type InstrumentFilter } from "@/lib/queries";
 
 type Instrument = Schemas["Instrument"];
 type Quote = Schemas["Quote"];
@@ -38,13 +38,17 @@ function SourceBadge({ source }: { source: Schemas["DataSource"] }) {
 }
 
 function StaleBadge({ quote }: { quote: Quote | undefined }) {
-  return quote?.stale ? <Badge tone="warning">Out of date</Badge> : null;
+  // Without a price there is nothing to be out of date; "No price" already says it.
+  return quote?.stale && quote.last ? <Badge tone="warning">Out of date</Badge> : null;
 }
 
 export function MarketsScreen() {
   const [draft, setDraft] = useState("");
   const [filter, setFilter] = useState<InstrumentFilter>({ q: "", assetClass: "", venue: "" });
-  const instruments = useInstruments(filter);
+  const [everything, setEverything] = useState(false);
+  // Only the simulated market has prices for now, so a newcomer starts there. A search looks everywhere.
+  const pricedOnly = !everything && filter.q === "";
+  const instruments = useInstruments(pricedOnly ? { ...filter, venue: PRICED_VENUE } : filter);
   const rows = instruments.data?.pages.flatMap((page) => page.items) ?? [];
   const quotes = useQuotes(rows.map((row) => row.instrument_id));
   const quoteOf = new Map(quotes.data?.map((quote) => [quote.instrument_id, quote]));
@@ -131,6 +135,14 @@ export function MarketsScreen() {
           Search
         </Button>
       </form>
+      {filter.q === "" ? (
+        <p className="mb-3 flex flex-wrap items-center gap-x-3 text-sm text-fg-muted">
+          {pricedOnly ? "Showing the simulated market, where paper orders trade." : "Showing every instrument, also those without a price."}
+          <Button variant="ghost" size="sm" onClick={() => setEverything(pricedOnly)}>
+            {pricedOnly ? "Show every instrument" : "Show the simulated market"}
+          </Button>
+        </p>
+      ) : null}
       <Card flush>
         {instruments.isPending ? (
           <Loading rows={8} label="Loading instruments" />

@@ -145,7 +145,7 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
   it("checks the rules on the server, reads them back, then saves and freezes version 1", async () => {
     const user = userEvent.setup();
     const { api: fake } = renderScreen(<NewStrategyScreen />, api());
-    await user.click(await screen.findByRole("button", { name: "Use Trend following" }));
+    await user.click(await screen.findByRole("button", { name: "Use this: Trend following" }));
     await user.type(screen.getByLabelText("Name"), "My trend");
     const fast = screen.getByLabelText("Fast average, bars");
     await user.clear(fast);
@@ -169,7 +169,7 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
   it("asks for a new check after any change", async () => {
     const user = userEvent.setup();
     renderScreen(<NewStrategyScreen />, api());
-    await user.click(await screen.findByRole("button", { name: "Use Trend following" }));
+    await user.click(await screen.findByRole("button", { name: "Use this: Trend following" }));
     await user.click(screen.getByRole("button", { name: "Check the rules" }));
     await screen.findByRole("button", { name: "Save strategy" });
     await user.type(screen.getByLabelText("Fast average, bars"), "1");
@@ -201,7 +201,7 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
   it("never sends a template's placeholder instruments", async () => {
     const user = userEvent.setup();
     const { api: fake } = renderScreen(<NewStrategyScreen />, api());
-    await user.click(await screen.findByRole("button", { name: "Use Portfolio rebalancing" }));
+    await user.click(await screen.findByRole("button", { name: "Use this: Portfolio rebalancing" }));
     expect(screen.getByRole("button", { name: "Check the rules" })).toBeDisabled();
     const list = screen.getByRole("list", { name: "Matching instruments" });
     await user.click((await within(list).findAllByRole("button"))[0]!);

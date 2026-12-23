@@ -61,7 +61,8 @@
     color-mix(in oklab, var(--brand-negative) 70%, var(--brand-surface))
   );
   --negative-soft: color-mix(in oklab, var(--brand-negative) 13%, var(--bg));
-  --negative-solid: var(--brand-negative);
+  /* Darkened so white text on it reaches the 4.5:1 of WCAG AA. */
+  --negative-solid: color-mix(in oklab, var(--brand-negative) 84%, var(--brand-ink));
   --warning: light-dark(
     color-mix(in oklab, var(--brand-warning) 52%, var(--brand-ink)),
     var(--brand-warning)

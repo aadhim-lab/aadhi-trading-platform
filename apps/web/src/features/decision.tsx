@@ -15,6 +15,7 @@ import {
   ORDER_STATE,
   RECORD_EVENT,
   RECORD_FORMAT,
+  REPLAY_STATUS,
   SIDE,
   VERIFICATION,
   copy,
@@ -23,7 +24,7 @@ import {
   riskCheckText,
 } from "@/lib/copy";
 import { formatDateTime, formatFact, formatQuantity, shorten } from "@/lib/format";
-import { useCreateExport, useDecisionPassport, useDecisionTimeline, useExport, useVerifyExport } from "@/lib/queries";
+import { useCreateExport, useCreateReplay, useDecisionPassport, useDecisionTimeline, useExport, useReplay, useVerifyExport } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 
 type Event = Schemas["PassportEvent"];
@@ -89,6 +90,7 @@ export function DecisionScreen({ decisionId }: { decisionId: string }) {
             </dl>
           </Card>
           <SignedRecordCard decisionId={decisionId} />
+          {manual ? null : <ReplayCard decisionId={decisionId} />}
         </div>
       </div>
     </>
@@ -290,4 +292,33 @@ function SignedRecordCard({ decisionId }: { decisionId: string }) {
 
 function fileName(decisionId: string, format: Schemas["PassportExportFormat"]): string {
   return `${decisionId}.${format === "JSON_MANIFEST" ? "json" : format.toLowerCase()}`;
+}
+
+const REPLAY_TONE: Partial<Record<Schemas["ScenarioJob"]["status"], Tone>> = { MATCHED: "positive", MISMATCHED: "negative", UNVERIFIABLE: "warning", FAILED: "negative" };
+
+/** Runs the decision again from its stored inputs. It checks the decision; it never estimates a result. */
+function ReplayCard({ decisionId }: { decisionId: string }) {
+  const create = useCreateReplay();
+  const { keyFor, reset } = useIdempotencyKey();
+  const latest = useReplay(create.data);
+  const job = latest.data ?? create.data;
+  const busy = create.isPending || job?.status === "QUEUED" || job?.status === "RUNNING";
+  const body: Schemas["ReplayRequest"] = { decision_id: decisionId, replay_type: "EVIDENCE", seed: 0 };
+  return (
+    <Card title="Check it again" aside={job ? <Badge tone={REPLAY_TONE[job.status] ?? "neutral"}>{REPLAY_STATUS[job.status]}</Badge> : null}>
+      <div className="space-y-3 text-sm">
+        <p className="text-fg-muted">Runs the decision again from the inputs stored at the time, to see whether the same rules give the same answer.</p>
+        <FormError error={create.error ?? latest.error} />
+        {job && !busy ? (
+          <div role="status" className="space-y-2">
+            {job.detail ? <p>{job.detail}</p> : null}
+            {job.differences && job.differences.length > 0 ? <p>Did not match: {job.differences.map(humanize).join(", ")}.</p> : null}
+          </div>
+        ) : null}
+        <Button size="sm" busy={busy} onClick={() => create.mutate({ body, key: keyFor(body) }, { onSuccess: reset })}>
+          {job ? "Run it once more" : "Run it again"}
+        </Button>
+      </div>
+    </Card>
+  );
 }
