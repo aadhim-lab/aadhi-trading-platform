@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -31,7 +32,9 @@ from fastapi.testclient import TestClient
 from aadhi_oms.main import create_app, migrations_directory
 from aadhi_oms.orders import worker
 from aadhi_oms.orders.core import Oms
-from aadhi_oms.orders.ports import HttpPassport, HttpRisk
+from aadhi_oms.orders.ports import HttpPassport, HttpRisk, Unavailable
+from aadhi_oms.rebalance.core import Rebalancer
+from aadhi_oms.rebalance.ports import HttpMandates
 
 __all__ = ["OmsHarness", "migrated_database"]
 
@@ -72,6 +75,33 @@ class _Switch(httpx.AsyncBaseTransport):
         return await self._inner.handle_async_request(request)
 
 
+class FakeBooks:
+    """What the ledger says an account holds."""
+
+    def __init__(self) -> None:
+        self.held: dict[str, dict[str, Decimal]] = {}
+        self.down = False
+
+    def set(self, account_id: str, instrument_id: str, quantity: str) -> None:
+        self.held.setdefault(account_id, {})[instrument_id] = Decimal(quantity)
+
+    async def holdings(self, account_id: str, *, authorization: str) -> dict[str, Decimal]:
+        assert authorization.startswith("Bearer ")
+        if self.down:
+            raise Unavailable("ledger")
+        return dict(self.held.get(account_id, {}))
+
+
+class _Quotes:
+    """The quotes the simulated venue fills on, for a proposal to price with."""
+
+    def __init__(self, harness: OmsHarness) -> None:
+        self._harness = harness
+
+    async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
+        return await self._harness._quote(tenant_id, instrument_id)
+
+
 class OmsHarness:
     """Build one per test, then ``open()`` an account."""
 
@@ -102,10 +132,21 @@ class OmsHarness:
             verifier=self._factory.verifier(),
             clock=self.clock,
         )
-        self.app = create_app(self.oms)
+        self.books = FakeBooks()
+        self.rebalancer = Rebalancer(
+            self.oms,
+            mandates=HttpMandates("http://risk", oms_tokens, transport=self.to_risk),
+            books=self.books,
+            terms=self.market,
+            market=self.venue_quotes(),
+        )
+        self.app = create_app(self.oms, rebalancer=self.rebalancer)
         self.client = TestClient(self.app)
         self.passport = TestClient(self.passport_app)
         self.risk_client = TestClient(self.risk.app)
+
+    def venue_quotes(self) -> _Quotes:
+        return _Quotes(self)
 
     async def _quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
         try:

@@ -70,6 +70,17 @@ intent is released.
   carried out and an `UNKNOWN` order is reported to risk during an outage. A price that
   cannot be fetched is no price: nothing fills. An order that becomes `UNKNOWN` inside a
   request is reported to risk before the request returns.
+- **Rebalancing proposals** (`proposeRebalance`, V3-09.07 and V3-09.19). A proposal is the
+  list of orders that would bring an account to target weights, and it places nothing.
+  The arithmetic (`rebalance/plan.py`) is pure: each target is a share of the capital, and a
+  trade is rounded towards doing less, so it never buys or sells past a target and never
+  sells what is not held. The bounds are hard and are not optimised away. The mandate must
+  be approved, unexpired, for this account and strategy version; the capital is at most the
+  mandate's; an instrument the mandate does not name is blocked. Every proposed order is
+  then shown to the risk service as an order under that mandate, and one that risk would
+  refuse is listed as blocked with its reasons, not made smaller until it fits. Holdings
+  are read from the ledger with the caller's own token. A person who agrees submits the
+  orders, and each is decided by risk again like any other order.
 
 ## Consequences
 
