@@ -398,7 +398,7 @@ def test_evidence_is_shown_only_to_those_who_may_see_the_account(world: World) -
 async def test_each_decision_is_announced_with_its_events(world: World) -> None:
     proposed = world.submit(world.submission()).json()["candidate"]
     declined = world.submit(world.submission(confidence="0.1")).json()["candidate"]
-    parsed = [parse_event(raw) for raw in await world.store.outbox()]
+    parsed = [parse_event(raw) for raw in await world.store.outbox(world.tenant)]
     kinds = [(envelope.event_type, envelope.partition_key) for envelope, _ in parsed]
     assert kinds == [
         ("opportunity.candidate/v1", proposed["decision_id"]),

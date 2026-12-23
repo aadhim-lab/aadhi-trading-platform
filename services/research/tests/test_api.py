@@ -424,4 +424,4 @@ async def test_the_http_price_source_reads_every_page_and_maps_failures() -> Non
 
 def test_the_app_can_be_built_as_deployed() -> None:
     client = TestClient(create_app())
-    assert client.get("/readyz").json()["checks"] == {"store": True}
+    assert client.get("/readyz").json()["checks"] == {"voro_store": True, "store": True}

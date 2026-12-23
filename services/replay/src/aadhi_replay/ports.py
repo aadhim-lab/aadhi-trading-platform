@@ -96,11 +96,13 @@ class ReplayStore(Protocol):
 
     async def save(
         self, tenant_id: str, idempotency_key: str, request_hash: str, job: Job, envelope: Job
-    ) -> None: ...
+    ) -> Job:
+        """Store the job with its event and return the job that is kept for this key."""
+        ...
 
     async def get(self, tenant_id: str, replay_id: str) -> Job | None: ...
 
-    async def outbox(self) -> list[Job]: ...
+    async def outbox(self, tenant_id: str) -> list[Job]: ...
 
 
 class InMemoryReplayStore:
@@ -110,7 +112,7 @@ class InMemoryReplayStore:
         self._lock = asyncio.Lock()
         self._jobs: dict[tuple[str, str], Job] = {}
         self._keys: dict[tuple[str, str], tuple[str, str]] = {}
-        self._outbox: list[Job] = []
+        self._outbox: list[tuple[str, Job]] = []
 
     async def find(self, tenant_id: str, idempotency_key: str, request_hash: str) -> Job | None:
         seen = self._keys.get((tenant_id, idempotency_key))
@@ -122,15 +124,19 @@ class InMemoryReplayStore:
 
     async def save(
         self, tenant_id: str, idempotency_key: str, request_hash: str, job: Job, envelope: Job
-    ) -> None:
+    ) -> Job:
         async with self._lock:
+            seen = self._keys.get((tenant_id, idempotency_key))
+            if seen is not None:
+                return self._jobs[(tenant_id, seen[1])]
             replay_id = str(job["replay_id"])
             self._jobs[(tenant_id, replay_id)] = job
             self._keys[(tenant_id, idempotency_key)] = (request_hash, replay_id)
-            self._outbox.append(envelope)
+            self._outbox.append((tenant_id, envelope))
+            return job
 
     async def get(self, tenant_id: str, replay_id: str) -> Job | None:
         return self._jobs.get((tenant_id, replay_id))
 
-    async def outbox(self) -> list[Job]:
-        return list(self._outbox)
+    async def outbox(self, tenant_id: str) -> list[Job]:
+        return [envelope for owner, envelope in self._outbox if owner == tenant_id]
