@@ -1,0 +1,4 @@
+#include "Generated.xcconfig"
+// The name under the icon comes from packages/brand/brand.json through tool/sync_brand.dart.
+APP_DISPLAY_NAME=App
+#include? "Brand.xcconfig"

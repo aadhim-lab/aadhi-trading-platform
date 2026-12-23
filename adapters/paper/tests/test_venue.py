@@ -1,0 +1,259 @@
+"""The simulated venue: how orders fill, and that the same input gives the same output."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from aadhi_adapter_paper import KIND
+from aadhi_adapter_paper.venue import FEE_SCHEDULE, PaperVenue, estimate_fees
+from aadhi_contracts import models
+from aadhi_sdk.adapters import ExecutionVenue
+from aadhi_sdk.ids import new_id
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+NOW = datetime(2026, 1, 5, 4, 0, tzinfo=UTC)
+TENANT, ACCOUNT, INSTRUMENT = new_id("tenant"), new_id("account"), new_id("instrument")
+
+
+class Market:
+    def __init__(self) -> None:
+        self.quote: dict[str, Any] | None = None
+        self.set("99.95", "100.00", size="40")
+
+    def set(self, bid: str, ask: str, *, size: str | None = "40", last: str | None = None, stale: bool = False) -> None:  # fmt: skip
+        self.quote = {
+            "instrument_id": INSTRUMENT, "bid": bid, "ask": ask, "last": last or ask,
+            "bid_size": size, "ask_size": size, "currency": "INR", "as_of": NOW,
+            "received_at": NOW, "stale": stale, "data_source": "SYNTHETIC", "sequence": 1,
+        }  # fmt: skip
+
+    async def __call__(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
+        assert tenant_id == TENANT
+        return models.Quote.model_validate(self.quote) if self.quote else None
+
+
+def order(client_order_id: str = "client-0001", **intent: Any) -> models.Order:
+    fields: dict[str, Any] = {
+        "intent_id": new_id("intent"), "tenant_id": TENANT, "account_id": ACCOUNT,
+        "instrument_id": INSTRUMENT, "side": "BUY", "type": "MARKET", "quantity": "10",
+        "time_in_force": "DAY", "client_order_id": client_order_id, "source": "MANUAL",
+        "mode": "PAPER", "decision_time": NOW, "expires_at": NOW + timedelta(minutes=1),
+        "intent_hash": "a" * 64,
+    }  # fmt: skip
+    fields.update(intent)
+    return models.Order.model_validate(
+        {
+            "order_id": new_id("order"),
+            "account_id": ACCOUNT,
+            "intent": fields,
+            "state": "SUBMITTING",
+            "filled_quantity": "0",
+            "remaining_quantity": fields["quantity"],
+            "venue": "PAPER",
+            "created_at": NOW,
+            "updated_at": NOW,
+            "state_sequence": 3,
+            "mode": "PAPER",
+            "simulated": True,
+        }
+    )
+
+
+@pytest.fixture
+def market() -> Market:
+    return Market()
+
+
+@pytest.fixture
+def venue(market: Market) -> PaperVenue:
+    return PaperVenue(market, clock=lambda: NOW)
+
+
+def run(coro: Any) -> Any:
+    return asyncio.run(coro)
+
+
+@pytest.mark.req("V3-10.04")
+def test_it_is_a_simulated_execution_venue_and_says_so(venue: PaperVenue) -> None:
+    assert isinstance(venue, ExecutionVenue)
+    manifest = venue.manifest
+    assert manifest.kind == KIND == "EXECUTION_SIMULATED" and manifest.simulated is True
+    assert manifest.extra["fee_schedule"] == FEE_SCHEDULE
+    assert run(venue.health()) is True
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_market_buy_pays_the_ask_and_a_sell_gets_the_bid(venue: PaperVenue) -> None:
+    bought = run(venue.submit(order("client-buy1")))
+    sold = run(venue.submit(order("client-sell", side="SELL")))
+    assert bought.state.value == "FILLED" and bought.fills[0].price.amount == Decimal("100.00")
+    assert sold.state.value == "FILLED" and sold.fills[0].price.amount == Decimal("99.95")
+    assert bought.simulated and all(f.simulated for f in bought.fills + sold.fills)
+    fees = bought.fills[0].fees
+    assert fees.fee_schedule_version == FEE_SCHEDULE
+    assert fees.total == (fees.brokerage or 0) + (fees.exchange_fees or 0) == Decimal("0.33")
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_large_market_order_walks_worse_prices_then_runs_out_of_depth(venue: PaperVenue) -> None:
+    big = run(venue.submit(order(quantity="100")))
+    prices = [f.price.amount for f in big.fills]
+    assert prices == sorted(prices) and prices[0] == Decimal("100.00") and prices[1] == Decimal("100.05")  # fmt: skip
+    assert sum(f.quantity for f in big.fills) == 100 and big.state.value == "FILLED"
+    huge = run(venue.submit(order("client-huge", quantity="500")))
+    assert huge.state.value == "CANCELED" and huge.filled_quantity == 200
+    assert huge.remaining_quantity == 0
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_limit_order_rests_then_fills_in_parts_as_the_market_comes_to_it(
+    venue: PaperVenue, market: Market
+) -> None:
+    resting = run(venue.submit(order(type="LIMIT", limit_price="99.00", quantity="100")))
+    assert resting.state.value == "WORKING" and not resting.fills
+    assert run(venue.advance()) == []
+    market.set("98.90", "98.95", size="40")
+    first = run(venue.advance())[0]
+    assert first.state.value == "PARTIALLY_FILLED" and first.filled_quantity == 40
+    assert first.fills[0].price.amount == Decimal("98.95")  # the quote, not the limit
+    run(venue.advance())
+    done = run(venue.advance())[0]
+    assert done.state.value == "FILLED" and done.filled_quantity == 100
+    assert done.average_fill_price is not None and done.average_fill_price.amount == Decimal("98.95")  # fmt: skip
+    assert len({f.venue_execution_id for f in done.fills}) == 3
+
+
+@pytest.mark.req("V3-10.02")
+def test_time_in_force(venue: PaperVenue) -> None:
+    ioc = run(venue.submit(order("client-ioc1", type="LIMIT", limit_price="100.00", quantity="100", time_in_force="IOC")))  # fmt: skip
+    assert ioc.state.value == "CANCELED" and ioc.filled_quantity == 40
+    fok = run(venue.submit(order("client-fok1", type="LIMIT", limit_price="100.00", quantity="100", time_in_force="FOK")))  # fmt: skip
+    assert fok.state.value == "REJECTED" and not fok.fills
+    fok_ok = run(venue.submit(order("client-fok2", type="LIMIT", limit_price="100.00", quantity="40", time_in_force="FOK")))  # fmt: skip
+    assert fok_ok.state.value == "FILLED"
+    day = run(venue.submit(order("client-day1", type="LIMIT", limit_price="90.00")))
+    gtc = run(venue.submit(order("client-gtc1", type="LIMIT", limit_price="90.00", time_in_force="GTC")))  # fmt: skip
+    assert [o.intent.client_order_id for o in venue.end_of_day()] == ["client-day1"]
+    assert run(venue.query(ACCOUNT, day.intent.client_order_id)).state.value == "EXPIRED"
+    assert run(venue.query(ACCOUNT, gtc.intent.client_order_id)).state.value == "WORKING"
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_stop_waits_for_its_price(venue: PaperVenue, market: Market) -> None:
+    stop = run(venue.submit(order(type="STOP", side="SELL", stop_price="95.00")))
+    assert stop.state.value == "WORKING"
+    market.set("94.90", "95.00", last="94.95")
+    done = run(venue.advance())[0]
+    assert done.state.value == "FILLED" and done.fills[0].price.amount == Decimal("94.90")
+    stop_limit = run(venue.submit(order("client-stl1", type="STOP_LIMIT", stop_price="96.00", limit_price="96.50")))  # fmt: skip
+    assert stop_limit.state.value == "WORKING"
+    market.set("96.10", "96.20", last="96.10")
+    assert run(venue.advance())[0].fills[0].price.amount == Decimal("96.20")
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_stale_or_missing_quote_fills_nothing(venue: PaperVenue, market: Market) -> None:
+    market.set("99.95", "100.00", stale=True)
+    assert run(venue.submit(order("client-stale"))).state.value == "REJECTED"
+    limit = run(venue.submit(order("client-lim-1", type="LIMIT", limit_price="101.00")))
+    assert limit.state.value == "WORKING" and not limit.fills
+    market.quote = None
+    assert run(venue.advance()) == []
+
+
+@pytest.mark.req("V3-10.05")
+def test_a_duplicate_submit_returns_the_same_order_and_no_new_fill(venue: PaperVenue) -> None:
+    first = run(venue.submit(order()))
+    again = run(venue.submit(order()))
+    assert again.venue_order_id == first.venue_order_id
+    assert [f.venue_execution_id for f in again.fills] == [f.venue_execution_id for f in first.fills]  # fmt: skip
+
+    async def stream() -> list[models.Fill]:
+        return [f async for f in venue.stream_fills(ACCOUNT)]
+
+    assert len(run(stream())) == 1
+
+
+@pytest.mark.req("V3-10.02")
+def test_cancel_and_replace(venue: PaperVenue, market: Market) -> None:
+    resting = run(venue.submit(order(type="LIMIT", limit_price="99.00", quantity="100")))
+    changed = run(venue.replace(resting, models.OrderReplace.model_validate({"limit_price": "100.00", "quantity": "60"})))  # fmt: skip
+    assert changed.state.value == "PARTIALLY_FILLED" and changed.filled_quantity == 40
+    assert changed.remaining_quantity == 20
+    with pytest.raises(ValueError):
+        run(venue.replace(resting, models.OrderReplace.model_validate({"quantity": "40"})))
+    canceled = run(venue.cancel(resting))
+    assert canceled.state.value == "CANCELED" and canceled.filled_quantity == 40
+    assert run(venue.cancel(resting)).state.value == "CANCELED"
+    market.set("98.00", "98.05")
+    assert run(venue.advance()) == []
+    with pytest.raises(LookupError):
+        run(venue.cancel(order("client-none")))
+
+
+@pytest.mark.req("V3-10.06")
+def test_a_timeout_can_hide_whether_the_order_was_taken(venue: PaperVenue) -> None:
+    venue.fail_next_submit = "before"
+    with pytest.raises(TimeoutError):
+        run(venue.submit(order("client-lost")))
+    assert run(venue.query(ACCOUNT, "client-lost")) is None
+    venue.fail_next_submit = "after"
+    with pytest.raises(TimeoutError):
+        run(venue.submit(order("client-kept")))
+    found = run(venue.query(ACCOUNT, "client-kept"))
+    assert found is not None and found.state.value == "FILLED"
+
+
+@pytest.mark.req("V3-10.05")
+def test_open_orders_come_back_after_a_restart(venue: PaperVenue, market: Market) -> None:
+    resting = run(venue.submit(order(type="LIMIT", limit_price="100.00", quantity="100")))
+    assert resting.filled_quantity == 40
+    fresh = PaperVenue(market, clock=lambda: NOW)
+    fresh.restore([resting])
+    after = run(fresh.advance())[0]
+    assert after.filled_quantity == 80 and len(after.fills) == 2
+    assert after.fills[1].venue_execution_id.endswith("-0002")
+
+
+@pytest.mark.req("V3-10.02")
+def test_live_mode_is_refused(venue: PaperVenue) -> None:
+    live = order()
+    live = live.model_copy(update={"mode": models.ExecutionMode.AUTONOMOUS})
+    with pytest.raises(Exception):  # noqa: B017
+        run(venue.submit(live))
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    quantity=st.integers(min_value=1, max_value=400),
+    size=st.integers(min_value=1, max_value=100),
+    side=st.sampled_from(["BUY", "SELL"]),
+    kind=st.sampled_from(["MARKET", "LIMIT"]),
+)
+@pytest.mark.req("V3-10.02")
+def test_fills_never_exceed_the_order_and_replay_exactly(quantity: int, size: int, side: str, kind: str) -> None:  # fmt: skip
+    def play() -> models.Order:
+        market = Market()
+        market.set("99.95", "100.00", size=str(size))
+        v = PaperVenue(market, clock=lambda: NOW)
+        extra = {"limit_price": "100.00" if side == "BUY" else "99.95"} if kind == "LIMIT" else {}
+        result = run(v.submit(order(side=side, type=kind, quantity=str(quantity), **extra)))
+        for _ in range(3):
+            run(v.advance())
+        return run(v.query(ACCOUNT, "client-0001")) or result
+
+    one, two = play(), play()
+    filled = sum((f.quantity for f in one.fills), Decimal(0))
+    assert filled == one.filled_quantity <= quantity
+    assert one.filled_quantity + one.remaining_quantity <= quantity
+    assert all(f.quantity > 0 and f.price.amount > 0 for f in one.fills)
+    assert [(f.venue_execution_id, f.quantity, f.price) for f in one.fills] == [
+        (f.venue_execution_id, f.quantity, f.price) for f in two.fills
+    ]
+    for fill in one.fills:
+        assert fill.fees == estimate_fees(fill.quantity * fill.price.amount, "INR")

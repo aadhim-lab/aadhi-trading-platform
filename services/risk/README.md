@@ -48,7 +48,9 @@ outbox to the message bus.
 | `AADHI_DATABASE_URL` | PostgreSQL as `svc_risk`. Without it every data endpoint answers 503. |
 | `AADHI_AUTH_JWKS_URL` | The control service's key set. Without it every endpoint answers 401. |
 | `AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET` | How risk gets its own token for the data service and the ledger. |
-| `AADHI_DATA_URL`, `AADHI_LEDGER_URL` | Without either, every decision is a rejection. |
+| `AADHI_DATA_SERVICE_URL`, `AADHI_LEDGER_URL` | Without either, every decision is a rejection. |
+| `AADHI_PASSPORT_URL` | Where decisions are signed. Without it no approval can be recorded, so every decision is a rejection. |
+| `AADHI_EVENT_ROUTES` | Where the shared relay delivers `risk.decision/v1` and `risk.halt/v1`. |
 | `AADHI_RISK_SIGNING_KEY` or `AADHI_RISK_SIGNING_KEY_FILE` | Ed25519 private key (PEM) that signs halts. |
 
 The service reports ready only when all of these are set and the database answers.

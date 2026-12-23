@@ -351,3 +351,36 @@ def test_a_preview_runs_every_check_and_keeps_nothing(world: World) -> None:
     assert world.client.post(url, headers=world.trader | world.key(), json=world.intent().to_wire()).status_code == 403  # fmt: skip
     for table in ("risk_decisions", "reservations", "outbox", "account_books"):
         assert world.sql(f"SELECT count(*) FROM {table} WHERE tenant_id = %s", [world.tenant])[0][0] == (1 if table == "account_books" else 0), table  # fmt: skip
+
+
+@pytest.mark.req("V3-10.01")
+def test_every_decision_is_signed_into_the_record_before_it_is_returned(world: World) -> None:
+    world.set_policy(max_order_notional="5000")
+    intent = world.intent(quantity="10")
+    approved = world.reserve(intent)
+    assert approved["outcome"] == "APPROVED" and len(approved["passport_event_hash"]) == 64
+    kinds = world.h.record.of(str(intent.decision_id))
+    assert [kind for kind, _ in kinds] == ["RISK_DECIDED", "DECISION_MADE"]
+    assert kinds[0][1]["risk_decision_id"] == approved["risk_decision_id"]
+    assert "passport_event_hash" not in kinds[0][1]
+    assert kinds[1][1]["decision_code"] == "APPROVED" and kinds[1][1]["decided_by"] == "risk"
+
+    refused = world.intent(quantity="60")
+    assert world.reserve(refused)["outcome"] == "REJECTED"
+    final = world.h.record.of(str(refused.decision_id))[1][1]
+    assert final["decision_code"] == "REJECTED" and final["reason_codes"] == ["RISK_LIMIT"]
+
+
+@pytest.mark.req("V3-10.01")
+def test_an_approval_that_cannot_be_signed_is_a_refusal_and_holds_nothing(world: World) -> None:
+    world.set_policy()
+    world.h.record.fail = True
+    unsigned = world.reserve(quantity="10")
+    assert unsigned["outcome"] == "REJECTED" and unsigned["reason_codes"] == ["INCOMPLETE_EVIDENCE"]
+    assert unsigned["reservation"] is None and unsigned["passport_event_hash"] is None
+    assert {"check": "decision_recorded", "passed": False, "limit": None, "observed": None} in unsigned["checks"]  # fmt: skip
+    world.h.record.fail = False
+    nameless = world.reserve(world.intent(quantity="10", decision_id=None))
+    assert nameless["outcome"] == "REJECTED" and nameless["reason_codes"] == ["INCOMPLETE_EVIDENCE"]
+    # Nothing is held by either: the full limit is still there for a signed approval.
+    assert world.reserve(quantity="10")["outcome"] == "APPROVED"

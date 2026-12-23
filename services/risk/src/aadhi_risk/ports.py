@@ -13,8 +13,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 from aadhi_contracts import models
@@ -24,6 +25,8 @@ from pydantic import ValidationError
 
 __all__ = [
     "AccountValue",
+    "DecisionRecord",
+    "HttpDecisionRecord",
     "HttpMarketView",
     "HttpPortfolioView",
     "MarketView",
@@ -59,6 +62,22 @@ class MarketView(Protocol):
 class PortfolioView(Protocol):
     async def account_value(self, tenant_id: str, account_id: str) -> AccountValue | None:
         """Equity of the account, or None if the ledger does not know it."""
+        ...
+
+
+class DecisionRecord(Protocol):
+    async def append(
+        self,
+        tenant_id: str,
+        *,
+        decision_id: str,
+        event_type: str,
+        event_time: datetime,
+        payload: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Have the Passport sign and store one event of a decision. Returns the signed
+        event. Raises ``Unavailable`` if it was not signed, whatever the reason."""
         ...
 
 
@@ -140,3 +159,45 @@ class HttpPortfolioView(_ServiceClient):
         if portfolio.equity.currency != portfolio.base_currency:
             raise Unavailable("portfolio equity is not in the account's currency")
         return AccountValue(currency=portfolio.base_currency, equity=portfolio.equity.amount)
+
+
+class HttpDecisionRecord(_ServiceClient):
+    """Passport service: ``POST /internal/v1/passport/events`` with the risk service's token."""
+
+    async def append(
+        self,
+        tenant_id: str,
+        *,
+        decision_id: str,
+        event_type: str,
+        event_time: datetime,
+        payload: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        path = "/internal/v1/passport/events"
+        try:
+            token = await self._tokens.token_for(tenant_id)
+            async with httpx.AsyncClient(
+                base_url=self._base_url, timeout=self._timeout, transport=self._transport
+            ) as client:
+                response = await client.post(
+                    path,
+                    json={
+                        "decision_id": decision_id,
+                        "event_type": event_type,
+                        "event_time": event_time.isoformat().replace("+00:00", "Z"),
+                        "payload": payload,
+                    },
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Idempotency-Key": idempotency_key,
+                    },
+                )
+        except (httpx.HTTPError, ApiError) as exc:
+            raise Unavailable(path) from exc
+        if response.status_code != 201:
+            raise Unavailable(f"{path}: {response.status_code}")
+        signed: dict[str, Any] = response.json()
+        if not signed.get("signature") or not signed.get("event_hash"):
+            raise Unavailable(f"{path}: the event came back unsigned")
+        return signed

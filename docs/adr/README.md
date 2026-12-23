@@ -24,5 +24,6 @@ supersedes them and says so.
 | [0018](0018-risk-engine-reservations-and-halts.md) | Risk engine: pure rules, reservations under one lock, halts that persist |
 | [0020](0020-ledger-booking-by-replay.md) | The ledger books by replaying trades, and never infers cash or prices |
 | [0023](0023-outbox-relay-and-direct-delivery.md) | Outbox relay and direct delivery of events for the beta |
+| [0024](0024-order-manager-and-the-simulated-venue.md) | Order manager: risk first, a signed record, one send, and a simulated venue |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.
