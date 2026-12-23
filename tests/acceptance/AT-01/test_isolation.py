@@ -77,7 +77,7 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
     # About oneself, or about nothing anyone in the workspace may not know. Lists are
     # filtered to what the person may see: here they must come back without the accounts.
     everyone = {
-        "getMe", "getTenant", "createStreamTicket", "listSessions", "changePassword",
+        "getMe", "getTenant", "getEligibility", "createStreamTicket", "listSessions", "changePassword",
         "listAccounts", "listConnectors", "listInstruments", "getInstrument", "getQuotes", "getCandles", "getCandleSeries", "listNews",
         "registerInstruments", "listReports",
         # Watchlists and price alerts belong to the person. Someone else's answers 404.
@@ -85,11 +85,13 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         # Corporate actions recorded from a statement belong to the workspace.
         "listCorporateActions", "recordCorporateAction",
         "listOpportunities", "listMandates",
-        "listRiskEvents", "listHalts", "listAlerts", "listOrders", "verifyPassportManifest",
+        "listRiskEvents", "listHalts", "listAlerts", "listPriceNotices", "listOrders", "verifyPassportManifest",
         # Strategies and backtests belong to the whole workspace, not to an account.
         "listStrategyTemplates", "listCostModels", "previewStrategy", "listStrategies",
         "getStrategy", "getStrategyVersion", "listBacktests", "getBacktest",
         "getBacktestEquityCurve", "getBacktestTrades",
+        # Which assistants exist and whether an outside model is on: no record of anyone's.
+        "listAssistantAgents",
         # Bots are listed for the accounts the person may see.
         "listBots",
     }  # fmt: skip

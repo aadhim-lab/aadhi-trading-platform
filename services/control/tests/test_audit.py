@@ -151,7 +151,8 @@ def test_service_tokens_are_refused_without_the_right_secret_or_from_outside(wor
     assert post(good, {"X-Forwarded-For": "203.0.113.9"}).status_code == 404
     for _ in range(world.settings.max_failed_attempts):
         assert post(good | {"service_secret": "x" * 40}).status_code == 401
-    assert post(good).status_code == 429, "guessing a service secret locks the service out"
+    assert post(good | {"service_secret": "x" * 40}).status_code == 429, "guessing is slowed down"
+    assert post(good).status_code == 200, "somebody else's guesses never stop the service itself"
     world.admin_sql("DELETE FROM attempt_throttle")
 
 

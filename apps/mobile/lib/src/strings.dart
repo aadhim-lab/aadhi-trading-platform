@@ -865,7 +865,10 @@ abstract final class Strings {
   static String chartLabel(String from, String to, String value) =>
       'Account value over the test, against buy and hold, $from to $to. It ended at $value.';
 
-  static String day(DateTime time) => time.toUtc().toIso8601String().substring(0, 10);
+  ///
+  /// A date without a time is read as midnight on the phone's own clock. Turned into UTC it would
+  /// be the day before in India, so it keeps the day it says. Every moment arrives in UTC.
+  static String day(DateTime time) => time.toIso8601String().substring(0, 10);
 
   /// `12.5%` or `−3%`, from the exact text sent, without zeros that say nothing.
   static String percent(String? wire) {
@@ -1239,6 +1242,172 @@ abstract final class Strings {
     api.RiskStatusUnknownReasonEnum.ACCOUNT_VALUE_UNAVAILABLE => 'What the account is worth cannot be read now.',
     _ => 'The account holds a currency the limits cannot be measured in.',
   };
+
+  // More about a test on past prices.
+
+  static const volatility = 'Yearly swing of the results';
+  static const sortino = 'Return for each unit of losing days (Sortino)';
+  static const profitFactor = 'Won for each unit lost';
+  static const turnover = 'Times the capital was traded';
+  static const costBurden = 'Costs, of the starting money';
+  static const againstHold = 'Difference from buy and hold';
+  static const shareOfVolume = 'Largest share of a candle’s volume';
+  static const capacity = 'Capital it could roughly carry';
+  static const capacityNote =
+      'The capital it could carry is a rough estimate from the tested period only, not a promise of what the market '
+      'will take.';
+  static const completedTrades = 'Completed simulated trades';
+  static const completedTradesIntro =
+      'Each purchase with the sale that closed it. Returns are of the value bought, after and before costs.';
+  static const noCompletedTrades = 'No trade was completed in this test.';
+  static const tradesCut = 'The list is cut short. The test made more trades than are shown.';
+  static const showTrades = 'Show the trades';
+  static String tradeSpan(DateTime from, DateTime to) => '${moment(from)} to ${moment(to)}';
+  static String tradePrices(String quantity, String entry, String exit) => '$quantity, from $entry to $exit';
+  static String tradeReturn(String net, String gross) =>
+      '${signedFraction(net)} after costs, ${signedFraction(gross)} before';
+  static String tradeSample(api.BacktestTradeSampleEnum sample, int? fold) => [
+    sample == api.BacktestTradeSampleEnum.OUT ? 'On unseen data' : 'On data it was tuned on',
+    if (fold != null) 'step $fold',
+  ].join(', ');
+
+  /// `0.0125` becomes `+1.25%`. Exact until four decimals of a percent.
+  static String signedFraction(String wire) {
+    final value = Decimal.tryParse(wire);
+    if (value == null) return unknownAmount;
+    final rounded = (value * Decimal.fromInt(100)).quantizeToStep(Decimal.parse('0.0001'), Rounding.halfEven);
+    final text = percent('$rounded');
+    return rounded.isNegative || rounded.isZero ? text : '+$text';
+  }
+
+  // Splits, bonus issues and dividends.
+
+  static const corporateActions = 'Splits, bonuses and dividends';
+  static const corporateActionsScheduled = 'The schedule of the simulated market.';
+  static const corporateActionsOwn =
+      'Only what people of this workspace recorded from their own statements. It is not a list from the exchange and '
+      'may be incomplete.';
+  static const noCorporateActions = 'None are recorded.';
+  static const recordCorporateAction = 'Record one';
+  static const recordCorporateActionIntro =
+      'Take it from your own broker or company statement. Everyone in this workspace sees it, and imported trades use '
+      'it to carry holdings across a split.';
+  static const removeRecord = 'Remove this record?';
+  static const recordedByPerson = 'Recorded by a person of this workspace, not checked with the exchange';
+  static const recordedBySchedule = 'Part of the simulated market';
+  static const notYoursToRemove = 'It is still there. Only the person who recorded it can remove it.';
+  static const cashPerShare = 'Cash for each share';
+  static const sharesAfterSplit = 'Shares after the split';
+  static const sharesBeforeSplit = 'Shares before the split';
+  static const freeShares = 'Free shares given';
+  static const forSharesHeld = 'For this many shares held';
+  static const wholeSharesOnly = 'Enter a whole number from 1 to 10000.';
+  static const exDateLabel = 'Ex-date';
+  static const recordNote = 'Note (optional)';
+  static String exDate(DateTime date) => 'Ex-date ${day(date)}';
+  static String corporateActionType(api.CorporateActionType type) => switch (type) {
+    api.CorporateActionType.SPLIT => 'Split',
+    api.CorporateActionType.BONUS => 'Bonus',
+    api.CorporateActionType.DIVIDEND => 'Dividend',
+  };
+  static String corporateAction(api.CorporateAction action) => switch (action.type) {
+    api.CorporateActionType.SPLIT => 'Split: ${action.ratioOld} become ${action.ratioNew}',
+    api.CorporateActionType.BONUS => 'Bonus: ${action.ratioNew} free for every ${action.ratioOld} held',
+    api.CorporateActionType.DIVIDEND => 'Dividend: ${amount(action.cashPerShare, action.currency)} for each share',
+  };
+
+  // The assistant.
+
+  static const assistant = 'Assistant';
+  static const assistantAccount = 'An account';
+  static const assistantInstrument = 'An instrument';
+  static const assistantDecisions =
+      'To have a decision explained, open it from an order or an opportunity and choose Explain this decision.';
+  static const assistantExplain = 'Explain this decision';
+  static const assistantRules =
+      'No outside AI model is connected. Answers are written from the records by fixed rules.';
+  static String assistantModel(String model) =>
+      'Answers are written by an outside AI model, $model, from the records listed under each answer. '
+      'It can be wrong. It cannot place an order or change a setting.';
+  static const assistantNothing = 'The assistant has nothing to offer here.';
+  static const assistantQuestion = 'Your question';
+  static const assistantQuestionHelp = 'Optional. An outside AI model reads it, so leave out anything private.';
+  static const assistantAsk = 'Ask';
+  static const assistantReading = 'Reading the records…';
+  static const assistantNoStatements = 'There was nothing to say from these records.';
+  static const assistantSources = 'Records behind this answer';
+  static const assistantOpenRecord = 'Open the record';
+  static const assistantTextWithheld =
+      'Some text in this record read like an instruction to the assistant and was left out.';
+  static const assistantInjection =
+      'The question or a record held text that read like an instruction to the assistant. It was not followed.';
+  static const unverified = 'Unverified';
+  static const unverifiedDetail = 'No record backs this. Do not treat it as a fact.';
+  static const assistantUsage = 'Assistant use this month';
+  static const month = 'Month';
+  static const assistantAnswers = 'Answers';
+  static const tokensUsed = 'Model tokens used';
+  static const tokensLeft = 'Model tokens left';
+  static const assistantCost = 'Cost of the model';
+
+  static String assistantCites(List<String> sources) => 'From ${sources.join(', ')}';
+  static String assistantReadAt(DateTime time) => 'Read ${moment(time)}';
+  static String assistantAskNext(api.AssistantAgentId agent) => 'Ask: ${assistantAgent(agent)}';
+  static String assistantAbsent(String operation, api.AbsenceReason reason) =>
+      'Not read, so nothing is said about it: ${_assistantRecord(operation)}. ${absence(reason)}.';
+
+  static String _assistantRecord(String operation) => switch (operation) {
+    'getAccount' => 'the account',
+    'getRiskPolicy' => 'the risk limits',
+    'listHalts' => 'the stops',
+    'listRiskEvents' => 'the risk decisions',
+    'listOrders' => 'the orders',
+    'getPortfolio' => 'the portfolio',
+    'getDecisionTimeline' => 'the signed record of the decision',
+    'getInstrument' => 'the instrument',
+    'listOpportunities' => 'the opportunities',
+    _ => operation,
+  };
+
+  static String assistantAgent(api.AssistantAgentId agent) => switch (agent) {
+    api.AssistantAgentId.ORCHESTRATOR => 'Where to look first',
+    api.AssistantAgentId.PRODUCT_SPECIALIST => 'What this instrument is',
+    api.AssistantAgentId.RISK_ASSISTANT => 'Risk on this account',
+    api.AssistantAgentId.EXECUTION_MONITOR => 'Orders and reconciliation',
+    api.AssistantAgentId.SUPPORT_EXPLAINER => 'Why this was decided',
+  };
+
+  static String assistantKind(api.AssistantStatementKind kind) => switch (kind) {
+    api.AssistantStatementKind.FACT => 'Fact',
+    api.AssistantStatementKind.ASSUMPTION => 'Assumption',
+    api.AssistantStatementKind.OBSERVATION => 'Observation',
+    api.AssistantStatementKind.WARNING => 'Warning',
+    api.AssistantStatementKind.ESCALATION_SUGGESTION => 'Ask a person',
+    api.AssistantStatementKind.EXCEPTION_TICKET => 'Needs attention',
+    api.AssistantStatementKind.PLAN_STEP => 'Next step',
+    api.AssistantStatementKind.CANDIDATE_SUGGESTION => 'Candidate, not an order',
+  };
+
+  static String assistantStatus(api.AssistantRunStatus status) => switch (status) {
+    api.AssistantRunStatus.COMPLETED => 'Answered.',
+    api.AssistantRunStatus.MODEL_UNAVAILABLE => 'There is no answer: the model could not be reached.',
+    api.AssistantRunStatus.TIMED_OUT => 'There is no answer: the model took too long.',
+    api.AssistantRunStatus.REFUSED => 'There is no answer: the model declined.',
+    api.AssistantRunStatus.OUTPUT_REJECTED => 'There is no answer: what the model wrote broke the rules for answers.',
+    api.AssistantRunStatus.BUDGET_EXCEEDED => 'There is no answer: this month’s budget does not allow it.',
+  };
+
+  static String assistantWithheld(int count, api.AssistantWithheldReason reason) =>
+      '${count == 1 ? '1 statement is' : '$count statements are'} not shown: ${switch (reason) {
+        api.AssistantWithheldReason.UNKNOWN_SOURCE => 'cited a record that was not read',
+        api.AssistantWithheldReason.UNSOURCED_NUMBER => 'gave a figure that is not in the records',
+        api.AssistantWithheldReason.PROFIT_CLAIM => 'made a claim about returns',
+        api.AssistantWithheldReason.CLAIMED_ACTION => 'claimed to have done something',
+        api.AssistantWithheldReason.RULE_WAIVER => 'suggested going round a rule',
+        api.AssistantWithheldReason.UNVALIDATED_CANDIDATE => 'named a candidate that was not validated',
+        api.AssistantWithheldReason.UNKNOWN_AGENT => 'named a helper that does not exist',
+        api.AssistantWithheldReason.TOO_MANY => 'more than one answer may hold',
+      }}.';
 
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {

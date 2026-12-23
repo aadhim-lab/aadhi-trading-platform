@@ -37,6 +37,9 @@ Future<void> openSection(WidgetTester tester, String section) async {
     final entry = find.widgetWithText(ListTile, section);
     final list = find.ancestor(of: find.byType(ListTile), matching: find.byType(Scrollable)).first;
     await tester.scrollUntilVisible(entry, 100, scrollable: list);
+    // The last entry may be only half in sight, where a tap would miss it.
+    await tester.ensureVisible(entry);
+    await tester.pump();
     await tester.tap(entry);
   } else {
     await tester.tap(tab);
@@ -417,6 +420,7 @@ class FakeServer {
     if (answers['${request.method} $path'] ?? answers[path] case final answer?) {
       return authorised ? _json(200, answer(request.url.queryParameters)) : _problem(401);
     }
+    if (path == '/v1/markets/corporate-actions') return authorised ? _json(200, {'items': <Object>[]}) : _problem(401);
     if (path.startsWith('/v1/decisions/')) {
       if (!authorised) return _problem(401);
       return _json(200, path.endsWith('/timeline') ? timeline : passport);

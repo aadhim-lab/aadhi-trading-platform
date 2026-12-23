@@ -82,6 +82,22 @@ def halt(person: Person, halt_id: str, status: str, scope: str = "TENANT", scope
                      sequence=0 if status == "ACTIVE" else 1, tenant_id=person.tenant_id)  # fmt: skip
 
 
+def price_alert(person: Person, alert_id: str, status: str = "TRIGGERED", sequence: int = 0, **fields: Any) -> models.EventEnvelope:  # fmt: skip
+    now = datetime.now(UTC)
+    value = models.PriceAlert.model_validate(
+        {
+            "price_alert_id": alert_id, "user_id": person.user_id, "symbol": "SIMBANK",
+            "instrument_id": new_id("instrument"), "venue": "SIM", "condition": "ABOVE",
+            "price": "120.00", "currency": "INR", "status": status, "created_at": now,
+            "triggered_at": now if status == "TRIGGERED" else None,
+            "triggered_price": "120.35" if status == "TRIGGERED" else None,
+            "data_source": "SYNTHETIC", "simulated": True,
+        } | fields
+    )  # fmt: skip
+    return new_event(f"market.alert.{status.lower()}/v1", value, producer="data",
+                     correlation_id="t", sequence=sequence, tenant_id=person.tenant_id)  # fmt: skip
+
+
 def listed(world: World, person: Person, **query: str) -> dict[str, Any]:
     response = world.client.get("/v1/alerts", headers=person.auth, params=query)
     assert response.status_code == 200, response.text
@@ -248,3 +264,71 @@ def test_the_list_pages_newest_first(world: World) -> None:
         if cursor is None:
             break
     assert len(found) == 5 and found == sorted(found, reverse=True)
+
+
+def notices(world: World, person: Person, **query: str) -> dict[str, Any]:
+    response = world.client.get("/v1/price-notices", headers=person.auth, params=query)
+    assert response.status_code == 200, response.text
+    models.PriceNoticePage.model_validate(response.json())
+    return dict(response.json())
+
+
+def see(world: World, person: Person, notice_id: str) -> Any:
+    url = f"/v1/price-notices/{notice_id}/acknowledge"
+    return world.client.post(url, headers=person.auth | key())
+
+
+@pytest.mark.req("V3-01.01")
+def test_a_reached_price_is_shown_to_its_owner_and_to_nobody_else(world: World) -> None:
+    admin = world.new_workspace()
+    trader = world.invite(admin, ["TRADER_OPERATOR"])
+    watched = new_id("price_alert")
+    event = price_alert(trader, watched, note="Sell half")
+    assert deliver(world, "data", admin.tenant_id, event).json()["raised"] == 1
+    assert deliver(world, "data", admin.tenant_id, event).json()["ignored"] == 1, "sent twice"
+
+    mine = notices(world, trader)
+    [notice] = mine["items"]
+    assert (notice["price_alert_id"], notice["status"], notice["simulated"]) == (watched, "OPEN", True)  # fmt: skip
+    assert notice["title"] == "SIMBANK is above 120.00 INR"
+    assert notice["detail"] == "The price was 120.35 INR, a generated price. Your note: Sell half"
+    assert mine["unacknowledged_count"] == 1
+
+    # The administrator oversees every account, but this is not about an account.
+    theirs = notices(world, admin)
+    assert theirs["items"] == [] and theirs["unacknowledged_count"] == 0
+    assert see(world, admin, notice["notice_id"]).status_code == 404
+    # A client that knows only the workspace's alerts sees nothing new in them.
+    for person in (admin, trader):
+        alerts = listed(world, person)
+        assert alerts["items"] == [] and alerts["unacknowledged_count"] == 0
+
+    # Armed again and reached again before anyone looked: one notice, with the newest price.
+    again = price_alert(trader, watched, sequence=1, triggered_price="121.10")
+    deliver(world, "data", admin.tenant_id, again)
+    [notice] = notices(world, trader)["items"]
+    assert notice["occurrences"] == 2 and "121.10" in notice["detail"]
+    closed = see(world, trader, notice["notice_id"])
+    assert closed.status_code == 200 and closed.json()["status"] == "RESOLVED"
+    assert see(world, trader, notice["notice_id"]).json() == closed.json(), "seen twice"
+    assert notices(world, trader)["unacknowledged_count"] == 0
+
+    # Reached once more after it was seen: a new notice.
+    deliver(world, "data", admin.tenant_id, price_alert(trader, watched, sequence=2))
+    assert len(notices(world, trader)["items"]) == 2
+    assert len(notices(world, trader, status="OPEN")["items"]) == 1
+    assert notices(world, trader, status="RESOLVED")["items"] == [closed.json()]
+    first = notices(world, trader, limit="1")
+    second = notices(world, trader, limit="1", cursor=first["next_cursor"])
+    assert second["items"] == [closed.json()] and second.get("next_cursor") is None
+
+
+def test_an_expired_price_alert_raises_nothing_and_only_the_data_service_reports_prices(
+    world: World,
+) -> None:
+    person = world.new_workspace("INDIVIDUAL")
+    expired = price_alert(person, new_id("price_alert"), "EXPIRED")
+    assert deliver(world, "data", person.tenant_id, expired).json()["ignored"] == 1
+    assert notices(world, person)["items"] == []
+    reached = price_alert(person, new_id("price_alert"))
+    assert deliver(world, "risk", person.tenant_id, reached).status_code == 403

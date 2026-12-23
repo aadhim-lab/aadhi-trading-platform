@@ -27,6 +27,13 @@ ISSUES_A_CREDENTIAL = {
     "confirmTotpEnrolment", "createInvitation", "issueServiceToken", "stepUp",
 }  # fmt: skip
 CREDENTIAL = re.compile(r"password|secret|token|private_key|totp|api_key", re.I)
+# The assistant counts the words a language model reads and writes, which are called tokens.
+# These are whole numbers, named one by one; any other field with "token" in it is still a
+# credential.
+MODEL_USAGE_COUNTS = frozenset({
+    "input_tokens", "output_tokens", "max_input_tokens", "max_output_tokens",
+    "token_limit", "tokens_remaining",
+})  # fmt: skip
 
 
 def leaves(value: Any, path: tuple[Any, ...] = ()) -> Iterator[tuple[Any, ...]]:
@@ -145,7 +152,11 @@ async def test_answers_contain_what_the_contract_says_and_no_secret(
             continue
         body = answer.json()
         if not issues:
-            problems += [f"{name} has a field {n}" for n in names(body) if CREDENTIAL.search(n)]
+            problems += [
+                f"{name} has a field {n}"
+                for n in names(body)
+                if CREDENTIAL.search(n) and n not in MODEL_USAGE_COUNTS
+            ]
         declared = contract.answers[name].get(str(answer.status_code))
         if declared is None:
             problems.append(f"{name} answers {answer.status_code}, which is not in the contract")

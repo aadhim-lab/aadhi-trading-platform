@@ -8,9 +8,9 @@ Sign-in with MFA, tenants, memberships, roles, accounts, audit log and brand con
 | Lane | Platform |
 | Contract | [`packages/contracts/openapi/control.yaml`](../../packages/contracts/openapi/control.yaml) |
 | Database schema | `control` (own role `svc_control`; no other service reads or writes it) |
-| Tables it owns | users, mfa_totp, recovery_codes, attempt_throttle, tenants, memberships, invitations, sessions, accounts, membership_accounts, audit_events, audit_heads, outbox, alerts, alert_events_seen, stream_tickets |
+| Tables it owns | users, mfa_totp, recovery_codes, attempt_throttle, tenants, memberships, invitations, sessions, accounts, membership_accounts, audit_events, audit_heads, outbox, alerts, alert_events_seen, price_notices, stream_tickets, usage_daily, usage_events_seen |
 | Events it produces | audit.recorded/v1, account.opened/v1 |
-| Events it consumes | order.state/v1, trade.fill/v1, bot.state/v1, ledger.posted/v1, risk.decision/v1, risk.halt/v1 |
+| Events it consumes | order.state/v1, trade.fill/v1, bot.state/v1, ledger.posted/v1, risk.decision/v1, risk.halt/v1, market.alert.triggered/v1, market.alert.expired/v1, backtest.completed/v1, import.applied/v1 |
 
 ## Failure behaviour
 
@@ -18,7 +18,7 @@ Issues the access tokens every other service trusts. If it is down nobody can si
 
 ## Status
 
-Built: every beta operation in the contract (33 of 33). Sign-in by invitation with mandatory
+Built: every beta operation in the contract (37 of 37). Sign-in by invitation with mandatory
 authenticator MFA, rotating refresh tokens, sessions, step-up, workspaces, members, roles
 with separation of duties, account assignments, paper and import-only accounts, the
 hash-chained audit trail, service tokens and audit ingestion for other services, alerts

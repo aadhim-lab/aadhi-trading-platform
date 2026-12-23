@@ -76,6 +76,7 @@ class Backend {
     _research = api.ResearchApi(_client);
     _tca = api.TcaApi(_client);
     _replay = api.ReplayApi(_client);
+    _assistant = api.AssistantApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -90,6 +91,7 @@ class Backend {
   late final api.ResearchApi _research;
   late final api.TcaApi _tca;
   late final api.ReplayApi _replay;
+  late final api.AssistantApi _assistant;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -414,6 +416,17 @@ class Backend {
   Future<bool> deletePriceAlert(String priceAlertId, {required String key}) =>
       _delete(() => _data.deletePriceAlert(priceAlertId, key));
 
+  // Splits, bonus issues and dividends: the simulated schedule, or a person's own records.
+
+  Future<List<api.CorporateAction>> corporateActions(String instrumentId) async =>
+      (await _signedIn(() => _data.listCorporateActions(instrumentId))).items;
+
+  Future<api.CorporateAction> recordCorporateAction(api.CorporateActionInput action, {required String key}) =>
+      _signedIn(() => _data.recordCorporateAction(key, action));
+
+  Future<bool> removeCorporateAction(String corporateActionId, {required String key}) =>
+      _delete(() => _data.removeCorporateAction(corporateActionId, key));
+
   /// Something already gone is deleted: an earlier try whose answer was lost did it.
   Future<bool> _delete(Future<void> Function() request) => _signedIn(() async {
     try {
@@ -549,6 +562,9 @@ class Backend {
 
   Future<api.Backtest> backtest(String backtestId) => _signedIn(() => _research.getBacktest(backtestId));
 
+  Future<api.BacktestTrades> backtestTrades(String backtestId) =>
+      _signedIn(() => _research.getBacktestTrades(backtestId));
+
   Future<api.BacktestEquityCurve> equityCurve(String backtestId) =>
       _signedIn(() => _research.getBacktestEquityCurve(backtestId));
 
@@ -566,6 +582,18 @@ class Backend {
   );
 
   Future<api.ScenarioJob> replay(String replayId) => _signedIn(() => _replay.getReplay(replayId));
+
+  // The assistant: statements about records, each with its sources. It changes nothing.
+
+  /// Reading the records and writing the answer can take half a minute.
+  static const assistantTimeout = Duration(minutes: 1);
+
+  Future<api.AssistantAgentList> assistantAgents() => _signedIn(_assistant.listAssistantAgents);
+
+  Future<api.AssistantRun> askAssistant(api.AssistantRunRequest request, {required String key}) =>
+      _signedIn(() => _assistant.createAssistantRun(key, request), limit: assistantTimeout);
+
+  Future<api.AssistantUsage> assistantUsage() => _signedIn(_assistant.getAssistantUsage);
 
   // Reports: files of trades, gains and the ledger.
 
