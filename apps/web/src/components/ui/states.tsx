@@ -64,8 +64,8 @@ export function Failure({ error, onRetry, what }: { error: unknown; onRetry?: ()
   );
 }
 
-/** An inline message under a form after a change was refused. */
-export function FormError({ error }: { error: unknown }) {
+/** An inline message under a form after a change was refused. `labels` names fields as the form does. */
+export function FormError({ error, labels }: { error: unknown; labels?: Readonly<Record<string, string>> }) {
   if (!error) return null;
   const problem = isProblem(error) ? error : null;
   const fields = problem?.problem.errors ?? [];
@@ -78,7 +78,7 @@ export function FormError({ error }: { error: unknown }) {
         <ul className="mt-1 list-disc pl-5">
           {fields.map((field) => (
             <li key={`${field.field}:${field.message}`}>
-              {field.field}: {field.message}
+              {labels?.[field.field] ?? field.field}: {field.message}
             </li>
           ))}
         </ul>
