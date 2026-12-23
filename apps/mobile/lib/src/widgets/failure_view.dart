@@ -30,6 +30,11 @@ class FailureView extends StatelessWidget {
           ],
           for (final error in failure.fields)
             Text('${Strings.humanise(error.field)}: ${error.message}', textAlign: TextAlign.center),
+          if (failure.reasonCodes.isNotEmpty)
+            Text(
+              '${Strings.reason}: ${failure.reasonCodes.map(Strings.reasonCodeText).join(', ')}',
+              textAlign: TextAlign.center,
+            ),
           if (reference.isNotEmpty) ...[
             const SizedBox(height: 8),
             SelectableText(

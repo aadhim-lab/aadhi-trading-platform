@@ -40,7 +40,7 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> openRisk(WidgetTester tester) => tap(tester, find.widgetWithText(NavigationDestination, Strings.risk));
+  Future<void> openRisk(WidgetTester tester) => openSection(tester, Strings.risk);
   Future<void> openStop(WidgetTester tester) => tap(tester, find.byTooltip(Strings.emergencyStop));
   bool enabled(WidgetTester tester, String label) =>
       tester.widget<ButtonStyleButton>(find.widgetWithText(FilledButton, label)).onPressed != null;
@@ -142,7 +142,8 @@ void main() {
     await openRisk(tester);
     expect(find.text(Strings.neverStopped), findsOneWidget);
     server.halts = [haltJson()];
-    await tap(tester, find.widgetWithText(NavigationDestination, Strings.home));
+    await tester.pageBack();
+    await settle(tester);
     await openRisk(tester);
     expect(find.text(Strings.neverStopped), findsNothing);
     expect(find.text('Whole workspace'), findsOneWidget);

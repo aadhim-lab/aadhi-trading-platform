@@ -44,8 +44,7 @@ void main() {
   }
 
   Future<void> openImport(WidgetTester tester) async {
-    await tester.tap(find.widgetWithText(NavigationDestination, Strings.accounts));
-    await settle(tester);
+    await openSection(tester, Strings.accounts);
     await tap(tester, Strings.importTrades);
   }
 
@@ -217,7 +216,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await settle(tester);
     expect(find.byType(ImportTradesScreen), findsNothing);
-    expect(find.widgetWithText(NavigationDestination, Strings.accounts), findsOneWidget);
+    expect(find.text(Strings.importTrades), findsOneWidget); // back on Accounts
   });
 
   testWidgets('the workspace redraws when the session changes', (tester) async {
