@@ -2,18 +2,29 @@
 
 from __future__ import annotations
 
+from aadhi_sdk.auth import TokenVerifier
 from aadhi_sdk.service import create_service
 from fastapi import FastAPI
 
 from aadhi_replay import __version__
+from aadhi_replay.api import build_router
+from aadhi_replay.ports import InMemoryReplayStore, UnconfiguredPassport
+from aadhi_replay.service import ReplayService
 
 SERVICE = "replay"
 
 
-def create_app() -> FastAPI:
-    """Build the app. Routers for the operations in ``packages/contracts/openapi/replay.yaml``
-    are added here by WP-11."""
-    return create_service(SERVICE, version=__version__, routers=[])
+def create_app(
+    *, replay: ReplayService | None = None, token_verifier: TokenVerifier | None = None
+) -> FastAPI:
+    """Build the app. Without a ``replay`` argument the service has no Passport service to
+    read from and answers every replay request with "temporarily unavailable"."""
+    service = replay or ReplayService(InMemoryReplayStore(), UnconfiguredPassport())
+    app = create_service(
+        SERVICE, version=__version__, routers=[build_router(service)], token_verifier=token_verifier
+    )
+    app.state.replay = service
+    return app
 
 
 app = create_app()
