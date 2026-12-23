@@ -103,7 +103,8 @@ jobs:
     name: Acceptance evidence
     # What this build proves, linked to the requirement tracker (tools/evidence, ADR 0011).
     # Fails when a linked test fails or is skipped, or when docs/tracker says more than the
-    # tests prove. WP-17 and WP-18 add their JUnit results here with `--junit`.
+    # tests prove. The web tests are read from their JUnit results; WP-18 adds the mobile
+    # ones here with `--junit`.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -120,9 +121,20 @@ jobs:
         run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py tools/evidence/src
       - name: Run every Python test and record one result per test
         run: uv run pytest -q --evidence-out .evidence/pytest.json
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: uv run python packages/contracts/scripts/generate.py ts
+      - name: Run every web test and record one result per test
+        run: pnpm --filter @aadhi/web run test --reporter=default --reporter=junit --outputFile.junit=../../.evidence/web.xml
       - name: Report what this build proves and refuse false claims
         if: always()
-        run: uv run python -m aadhi_evidence report --strict
+        run: uv run python -m aadhi_evidence report --strict --junit web=.evidence/web.xml
       - name: Show the report on the run page
         if: always()
         run: test -f .evidence/evidence.md && cat .evidence/evidence.md >> "$GITHUB_STEP_SUMMARY"
@@ -202,7 +214,7 @@ jobs:
       - run: uv run python packages/contracts/scripts/generate.py ts
       - run: make edge-routes
       - name: Lint the server scripts
-        run: shellcheck -x -P . platform/server/*.sh platform/backup/*.sh .github/actions/*/*.sh
+        run: shellcheck -x -P . platform/server/*.sh platform/backup/*.sh platform/ci/*.sh .github/actions/*/*.sh
       - name: The stack file is valid
         working-directory: platform/compose
         env:

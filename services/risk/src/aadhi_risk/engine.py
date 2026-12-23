@@ -75,6 +75,11 @@ class QuoteFacts:
     last: Decimal | None
     as_of: datetime
     stale: bool
+    bid_size: Decimal | None = None
+    ask_size: Decimal | None = None
+    volume: Decimal | None = None
+    """Displayed size at the bid and the ask, and the volume traded in the session so far,
+    all in units of the instrument. None when the feed does not carry them."""
 
     @property
     def mark(self) -> Decimal | None:
@@ -436,6 +441,8 @@ def evaluate(inputs: Inputs) -> Verdict:
     gross_before = sum((worst_case(e) for e in inputs.exposures.values()), _ZERO)
     gross_after = gross_before - worst_before + worst_after
 
+    if quote is not None:
+        _liquidity(run, intent, quote, limits, adds_exposure)
     run.add("unknown_orders", not adds_exposure or inputs.unknown_orders == 0, R.UNKNOWN_ORDER,
             limit=0, observed=inputs.unknown_orders)  # fmt: skip
     run.add("max_order_notional", notional <= limits.max_order_notional, R.RISK_LIMIT,
@@ -515,6 +522,57 @@ def _market_conduct(run: _Run, inputs: Inputs, limits: Limits) -> None:
     run.add("unfilled_orders_per_hour",
             conduct.unfilled_last_hour < limits.max_unfilled_orders_per_hour, R.RISK_LIMIT,
             limit=limits.max_unfilled_orders_per_hour, observed=conduct.unfilled_last_hour)  # fmt: skip
+
+
+def _liquidity(
+    run: _Run, intent: models.OrderIntent, quote: QuoteFacts, limits: Limits, adds_exposure: bool
+) -> None:
+    """An order that adds exposure needs a market that is tight and large enough for it.
+    An order that only reduces a position is never held back here: getting out stays
+    possible in a thin market."""
+    buying = intent.side is models.Side.BUY
+    need = limits.require_liquidity_data
+    missing = "not provided"
+
+    spread: Decimal | None = None
+    if quote.bid is not None and quote.ask is not None and quote.bid > 0 and quote.ask >= quote.bid:
+        spread = divide((quote.ask - quote.bid) * 200, quote.ask + quote.bid, 4, Rounding.UP)
+    run.add("max_spread_pct",
+            not adds_exposure or (spread <= limits.max_spread_pct if spread is not None else not need),
+            R.RISK_LIMIT if spread is not None else R.STALE_DATA,
+            limit=limits.max_spread_pct, observed=spread if spread is not None else missing)  # fmt: skip
+
+    # Only an order that trades at once takes the displayed size: a market order, or a limit
+    # at or through the far side of the quote. A limit that rests adds size instead.
+    touch = quote.ask if buying else quote.bid
+    takes = intent.stop_price is None and (
+        intent.limit_price is None
+        or (touch is not None and (intent.limit_price >= touch if buying else intent.limit_price <= touch))
+    )  # fmt: skip
+    size = quote.ask_size if buying else quote.bid_size
+    if takes:
+        of_depth = None if size is None or size <= 0 else divide(intent.quantity * _HUNDRED, size, 4, Rounding.UP)  # fmt: skip
+        if size is not None and size <= 0:
+            run.add("min_depth", not adds_exposure, R.RISK_LIMIT, limit=intent.quantity, observed=size)  # fmt: skip
+        else:
+            run.add("max_depth_participation_pct",
+                    not adds_exposure
+                    or (of_depth <= limits.max_depth_participation_pct if of_depth is not None else not need),
+                    R.RISK_LIMIT if of_depth is not None else R.STALE_DATA,
+                    limit=limits.max_depth_participation_pct,
+                    observed=of_depth if of_depth is not None else missing)  # fmt: skip
+
+    volume = quote.volume
+    if volume is not None and volume <= 0:
+        run.add("min_volume", not adds_exposure, R.RISK_LIMIT, limit=intent.quantity, observed=volume)  # fmt: skip
+        return
+    of_volume = None if volume is None else divide(intent.quantity * _HUNDRED, volume, 4, Rounding.UP)  # fmt: skip
+    run.add("max_volume_participation_pct",
+            not adds_exposure
+            or (of_volume <= limits.max_volume_participation_pct if of_volume is not None else not need),
+            R.RISK_LIMIT if of_volume is not None else R.STALE_DATA,
+            limit=limits.max_volume_participation_pct,
+            observed=of_volume if of_volume is not None else missing)  # fmt: skip
 
 
 def _mandate_scope(run: _Run, inputs: Inputs) -> None:

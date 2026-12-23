@@ -262,10 +262,12 @@ services:
     mem_limit: ${AADHI_PG_MEMORY:-3g}
     logging: *logging
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aadhi_admin -d aadhi_quant"]
+      # Over TCP: while a new database is being set up, a temporary server answers on the
+      # local socket only, and is about to restart.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U aadhi_admin -d aadhi_quant"]
       interval: 5s
       timeout: 3s
-      retries: 20
+      retries: 60
 
   redis:
     <<: *hardened
@@ -366,7 +368,7 @@ services:
 
   postgres-exporter:
     <<: *hardened
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    image: prometheuscommunity/postgres-exporter:v0.21.1
     environment:
       DATA_SOURCE_URI: postgres:5432/aadhi_quant?sslmode=disable
       DATA_SOURCE_USER: aadhi_monitor
