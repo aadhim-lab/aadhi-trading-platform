@@ -7,6 +7,7 @@ import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
+import 'markets.dart';
 
 /// The signed-in app: the simulated strip, the current section, and the navigation bar.
 ///
@@ -24,7 +25,7 @@ class Workspace extends StatefulWidget {
 class _WorkspaceState extends State<Workspace> {
   int _index = 0;
 
-  static const _titles = [Strings.home, Strings.accounts, Strings.settings];
+  static const _titles = [Strings.home, Strings.markets, Strings.accounts, Strings.settings];
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +41,7 @@ class _WorkspaceState extends State<Workspace> {
           index: _index,
           children: [
             HomeSection(session: session),
+            MarketsSection(session: session),
             AccountsSection(session: session),
             SettingsSection(session: session),
           ],
@@ -50,6 +52,11 @@ class _WorkspaceState extends State<Workspace> {
         onDestinationSelected: (index) => setState(() => _index = index),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: Strings.home),
+          NavigationDestination(
+            icon: Icon(Icons.candlestick_chart_outlined),
+            selectedIcon: Icon(Icons.candlestick_chart),
+            label: Strings.markets,
+          ),
           NavigationDestination(
             icon: Icon(Icons.account_balance_wallet_outlined),
             selectedIcon: Icon(Icons.account_balance_wallet),

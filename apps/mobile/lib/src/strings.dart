@@ -1,4 +1,5 @@
 import 'package:aadhi_contracts/api.dart' as api;
+import 'package:aadhi_sdk/aadhi_sdk.dart' show Decimal;
 
 import 'api/backend.dart';
 
@@ -9,6 +10,7 @@ abstract final class Strings {
   static const signOut = 'Sign out';
   static const home = 'Home';
   static const accounts = 'Accounts';
+  static const markets = 'Markets';
   static const settings = 'Settings';
   static const retry = 'Try again';
   static const unlock = 'Unlock';
@@ -65,6 +67,23 @@ abstract final class Strings {
   static const nothingListed = 'The server listed nothing yet.';
   static const noAccounts = 'No accounts yet';
   static const noAccountsDetail = 'Paper and imported accounts will appear here.';
+  static const searchInstruments = 'Search by symbol or name';
+  static const noInstruments = 'No instruments found';
+  static const noPrice = 'No price';
+  static const stale = 'Stale';
+  static const staleDetail = 'This price is older than the freshness limit. New orders are blocked until it is fresh.';
+  static const lastPrice = 'Last price';
+  static const bid = 'Bid';
+  static const ask = 'Ask';
+  static const volume = 'Volume';
+  static const asOf = 'As of';
+  static const priceSource = 'Price source';
+  static const tradingRules = 'Trading rules';
+  static const tickSize = 'Tick size';
+  static const lotSize = 'Lot size';
+  static const minQuantity = 'Smallest quantity';
+  static const calendar = 'Trading calendar';
+  static const status = 'Status';
   static const signedInAs = 'Signed in as';
   static const server = 'Server';
   static const about = 'About';
@@ -81,6 +100,27 @@ abstract final class Strings {
     api.AccountKind.PAPER => 'Paper account',
     api.AccountKind.IMPORTED => 'Imported account',
   };
+
+  /// Where a price came from. Generated prices are always named as such.
+  static String dataSource(api.DataSource source) => switch (source) {
+    api.DataSource.SYNTHETIC => 'Synthetic data',
+    api.DataSource.USER_HISTORY => 'Your imported history',
+    api.DataSource.EXCHANGE_PUBLIC_INTERNAL => 'Exchange public data',
+    api.DataSource.LICENSED => 'Licensed data',
+  };
+
+  /// A price or quantity exactly as the server sent it, with its currency. The text is
+  /// checked to be an exact decimal and is never converted to a floating-point number.
+  static String amount(String? wire, [String? currency]) {
+    if (wire == null || !Decimal.isValid(wire)) return noPrice;
+    return currency == null ? wire : '$wire $currency';
+  }
+
+  /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
+  static String moment(DateTime time) {
+    final utc = time.toUtc().toIso8601String();
+    return '${utc.substring(0, 10)} ${utc.substring(11, 19)} UTC';
+  }
 
   /// `paper_trading` becomes `Paper trading`, `RISK_OFFICER` becomes `Risk officer`.
   static String humanise(String code) {

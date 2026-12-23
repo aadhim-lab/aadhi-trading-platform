@@ -40,11 +40,13 @@ class Backend {
     if (httpClient != null) _client.client = httpClient;
     _client.addDefaultHeader('Accept', 'application/json, application/problem+json');
     _control = api.ControlApi(_client);
+    _data = api.DataApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
   late final api.ApiClient _client;
   late final api.ControlApi _control;
+  late final api.DataApi _data;
   final Duration timeout;
   String? _accessToken;
 
@@ -88,6 +90,15 @@ class Backend {
   Future<api.Me> me() => _signedIn(() => _control.getMe());
 
   Future<api.AccountPage> accounts({String? cursor}) => _signedIn(() => _control.listAccounts(cursor: cursor));
+
+  Future<api.InstrumentPage> instruments({String? query, String? cursor}) => _signedIn(
+    () => _data.listInstruments(q: query == null || query.isEmpty ? null : query, cursor: cursor, limit: 50),
+  );
+
+  Future<api.Instrument> instrument(String instrumentId) => _signedIn(() => _data.getInstrument(instrumentId));
+
+  /// Latest quotes. The server marks a stale quote; it never hides one.
+  Future<api.QuoteList> quotes(List<String> instrumentIds) => _signedIn(() => _data.getQuotes(instrumentIds));
 
   /// A signed-in call. When the access token has expired it is renewed once and the call
   /// is repeated. Only reads and idempotent requests go through here, so a repeat is safe.

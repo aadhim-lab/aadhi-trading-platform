@@ -55,6 +55,8 @@ class FakeServer {
   bool offline = false;
   Map<String, dynamic> me = meJson();
   List<Map<String, dynamic>> accounts = [accountJson()];
+  List<Map<String, dynamic>> instruments = [instrumentJson()];
+  List<Map<String, dynamic>> quotes = [quoteJson()];
 
   static const email = 'asha@example.test';
   static const password = 'correct horse battery';
@@ -134,6 +136,30 @@ class FakeServer {
       case '/v1/accounts':
         if (!authorised) return _problem(401);
         return _json(200, {'items': accounts, 'next_cursor': null});
+      case '/v1/markets/instruments':
+        if (!authorised) return _problem(401);
+        final q = (request.url.queryParameters['q'] ?? '').toLowerCase();
+        return _json(200, {
+          'items': [
+            for (final i in instruments)
+              if ('${i['symbol']} ${i['name']}'.toLowerCase().contains(q)) i,
+          ],
+          'next_cursor': null,
+        });
+      case '/v1/markets/quotes':
+        if (!authorised) return _problem(401);
+        final ids = request.url.queryParameters['instrument_ids']!.split(',');
+        return _json(200, {
+          'items': [
+            for (final quote in quotes)
+              if (ids.contains(quote['instrument_id'])) quote,
+          ],
+        });
+    }
+    if (path.startsWith('/v1/markets/instruments/')) {
+      if (!authorised) return _problem(401);
+      final found = instruments.where((i) => path.endsWith(i['instrument_id'] as String));
+      return found.isEmpty ? _problem(404) : _json(200, found.first);
     }
     return _problem(404);
   });
@@ -214,4 +240,43 @@ Map<String, dynamic> accountJson({String name = 'Practice account'}) => {
   'simulated': true,
   'status': 'ACTIVE',
   'created_at': '2026-12-23T00:00:00Z',
+};
+
+const relianceId = 'ins_01jg2m4t6y8a0c2e4g6j8m0p2r';
+const bitcoinId = 'ins_01jg2m4t6y8a0c2e4g6j8m0p2s';
+
+Map<String, dynamic> instrumentJson({
+  String id = relianceId,
+  String symbol = 'RELIANCE',
+  String name = 'Reliance Industries',
+  String venue = 'NSE',
+  String assetClass = 'EQUITY',
+  String tickSize = '0.05',
+}) => {
+  'instrument_id': id,
+  'symbol': symbol,
+  'name': name,
+  'venue': venue,
+  'asset_class': assetClass,
+  'quote_currency': 'INR',
+  'tick_size': tickSize,
+  'lot_size': '1',
+  'min_quantity': '1',
+  'calendar': 'XNSE',
+  'status': 'ACTIVE',
+  'data_source': 'SYNTHETIC',
+};
+
+Map<String, dynamic> quoteJson({String id = relianceId, String? last = '2456.70', bool stale = false}) => {
+  'instrument_id': id,
+  'bid': '2456.65',
+  'ask': '2456.75',
+  'last': last,
+  'volume': '1204500',
+  'currency': 'INR',
+  'as_of': '2026-12-23T10:15:00Z',
+  'received_at': '2026-12-23T10:15:00Z',
+  'stale': stale,
+  'data_source': 'SYNTHETIC',
+  'sequence': 42,
 };

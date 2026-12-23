@@ -108,8 +108,9 @@ void main() {
   testWidgets('rule 7: every signed-in section shows the simulated strip', (tester) async {
     final t = buildSession(signedIn: true);
     await pumpApp(tester, t.session);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     final strip = find.text('${brand.simulatedLabel} · ${Strings.paperOnly}');
-    for (final section in [Strings.home, Strings.accounts, Strings.settings]) {
+    for (final section in [Strings.home, Strings.markets, Strings.accounts, Strings.settings]) {
       await tester.tap(find.widgetWithText(NavigationDestination, section));
       await tester.pumpAndSettle();
       expect(strip, findsOneWidget, reason: section);
