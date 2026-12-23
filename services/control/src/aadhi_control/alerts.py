@@ -8,7 +8,7 @@ same refusal are counted on one alert, and a person closes it by acknowledging i
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -21,10 +21,13 @@ from aadhi_sdk.events import parse_event
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.tokens import service_scope
 
+from aadhi_control import stream
+
 __all__ = ["MOMENTS", "SOURCES", "apply", "check_delivery", "model"]
 
-SOURCES = {"risk.decision/v1": "risk", "risk.halt/v1": "risk", "order.state/v1": "oms"}
-"""The topics that can raise or end an alert, and the only service that may deliver each."""
+SOURCES = stream.SOURCES
+"""The topics the intake takes, and the only service that may deliver each. Some only send
+live hints and never raise an alert."""
 
 K = models.AlertKind
 MOMENTS = frozenset({K.RISK_REJECTED, K.STALE_DATA})
@@ -72,6 +75,8 @@ class Counts:
     raised: int = 0
     resolved: int = 0
     ignored: int = 0
+    changed: list[str | None] = field(default_factory=list)
+    """The account of every alert that changed, None for the workspace."""
 
 
 def read(payload: ContractModel) -> Finding | None:
@@ -139,7 +144,7 @@ def check_delivery(principal: Principal, batch: models.AlertEventBatch) -> None:
     for envelope in batch.events:
         owner = SOURCES.get(envelope.event_type)
         if owner is None:
-            raise ApiError.validation(f"Alerts do not take {envelope.event_type} events.")
+            raise ApiError.validation(f"This service does not take {envelope.event_type} events.")
         if service_scope(owner) not in principal.scopes or envelope.producer != owner:
             raise ApiError.forbidden(f"{envelope.event_type} is delivered by the {owner} service.")
         if envelope.tenant_id != principal.tenant_id:
@@ -149,17 +154,20 @@ def check_delivery(principal: Principal, batch: models.AlertEventBatch) -> None:
 async def apply(
     conn: Connection, tenant_id: str, events: list[models.EventEnvelope]
 ) -> models.AlertEventResult:
-    """Apply events in the order given, in the caller's transaction."""
+    """Apply events in the order given, in the caller's transaction, and tell open apps
+    what changed when it commits."""
     # One delivery at a time per workspace, so two cannot open the same alert.
     await conn.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"alerts:{tenant_id}"]
     )
     counts = Counts()
+    hints: list[stream.Hint] = []
     for envelope in events:
         try:
             _, payload = parse_event(envelope.to_wire())
         except ValueError as exc:
             raise ApiError.validation(f"{envelope.event_id} is not a valid event.") from exc
+        hints += stream.hints_of(payload)
         finding = read(payload)
         if finding is None:
             counts.ignored += 1
@@ -167,6 +175,8 @@ async def apply(
             await _moment(conn, tenant_id, envelope, finding, counts)
         else:
             await _condition(conn, tenant_id, envelope.event_time, finding, counts)
+    hints += [(models.StreamTopic.alerts, account_id) for account_id in counts.changed]
+    await stream.hint(conn, tenant_id, hints)
     return models.AlertEventResult(
         received=len(events),
         raised=counts.raised,
@@ -206,6 +216,7 @@ async def _moment(
     if repeated is None:
         await _open(conn, tenant_id, envelope.event_time, finding)
     counts.raised += 1
+    counts.changed.append(finding.account_id)
 
 
 async def _condition(
@@ -225,6 +236,7 @@ async def _condition(
     if finding.active and not is_open:
         await _open(conn, tenant_id, at, finding)
         counts.raised += 1
+        counts.changed.append(finding.account_id)
         return
     if latest is None or not is_open:
         counts.ignored += 1
@@ -243,6 +255,7 @@ async def _condition(
         [at, finding.sequence, latest["alert_id"]],
     )
     counts.resolved += 1
+    counts.changed.append(finding.account_id)
 
 
 async def _open(conn: Connection, tenant_id: str, at: datetime, finding: Finding) -> None:
