@@ -3,9 +3,10 @@
 Events are append-only. The store gives one guarantee the rest of the service depends on:
 appending to a decision is serialised, so two writers can never both become event ``n``.
 
-``InMemoryPassportStore`` is used by tests and local development. The PostgreSQL store
-follows ``migrations/0001_passport.sql`` and uses the shared tenant session helper from the
-control work package (ADR 0005).
+``InMemoryPassportStore`` is used by tests and local development. The permanent store is
+``aadhi_passport.pgstore.PostgresPassportStore``. ``UnavailableStore`` stands in when a
+deployment has no database configured: it refuses everything, so nothing is signed that
+would be lost at the next restart.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ __all__ = [
     "PassportStore",
     "StoreUnavailable",
     "StoredExport",
+    "UnavailableStore",
 ]
 
 Event = dict[str, Any]
@@ -69,8 +71,8 @@ class PassportStore(Protocol):
         """
         ...
 
-    async def outbox(self) -> list[dict[str, Any]]:
-        """Envelopes stored with their events and not yet handed to the bus."""
+    async def outbox(self, tenant_id: str) -> list[dict[str, Any]]:
+        """The tenant's envelopes, stored with their events and not yet handed to the bus."""
         ...
 
     async def save_export(
@@ -91,7 +93,7 @@ class InMemoryPassportStore:
         self._lock = asyncio.Lock()
         self._chains: dict[tuple[str, str], list[Event]] = {}
         self._appends: dict[tuple[str, str], tuple[str, Event]] = {}
-        self._outbox: list[dict[str, Any]] = []
+        self._outbox: list[tuple[str, dict[str, Any]]] = []
         self._exports: dict[tuple[str, str], StoredExport] = {}
         self._export_keys: dict[tuple[str, str], tuple[str, str]] = {}
 
@@ -122,16 +124,21 @@ class InMemoryPassportStore:
                 raise RuntimeError("an event must take the next sequence number")
             self._chains[(tenant_id, decision_id)] = [*chain, event]
             self._appends[(tenant_id, idempotency_key)] = (request_hash, event)
-            self._outbox.append(envelope)
+            self._outbox.append((tenant_id, envelope))
             return event
 
-    async def outbox(self) -> list[dict[str, Any]]:
-        return list(self._outbox)
+    async def outbox(self, tenant_id: str) -> list[dict[str, Any]]:
+        return [envelope for owner, envelope in self._outbox if owner == tenant_id]
 
     async def save_export(
         self, export: StoredExport, *, idempotency_key: str, request_hash: str
     ) -> StoredExport:
         async with self._lock:
+            seen = self._export_keys.get((export.tenant_id, idempotency_key))
+            if seen is not None:
+                if seen[0] != request_hash:
+                    raise IdempotencyMismatch
+                return self._exports[(export.tenant_id, seen[1])]
             export_id = str(export.record["export_id"])
             self._exports[(export.tenant_id, export_id)] = export
             self._export_keys[(export.tenant_id, idempotency_key)] = (request_hash, export_id)
@@ -149,3 +156,41 @@ class InMemoryPassportStore:
 
     async def get_export(self, tenant_id: str, export_id: str) -> StoredExport | None:
         return self._exports.get((tenant_id, export_id))
+
+
+class UnavailableStore:
+    """Refuses every read and write. Used when no database is configured outside
+    development, so the service is not ready and signs nothing it could not keep."""
+
+    async def ping(self) -> bool:
+        return False
+
+    async def events(self, tenant_id: str, decision_id: str) -> list[Event]:
+        raise StoreUnavailable
+
+    async def append(
+        self,
+        tenant_id: str,
+        decision_id: str,
+        *,
+        idempotency_key: str,
+        request_hash: str,
+        build: BuildEvent,
+    ) -> Event:
+        raise StoreUnavailable
+
+    async def outbox(self, tenant_id: str) -> list[dict[str, Any]]:
+        raise StoreUnavailable
+
+    async def save_export(
+        self, export: StoredExport, *, idempotency_key: str, request_hash: str
+    ) -> StoredExport:
+        raise StoreUnavailable
+
+    async def find_export(
+        self, tenant_id: str, *, idempotency_key: str, request_hash: str
+    ) -> StoredExport | None:
+        raise StoreUnavailable
+
+    async def get_export(self, tenant_id: str, export_id: str) -> StoredExport | None:
+        raise StoreUnavailable

@@ -50,12 +50,26 @@ revoked key verifies nothing.
 
 ## Storage
 
-`migrations/0001_passport.sql` is the PostgreSQL schema: append-only events (a trigger
-refuses update and delete), row-level security on every tenant table, and an outbox row
-written with each event. The service currently runs on `InMemoryPassportStore`; the
-PostgreSQL store is added when the shared tenant session helper from WP-02 (ADR 0005)
-is available, behind the same `PassportStore` interface. Until then the service is not fit
-to hold evidence that must survive a restart.
+With `AADHI_DATABASE_URL` set, the service keeps events, exports and its outbox in
+PostgreSQL (`pgstore.PostgresPassportStore`, schema in `migrations/0001_passport.sql`):
+
+- every statement runs in a transaction scoped to the caller's tenant with `aadhi_sdk.db`,
+  so row-level security covers every read and write;
+- an append locks the decision's row, then writes the event, its idempotency key and its
+  bus envelope in one transaction. All three are kept, or none is;
+- events are append-only: a trigger refuses update and delete, for the table owner too;
+- the service refuses to start its pool as a superuser or a role that bypasses row-level
+  security.
+
+Apply the schema with the service's own role before the first start and after upgrades:
+
+```
+AADHI_DATABASE_URL=postgresql://svc_passport@host/db uv run python -m aadhi_passport.cli migrate
+```
+
+Without `AADHI_DATABASE_URL` the service keeps events in memory when `AADHI_ENV` is
+`development` or `test`. In any other environment it refuses every read and write and
+reports not ready, so nothing is signed that a restart would lose.
 
 ## Failure behaviour
 
@@ -63,13 +77,13 @@ Has its own signing identity and no path to an order. If a required event cannot
 
 ## Status
 
-Every contract operation is built and tested (`make conformance`). Open: the PostgreSQL
-store and the relay that publishes the outbox to the bus.
+Every contract operation is built and tested (`make conformance`). Open: the relay that
+publishes the outbox to the bus, which needs a way to read the outbox across tenants.
 
 ## Run
 
 ```
 make contracts
 uv run uvicorn aadhi_passport.main:app --reload --port 8000
-uv run pytest services/passport
+uv run pytest services/passport   # runs on memory and on a throwaway PostgreSQL
 ```
