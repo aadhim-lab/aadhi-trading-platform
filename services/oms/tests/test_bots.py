@@ -858,3 +858,103 @@ def test_risk_limits_bind_a_bot_like_anyone_else(database: testing.TestDatabase)
         assert kinds[:2] == ["CANDIDATE_ADMITTED", "RISK_DECIDED"] and "FILL" not in kinds
     finally:
         harness.close()
+
+
+# -- a stored plan is never sent late ------------------------------------------------------
+
+
+def cut_off(world: BotWorld, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A running DCA bot whose pass stopped after the plan was stored and its order created,
+    before risk or the venue saw anything."""
+    world.history("100", "100")
+    bot_id = world.started(DCA)["bot_id"]
+
+    async def dies(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the process stopped here")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.h.oms, "process", dies)
+        assert world.tick(bot_id) == "FAILED"
+    assert [o["state"] for o in world.orders(bot_id)] == ["CREATED"]
+    return bot_id
+
+
+def nothing_was_sent(world: BotWorld, bot_id: str) -> None:
+    (order,) = world.orders(bot_id)
+    # Cancelled before risk or the venue ever saw it; the order manager then lets it expire.
+    assert order["state"] in ("CREATED", "EXPIRED") and order["cancel_requested"] is True
+    assert order["venue_order_id"] is None and order["risk_decision_id"] is None
+    (run,) = [r for r in world.runs(bot_id) if r["plan"] is not None]
+    assert run["outcome"] == "NO_ACTION" and run["alert"] is True and "dropped" in run["summary"]
+    bot = world.get(bot_id)
+    assert bot["holdings"] == [] and bot["cash"] == bot["capital"]
+
+
+@pytest.mark.req("V3-04.12")
+@pytest.mark.parametrize("action", ["pause", "stop"])
+def test_a_plan_left_unfinished_is_dropped_when_the_bot_is_paused_or_stopped(world: BotWorld, monkeypatch: pytest.MonkeyPatch, action: str) -> None:  # fmt: skip
+    bot_id = cut_off(world, monkeypatch)
+    world.act(bot_id, action)
+    nothing_was_sent(world, bot_id)
+    # Back on, it decides afresh on the next candle; the old plan is gone for good.
+    world.act(bot_id, "resume" if action == "pause" else "start")
+    assert world.tick(bot_id) == "IDLE"
+    nothing_was_sent(world, bot_id)
+    assert world.step(bot_id, "100") == "ORDERED"
+    assert [o["state"] for o in world.orders(bot_id)] == ["EXPIRED", "FILLED"]
+
+
+@pytest.mark.req("V3-04.12")
+def test_a_plan_that_has_grown_old_is_dropped_not_sent(world: BotWorld, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    bot_id = cut_off(world, monkeypatch)
+    world.h.clock.advance(minutes=30)  # an outage; the plan's candle is long past
+    assert world.tick(bot_id) == "DROPPED"
+    nothing_was_sent(world, bot_id)
+    assert world.get(bot_id)["state"] == "RUNNING"
+
+
+@pytest.mark.req("V3-11.10")
+def test_a_halt_or_a_suspension_comes_before_a_stored_plan(world: BotWorld, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    bot_id = cut_off(world, monkeypatch)
+    halt = world.h.risk_client.post(
+        "/v1/risk/halts", headers=world.officer | world.h.key(),
+        json={"scope": "TENANT", "reason": "test"},
+    )  # fmt: skip
+    assert halt.status_code == 201, halt.text
+    assert world.tick(bot_id) == "HALTED"
+    nothing_was_sent(world, bot_id)
+
+
+@pytest.mark.req("V3-13.18")
+def test_a_suspension_comes_before_a_stored_plan(world: BotWorld, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    bot_id = cut_off(world, monkeypatch)
+    version_id = world.get(bot_id)["strategy_version_id"]
+    world.registry.versions[version_id]["status"] = "SUSPENDED"
+    assert world.tick(bot_id) == "HALTED"
+    nothing_was_sent(world, bot_id)
+
+
+@pytest.mark.req("V3-11.10", "V3-04.12")
+def test_a_bot_halted_by_the_kill_switch_is_still_halted_after_a_restart(world: BotWorld) -> None:
+    world.history("100", "100")
+    bot_id = world.started(DCA)["bot_id"]
+    assert world.tick(bot_id) == "ORDERED"
+    halt = world.h.risk_client.post(
+        "/v1/risk/halts", headers=world.officer | world.h.key(),
+        json={"scope": "ACCOUNT", "scope_id": world.account, "reason": "kill switch"},
+    )  # fmt: skip
+    assert halt.status_code == 201, halt.text
+    world.bar("100")
+    assert world.tick(bot_id) == "HALTED"
+
+    # The service restarts with the halt still active: a new runtime, the same database.
+    world.bots = Bots(world.h.oms, strategies=world.registry, prices=world.prices)
+    world.client = TestClient(create_app(world.h.oms, world.bots))
+    for _ in range(3):
+        world.bar("100")
+        assert world.tick(bot_id) == "SETTLED"
+        assert bot_id not in asyncio.run(worker.pump(world.bots))
+    assert world.get(bot_id)["state"] == "HALTED"
+    assert len(world.orders(bot_id)) == 1
+    world.act(bot_id, "resume", expect=409)
+    world.act(bot_id, "start", expect=409)

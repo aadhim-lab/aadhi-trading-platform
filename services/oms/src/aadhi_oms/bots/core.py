@@ -148,6 +148,12 @@ def _closed_bars(candles: list[models.Candle], interval: timedelta, now: datetim
     return out
 
 
+def _too_old(bar_at: datetime, interval: timedelta, now: datetime) -> bool:
+    """Whether a candle closed too long ago to act on, or to finish a plan made on it."""
+    limit = timedelta(days=4) if interval >= timedelta(days=1) else interval * 4
+    return now - (bar_at + interval) > limit
+
+
 def _spec_of(row: Row) -> StrategySpec:
     spec = parse_spec(row["spec"])
     return with_parameters(spec, dict(row["parameters"].get("tunable") or {}))
@@ -221,6 +227,14 @@ class Bots:
             conn, row, state=state, state_reason=reason, state_sequence=row["state_sequence"] + 1,
             updated_at=now, **columns,
         )  # fmt: skip
+        if state != "RUNNING":
+            # A plan that was stored and not finished ends here. It is never sent later.
+            await conn.execute(
+                "UPDATE bot_runs SET outcome = 'NO_ACTION', alert = true, "
+                "summary = 'The plan for this candle was dropped unfinished because the bot stopped running.' "
+                "WHERE bot_id = %s AND outcome = 'PLANNED'",
+                [row["bot_id"]],
+            )
         await self._note(conn, row, outcome, reason or f"The bot is {state.lower()}.", alert=alert)
         await self._publish(conn, row)
         return row
@@ -276,7 +290,7 @@ class Bots:
             raise ApiError.dependency_unavailable("The strategy registry") from exc
         if detail is None:
             raise ApiError.not_found("Strategy version")
-        if detail.status.value != "ACTIVE" and detail.status.value in ("SUSPENDED", "RETIRED"):
+        if detail.status.value in ("SUSPENDED", "RETIRED"):
             raise ApiError.conflict("This strategy is suspended, so no bot can be made from it.")
         version = detail.version
         if canonical.sha256_hex(version.spec) != version.spec_hash:
@@ -355,7 +369,9 @@ class Bots:
                 raise ApiError.not_found("Bot")
             runs = await (
                 await conn.execute(
-                    "SELECT * FROM bot_runs WHERE bot_id = %s ORDER BY run_id DESC LIMIT %s",
+                    # A plan still being carried out is shown once it has an outcome.
+                    "SELECT * FROM bot_runs WHERE bot_id = %s AND outcome <> 'PLANNED' "
+                    "ORDER BY run_id DESC LIMIT %s",
                     [bot_id, RECENT],
                 )
             ).fetchall()
@@ -454,6 +470,8 @@ class Bots:
                     )  # fmt: skip
             else:
                 raise ApiError.validation("Unknown action.")
+        if action in ("pause", "stop"):
+            await self._cancel_unprocessed(row)
         if action == "stop":
             await self.cancel_resting(tenant, bot_id)
         return await self.get(principal, bot_id)
@@ -564,7 +582,17 @@ class Bots:
                     conn, locked, "ERROR", f"Stopped after {failures} failed passes. {summary}",
                     outcome="FAILED", alert=True, failures=failures,
                 )  # fmt: skip
-                return "ERROR"
+                stopped = True
+            else:
+                stopped = False
+        if stopped:
+            await self._cancel_unprocessed(row)
+            return "ERROR"
+        async with self.oms.db.tenant(row["tenant_id"]) as conn:
+            locked = await self._row(conn, row["bot_id"], lock=True)
+            assert locked is not None
+            if locked["state"] != "RUNNING":
+                return "SKIPPED"
             await self._update(conn, locked, failures=failures, next_run_at=schedule.next_run(locked["schedule"], now))  # fmt: skip
             if count or locked["state_reason"] != summary:
                 # Told once, not on every look while the trouble lasts.
@@ -583,6 +611,7 @@ class Bots:
                     conn, locked, state, reason, outcome="HALTED", alert=True,
                     book=Jsonb(book.to_json()), next_run_at=self.clock() + schedule.POLL,
                 )  # fmt: skip
+        await self._cancel_unprocessed(row)
         return state
 
     async def _pass(self, row: Row, now: datetime) -> str:
@@ -590,7 +619,14 @@ class Bots:
         book = Book.from_json(row["book"])
         fills = await self._sync(row, book)
 
-        # A plan that was stored but not finished is finished first, exactly as stored.
+        # Before anything is sent, also from a stored plan: is the bot still allowed to act?
+        halted = await self._halt_reason(row)
+        if halted is not None:
+            return await self._stop_running(row, book, "HALTED", halted)
+        assert self.prices is not None and self.strategies is not None
+        spec = _spec_of(row)
+        interval = timedelta(seconds=SECONDS[spec.interval.value])
+
         async with self.oms.db.tenant(tenant) as conn:
             pending = await (
                 await conn.execute(
@@ -599,19 +635,20 @@ class Bots:
                 )
             ).fetchone()  # fmt: skip
         if pending is not None:
+            # A plan that was stored but not finished is finished exactly as stored, unless
+            # it has grown old or the strategy was suspended meanwhile. Then it is dropped.
             if fills:
                 self._strategy(row, book, fills)
+            if _too_old(pending["bar_at"], interval, now):
+                return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: it was too old to send.")  # fmt: skip
+            reason = await self._strategy_stopped(row)
+            if reason is not None:
+                return await self._stop_running(row, book, "HALTED", reason)
             return await self._execute(row, book, pending["run_id"], pending["plan"], pending["bar_at"])  # fmt: skip
 
-        halted = await self._halt_reason(row)
-        if halted is not None:
-            return await self._stop_running(row, book, "HALTED", halted)
         if not schedule.is_open(row["schedule"], now):
             return await self._idle(row, book, fills, now)
 
-        assert self.prices is not None and self.strategies is not None
-        spec = _spec_of(row)
-        interval = timedelta(seconds=SECONDS[spec.interval.value])
         instrument_ids: list[str] = list(row["instrument_ids"])
         strategy = self._strategy(row, book, fills)
         longest = max((s.period for s in strategy.indicators.values()), default=1)
@@ -628,15 +665,11 @@ class Bots:
         latest = max(series[-1].start for series in bars.values())
         if row["last_bar_at"] is not None and latest <= row["last_bar_at"]:
             return await self._idle(row, book, fills, now)
-        age = now - (latest + interval)
-        if age > max(interval * 4, timedelta(days=4) if interval >= timedelta(days=1) else interval * 4):  # fmt: skip
+        if _too_old(latest, interval, now):
             return await self._skip_bar(row, book, latest, "The newest candle is too old to act on. Nothing was decided.")  # fmt: skip
-
-        detail = await self.strategies.version(tenant, row["strategy_version_id"])
-        if detail is None or detail.version.spec_hash != row["spec_hash"]:
-            return await self._stop_running(row, book, "HALTED", "The strategy version of this bot can no longer be found unchanged.")  # fmt: skip
-        if detail.status.value in ("SUSPENDED", "RETIRED"):
-            return await self._stop_running(row, book, "HALTED", "The strategy was suspended, so the bot stopped deciding.")  # fmt: skip
+        reason = await self._strategy_stopped(row)
+        if reason is not None:
+            return await self._stop_running(row, book, "HALTED", reason)
 
         rules: dict[str, InstrumentRules] = {}
         for instrument_id in instrument_ids:
@@ -684,6 +717,48 @@ class Bots:
                 failures=0, updated_at=now,
             )  # fmt: skip
         return await self._execute(row, book, run_id, plan, latest)
+
+    async def _strategy_stopped(self, row: Row) -> str | None:
+        """Why the bot's strategy version may no longer be run, or None."""
+        assert self.strategies is not None
+        detail = await self.strategies.version(row["tenant_id"], row["strategy_version_id"])
+        if detail is None or detail.version.spec_hash != row["spec_hash"]:
+            return "The strategy version of this bot can no longer be found unchanged."
+        if detail.status.value in ("SUSPENDED", "RETIRED"):
+            return "The strategy was suspended, so the bot stopped deciding."
+        return None
+
+    async def _cancel_unprocessed(self, row: Row) -> None:
+        """Cancel orders of the bot that were created and never processed. They have not
+        reached risk or the venue, and after this they never will."""
+        tenant = row["tenant_id"]
+        async with self.oms.db.tenant(tenant) as conn:
+            created = await (
+                await conn.execute(
+                    "SELECT order_id FROM orders WHERE account_id = %s AND intent ->> 'bot_id' = %s AND state = 'CREATED'",
+                    [row["account_id"], row["bot_id"]],
+                )
+            ).fetchall()  # fmt: skip
+        for order in created:
+            try:
+                await self.oms.cancel(tenant, order["order_id"])
+            except Exception:
+                log.exception("bot %s: could not cancel order %s", row["bot_id"], order["order_id"])
+
+    async def _drop_plan(self, row: Row, book: Book, pending: Row, summary: str) -> str:
+        """End a stored plan without sending the rest of it. An order of the plan that was
+        created but never processed is cancelled; it never reached risk or the venue."""
+        tenant = row["tenant_id"]
+        await self._cancel_unprocessed(row)
+        async with self.oms.db.tenant(tenant) as conn:
+            locked = await self._row(conn, row["bot_id"], lock=True)
+            assert locked is not None
+            await conn.execute(
+                "UPDATE bot_runs SET outcome = 'NO_ACTION', summary = %s, alert = true WHERE run_id = %s",
+                [summary, pending["run_id"]],
+            )
+            await self._update(conn, locked, book=Jsonb(book.to_json()), next_run_at=self.clock())
+        return "DROPPED"
 
     async def _idle(self, row: Row, book: Book, fills: list[Fill], now: datetime) -> str:
         """Nothing new to decide on: keep the book current and look again later."""
