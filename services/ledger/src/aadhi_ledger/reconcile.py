@@ -6,7 +6,7 @@ three comparisons, each from figures that were arrived at separately:
 - **FILL**: the quantity the order manager says was filled, against the fills the ledger
   has booked for that order.
 - **POSITION**: the position the ledger holds in the instrument, against the plain sum of
-  the instrument's trades.
+  the instrument's trades (with any split or bonus applied to the running total).
 - **CASH**: the cash the ledger posted for the order's fills, against their value and fees
   worked out again from the fills.
 
@@ -38,6 +38,7 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import to_wire
 from aadhi_sdk.outbox import HttpDelivery
 
+from aadhi_ledger import book
 from aadhi_ledger.store import OrderRecord, TradeRecord
 
 __all__ = [
@@ -48,6 +49,7 @@ __all__ = [
     "compare",
     "digest",
     "expected_cash",
+    "expected_position",
     "finding",
 ]
 
@@ -74,12 +76,35 @@ class Evidence:
     """Trades booked with this order's ID."""
     unbooked: int
     """Fills received for this order that could not be booked (a reconciliation case is open)."""
-    instrument_trades: Sequence[tuple[models.Side, Decimal]]
-    """Side and quantity of every trade in force for the instrument."""
+    expected_position: Decimal
+    """The instrument's trades in force, added up (see ``expected_position``)."""
+    traded: bool
+    """Whether the account has any trade in force in the instrument."""
     position: Decimal | None
     """Quantity of the position record; None when the ledger has none for the instrument."""
     cash_posted: Decimal | None
     """Net cash posted for ``fills`` (money in is positive); None when a fill has no posting."""
+
+
+def expected_position(trades: Sequence[book.Trade], actions: Sequence[book.Action]) -> Decimal:
+    """What the account should hold: its trades in order, added up, with each split or bonus
+    applied to the running total. Worked out without the lots the booking keeps."""
+    pending = sorted(actions, key=lambda a: (a.effective_at, a.action_id))
+    total = _ZERO
+
+    def act(until: datetime | None) -> None:
+        nonlocal total
+        while pending and (until is None or pending[0].effective_at <= until):
+            action = pending.pop(0)
+            if action.type is not book.ActionType.DIVIDEND and total != 0:
+                whole, _ = book.scaled(abs(total), action)
+                total = whole if total > 0 else -whole
+
+    for trade in sorted(trades, key=lambda t: t.sort_key):
+        act(trade.executed_at)
+        total += trade.quantity if trade.side is book.Side.BUY else -trade.quantity
+    act(None)
+    return total
 
 
 def expected_cash(fills: Sequence[TradeRecord]) -> Decimal:
@@ -137,11 +162,9 @@ def compare(
     if strays or evidence.unbooked:
         fill["agrees"], fill["detail"] = False, fill_detail
 
-    held = sum(
-        (q if side is models.Side.BUY else -q for side, q in evidence.instrument_trades), _ZERO
-    )
+    held = evidence.expected_position
     found_position = evidence.position
-    if found_position is None and not evidence.instrument_trades:
+    if found_position is None and not evidence.traded:
         found_position = _ZERO  # nothing traded, nothing held
     position = _check(
         "POSITION", held, found_position,

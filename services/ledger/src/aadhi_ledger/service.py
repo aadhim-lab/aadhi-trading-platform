@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
@@ -41,6 +41,8 @@ from aadhi_ledger import book, reconcile, reports
 from aadhi_ledger.ports import InstrumentTerms, Market, Price
 from aadhi_ledger.store import (
     AccountRecord,
+    ActionRecord,
+    AdjustmentRecord,
     BookingRef,
     InboxRow,
     LedgerStore,
@@ -64,6 +66,8 @@ _SOURCES: Final = {
     topics.TRADE_FILL_V1.name: "oms",
     topics.ORDER_STATE_V1.name: "oms",
     topics.ACCOUNT_OPENED_V1.name: "control",
+    topics.MARKET_CORPORATE_ACTION_RECORDED_V1.name: "data",
+    topics.MARKET_CORPORATE_ACTION_REMOVED_V1.name: "data",
 }
 _CONFIDENCE_ORDER: Final = ("SYNTHETIC", "USER_IMPORTED", "SOURCE_ATTESTED", "VENUE_REPORTED", "RECONCILED")  # fmt: skip
 _ZERO: Final = Decimal(0)
@@ -98,6 +102,18 @@ def _to_trade(record: TradeRecord) -> book.Trade:
     )
 
 
+def _to_action(action: models.CorporateAction) -> book.Action:
+    """The action for the booking replay. It takes effect at the start of its ex-date (UTC),
+    which is after the last trade before the ex-date and before the first trade on it for
+    the markets the platform covers."""
+    return book.Action(
+        action_id=action.corporate_action_id, type=book.ActionType(action.type.value),
+        effective_at=datetime.combine(action.ex_date, time.min, UTC),
+        numerator=action.factor_numerator, denominator=action.factor_denominator,
+        cash_per_share=action.cash_per_share or _ZERO,
+    )  # fmt: skip
+
+
 @dataclass(slots=True)
 class _Incoming:
     envelope: models.EventEnvelope
@@ -106,6 +122,7 @@ class _Incoming:
     park: str | None = None
     opened: models.AccountOpened | None = None
     order: models.Order | None = None
+    action: models.CorporateAction | None = None
     retry: bool = False
     """Parked earlier and tried again now. If it still cannot be booked nothing new is
     recorded: its case is already open."""
@@ -199,17 +216,30 @@ class LedgerService:
                 item.opened = payload
             elif isinstance(payload, models.Order):
                 item.order = payload
+            elif isinstance(payload, models.CorporateAction):
+                item.action = payload
 
-        applied = duplicates = parked = groups_written = 0
+        parked = groups_written = 0
         by_account: dict[str, list[_Incoming]] = {}
         for item in incoming:
-            by_account.setdefault(item.account_id, []).append(item)
+            if item.action is None:
+                by_account.setdefault(item.account_id, []).append(item)
         async with self._store.transaction(principal.tenant_id) as tx:
-            for account_id in sorted(by_account):
+            # A corporate action belongs to no account: it is kept for the workspace, and
+            # every account that has traded the instrument is booked again.
+            applied, duplicates, changed = await self._apply_actions(
+                tx, [i for i in incoming if i.action is not None], now
+            )
+            touched: dict[str, set[str]] = {}
+            for instrument_id in sorted(changed):
+                for account_id in await tx.accounts_trading(instrument_id):
+                    touched.setdefault(account_id, set()).add(instrument_id)
+            for account_id in sorted(by_account.keys() | touched.keys()):
                 await tx.lock_account(account_id)
                 a, d, p, g = await self._apply_account(
-                    tx, principal.tenant_id, account_id, by_account[account_id], now
-                )
+                    tx, principal.tenant_id, account_id, by_account.get(account_id, []), now,
+                    touched.get(account_id, set()),
+                )  # fmt: skip
                 applied, duplicates, parked, groups_written = applied + a, duplicates + d, parked + p, groups_written + g  # fmt: skip
         return models.LedgerEventResult(
             received=len(batch.events), applied=applied, duplicates=duplicates, parked=parked,
@@ -275,9 +305,46 @@ class LedgerService:
             natural_key=f"{f.venue}|{f.account_id}|{f.venue_execution_id}", recorded_at=now,
         ), None  # fmt: skip
 
+    @staticmethod
+    async def _apply_actions(
+        tx: Tx, items: list[_Incoming], now: datetime
+    ) -> tuple[int, int, set[str]]:
+        """Keep each corporate action, or mark it removed. Returns the instruments whose
+        bookings may change."""
+        done = await tx.inbox_known([i.envelope.event_id for i in items])
+        applied = duplicates = 0
+        changed: set[str] = set()
+        inbox: list[InboxRow] = []
+        for item in items:
+            action = item.action
+            assert action is not None
+            if item.envelope.event_id in done:
+                duplicates += 1
+                continue
+            done.add(item.envelope.event_id)
+            removal = item.envelope.event_type == topics.MARKET_CORPORATE_ACTION_REMOVED_V1.name
+            known = await tx.get_action(action.corporate_action_id)
+            if removal:
+                await tx.put_action(ActionRecord(action=action, removed=True))
+            elif known is None or not known.removed:
+                await tx.put_action(ActionRecord(action=action))
+            # A recording that arrives after its own removal changes nothing.
+            changed.add(action.instrument_id)
+            applied += 1
+            inbox.append(
+                InboxRow(
+                    event_id=item.envelope.event_id, event_type=item.envelope.event_type,
+                    account_id="", status="APPLIED", envelope=item.envelope.to_wire(),
+                    received_at=now,
+                )
+            )  # fmt: skip
+        await tx.inbox_add(inbox)
+        return applied, duplicates, changed
+
     async def _apply_account(
-        self, tx: Tx, tenant_id: str, account_id: str, items: list[_Incoming], now: datetime
-    ) -> tuple[int, int, int, int]:
+        self, tx: Tx, tenant_id: str, account_id: str, items: list[_Incoming], now: datetime,
+        touched: set[str] = frozenset(),  # type: ignore[assignment]
+    ) -> tuple[int, int, int, int]:  # fmt: skip
         done = await tx.inbox_known([i.envelope.event_id for i in items])
         candidates = [i.trade for i in items if i.trade is not None]
         known_ids, known_keys = await tx.known_trades(
@@ -289,7 +356,7 @@ class LedgerService:
         inbox: list[InboxRow] = []
         fresh: list[TradeRecord] = []
         announcements: list[tuple[topics.Topic, ContractModel, models.EventEnvelope]] = []
-        affected: set[str] = set()
+        affected: set[str] = set(touched)
         batch_instruments: dict[str, str] = {}
         newly: set[str] = set()
 
@@ -466,6 +533,11 @@ class LedgerService:
             in_force = book.effective_trades(
                 _to_trade(t) for t in every if t.instrument_id == order.instrument_id
             )
+            acted = [
+                a
+                for a in (_to_action(r.action) for r in await tx.actions(order.instrument_id))
+                if a.effective_at <= now
+            ]
             posted: Decimal | None = _ZERO
             refs: dict[str, dict[str, BookingRef]] = {}
             for fill in fills:
@@ -482,7 +554,8 @@ class LedgerService:
             checks = reconcile.compare(
                 reconcile.Evidence(
                     order=order, fills=fills, unbooked=parked.get(order.order_id, 0),
-                    instrument_trades=[(models.Side(t.side.value), t.quantity) for t in in_force],
+                    expected_position=reconcile.expected_position(in_force, acted),
+                    traded=bool(in_force),
                     position=positions.get(order.instrument_id), cash_posted=posted,
                 ),
                 now, grace=self._fill_grace,
@@ -549,9 +622,16 @@ class LedgerService:
         records = await tx.trades(account.account_id, instrument_id)
         by_id = {r.trade_id: r for r in records}
         superseded_by = {r.supersedes: r.trade_id for r in records if r.supersedes}
+        actions = [_to_action(r.action) for r in await tx.actions(instrument_id)]
+        due = {a.action_id: a for a in actions if a.effective_at <= now}
         result = book.replay(
-            [_to_trade(r) for r in records], book.CostBasis(account.cost_basis_method)
-        )
+            [_to_trade(r) for r in records], book.CostBasis(account.cost_basis_method),
+            due.values(),
+        )  # fmt: skip
+        effective = [
+            by_id[t.trade_id] for t in book.effective_trades(_to_trade(r) for r in records)
+        ]
+        simulated = any(r.simulated for r in effective)
         current = await tx.bookings(account.account_id, instrument_id)
         wanted = {b.trade_id: b for b in result.bookings}
         groups: list[models.PostingGroup] = []
@@ -560,12 +640,14 @@ class LedgerService:
             booking = wanted.get(trade_id)
             if booking is not None and booking.digest == ref.digest:
                 continue
-            record = by_id[trade_id]
-            reason = (
-                f"Trade {trade_id} was corrected by {superseded_by[trade_id]}."
-                if trade_id in superseded_by
-                else "An earlier trade was added or corrected, which changes what this trade closes."
-            )
+            if trade_id in superseded_by:
+                reason = f"Trade {trade_id} was corrected by {superseded_by[trade_id]}."
+            elif trade_id in by_id:
+                reason = "An earlier trade or a corporate action was added or corrected, which changes what this trade closes."  # fmt: skip
+            elif trade_id in due:
+                reason = "An earlier trade was added or corrected, which changes what this corporate action applies to."  # fmt: skip
+            else:
+                reason = f"Corporate action {trade_id} was removed."
             old = await tx.group_entries(ref.posting_group_id)
             group_id = new_id("posting_group")
             entries = [
@@ -592,7 +674,7 @@ class LedgerService:
                 models.PostingGroup(
                     posting_group_id=group_id, account_id=account.account_id, entries=entries,
                     posted_at=now, reason=reason, reverses_posting_group_id=ref.posting_group_id,
-                    simulated=record.simulated,
+                    simulated=by_id[trade_id].simulated if trade_id in by_id else simulated,
                 )
             )  # fmt: skip
             await tx.set_booking(account.account_id, instrument_id, trade_id, None)
@@ -601,7 +683,9 @@ class LedgerService:
             ref_now = current.get(booking.trade_id)
             if (ref_now is not None and ref_now.digest == booking.digest) or not booking.lines:
                 continue
-            record = by_id[booking.trade_id]
+            record = by_id.get(booking.trade_id)
+            action = due.get(booking.trade_id)
+            assert record is not None or action is not None
             group_id = new_id("posting_group")
             entries = [
                 models.LedgerEntry.model_validate(
@@ -613,13 +697,13 @@ class LedgerService:
                         "direction": line.direction.value,
                         "amount": _money(line.amount, line.currency),
                         "posted_at": now,
-                        "effective_at": record.executed_at,
+                        "effective_at": record.executed_at if record else action.effective_at,  # type: ignore[union-attr]
                         "instrument_id": instrument_id,
                         "source_type": "FEE"
                         if line.ledger_account.startswith("fees:")
-                        else record.source_type,
-                        "source_id": record.trade_id,
-                        "simulated": record.simulated,
+                        else (record.source_type if record else "ADJUSTMENT"),
+                        "source_id": booking.trade_id,
+                        "simulated": record.simulated if record else simulated,
                     }
                 )
                 for line in booking.lines
@@ -627,8 +711,10 @@ class LedgerService:
             groups.append(
                 models.PostingGroup(
                     posting_group_id=group_id, account_id=account.account_id, entries=entries,
-                    posted_at=now, simulated=record.simulated,
-                    reason="Booked again after a correction." if ref_now is not None else None,
+                    posted_at=now, simulated=record.simulated if record else simulated,
+                    reason="Booked again after a correction."
+                    if ref_now is not None
+                    else (None if record else f"Corporate action {booking.trade_id}."),
                 )
             )  # fmt: skip
             await tx.set_booking(
@@ -636,9 +722,6 @@ class LedgerService:
                 BookingRef(group_id, booking.digest),
             )  # fmt: skip
 
-        effective = [
-            by_id[t.trade_id] for t in book.effective_trades(_to_trade(r) for r in records)
-        ]
         await tx.put_position(
             PositionRecord(
                 account_id=account.account_id, instrument_id=instrument_id,
@@ -656,14 +739,54 @@ class LedgerService:
                 ],
                 trade_count=len(effective),
                 source_confidence=_weakest([r.source_confidence for r in effective]),
-                simulated=any(r.simulated for r in effective),
+                simulated=simulated,
                 imported_only=all(r.source_type == "IMPORTED_TRADE" for r in effective),
                 last_trade_at=max(r.executed_at for r in effective), updated_at=now,
+                adjustments=[
+                    AdjustmentRecord(
+                        corporate_action_id=a.action_id, type=a.type.value,
+                        ex_date=a.effective_at.date(), quantity_before=a.quantity_before,
+                        quantity_after=a.quantity_after,
+                        fraction_not_carried=a.fraction_not_carried,
+                        cash=a.cash if a.type is book.ActionType.DIVIDEND else None,
+                    )
+                    for a in result.adjustments
+                ],
+                dividends=result.income,
+                next_action_at=min(
+                    (a.effective_at for a in actions if a.effective_at > now), default=None
+                ),
             )
         )  # fmt: skip
         return groups
 
     # -- reading ------------------------------------------------------------------------
+
+    async def _positions(self, tx: Tx, tenant_id: str, account_id: str) -> list[PositionRecord]:
+        """The account's positions, after applying any recorded corporate action whose
+        ex-date has arrived since the instrument was last booked."""
+        records = await tx.positions(account_id)
+        now = self._clock()
+        late = [r for r in records if r.next_action_at is not None and r.next_action_at <= now]
+        account = await tx.get_account(account_id) if late else None
+        if account is None:
+            return records
+        await tx.lock_account(account_id)
+        groups: list[models.PostingGroup] = []
+        for record in late:
+            groups += await self._rebook(tx, account, record.instrument_id, now)
+        await tx.insert_groups(groups)
+        first = await tx.reserve_sequences(account_id, len(groups))
+        await tx.add_events(
+            [
+                new_event(
+                    topics.LEDGER_POSTED_V1, group, producer=PRODUCER, tenant_id=tenant_id,
+                    correlation_id=group.posting_group_id, sequence=first + n, event_time=now,
+                )
+                for n, group in enumerate(groups)
+            ]
+        )  # fmt: skip
+        return await tx.positions(account_id)
 
     def _position(
         self, record: PositionRecord, price: Price | None, now: datetime
@@ -677,6 +800,17 @@ class LedgerService:
             "contract_multiplier": record.multiplier, "fees_paid": _money(record.fees, cur),
             "source_confidence": record.source_confidence, "as_of": now,
             "simulated": record.simulated, "price_stale": False, "notes": [], "absences": [],
+            "dividends": _money(record.dividends, cur),
+            "adjustments": [
+                {
+                    "corporate_action_id": a.corporate_action_id, "type": a.type,
+                    "ex_date": a.ex_date, "quantity_before": a.quantity_before,
+                    "quantity_after": a.quantity_after,
+                    "fraction_not_carried": a.fraction_not_carried,
+                    "cash": None if a.cash is None else _money(a.cash, cur),
+                }
+                for a in record.adjustments
+            ],
         }  # fmt: skip
         if record.quantity < 0 and record.imported_only:
             data["notes"].append("SOLD_MORE_THAN_BOUGHT")
@@ -721,7 +855,7 @@ class LedgerService:
     ) -> models.PositionPage:  # fmt: skip
         self._may_read(principal, account_id)
         async with self._store.transaction(principal.tenant_id) as tx:
-            records = await tx.positions(account_id)
+            records = await self._positions(tx, principal.tenant_id, account_id)
         chosen = [
             r for r in records
             if (include_closed or r.quantity != 0) and (cursor is None or r.instrument_id > cursor)
@@ -737,8 +871,8 @@ class LedgerService:
     ) -> models.Portfolio:
         self._may_read(principal, account_id)
         async with self._store.transaction(principal.tenant_id) as tx:
+            records = await self._positions(tx, principal.tenant_id, account_id)
             account = await tx.get_account(account_id)
-            records = await tx.positions(account_id)
             cases = await tx.open_cases(account_id)
             balances = await tx.balances(account_id)
         base = account.base_currency if account else DEFAULT_BASE_CURRENCY

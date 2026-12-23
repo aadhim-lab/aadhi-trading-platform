@@ -54,6 +54,8 @@ x-service-env: &service-env
     "risk.halt/v1": ["http://control:8000/internal/v1/alerts/events"],
     "tca.calculated/v1": ["http://research:8000/internal/v1/cost-observations"],
     "tca.revised/v1": ["http://research:8000/internal/v1/cost-observations"],
+    "market.corporate_action.recorded/v1": ["http://ledger:8000/internal/v1/ledger/events"],
+    "market.corporate_action.removed/v1": ["http://ledger:8000/internal/v1/ledger/events"],
     "account.opened/v1": ["http://ledger:8000/internal/v1/ledger/events"]}
   AADHI_DATABASE_URL_FILE: /run/secrets/database_url
   AADHI_SERVICE_SECRET_FILE: /run/secrets/service_secret

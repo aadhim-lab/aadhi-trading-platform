@@ -489,7 +489,8 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
 
     master = load_seed()
     p.feed = Feed(SyntheticFeed(master, clock=p.market_clock))
-    registry = PostgresRegistry(db("data"))
+    data_db = db("data")
+    registry = PostgresRegistry(data_db)
     p.apps["data"] = data_app(
         token_verifier=verifier(), master=master, registry=registry, clock=p.market_clock,
         feeds={models.DataSource.SYNTHETIC: p.feed},
@@ -636,6 +637,8 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
     )  # fmt: skip
     p.relays = {
         "control": from_control,
+        # Corporate actions a person recorded reach the ledger, which applies them.
+        "data": relay("data", data_db, OutboxTable()),
         "ingress": relay("ingress", import_db, ingress_main.OUTBOX),
         "oms": relay("oms", order_db, ORDER_OUTBOX),
         "risk": relay("risk", risk_db, RISK_OUTBOX),

@@ -21,7 +21,7 @@ import copy
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
 
@@ -79,6 +79,25 @@ class LotRecord(BaseModel):
     cost: DecimalStr
 
 
+class ActionRecord(BaseModel):
+    """A corporate action as the data service announced it, for the whole workspace."""
+
+    action: models.CorporateAction
+    removed: bool = False
+    """Removed by the person who recorded it. Kept, so that a late copy of the recording
+    does not bring it back."""
+
+
+class AdjustmentRecord(BaseModel):
+    corporate_action_id: str
+    type: str
+    ex_date: date
+    quantity_before: DecimalStr
+    quantity_after: DecimalStr
+    fraction_not_carried: DecimalStr
+    cash: DecimalStr | None = None
+
+
 class PositionRecord(BaseModel):
     """Read model: one instrument in one account after all its trades."""
 
@@ -98,6 +117,11 @@ class PositionRecord(BaseModel):
     imported_only: bool
     last_trade_at: datetime
     updated_at: datetime
+    adjustments: list[AdjustmentRecord] = []
+    dividends: DecimalStr = Decimal(0)
+    next_action_at: datetime | None = None
+    """When the next recorded corporate action takes effect; the position is booked again
+    when it is read on or after that time."""
 
 
 class AccountRecord(BaseModel):
@@ -264,6 +288,16 @@ class Tx(Protocol):
         """Notes of the account that are not removed, newest first. ``before`` is the ID of
         the last note of the previous page."""
 
+    async def get_action(self, action_id: str) -> ActionRecord | None: ...
+    async def put_action(self, record: ActionRecord) -> None: ...
+    async def actions(self, instrument_id: str) -> list[ActionRecord]:
+        """The instrument's corporate actions that have not been removed."""
+        ...
+
+    async def accounts_trading(self, instrument_id: str) -> list[str]:
+        """Accounts of the workspace with a trade in the instrument."""
+        ...
+
     async def get_order(self, order_id: str) -> OrderRecord | None: ...
     async def put_order(self, order: OrderRecord) -> None: ...
     async def unreconciled_orders(self, account_id: str) -> list[OrderRecord]:
@@ -300,6 +334,7 @@ class _Tenant:
     reports: dict[str, tuple[ReportRecord, bytes]] = field(default_factory=dict)
     notes: dict[str, NoteRecord] = field(default_factory=dict)
     orders: dict[str, OrderRecord] = field(default_factory=dict)
+    actions: dict[str, ActionRecord] = field(default_factory=dict)
     reconciliations: list[models.OrderReconciliation] = field(default_factory=list)
     note_revisions: list[NoteRevision] = field(default_factory=list)
 
@@ -483,6 +518,22 @@ class _MemoryTx:
             and (before is None or r.note.note_id < before)
         ]
         return sorted(chosen, key=lambda r: r.note.note_id, reverse=True)[:limit]
+
+    async def get_action(self, action_id: str) -> ActionRecord | None:
+        return self._d.actions.get(action_id)
+
+    async def put_action(self, record: ActionRecord) -> None:
+        self._d.actions[record.action.corporate_action_id] = record
+
+    async def actions(self, instrument_id: str) -> list[ActionRecord]:
+        return [
+            r
+            for _, r in sorted(self._d.actions.items())
+            if r.action.instrument_id == instrument_id and not r.removed
+        ]
+
+    async def accounts_trading(self, instrument_id: str) -> list[str]:
+        return sorted({t.account_id for t in self._d.trades if t.instrument_id == instrument_id})
 
     async def get_order(self, order_id: str) -> OrderRecord | None:
         return self._d.orders.get(order_id)

@@ -8,9 +8,9 @@ Immutable double-entry ledger, positions, portfolio, P&L and report exports.
 | Lane | Money |
 | Contract | [`packages/contracts/openapi/ledger.yaml`](../../packages/contracts/openapi/ledger.yaml) |
 | Database schema | `ledger` (own role `svc_ledger`; no other service reads or writes it) |
-| Tables | accounts, inbox, trades, ledger_entries, trade_bookings, positions, reconciliation_cases, event_sequences, outbox, reports, journal_notes, journal_note_revisions, orders, order_reconciliations |
+| Tables | accounts, inbox, trades, ledger_entries, trade_bookings, positions, reconciliation_cases, event_sequences, outbox, reports, journal_notes, journal_note_revisions, orders, order_reconciliations, corporate_actions |
 | Events it produces | ledger.posted/v1, reconcile.exception/v1, reconcile.outcome/v1 |
-| Events it takes | import.trade/v1, import.applied/v1, trade.fill/v1, order.state/v1, account.opened/v1 |
+| Events it takes | import.trade/v1, import.applied/v1, trade.fill/v1, order.state/v1, account.opened/v1, market.corporate_action.recorded/v1, market.corporate_action.removed/v1 |
 
 ## Failure behaviour
 
@@ -48,13 +48,25 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   finding is published as `reconcile.outcome/v1` and written by the outbox relay to the
   decision's Passport as its `RECONCILED` event, retried until the Passport has it. An
   order in state `UNKNOWN`, or one with no decision, is never compared.
+- **Corporate actions** (`book.py`, V3-02.02): the data service states a split, bonus issue
+  or dividend; the ledger applies it to every account of the workspace that held the
+  instrument before the ex-date. A split or bonus changes the quantity of the open lots and
+  leaves their cost and opening dates as they were; it posts nothing. Only whole shares are
+  carried: the fraction left over is shown on the position, and the cash a company pays
+  for it is not known to the ledger and is not invented. A dividend posts cash (paper) or
+  a broker receivable (imported) against `income:dividend`, gross, because tax withheld is
+  not known; a short position owes it. Removing a recorded action reverses what it posted.
+  An action recorded ahead of its ex-date takes effect when the position is next read or
+  booked on or after that date. A recorded action is a person's own statement and is not
+  checked against an exchange. The simulated market's scheduled dividends are not applied
+  yet.
 - **Events in**: `POST /internal/v1/ledger/events` (`applyLedgerEvents`), from the service
   that owns each topic.
 - **Storage** (`pg.py`, `migrations/`): PostgreSQL with forced row-level security,
   append-only triggers on trades and entries, and a balance check at commit. `store.py`
   has the in-memory store used in development.
 
-Not built yet: settlement dates, corporate actions, currency conversion, deposits and
+Not built yet: settlement dates, mergers and other corporate actions, currency conversion, deposits and
 withdrawals beyond the paper opening balance, reconciliation against a venue statement,
 PDF reports, publishing the outbox to the bus.
 

@@ -156,7 +156,7 @@ paths:
       operationId: applyLedgerEvents
       summary: Deliver trade events to the ledger. Service callers only; the tenant comes from the token.
       description: >-
-        Accepts `import.trade/v1`, `import.applied/v1`, `trade.fill/v1`, `order.state/v1` and `account.opened/v1` envelopes, each from the service that owns the topic.
+        Accepts `import.trade/v1`, `import.applied/v1`, `trade.fill/v1`, `order.state/v1`, `account.opened/v1`, `market.corporate_action.recorded/v1` and `market.corporate_action.removed/v1` envelopes, each from the service that owns the topic.
         Delivery is idempotent by event ID: an event delivered twice is counted as a duplicate and
         changes nothing. An event that cannot be booked is kept, opens a reconciliation case and is
         counted as parked; it is never dropped and never guessed at.
@@ -297,9 +297,27 @@ components:
         fees_paid: { allOf: [{ $ref: '#/components/schemas/Money' }], description: Fees recorded on this instrument's trades. An imported tradebook carries none. }
         source_confidence: { $ref: '#/components/schemas/SourceConfidence' }
         notes: { type: array, items: { $ref: '#/components/schemas/PositionNote' } }
+        adjustments: { type: array, items: { $ref: '#/components/schemas/PositionAdjustment' }, description: 'Corporate actions applied to this position, oldest first.' }
+        dividends: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Dividends received less dividends owed, gross. Tax withheld is not known and is not deducted.' }
         absences: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Reason for each figure that has no value. }
         as_of: { $ref: '#/components/schemas/Timestamp' }
         simulated: { type: boolean }
+    PositionAdjustment:
+      type: object
+      description: >-
+        What one corporate action did to the position. The action is as the data service states
+        it; one a person recorded is not checked against an exchange. A split or bonus changes
+        the quantity and leaves the cost as it was. Only whole shares are carried: the fraction
+        left over is shown, and the cash a company pays for it is not known to the ledger.
+      required: [corporate_action_id, type, ex_date, quantity_before, quantity_after, fraction_not_carried]
+      properties:
+        corporate_action_id: { $ref: '#/components/schemas/Id' }
+        type: { $ref: '#/components/schemas/CorporateActionType' }
+        ex_date: { type: string, format: date }
+        quantity_before: { $ref: '#/components/schemas/DecimalString' }
+        quantity_after: { $ref: '#/components/schemas/DecimalString' }
+        fraction_not_carried: { $ref: '#/components/schemas/DecimalString' }
+        cash: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'A dividend, gross: received when positive, owed on a short position when negative. Null for a split or bonus.' }
     PositionNote:
       type: string
       description: >-

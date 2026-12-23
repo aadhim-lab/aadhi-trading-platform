@@ -42,6 +42,9 @@ from aadhi_sdk.money import Rounding, divide, to_wire
 __all__ = [
     "AVERAGE_COST_PLACES",
     "FEE_COMPONENTS",
+    "Action",
+    "ActionType",
+    "Adjustment",
     "Booking",
     "Closure",
     "CostBasis",
@@ -55,6 +58,7 @@ __all__ = [
     "effective_trades",
     "replay",
     "reversal",
+    "scaled",
     "unrealized_pnl",
 ]
 
@@ -139,6 +143,52 @@ class Trade:
         return self.quantity * self.price * self.multiplier
 
 
+class ActionType(StrEnum):
+    SPLIT = "SPLIT"
+    BONUS = "BONUS"
+    DIVIDEND = "DIVIDEND"
+
+
+@dataclass(frozen=True, slots=True)
+class Action:
+    """A corporate action of the instrument, as the data service states it.
+
+    A SPLIT or BONUS turns the quantity held into quantity x numerator / denominator from
+    ``effective_at``; a DIVIDEND pays ``cash_per_share`` on the quantity held then."""
+
+    action_id: str
+    type: ActionType
+    effective_at: datetime
+    """The start of the ex-date: trades on that day are already without the entitlement."""
+    numerator: int = 1
+    denominator: int = 1
+    cash_per_share: Decimal = Decimal(0)
+
+    def __post_init__(self) -> None:
+        if self.numerator < 1 or self.denominator < 1:
+            raise ValueError("a corporate action's factor must be positive")
+        if self.cash_per_share < 0:
+            raise ValueError("a dividend may not be negative")
+        if self.effective_at.tzinfo is None:
+            raise ValueError("a corporate action needs a time with a time zone")
+
+
+@dataclass(frozen=True, slots=True)
+class Adjustment:
+    """What one corporate action did to the position. Nothing when nothing was held."""
+
+    action_id: str
+    type: ActionType
+    effective_at: datetime
+    quantity_before: Decimal
+    quantity_after: Decimal
+    fraction_not_carried: Decimal
+    """The part of a share a split or bonus left over. Companies settle it in cash; the
+    ledger does not know the amount, so it carries whole shares and says what it left out."""
+    cash: Decimal
+    """A dividend's gross amount: received when positive, owed (a short position) when negative."""
+
+
 @dataclass(frozen=True, slots=True)
 class Line:
     ledger_account: str
@@ -211,6 +261,9 @@ class Replay:
     lots: tuple[Lot, ...]
     realized_pnl: Decimal
     fees: Decimal
+    adjustments: tuple[Adjustment, ...] = ()
+    income: Decimal = Decimal(0)
+    """Dividends received less dividends owed. Gross: tax withheld is not known."""
     quantity: Decimal = field(init=False)
     cost_basis: Decimal = field(init=False)
 
@@ -267,28 +320,123 @@ def _take_average(pool: Lot, quantity: Decimal) -> tuple[Decimal, Lot | None]:
     return cost, Lot(pool.trade_id, pool.opened_at, sign * (held - quantity), pool.cost - cost)
 
 
-def replay(trades: Iterable[Trade], method: CostBasis = CostBasis.FIFO) -> Replay:
+def replay(
+    trades: Iterable[Trade],
+    method: CostBasis = CostBasis.FIFO,
+    actions: Iterable[Action] = (),
+) -> Replay:
     """Book the trades of ONE instrument in ONE account, in order.
 
     Pass every trade ever recorded for the instrument; superseded trades are left out here.
-    The result is a pure function of the trades, so booking the same trades again gives the
-    same bookings, and a late or corrected trade shows exactly which bookings change.
+    The result is a pure function of the trades and corporate actions, so booking them again
+    gives the same bookings, and a late or corrected trade, or an action recorded or removed
+    later, shows exactly which bookings change.
+
+    ``actions`` are the instrument's corporate actions that have taken effect. Each applies
+    before the trades of its ex-date. A split or bonus changes the quantity of the open lots
+    and leaves their cost as it was; a dividend posts cash for the quantity held.
     """
     with exact():
-        return _replay(trades, method)
+        return _replay(trades, method, actions)
 
 
-def _replay(trades: Iterable[Trade], method: CostBasis) -> Replay:
+def scaled(quantity: Decimal, action: Action) -> tuple[Decimal, Decimal]:
+    """``quantity`` (not negative) after a split or bonus: whole units, and the fraction
+    left over. Exact: the fraction is zero unless the result is not a whole number."""
+    exact_numerator = quantity * action.numerator
+    whole = exact_numerator // action.denominator
+    left = exact_numerator - whole * action.denominator
+    if left == 0:
+        return whole, _ZERO
+    return whole, divide(left, Decimal(action.denominator), AVERAGE_COST_PLACES, Rounding.DOWN)
+
+
+def _rescale(lots: deque[Lot], action: Action) -> tuple[Decimal, Decimal, Decimal]:
+    """Apply a split or bonus to the open lots, oldest first. The total becomes the whole
+    part of total x factor; each lot keeps its cost and its opening date. Returns the cost
+    of lots that no longer hold a whole unit when nothing is left to carry it, and the
+    quantity after and the fraction left over."""
+    sign = 1 if lots[0].quantity > 0 else -1
+    before = list(lots)
+    lots.clear()
+    prefix = carried_cost = done = _ZERO
+    for lot in before:
+        prefix += abs(lot.quantity)
+        upto, _ = scaled(prefix, action)
+        quantity, done = upto - done, upto
+        if quantity == 0:
+            carried_cost += lot.cost  # too small to become a unit: its cost moves on
+            continue
+        # One price no longer describes the lot exactly, so it is closed in proportion.
+        lots.append(Lot(lot.trade_id, lot.opened_at, sign * quantity, lot.cost + carried_cost))
+        carried_cost = _ZERO
+    if carried_cost and lots:
+        last = lots.pop()
+        lots.append(Lot(last.trade_id, last.opened_at, last.quantity, last.cost + carried_cost))
+        carried_cost = _ZERO
+    after, fraction = scaled(prefix, action)
+    return carried_cost, sign * after, fraction
+
+
+def _replay(trades: Iterable[Trade], method: CostBasis, actions: Iterable[Action]) -> Replay:
     ordered = effective_trades(trades)
+    pending = deque(sorted(actions, key=lambda a: (a.effective_at, a.action_id)))
     lots: deque[Lot] = deque()
     bookings: list[Booking] = []
     closures: list[Closure] = []
+    adjustments: list[Adjustment] = []
     realized_total = _ZERO
     fees_total = _ZERO
+    income_total = _ZERO
     instrument: str | None = None
     currency: str | None = None
+    last_funding: str | None = None
+
+    def act(until: datetime | None) -> None:
+        """Apply the actions that take effect up to ``until`` (all of them for None)."""
+        nonlocal income_total
+        while pending and (until is None or pending[0].effective_at <= until):
+            action = pending.popleft()
+            if not lots or currency is None or last_funding is None:
+                continue  # nothing held: the action changes nothing here
+            held = sum((lot.quantity for lot in lots), _ZERO)
+            if action.type is ActionType.DIVIDEND:
+                cash = abs(held) * action.cash_per_share
+                if cash == 0:
+                    continue
+                income = f"income:dividend:{currency}"
+                received = held > 0
+                paid = (Line(last_funding, Direction.DEBIT, cash, currency),
+                        Line(income, Direction.CREDIT, cash, currency))  # fmt: skip
+                owed = (Line(income, Direction.DEBIT, cash, currency),
+                        Line(last_funding, Direction.CREDIT, cash, currency))  # fmt: skip
+                bookings.append(Booking(action.action_id, paid if received else owed, _ZERO))
+                income_total += cash if received else -cash
+                adjustments.append(Adjustment(action.action_id, action.type, action.effective_at,
+                                              held, held, _ZERO, cash if received else -cash))  # fmt: skip
+                continue
+            if action.numerator == action.denominator:
+                continue
+            stranded, after, fraction = _rescale(lots, action)
+            if stranded:
+                # Nothing whole is left to carry the cost: it waits, plainly named, for the
+                # cash the company pays for the fraction, which the ledger does not know.
+                suspense = f"suspense:corporate_action:{currency}"
+                position = f"position:{instrument}"
+                long = held > 0
+                bookings.append(
+                    Booking(
+                        action.action_id,
+                        (Line(suspense if long else position, Direction.DEBIT, stranded, currency),
+                         Line(position if long else suspense, Direction.CREDIT, stranded, currency)),
+                        _ZERO,
+                    )
+                )  # fmt: skip
+            adjustments.append(Adjustment(action.action_id, action.type, action.effective_at,
+                                          held, after, fraction, _ZERO))  # fmt: skip
 
     for trade in ordered:
+        act(trade.executed_at)
         if instrument is None:
             instrument, currency = trade.instrument_id, trade.currency
         if trade.instrument_id != instrument:
@@ -297,7 +445,7 @@ def _replay(trades: Iterable[Trade], method: CostBasis) -> Replay:
             raise ValueError("an instrument's trades must all be in one currency")
 
         position = f"position:{trade.instrument_id}"
-        funding = f"{trade.funding.value}:{trade.currency}"
+        funding = last_funding = f"{trade.funding.value}:{trade.currency}"
         pnl_account = f"realized_pnl:{trade.currency}"
         unit_value = trade.price * trade.multiplier
         buying = trade.side is Side.BUY
@@ -319,7 +467,7 @@ def _replay(trades: Iterable[Trade], method: CostBasis) -> Replay:
             lot = lots[0]
             held = abs(lot.quantity)
             matched = min(held, remaining)
-            if method is CostBasis.AVERAGE:
+            if method is CostBasis.AVERAGE or (lot.unit_cost is None and matched != held):
                 cost, rest = _take_average(lot, matched)
             elif matched == held:
                 cost, rest = lot.cost, None
@@ -386,7 +534,11 @@ def _replay(trades: Iterable[Trade], method: CostBasis) -> Replay:
         bookings.append(Booking(trade.trade_id, merged, realized))
         realized_total += realized
 
-    return Replay(tuple(bookings), tuple(closures), tuple(lots), realized_total, fees_total)
+    act(None)
+    return Replay(
+        tuple(bookings), tuple(closures), tuple(lots), realized_total, fees_total,
+        tuple(adjustments), income_total,
+    )  # fmt: skip
 
 
 def _net_funding(lines: tuple[Line, ...], funding: str) -> tuple[Line, ...]:

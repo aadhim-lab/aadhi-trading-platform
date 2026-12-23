@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 
 from aadhi_ledger.store import (
     AccountRecord,
+    ActionRecord,
     BookingRef,
     InboxRow,
     NoteRecord,
@@ -419,6 +420,46 @@ class _PgTx:
             )
         ).fetchall()  # fmt: skip
         return [NoteRecord.model_validate(row["record"]) for row in rows]
+
+    async def get_action(self, action_id: str) -> ActionRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.corporate_actions WHERE corporate_action_id = %s "
+                "FOR UPDATE",
+                [action_id],
+            )
+        ).fetchone()
+        return ActionRecord.model_validate(row["record"]) if row else None
+
+    async def put_action(self, record: ActionRecord) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.corporate_actions (tenant_id, corporate_action_id, "
+            "instrument_id, removed, record) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (tenant_id, corporate_action_id) DO UPDATE SET "
+            "removed = EXCLUDED.removed, record = EXCLUDED.record",
+            [self._t, record.action.corporate_action_id, record.action.instrument_id,
+             record.removed, Jsonb(record.model_dump(mode="json"))],
+        )  # fmt: skip
+
+    async def actions(self, instrument_id: str) -> list[ActionRecord]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.corporate_actions WHERE instrument_id = %s "
+                "AND NOT removed ORDER BY corporate_action_id",
+                [instrument_id],
+            )
+        ).fetchall()
+        return [ActionRecord.model_validate(row["record"]) for row in rows]
+
+    async def accounts_trading(self, instrument_id: str) -> list[str]:
+        rows = await (
+            await self._c.execute(
+                "SELECT DISTINCT account_id FROM ledger.trades WHERE instrument_id = %s "
+                "ORDER BY account_id",
+                [instrument_id],
+            )
+        ).fetchall()
+        return [row["account_id"] for row in rows]
 
     async def get_order(self, order_id: str) -> OrderRecord | None:
         row = await (

@@ -284,7 +284,7 @@ def evidence(order: OrderRecord, fills: list[TradeRecord], **changes: Any) -> Ev
     signed = sum((f.quantity if f.side is models.Side.BUY else -f.quantity for f in fills), Decimal(0))  # fmt: skip
     base: dict[str, Any] = {
         "order": order, "fills": fills, "unbooked": 0,
-        "instrument_trades": [(f.side, f.quantity) for f in fills],
+        "expected_position": signed, "traded": bool(fills),
         "position": signed if fills else None, "cash_posted": reconcile.expected_cash(fills),
     }  # fmt: skip
     return Evidence(**(base | changes))
