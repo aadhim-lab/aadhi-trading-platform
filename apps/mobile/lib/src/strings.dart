@@ -787,6 +787,79 @@ abstract final class Strings {
     };
   }
 
+  static const people = 'People';
+  static const peopleIntro =
+      'Who can use this workspace and what each person may do. A workspace admin has no right to trade by that role alone.';
+  static const personalWorkspace = 'This is a personal workspace: it has one person, whose roles are fixed.';
+  static const members = 'Members';
+  static const you = 'You';
+  static const twoStepOn = 'Two-step sign-in is on';
+  static const twoStepOff = 'Two-step sign-in is not set up';
+  static const changeRoles = 'Roles';
+  static const remove = 'Remove';
+  static const accountsMayUse = 'Accounts they may use';
+  static const noAccountsGiven = 'No accounts given yet';
+  static const invitations = 'Invitations';
+  static const noInvitations = 'No invitations';
+  static const inviteSomeone = 'Invite someone';
+  static const createInvitation = 'Create invitation';
+  static const copyLink = 'Copy link';
+  static const invitationLost =
+      'The invitation was created, but its link did not reach this phone and is never shown twice. '
+      'Create it again: the new link replaces the old one.';
+  static const rolesNote =
+      'Some roles cannot be held together, so that nobody approves their own work. The server checks this.';
+  static const rolesSignOut = 'New roles take effect at once: the person signs in again.';
+  static const accountsSignOut = 'The change takes effect at once: the person signs in again.';
+  static const operatorRole = 'This person holds a role that only the platform operator can change.';
+  static const saveRoles = 'Save roles';
+  static const saveAccounts = 'Save accounts';
+  static const removeTitle = 'Remove from workspace';
+  static const keep = 'Keep';
+  static const confirmAndContinue = 'Confirm and continue';
+  static const codeRefused = 'That code was not accepted. Wait for the next one and try again.';
+
+  static String rolesOf(String name) => 'Roles of $name';
+  static String accountsOf(String name) => 'Accounts of $name';
+  static String removePerson(String name) => 'Remove $name';
+  static String removeDetail(String name) =>
+      '$name will be signed out everywhere and lose access to this workspace. '
+      'Bots and orders are not changed by this.';
+  static String joined(DateTime time) => 'Joined ${moment(time)}';
+  static String validUntilTime(DateTime time) => 'Valid until ${moment(time)}';
+  static String invitationReady(String email, DateTime until) =>
+      'Invitation created for $email. Send them this link privately. '
+      'It is shown only now and works once, until ${moment(until)}.';
+
+  static String invitationStatus(api.InvitationStatusEnum status) => switch (status) {
+    api.InvitationStatusEnum.PENDING => 'Waiting',
+    api.InvitationStatusEnum.ACCEPTED => 'Accepted',
+    api.InvitationStatusEnum.REVOKED => 'Withdrawn',
+    api.InvitationStatusEnum.EXPIRED => 'Expired',
+  };
+
+  static const audit = 'Audit';
+  static const auditIntro =
+      'Every change is recorded here and cannot be edited. Each record carries the hash of the one before it.';
+  static const auditRecords = 'Audit records';
+  static const checkIntegrity = 'Check integrity';
+  static const filterByAction = 'Filter by action';
+  static const apply = 'Apply';
+  static const noRecords = 'No records yet';
+  static const noRecordsHere = 'No records match this filter';
+
+  static String actor(api.AuditEventActorTypeEnum type, String id) =>
+      'By ${switch (type) {
+        api.AuditEventActorTypeEnum.USER => 'person',
+        api.AuditEventActorTypeEnum.SERVICE => 'service',
+        api.AuditEventActorTypeEnum.SYSTEM => 'system',
+      }} $id';
+  static String auditTarget(String type, String? id) => 'On $type${id == null ? '' : ' $id'}';
+  static String recordHash(String hash) => 'Record hash ${hash.substring(0, 8)}…${hash.substring(hash.length - 8)}';
+  static String auditIntact(int count) => 'Intact. $count records were checked and the chain is unbroken.';
+  static String auditBroken(String? at, int count) =>
+      'Broken. The chain fails at record ${at ?? 'unknown'} after $count records. Tell your compliance officer.';
+
   static String multipleOf(String step) => 'Must be a multiple of $step.';
   static String placeSimulated(api.Side side) => 'Place simulated ${Strings.side(side).toLowerCase()} order';
   static String checkAgainstLimit(String limit, String observed) => 'Limit $limit, this order $observed';

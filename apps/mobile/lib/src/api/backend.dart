@@ -37,7 +37,8 @@ class ApiFailure implements Exception {
   /// Why it was refused, as the contract's reason codes.
   final List<String> reasonCodes;
 
-  bool get isUnauthenticated => kind == ApiFailureKind.unauthenticated;
+  /// The session is not accepted any more. A missing fresh code is not that: see [needsStepUp].
+  bool get isUnauthenticated => kind == ApiFailureKind.unauthenticated && !needsStepUp;
   bool get needsStepUp => code == 'MFA_REQUIRED';
   bool get isForbidden => code == 'FORBIDDEN';
   bool get isNotFound => code == 'NOT_FOUND';
@@ -173,6 +174,49 @@ class Backend {
     } while (cursor != null);
     return all;
   }
+
+  // The workspace's people and its record of changes, for administrators. A change to a person
+  // answers [ApiFailure.needsStepUp] until a fresh code was confirmed with [stepUp].
+
+  /// Everyone in the workspace, across pages.
+  Future<List<api.Member>> allMembers() async {
+    final all = <api.Member>[];
+    String? cursor;
+    do {
+      final page = await _signedIn(() => _control.listMembers(cursor: cursor, limit: 100));
+      all.addAll(page.items);
+      cursor = page.items.isEmpty ? null : page.nextCursor;
+    } while (cursor != null);
+    return all;
+  }
+
+  Future<List<api.Invitation>> invitations() async => (await _signedIn(_control.listInvitations)).items;
+
+  /// The answer holds the invitation's secret, once. A repeated request gets it back empty.
+  Future<api.InvitationIssued> createInvitation(String email, Set<api.Role> roles, {required String key}) =>
+      _signedIn(() => _control.createInvitation(key, api.InvitationCreate(email: email, roles: roles)));
+
+  Future<bool> revokeInvitation(String invitationId, {required String key}) => _signedIn(() async {
+    await _control.revokeInvitation(invitationId, key);
+    return true;
+  });
+
+  Future<api.Member> replaceMemberRoles(String userId, Set<api.Role> roles, {required String key}) =>
+      _signedIn(() => _control.replaceMemberRoles(userId, key, api.MemberRolesReplace(roles: roles)));
+
+  Future<api.Member> replaceMemberAccounts(String userId, Set<String> accountIds, {required String key}) =>
+      _signedIn(() => _control.replaceMemberAccounts(userId, key, api.MemberAccountsReplace(accountIds: accountIds)));
+
+  Future<bool> removeMember(String userId, {required String key}) => _signedIn(() async {
+    await _control.removeMember(userId, key);
+    return true;
+  });
+
+  Future<api.AuditEventPage> auditEvents({String? action, int limit = 50}) =>
+      _signedIn(() => _control.listAuditEvents(action: action, limit: limit));
+
+  /// Checks every record's hash against the one before it.
+  Future<api.AuditIntegrity> auditIntegrity() => _signedIn(_control.verifyAuditTrail, limit: uploadTimeout);
 
   // Changes. Each takes an idempotency key the caller keeps for as long as it is trying to
   // do the same thing, so a repeat after a lost answer returns the first result.

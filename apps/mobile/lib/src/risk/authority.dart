@@ -1,11 +1,17 @@
 import 'package:aadhi_contracts/api.dart' as api;
 
-/// What the risk service would allow. It enforces this itself; the screens use it only to
+/// What the server would allow. It enforces this itself; the screens use it only to
 /// avoid offering what would be refused.
 extension RiskAuthority on api.Me {
   /// Sets limits, approves mandates for others, stops the whole workspace and resumes.
   bool get canSetLimits =>
       membership.roles.contains(api.Role.TENANT_ADMIN) || membership.roles.contains(api.Role.RISK_OFFICER);
+
+  /// The control service enforces both of these.
+  bool get managesPeople => membership.roles.contains(api.Role.TENANT_ADMIN);
+
+  bool get readsAudit =>
+      membership.roles.any(const {api.Role.TENANT_ADMIN, api.Role.RISK_OFFICER, api.Role.COMPLIANCE_OFFICER}.contains);
 
   bool canResume(api.Halt halt) =>
       halt.scope == api.HaltScope.PLATFORM ? membership.roles.contains(api.Role.PLATFORM_SUPPORT) : canSetLimits;
