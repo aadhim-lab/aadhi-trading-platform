@@ -320,6 +320,8 @@ components:
         contract_multiplier: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         asset_class: { allOf: [{ $ref: '#/components/schemas/AssetClass' }], nullable: true }
         currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true }
+        funding_rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        funding_interval_seconds: { type: integer, nullable: true }
         reference_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Mid price of the quote the candidate was priced against. }
         quote: { allOf: [{ $ref: '#/components/schemas/QuoteSnapshot' }], nullable: true }
         threshold: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: The least conservative net edge the policy accepts for this candidate. }

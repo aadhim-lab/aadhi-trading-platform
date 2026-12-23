@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 from typing import Any, Final
 
-__all__ = ["DEFAULT_POLICY", "PolicyBook", "VoroPolicy"]
+__all__ = ["DEFAULT_POLICY", "POLICIES", "SCHEDULED_POLICY", "PolicyBook", "VoroPolicy"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +62,11 @@ SCHEDULED_POLICY: Final = VoroPolicy(
     max_cost_rate=Decimal("0.005"),
     max_quote_age_seconds=5,
 )
+
+
+POLICIES: Final = {policy.version: policy for policy in (DEFAULT_POLICY, SCHEDULED_POLICY)}
+"""Every policy version that has ever decided, so an old decision can be replayed against
+the policy that made it. A version is never changed or removed; a change is a new version."""
 
 
 class PolicyBook:

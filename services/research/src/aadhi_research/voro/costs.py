@@ -23,6 +23,7 @@ from aadhi_sdk.money import Money, Rounding, divide, to_decimal, total
 __all__ = [
     "COMPONENTS",
     "PAPER_SCHEDULE",
+    "SCHEDULES",
     "CostEstimate",
     "CostInput",
     "FeeSchedule",
@@ -88,6 +89,10 @@ PAPER_SCHEDULE: Final = FeeSchedule(
 )
 
 
+SCHEDULES: Final = {PAPER_SCHEDULE.version: PAPER_SCHEDULE}
+"""Every fee schedule version ever used. A version is never changed or removed."""
+
+
 class ScheduleBook:
     """Fee schedules by venue. A venue without a schedule has no cost estimate."""
 
@@ -96,6 +101,14 @@ class ScheduleBook:
 
     def for_venue(self, venue_id: str) -> FeeSchedule | None:
         return self._by_venue.get(venue_id)
+
+    def pinned(self, venue_id: str, version: str) -> ScheduleBook | None:
+        """A book holding exactly the named version for the venue, for replaying an old
+        decision. ``None`` when that version is not known: it is never substituted."""
+        schedule = SCHEDULES.get(version)
+        if schedule is None or schedule.venue_id != venue_id:
+            return None
+        return ScheduleBook({venue_id: schedule})
 
 
 @dataclass(frozen=True, slots=True)

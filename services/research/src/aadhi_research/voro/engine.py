@@ -255,6 +255,8 @@ def evaluate(
         "contract_multiplier": format_decimal(multiplier),
         "asset_class": sub.asset_class.value,
         "currency": currency,
+        "funding_rate": _decimal_text(sub.funding_rate),
+        "funding_interval_seconds": sub.funding_interval_seconds,
         "reference_price": _decimal_text(cost.reference_price),
         "quote": quote.to_wire() if quote else None,
         "threshold": threshold.to_wire() if threshold else None,
