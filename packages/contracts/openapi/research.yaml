@@ -371,6 +371,7 @@ components:
         attestation: { allOf: [{ $ref: '#/components/schemas/ValidationAttestation' }], nullable: true }
         risk_decision: { allOf: [{ $ref: '#/components/schemas/RiskDecision' }], nullable: true }
         plain_reason: { type: string }
+        cost_basis: { type: string, nullable: true, description: 'Where the fee rates behind the cost estimate come from. They are published or assumed rates, not confirmed by the account owner; the estimate is not the charge.' }
         simulated: { type: boolean }
     ExperimentProtocol:
       type: object
