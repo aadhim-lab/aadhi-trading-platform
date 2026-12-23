@@ -1044,6 +1044,8 @@ class Workspace:
         p, who, officer = self.platform, self.manager, self.officer
         oms = await p.service("oms", self.tenant_id)
         await p.call("getRiskPolicy", who, account_id=self.account)
+        standing = await p.call("getRiskStatus", who, account_id=self.account)
+        assert standing["simulated"] is True and standing["state"] in ("OK", "NEAR_LIMIT", "REACHED", "UNKNOWN")  # fmt: skip
         await p.call(
             "updateRiskPolicy", officer, account_id=self.account, headers={"If-Match": '"1"'},
             json=limits(),

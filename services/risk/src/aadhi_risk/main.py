@@ -8,7 +8,7 @@ from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from fastapi import FastAPI
 
-from aadhi_risk import __version__, audit, halts, mandates, policies, reservations
+from aadhi_risk import __version__, audit, halts, mandates, policies, reservations, status
 from aadhi_risk.context import SERVICE, Risk
 
 __all__ = ["OUTBOX", "SERVICE", "app", "create_app", "migrations_directory"]
@@ -33,7 +33,13 @@ def create_app(risk: Risk | None = None) -> FastAPI:
     app = create_service(
         SERVICE,
         version=__version__,
-        routers=[policies.router, mandates.router, halts.router, reservations.router],
+        routers=[
+            policies.router,
+            mandates.router,
+            halts.router,
+            reservations.router,
+            status.router,
+        ],
         readiness_checks={"dependencies": state.ready},
         token_verifier=state.verifier,
         configure_logging=risk is None,
