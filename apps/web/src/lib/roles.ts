@@ -35,3 +35,6 @@ export function canSetLimits(roles: readonly Role[]): boolean {
 export function seesAssistantUsage(roles: readonly Role[]): boolean {
   return canSetLimits(roles) || roles.includes("COMPLIANCE_OFFICER");
 }
+
+/** Who may read the audit trail and the workspace's use. The control service enforces this. */
+export const OVERSIGHT: readonly Role[] = ["TENANT_ADMIN", "COMPLIANCE_OFFICER", "RISK_OFFICER"];

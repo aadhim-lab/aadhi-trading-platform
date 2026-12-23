@@ -1,6 +1,7 @@
 "use client";
 
 import type { Schemas } from "@aadhi/contracts";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge } from "@/components/ui/badge";
@@ -76,7 +77,10 @@ export function RiskScreen() {
   return (
     <>
       <PageHeader title={copy.risk} actions={<EmergencyStopButton />}>
-        Every order is checked by an independent risk service. If it cannot answer, the answer is no.
+        <span>Every order is checked by an independent risk service. If it cannot answer, the answer is no.</span>
+        <Link href="/risk/eligibility" className="font-medium text-accent-text underline underline-offset-4">
+          {copy.eligibility}
+        </Link>
       </PageHeader>
       <div className="space-y-4">
         <Card title="Emergency stops" flush>

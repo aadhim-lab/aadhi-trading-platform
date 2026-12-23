@@ -43,6 +43,14 @@ describe("alerts (V3-06.13, V3-17.12)", () => {
     expect(list.getAllByText("Simulated")).toHaveLength(2);
   });
 
+  it("leads from a reached price alert to its instrument (V3-04.02)", async () => {
+    const api = createFakeApi();
+    api.state.alerts = [alert({ kind: "PRICE_ALERT", severity: "INFO", title: "BTCINR is above 9000000 INR", subject_type: "INSTRUMENT", subject_id: "ins_1" })];
+    renderScreen(<AlertsScreen />, api);
+    expect(await screen.findByText("For your information")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "See the instrument" })).toHaveAttribute("href", "/markets/ins_1");
+  });
+
   it("keeps an unknown order open after it is seen, and closes a refusal", async () => {
     const user = userEvent.setup();
     const { api } = renderScreen(<AlertsScreen />, withAlerts());

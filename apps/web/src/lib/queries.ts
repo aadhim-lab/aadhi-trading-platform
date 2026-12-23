@@ -1238,3 +1238,21 @@ export function useOrderReconciliation(accountId: string, orderId: string) {
       ).items[0] ?? null,
   });
 }
+
+export function useEligibility() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["eligibility"] as const,
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/eligibility", { signal })),
+  });
+}
+
+/** Both days are included and counted in UTC. */
+export function useUsage(period: { from: string; to: string }) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["usage", period.from, period.to] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/usage", { params: { query: period }, signal })),
+  });
+}

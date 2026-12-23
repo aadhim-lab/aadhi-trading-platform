@@ -2,6 +2,7 @@ import type { Schemas } from "@aadhi/contracts";
 import { ArrowLeftRight, Bot, CandlestickChart, ChartPie, FileText, FlaskConical, House, MessageCircleQuestionMark, ReceiptText, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { Route } from "next";
 import { copy } from "@/lib/copy";
+import { OVERSIGHT } from "@/lib/roles";
 
 type Role = Schemas["Role"];
 
@@ -48,7 +49,7 @@ export const NAV: readonly NavItem[] = [
     href: "/audit",
     label: copy.audit,
     icon: ScrollText,
-    roles: ["TENANT_ADMIN", "COMPLIANCE_OFFICER", "RISK_OFFICER", "PLATFORM_SUPPORT"],
+    roles: OVERSIGHT,
   },
   { href: "/settings", label: copy.settings, icon: Settings },
 ];

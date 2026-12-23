@@ -5,7 +5,7 @@ import { Bell } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { useState } from "react";
-import { Badge, SimulatedBadge } from "@/components/ui/badge";
+import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SelectField } from "@/components/ui/field";
@@ -17,6 +17,12 @@ import { formatDateTime } from "@/lib/format";
 import { useAcknowledgeAlert, useAlertCount, useAlerts } from "@/lib/queries";
 
 type Alert = Schemas["Alert"];
+
+const SEVERITY: Record<Alert["severity"], { text: string; tone: Tone }> = {
+  CRITICAL: { text: "Urgent", tone: "negative" },
+  WARNING: { text: "Warning", tone: "warning" },
+  INFO: { text: "For your information", tone: "accent" },
+};
 
 /** The bell in the header. Without an answer it shows no number, never a zero. */
 export function AlertBell() {
@@ -41,6 +47,7 @@ export function AlertBell() {
 /** Where to look into an alert, and what that place is called. */
 function placeOf(alert: Alert): { href: Route; label: string } {
   if (alert.subject_type === "ORDER") return { href: `/trade?order=${alert.subject_id}` as Route, label: "See the order" };
+  if (alert.subject_type === "INSTRUMENT") return { href: `/markets/${alert.subject_id}` as Route, label: "See the instrument" };
   return { href: "/risk", label: alert.subject_type === "HALT" ? "See the stop" : "See risk checks" };
 }
 
@@ -51,7 +58,7 @@ export function AlertsScreen() {
   return (
     <>
       <PageHeader title={copy.alerts}>
-        <span>What needs a person: trading stopped, orders with an unknown outcome, refused orders and prices that were too old.</span>
+        <span>What needs a person: trading stopped, orders with an unknown outcome, refused orders and prices that were too old. Prices you asked to watch are here too.</span>
       </PageHeader>
       <Card flush>
         <div className="border-b border-line p-4">
@@ -96,9 +103,7 @@ function AlertRow({ alert }: { alert: Alert }) {
   return (
     <li className="space-y-2 p-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={open ? (alert.severity === "CRITICAL" ? "negative" : "warning") : "neutral"}>
-          {open ? (alert.severity === "CRITICAL" ? "Urgent" : "Warning") : "Closed"}
-        </Badge>
+        <Badge tone={open ? SEVERITY[alert.severity].tone : "neutral"}>{open ? SEVERITY[alert.severity].text : "Closed"}</Badge>
         <h2 className="font-semibold">{alert.title}</h2>
         {alert.simulated ? <SimulatedBadge /> : null}
       </div>

@@ -920,6 +920,27 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         state.priceAlerts[index] = armed;
         return remember(armed, 200);
       }
+      if (path === "/v1/eligibility" && method === "GET") {
+        const rule = (mode: S["ExecutionMode"], prices: S["PriceKind"], allowed: boolean, explanation: string, needs: string[]): S["EligibilityRule"] => ({
+          asset_class: "EQUITY", mode, prices, allowed, reason_code: allowed ? null : "NOT_CONFIRMED", explanation, legal_review: "UNCONFIRMED", needs,
+        });
+        return json({
+          version: 1,
+          legal_review: "UNCONFIRMED",
+          items: [
+            rule("PAPER", "GENERATED", true, "Simulated orders at generated prices.", ["A lawyer's confirmation."]),
+            rule("ASSISTED", "REAL", false, "Orders with real money are not possible.", ["Broker approval."]),
+            rule("AUTONOMOUS", "REAL", false, "Orders with real money are not possible.", ["Broker approval."]),
+          ],
+        } satisfies S["EligibilityMatrix"]);
+      }
+      if (path === "/v1/usage" && method === "GET") {
+        return json({
+          from: url.searchParams.get("from")!, to: url.searchParams.get("to")!,
+          days: [{ day: "2026-12-24", meter: "FILLS", quantity: 1200 }],
+          totals: [{ meter: "ORDER_CHECKS", quantity: 0 }, { meter: "FILLS", quantity: 1200 }],
+        } satisfies S["Usage"]);
+      }
       if (path === "/v1/assistant/agents" && method === "GET") {
         const agent = (agent_id: S["AssistantAgentId"], subject: S["AssistantSubjectKind"]): S["AssistantAgent"] => ({
           agent_id, subject, version: "1", purpose: "", reads: [], statement_kinds: [], data_classification: "CONFIDENTIAL",

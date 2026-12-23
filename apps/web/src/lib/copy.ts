@@ -16,6 +16,7 @@ export const copy = {
   opportunities: "Opportunities",
   bots: "Bots",
   alerts: "Alerts",
+  eligibility: "What may be traded",
   assistant: "Assistant",
   watchlists: "Watchlists and price alerts",
   reports: "Reports",
@@ -500,4 +501,11 @@ export const BOOK_CHECK: Record<Schemas["ReconciliationCheck"]["name"], string> 
   FILL: "Quantity filled",
   POSITION: "Position held",
   CASH: "Cash moved, with charges",
+};
+
+export const USAGE_METER: Record<Schemas["UsageMeter"], string> = {
+  ORDER_CHECKS: "Orders checked by risk",
+  FILLS: "Simulated fills",
+  BACKTESTS: "Strategy tests",
+  IMPORTS: "Files imported",
 };
