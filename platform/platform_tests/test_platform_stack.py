@@ -99,6 +99,8 @@ def test_each_container_gets_only_its_own_secrets() -> None:
         expected = {f"database_url_{service}", f"service_secret_{service}"}
         if service == "control":
             expected |= {"control_signing_key", "control_data_key", "control_service_secret_hashes"}
+        if service == "risk":
+            expected.add("risk_signing_key")
         if service == "passport":
             expected.add("passport_keys")
         assert secrets_of(service) == expected, service
