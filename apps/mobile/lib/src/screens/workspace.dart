@@ -7,6 +7,8 @@ import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
+import '../imports/tradebook_picker.dart';
+import 'import_trades.dart';
 import 'markets.dart';
 import 'portfolio.dart';
 
@@ -15,9 +17,10 @@ import 'portfolio.dart';
 /// Sections are added here as each backend service lands. A section is only listed once it
 /// shows real answers from the server.
 class Workspace extends StatefulWidget {
-  const Workspace({super.key, required this.session});
+  const Workspace({super.key, required this.session, required this.picker});
 
   final SessionController session;
+  final TradebookPicker picker;
 
   @override
   State<Workspace> createState() => _WorkspaceState();
@@ -25,6 +28,24 @@ class Workspace extends StatefulWidget {
 
 class _WorkspaceState extends State<Workspace> {
   int _index = 0;
+
+  /// Raised when an import changed the accounts, so the sections that list them start afresh.
+  int _revision = 0;
+  String? _portfolioAccount;
+
+  Future<void> _importTrades() async {
+    final result = await Navigator.of(context).push(
+      MaterialPageRoute<ImportOutcome>(
+        builder: (_) => ImportTradesScreen(session: widget.session, picker: widget.picker),
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _revision++;
+      _portfolioAccount = result.accountId;
+      if (result.openPortfolio) _index = _titles.indexOf(Strings.portfolio);
+    });
+  }
 
   static const _titles = [Strings.home, Strings.markets, Strings.portfolio, Strings.accounts, Strings.settings];
 
@@ -43,8 +64,8 @@ class _WorkspaceState extends State<Workspace> {
           children: [
             HomeSection(session: session),
             MarketsSection(session: session),
-            PortfolioSection(session: session),
-            AccountsSection(session: session),
+            PortfolioSection(key: ValueKey('portfolio-$_revision'), session: session, accountId: _portfolioAccount),
+            AccountsSection(key: ValueKey('accounts-$_revision'), session: session, onImport: _importTrades),
             SettingsSection(session: session),
           ],
         ),
@@ -164,9 +185,10 @@ class HomeSection extends StatelessWidget {
 }
 
 class AccountsSection extends StatefulWidget {
-  const AccountsSection({super.key, required this.session});
+  const AccountsSection({super.key, required this.session, required this.onImport});
 
   final SessionController session;
+  final VoidCallback onImport;
 
   @override
   State<AccountsSection> createState() => _AccountsSectionState();
@@ -222,6 +244,12 @@ class _AccountsSectionState extends State<AccountsSection> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          OutlinedButton.icon(
+            onPressed: widget.onImport,
+            icon: const Icon(Icons.upload_file),
+            label: const Text(Strings.importTrades),
+          ),
+          const SizedBox(height: 12),
           if (_accounts.isEmpty) ...[
             const SizedBox(height: 48),
             Icon(Icons.account_balance_wallet_outlined, size: 40, color: theme.colorScheme.onSurfaceVariant),
@@ -318,7 +346,7 @@ class _SettingsSectionState extends State<SettingsSection> {
                 ListTile(
                   leading: const Icon(Icons.badge_outlined),
                   title: const Text(Strings.roles),
-                  subtitle: Text(me.membership.roles.map((role) => Strings.humanise(role.toString())).join(', ')),
+                  subtitle: Text(me.membership.roles.map((role) => Strings.role(role)).join(', ')),
                 ),
               ],
             ),

@@ -103,6 +103,43 @@ abstract final class Strings {
   static const averageCost = 'Avg';
   static const noLicensedPrice = 'No licensed price';
   static const noPriceYet = 'No price yet';
+  static const importTrades = 'Import trades';
+  static const importIntro =
+      'Add your own trade history from a Zerodha tradebook file. It is read-only history: nothing here places an order.';
+  static const importAccountHint = 'Imported trades go to an imported account, apart from paper trading.';
+  static const newImportedAccount = 'New imported account';
+  static const newAccountName = 'Name of the new account';
+  static const defaultImportAccountName = 'Zerodha history';
+  static const tradebookFile = 'Tradebook file';
+  static const tradebookHint =
+      'In Zerodha Console, open Reports, then Tradebook, and download the file. CSV or XLSX, up to 10 MB.';
+  static const chooseFile = 'Choose a file';
+  static const chooseAnotherFile = 'Choose another file';
+  static const importPreviewNote =
+      'You will see what the file contains before anything is added. The file is not checked with your broker, so it is shown as coming from your files.';
+  static const readTheFile = 'Read the file';
+  static const wrongFileType = 'Choose a .csv or .xlsx tradebook file.';
+  static const emptyFile = 'This file is empty.';
+  static const fileTooLarge = 'This file is larger than 10 MB.';
+  static const fileUnreadable = 'The phone could not open this file.';
+  static const importCheck = 'Check before adding';
+  static const importFinished = 'Import finished';
+  static const importRejected = 'The file was rejected';
+  static const nothingAdded = 'Nothing was added.';
+  static const sameFile =
+      'This exact file was sent for this account before. Trades already imported are not added again.';
+  static const rowsInFile = 'Rows in the file';
+  static const newTrades = 'New trades';
+  static const newTradesAdded = 'New trades added';
+  static const corrections = 'Corrections';
+  static const alreadyImported = 'Already imported';
+  static const notRecognised = 'Not recognised';
+  static const notValid = 'Not valid';
+  static const nothingNew = 'Nothing new to add';
+  static const cancel = 'Cancel';
+  static const importAnother = 'Import another file';
+  static const seePortfolio = 'See the portfolio';
+  static const rowsLeftOut = 'Rows left out';
   static const signedInAs = 'Signed in as';
   static const server = 'Server';
   static const about = 'About';
@@ -110,10 +147,53 @@ abstract final class Strings {
 
   static String modeName(api.ExecutionMode mode) => switch (mode) {
     api.ExecutionMode.RESEARCH => 'Research',
-    api.ExecutionMode.PAPER => 'Paper trading',
-    api.ExecutionMode.ASSISTED => 'AI-assisted',
+    api.ExecutionMode.PAPER => 'Paper',
+    api.ExecutionMode.ASSISTED => 'Assisted',
     api.ExecutionMode.AUTONOMOUS => 'Autonomous',
   };
+
+  static String role(api.Role role) => switch (role) {
+    api.Role.RETAIL_TRADER => 'Trader',
+    api.Role.RESEARCHER => 'Researcher',
+    api.Role.PORTFOLIO_MANAGER => 'Portfolio manager',
+    api.Role.TRADER_OPERATOR => 'Trading operator',
+    api.Role.RISK_OFFICER => 'Risk officer',
+    api.Role.COMPLIANCE_OFFICER => 'Compliance officer',
+    api.Role.TENANT_ADMIN => 'Workspace admin',
+    api.Role.PLATFORM_SUPPORT => 'Platform support',
+    api.Role.STRATEGY_PUBLISHER => 'Strategy publisher',
+  };
+
+  static String assetClass(api.AssetClass assetClass) => switch (assetClass) {
+    api.AssetClass.EQUITY => 'Share',
+    api.AssetClass.ETF => 'ETF',
+    api.AssetClass.FUTURE => 'Future',
+    api.AssetClass.OPTION => 'Option',
+    api.AssetClass.COMMODITY => 'Commodity',
+    api.AssetClass.FOREX => 'Currency pair',
+    api.AssetClass.CRYPTO_SPOT => 'Crypto',
+    api.AssetClass.CRYPTO_DERIVATIVE => 'Crypto derivative',
+    api.AssetClass.BOND => 'Bond',
+    api.AssetClass.FUND => 'Fund',
+  };
+
+  static String importStatus(api.ImportStatus status) => switch (status) {
+    api.ImportStatus.RECEIVED => 'Received',
+    api.ImportStatus.PARSED => 'Ready to add',
+    api.ImportStatus.NEEDS_MAPPING => 'Some rows not recognised',
+    api.ImportStatus.CONFIRMED => 'Being added',
+    api.ImportStatus.APPLIED => 'Added',
+    api.ImportStatus.REJECTED => 'Rejected',
+  };
+
+  static String importIssue(api.ImportIssueKindEnum kind) => switch (kind) {
+    api.ImportIssueKindEnum.UNMAPPED_INSTRUMENT => 'Instrument not recognised',
+    api.ImportIssueKindEnum.INVALID_VALUE => 'Value not valid',
+    api.ImportIssueKindEnum.MISSING_FIELD => 'Value missing',
+    api.ImportIssueKindEnum.AMBIGUOUS_TIMESTAMP => 'Time not clear',
+  };
+
+  static String trades(int count) => count == 1 ? '1 trade' : '$count trades';
 
   static String accountKind(api.AccountKind kind) => switch (kind) {
     api.AccountKind.PAPER => 'Paper account',
@@ -122,10 +202,10 @@ abstract final class Strings {
 
   /// Where a price came from. Generated prices are always named as such.
   static String dataSource(api.DataSource source) => switch (source) {
-    api.DataSource.SYNTHETIC => 'Synthetic data',
-    api.DataSource.USER_HISTORY => 'Your imported history',
-    api.DataSource.EXCHANGE_PUBLIC_INTERNAL => 'Exchange public data',
-    api.DataSource.LICENSED => 'Licensed data',
+    api.DataSource.SYNTHETIC => 'Simulated prices',
+    api.DataSource.USER_HISTORY => 'From your files',
+    api.DataSource.EXCHANGE_PUBLIC_INTERNAL => 'Exchange, internal use',
+    api.DataSource.LICENSED => 'Licensed feed',
   };
 
   /// A price or quantity exactly as the server sent it, with its currency. The text is
@@ -149,9 +229,9 @@ abstract final class Strings {
   }
 
   static String sourceConfidence(api.SourceConfidence confidence) => switch (confidence) {
-    api.SourceConfidence.SYNTHETIC => 'Synthetic data',
-    api.SourceConfidence.USER_IMPORTED => 'Imported by you, not verified by the broker',
-    api.SourceConfidence.SOURCE_ATTESTED => 'Attested by the source',
+    api.SourceConfidence.SYNTHETIC => 'Simulated',
+    api.SourceConfidence.USER_IMPORTED => 'From your files, not checked with the broker',
+    api.SourceConfidence.SOURCE_ATTESTED => 'Stated by the source',
     api.SourceConfidence.VENUE_REPORTED => 'Reported by the venue',
     api.SourceConfidence.RECONCILED => 'Reconciled',
   };

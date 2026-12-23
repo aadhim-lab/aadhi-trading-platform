@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:aadhi_mobile/src/api/backend.dart';
 import 'package:aadhi_mobile/src/brand/brand.dart';
+import 'package:aadhi_mobile/src/imports/tradebook_picker.dart';
 import 'package:aadhi_mobile/src/session/session_controller.dart';
 import 'package:aadhi_mobile/src/session/stores.dart';
 import 'package:http/http.dart' as http;
@@ -61,6 +63,21 @@ class FakeDeviceAuth implements DeviceAuth {
   }
 }
 
+/// Hands over [next]: a file, a failure, or null for "changed their mind".
+class FakePicker implements TradebookPicker {
+  Object? next = tradebook();
+
+  @override
+  Future<PickedTradebook?> pick() async {
+    final result = next;
+    if (result is PickFailure) throw result;
+    return result as PickedTradebook?;
+  }
+}
+
+PickedTradebook tradebook({String name = 'tradebook-EQ.csv', String text = 'symbol,isin\nRELIANCE,INE002A01018\n'}) =>
+    PickedTradebook(name: name, bytes: Uint8List.fromList(utf8.encode(text)));
+
 /// A stand-in control service that behaves as the contract and the real service do:
 /// password, then a second factor, single-use refresh tokens, 401 for anything refused.
 class FakeServer {
@@ -73,6 +90,17 @@ class FakeServer {
   List<Map<String, dynamic>> quotes = [quoteJson()];
   Map<String, dynamic> portfolio = portfolioJson();
   List<Map<String, dynamic>> positions = [positionJson()];
+
+  /// The answer to reading a file, and to confirming it.
+  Map<String, dynamic> importJob = importJobJson();
+  Map<String, dynamic> confirmedJob = importJobJson(status: 'APPLIED');
+
+  /// Paths whose next answer is lost after the server has done the work.
+  final loseAnswerOnce = <String>{};
+
+  /// Accounts opened and imports read, by idempotency key: a repeated key changes nothing.
+  final opened = <String, Map<String, dynamic>>{};
+  final uploads = <String>{};
 
   /// Access tokens that do not yet list a newly opened account, as the real services refuse them.
   final tokensWithoutAccount = <String>{};
@@ -112,7 +140,11 @@ class FakeServer {
     requests.add(request);
     if (offline) throw http.ClientException('no route to host');
     final path = request.url.path.replaceFirst('/api', '');
-    final body = request.body.isEmpty ? <String, dynamic>{} : jsonDecode(request.body) as Map<String, dynamic>;
+    final isJson = request.headers['content-type']?.startsWith('application/json') ?? false;
+    final body = isJson && request.body.isNotEmpty
+        ? jsonDecode(request.body) as Map<String, dynamic>
+        : <String, dynamic>{};
+    final key = request.headers['Idempotency-Key'];
     final authorised = request.headers['Authorization'] == 'Bearer $validAccess';
     switch (path) {
       case '/v1/auth/sign-in':
@@ -158,7 +190,29 @@ class FakeServer {
         return meStatus == 200 ? _json(200, me) : _problem(meStatus);
       case '/v1/accounts':
         if (!authorised) return _problem(401);
-        return _json(200, {'items': accounts, 'next_cursor': null});
+        if (request.method == 'POST') {
+          final account = opened.putIfAbsent(key!, () {
+            final created = importedAccountJson(name: body['name'] as String);
+            accounts = [...accounts, created];
+            tokensWithoutAccount.add(validAccess);
+            return created;
+          });
+          if (loseAnswerOnce.remove(path)) throw http.ClientException('connection closed');
+          return _json(201, account);
+        }
+        // Two accounts to a page, so the app has to follow the cursor.
+        final start = int.parse(request.url.queryParameters['cursor'] ?? '0');
+        final end = start + 2 < accounts.length ? start + 2 : accounts.length;
+        return _json(200, {
+          'items': accounts.sublist(start, end),
+          'next_cursor': end < accounts.length ? '$end' : null,
+        });
+      case '/v1/imports':
+        if (!authorised) return _problem(401);
+        if (tokensWithoutAccount.contains(validAccess)) return _problem(403, code: 'FORBIDDEN');
+        uploads.add(key!);
+        if (loseAnswerOnce.remove(path)) throw http.ClientException('connection closed');
+        return _json(201, importJob);
       case '/v1/markets/instruments':
         if (!authorised) return _problem(401);
         final q = (request.url.queryParameters['q'] ?? '').toLowerCase();
@@ -183,6 +237,9 @@ class FakeServer {
       if (!authorised) return _problem(401);
       if (tokensWithoutAccount.contains(validAccess)) return _problem(403, code: 'FORBIDDEN');
       return _json(200, path.endsWith('/portfolio') ? portfolio : {'items': positions, 'next_cursor': null});
+    }
+    if (path.startsWith('/v1/imports/') && path.endsWith('/confirm')) {
+      return authorised ? _json(200, confirmedJob) : _problem(401);
     }
     if (path.startsWith('/v1/markets/instruments/')) {
       if (!authorised) return _problem(401);
@@ -268,6 +325,43 @@ Map<String, dynamic> accountJson({String name = 'Practice account'}) => {
   'simulated': true,
   'status': 'ACTIVE',
   'created_at': '2026-12-23T00:00:00Z',
+};
+
+const importedAccountId = 'acc_01jg2m4t6y8a0c2e4g6j8m0p2s';
+
+Map<String, dynamic> importedAccountJson({String name = 'Zerodha history'}) => {
+  ...accountJson(name: name),
+  'account_id': importedAccountId,
+  'kind': 'IMPORTED',
+  'broker': 'zerodha',
+  'mode': 'RESEARCH',
+  'simulated': false,
+};
+
+Map<String, dynamic> importJobJson({
+  String status = 'PARSED',
+  int added = 3,
+  List<Map<String, dynamic>> issues = const [],
+  String? duplicateOf,
+}) => {
+  'import_id': 'imp_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'account_id': importedAccountId,
+  'source': 'ZERODHA_TRADEBOOK_CSV',
+  'status': status,
+  'counts': {
+    'rows_total': 5,
+    'rows_new': added,
+    'rows_duplicate': 1,
+    'rows_amended': 0,
+    'rows_unmapped': 1,
+    'rows_invalid': 0,
+  },
+  'issues': issues,
+  'duplicate_of': duplicateOf,
+  'source_sha256': 'a' * 64,
+  'source_confidence': 'USER_IMPORTED',
+  'created_at': '2026-12-23T10:15:00Z',
+  'applied_at': status == 'APPLIED' ? '2026-12-23T10:16:00Z' : null,
 };
 
 const relianceId = 'ins_01jg2m4t6y8a0c2e4g6j8m0p2r';

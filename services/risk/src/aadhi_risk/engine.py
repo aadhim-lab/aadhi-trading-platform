@@ -170,6 +170,8 @@ class Verdict:
     reason_codes: tuple[models.ReasonCode, ...]
     checks: tuple[Check, ...]
     reserve: Reserve | None
+    estimate: Reserve | None = None
+    """What the order would hold, worked out even when it is refused. For previews only."""
 
 
 def intent_hash(intent: models.OrderIntent) -> str:
@@ -518,7 +520,7 @@ def _verdict(run: _Run, reserve: Reserve | None) -> Verdict:
     failed = [check for check in run.checks if not check.passed]
     if failed:
         reasons = tuple(dict.fromkeys(check.reason for check in failed))
-        return Verdict(False, reasons, tuple(run.checks), None)
+        return Verdict(False, reasons, tuple(run.checks), None, reserve)
     if reserve is None:  # pragma: no cover - every path without a reserve has a failed check
         return Verdict(False, (R.INCOMPLETE_EVIDENCE,), tuple(run.checks), None)
-    return Verdict(True, (R.OK,), tuple(run.checks), reserve)
+    return Verdict(True, (R.OK,), tuple(run.checks), reserve, reserve)

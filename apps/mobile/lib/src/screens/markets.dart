@@ -163,9 +163,7 @@ class _InstrumentCard extends StatelessWidget {
       child: ListTile(
         onTap: onTap,
         title: Text(instrument.symbol),
-        subtitle: Text(
-          [?instrument.name, instrument.venue, Strings.humanise(instrument.assetClass.toString())].join(' · '),
-        ),
+        subtitle: Text([?instrument.name, instrument.venue, Strings.assetClass(instrument.assetClass)].join(' · ')),
         trailing: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -284,7 +282,7 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
             padding: const EdgeInsets.all(16),
             children: [
               Text(
-                [?instrument.name, instrument.venue, Strings.humanise(instrument.assetClass.toString())].join(' · '),
+                [?instrument.name, instrument.venue, Strings.assetClass(instrument.assetClass)].join(' · '),
                 style: theme.textTheme.bodyMedium,
               ),
               const SizedBox(height: 12),

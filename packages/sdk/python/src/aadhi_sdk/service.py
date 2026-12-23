@@ -19,6 +19,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
+import psycopg
 from aadhi_contracts import models
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -178,6 +179,15 @@ def create_service(
             for err in exc.errors()
         ]
         return _problem(ApiError.validation("One or more fields are not valid.", errors))
+
+    @app.exception_handler(psycopg.DataError)
+    async def _unstorable_text(_: Request, exc: psycopg.DataError) -> JSONResponse:
+        # PostgreSQL has no NUL character in text or jsonb. One in a path, a filter or a
+        # body is the caller's mistake; any other data error is ours and stays a 500.
+        if isinstance(exc, psycopg.errors.UntranslatableCharacter) or "NUL (0x00)" in str(exc):
+            return _problem(ApiError.validation("Text cannot contain a NUL character."))
+        log.error("unhandled database error", exc_info=exc)
+        return _problem(ApiError.internal())
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:

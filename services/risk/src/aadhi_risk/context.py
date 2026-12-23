@@ -21,7 +21,14 @@ from aadhi_sdk.tokens import ServiceTokenClient, verifier_from_env
 from fastapi import Depends, Request
 from psycopg.types.json import Jsonb
 
-from aadhi_risk.ports import HttpMarketView, HttpPortfolioView, MarketView, PortfolioView
+from aadhi_risk.ports import (
+    DecisionRecord,
+    HttpDecisionRecord,
+    HttpMarketView,
+    HttpPortfolioView,
+    MarketView,
+    PortfolioView,
+)
 from aadhi_risk.signing import HaltSigner
 
 __all__ = [
@@ -81,6 +88,7 @@ class Risk:
         portfolio: PortfolioView | None,
         signer: HaltSigner | None,
         verifier: TokenVerifier | None,
+        record: DecisionRecord | None = None,
         clock: Clock = system_clock,
         settings: Settings | None = None,
     ) -> None:
@@ -89,14 +97,16 @@ class Risk:
         self.portfolio = portfolio
         self.signer = signer
         self.verifier = verifier
+        self.record = record
         self.clock = clock
         self.settings = settings or Settings()
 
     @classmethod
     def from_env(cls) -> Risk:
         tokens = ServiceTokenClient.from_env(SERVICE)
-        data_url = os.environ.get("AADHI_DATA_URL", "").strip()
+        data_url = os.environ.get("AADHI_DATA_SERVICE_URL", "").strip()
         ledger_url = os.environ.get("AADHI_LEDGER_URL", "").strip()
+        passport_url = os.environ.get("AADHI_PASSPORT_URL", "").strip()
         pem = _secret("AADHI_RISK_SIGNING_KEY")
         development = os.environ.get("AADHI_ENV", "development") in {"development", "test"}
         signer = HaltSigner.from_pem(pem) if pem else None
@@ -108,6 +118,7 @@ class Risk:
             portfolio=HttpPortfolioView(ledger_url, tokens) if ledger_url and tokens else None,
             signer=signer,
             verifier=verifier_from_env(),
+            record=HttpDecisionRecord(passport_url, tokens) if passport_url and tokens else None,
         )
 
     @property

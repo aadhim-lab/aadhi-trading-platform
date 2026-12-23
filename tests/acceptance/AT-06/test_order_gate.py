@@ -1,0 +1,128 @@
+"""AT-06.07 and AT-06.08: the order manager sends nothing the risk service has not approved.
+
+The real order manager, risk service and Passport run together on PostgreSQL with the
+simulated venue. The risk service is a separate application with its own identity; the order
+manager reaches it only over its API with its own service token.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import psycopg
+import pytest
+from aadhi_contracts import models
+from aadhi_oms.testing import OmsHarness, migrated_database
+from aadhi_sdk import testing
+
+
+@pytest.fixture(scope="module")
+def database() -> testing.TestDatabase:
+    return migrated_database()
+
+
+@pytest.fixture
+def harness(database: testing.TestDatabase) -> Iterator[OmsHarness]:
+    h = OmsHarness(database)
+    yield h
+    h.to_risk.down = h.to_passport.down = False
+    h.pump()
+    h.close()
+
+
+def submit(h: OmsHarness, tenant: str, account: str, instrument: str, **fields: Any) -> dict[str, Any]:  # fmt: skip
+    response = h.client.post(
+        "/v1/orders", headers=h.user(tenant, account=account) | h.key(),
+        json=h.request(account, instrument, **fields),
+    )  # fmt: skip
+    assert response.status_code == 202, response.text
+    order: dict[str, Any] = response.json()
+    return order
+
+
+def taken_by_venue(h: OmsHarness, account: str) -> int:
+    return sum(1 for (acct, _) in h.venue._books if acct == account)
+
+
+@pytest.mark.scenario("AT-06.07")
+@pytest.mark.req("V3-10.01")
+def test_when_risk_cannot_answer_the_order_is_refused(harness: OmsHarness) -> None:
+    tenant, account, instrument = harness.open()
+    harness.to_risk.down = True  # the risk service cannot be reached
+    unreachable = submit(harness, tenant, account, instrument, type="MARKET")
+    harness.to_risk.down = False
+    harness.market.down = True  # risk is up but cannot get what it needs to decide
+    blind = submit(harness, tenant, account, instrument, type="MARKET")
+    harness.market.down = False
+    harness.to_passport.down = True  # risk decides but its decision cannot be signed
+    unsigned = submit(harness, tenant, account, instrument, type="MARKET")
+    harness.to_passport.down = False
+    harness.risk.portfolio.values.pop(account)  # risk does not know what the account is worth
+    unvalued = submit(harness, tenant, account, instrument, type="MARKET")
+    for order in (unreachable, blind, unsigned, unvalued):
+        assert order["state"] in ("RISK_REJECTED", "REJECTED") and order["fills"] == []
+    assert taken_by_venue(harness, account) == 0
+
+
+@pytest.mark.scenario("AT-06.08")
+@pytest.mark.req("V3-10.01")
+def test_nothing_reaches_the_venue_without_a_decision_from_the_separate_risk_service(harness: OmsHarness) -> None:  # fmt: skip
+    tenant, account, instrument = harness.open(max_order_notional="5000")
+    seen_by_risk: list[str] = []
+    real = harness.oms.risk.reserve  # type: ignore[union-attr]
+
+    async def watching(intent: models.OrderIntent, key: str) -> models.RiskDecision:
+        decision = await real(intent, key)
+        seen_by_risk.append(intent.intent_hash)
+        return decision
+
+    harness.oms.risk.reserve = watching  # type: ignore[union-attr,method-assign]
+    orders = [
+        submit(harness, tenant, account, instrument, type="MARKET", quantity="10"),
+        submit(
+            harness, tenant, account, instrument, type="MARKET", quantity="100"
+        ),  # over the limit
+        submit(harness, tenant, account, instrument, limit_price="99.00", quantity="10"),
+    ]
+    assert [o["state"] for o in orders] == ["FILLED", "RISK_REJECTED", "WORKING"]
+    assert seen_by_risk == [
+        o["intent"]["intent_hash"] for o in orders
+    ]  # every intent was put to risk
+
+    # Each order the venue took has an approval in the risk service's own tables, made for
+    # exactly that intent, and a signed approval in the record before any order event.
+    with psycopg.connect(harness.risk.database.admin_dsn, row_factory=psycopg.rows.dict_row) as conn:  # fmt: skip
+        decisions = {
+            row["intent_hash"]: row
+            for row in conn.execute(
+                "SELECT * FROM risk.risk_decisions WHERE account_id = %s", [account]
+            )
+        }
+    at_venue = {book.order.intent.intent_hash for (acct, _), book in harness.venue._books.items() if acct == account}  # fmt: skip
+    assert at_venue == {orders[0]["intent"]["intent_hash"], orders[2]["intent"]["intent_hash"]}
+    for order in orders:
+        decision = decisions[order["intent"]["intent_hash"]]
+        assert decision["risk_decision_id"] == order["risk_decision_id"]
+        assert (decision["outcome"] == "APPROVED") == (order["intent"]["intent_hash"] in at_venue)
+        harness.pump()
+        kinds = [kind for kind, _ in harness.timeline(tenant, order["intent"]["decision_id"])]
+        if "ORDER_STATE" in kinds:
+            assert kinds.index("DECISION_MADE") < kinds.index("ORDER_STATE")
+            assert kinds.index("RISK_DECIDED") < kinds.index("DECISION_MADE")
+
+    # The risk service has its own identity: it takes decisions only from the order
+    # manager's service token, and the Passport takes approvals only from risk's.
+    intent = orders[0]["intent"]
+    as_trader = harness.risk_client.post("/internal/v1/risk/reservations", headers=harness.user(tenant, account=account) | harness.key(), json=intent)  # fmt: skip
+    as_research = harness.risk_client.post("/internal/v1/risk/reservations", headers=harness.risk.service(tenant, "research") | harness.key(), json=intent)  # fmt: skip
+    assert as_trader.status_code == as_research.status_code == 403
+    forged = harness.passport.post(
+        "/internal/v1/passport/events", headers=harness.risk.service(tenant, "oms") | harness.key(),
+        json={
+            "decision_id": orders[1]["intent"]["decision_id"], "event_type": "DECISION_MADE",
+            "event_time": orders[1]["created_at"],
+            "payload": {"decision_code": "APPROVED", "reason_codes": ["OK"]},
+        },
+    )  # fmt: skip
+    assert forged.status_code == 403

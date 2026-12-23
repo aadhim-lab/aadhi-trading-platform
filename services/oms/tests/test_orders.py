@@ -1,0 +1,293 @@
+"""Orders from request to their end, against the real risk service and the real Passport."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from .conftest import World
+
+
+@pytest.mark.req("V3-13.08", "V3-10.01")
+def test_a_market_order_is_checked_recorded_filled_and_settled_with_risk(world: World) -> None:
+    order = world.submit(type="MARKET", quantity="10")
+    assert order["state"] == "FILLED" and order["simulated"] is True and order["mode"] == "PAPER"
+    assert order["filled_quantity"] == "10" and order["remaining_quantity"] == "0"
+    assert order["average_fill_price"] == {"amount": "100.050000", "currency": "INR"}
+    assert order["venue"] == "PAPER" and order["risk_decision_id"]
+    assert [f["simulated"] for f in order["fills"]] == [True]
+    world.h.pump()
+    assert world.held() == [] and world.position() == 10
+    assert world.timeline(order) == [
+        "CANDIDATE_ADMITTED:RECEIVED", "RISK_DECIDED:APPROVED", "DECISION_MADE:APPROVED",
+        "ORDER_STATE:APPROVED", "ORDER_STATE:SUBMITTING", "FILL", "ORDER_STATE:FILLED",
+    ]  # fmt: skip
+
+
+def test_only_contract_routes_are_served_and_every_order_operation_is(world: World) -> None:
+    from aadhi_oms.main import SERVICE
+    from aadhi_sdk import conformance
+
+    assert conformance.unexpected_routes(world.h.app, SERVICE) == set()
+    served = {op.operation_id for op in conformance.implemented_operations(world.h.app, SERVICE)}
+    assert served >= {"previewOrder", "submitOrder", "listOrders", "getOrder", "cancelOrder", "replaceOrder"}  # fmt: skip
+
+
+def venue_orders(world: World) -> list[Any]:
+    return [b for (account, _), b in world.h.venue._books.items() if account == world.account]
+
+
+@pytest.mark.req("V3-10.05")
+def test_the_same_request_again_is_the_same_order(world: World) -> None:
+    body = world.h.request(world.account, world.instrument, type="MARKET")
+    first = world.h.client.post("/v1/orders", headers=world.trader | world.h.key(), json=body)
+    again = world.h.client.post("/v1/orders", headers=world.trader | world.h.key(), json=body)
+    assert first.status_code == again.status_code == 202
+    assert first.json()["order_id"] == again.json()["order_id"]
+    assert len(venue_orders(world)) == 1 and len(again.json()["fills"]) == 1
+    other = world.h.client.post("/v1/orders", headers=world.trader | world.h.key(), json=body | {"quantity": "11"})  # fmt: skip
+    assert other.status_code == 409
+    world.h.pump()
+    assert world.position() == 10
+
+
+@pytest.mark.req("V3-10.01")
+def test_an_order_risk_refuses_goes_nowhere_and_the_refusal_is_on_record(world: World) -> None:
+    order = world.submit(quantity="1000000")
+    assert order["state"] == "RISK_REJECTED" and order["reason_codes"] == ["RISK_LIMIT"]
+    assert order["risk_decision_id"] and order["remaining_quantity"] == "0"
+    assert venue_orders(world) == [] and world.held() == []
+    assert world.timeline(order) == ["CANDIDATE_ADMITTED:RECEIVED", "RISK_DECIDED:REJECTED", "DECISION_MADE:REJECTED"]  # fmt: skip
+
+
+@pytest.mark.req("V3-10.01")
+def test_risk_or_the_record_out_of_reach_means_no(world: World) -> None:
+    world.h.to_risk.down = True
+    no_risk = world.submit(type="MARKET")
+    assert no_risk["state"] == "RISK_REJECTED" and no_risk["reason_codes"] == [
+        "INCOMPLETE_EVIDENCE"
+    ]
+    world.h.to_risk.down = False
+    world.h.to_passport.down = True
+    no_record = world.submit(type="MARKET")
+    assert no_record["state"] == "REJECTED" and no_record["reason_codes"] == ["INCOMPLETE_EVIDENCE"]
+    world.h.to_passport.down = False
+    assert venue_orders(world) == [] and world.held() == []
+    assert world.submit(type="MARKET")["state"] == "FILLED"
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_limit_order_fills_in_parts_and_every_part_reaches_risk(world: World) -> None:
+    world.h.depth = "4"
+    order = world.submit(quantity="10")
+    assert order["state"] == "PARTIALLY_FILLED" and order["filled_quantity"] == "4"
+    assert order["remaining_quantity"] == "6"
+    world.h.pump()
+    assert world.get(order["order_id"])["filled_quantity"] == "8"
+    assert world.position() == 8  # each fill is reported to risk as it is recorded
+    world.h.pump()
+    done = world.get(order["order_id"])
+    assert done["state"] == "FILLED" and [f["quantity"] for f in done["fills"]] == ["4", "4", "2"]
+    assert done["state_sequence"] == 4  # APPROVED, SUBMITTING, PARTIALLY_FILLED, FILLED
+    world.h.pump()
+    assert world.position() == 10 and world.held() == []
+    kinds = [e.split(":")[0] for e in world.timeline(done)]
+    assert kinds.count("FILL") == 3
+
+
+@pytest.mark.req("V3-10.06")
+def test_a_lost_answer_makes_the_order_unknown_and_it_is_never_sent_again(world: World) -> None:
+    from aadhi_oms.orders import worker
+
+    world.h.venue.fail_next_submit = "before"
+    order = world.submit(type="MARKET")
+    assert order["state"] == "UNKNOWN" and order["reason_codes"] == ["UNKNOWN_ORDER"]
+    world.h.run(worker.deliver(world.h.oms, world.tenant))
+    assert [r["status"] for r in world.held()] == ["LOCKED_UNKNOWN"]
+    blocked = world.submit(type="MARKET")
+    assert blocked["state"] == "RISK_REJECTED" and blocked["reason_codes"] == ["UNKNOWN_ORDER"]
+    world.h.pump()  # the venue is asked; it never took the order
+    settled = world.get(order["order_id"])
+    assert settled["state"] == "REJECTED" and settled["fills"] == []
+    assert venue_orders(world) == [] and world.held() == [] and world.position() == 0
+
+
+@pytest.mark.req("V3-10.06")
+def test_an_unknown_order_the_venue_did_take_is_picked_up_with_its_fill(world: World) -> None:
+    world.h.venue.fail_next_submit = "after"
+    order = world.submit(type="MARKET")
+    assert order["state"] == "UNKNOWN" and order["fills"] == []
+    world.h.pump()
+    found = world.get(order["order_id"])
+    assert found["state"] == "FILLED" and found["filled_quantity"] == "10"
+    world.h.pump()
+    assert len(venue_orders(world)) == 1 and world.position() == 10 and world.held() == []
+
+
+@pytest.mark.req("V3-10.05")
+def test_a_venue_report_delivered_twice_counts_once(world: World) -> None:
+    order = world.submit(type="MARKET")
+    seen = world.h.run(world.h.venue.query(world.account, order["intent"]["client_order_id"]))
+    for _ in range(2):
+        world.h.run(world.h.oms.apply(world.tenant, order["order_id"], seen))
+    after = world.get(order["order_id"])
+    assert len(after["fills"]) == 1 and after["state_sequence"] == order["state_sequence"]
+    events = world.h.rows(world.tenant, "SELECT topic, envelope FROM outbox ORDER BY outbox_id")
+    assert [e["topic"] for e in events].count("trade.fill/v1") == 1
+    assert all(e["envelope"]["simulated"] is True for e in events)
+    assert all(e["envelope"]["payload"]["simulated"] is True for e in events)
+    states = [e["envelope"]["payload"]["state"] for e in events if e["topic"] == "order.state/v1"]
+    assert states == ["CREATED", "APPROVED", "SUBMITTING", "FILLED"]
+
+
+@pytest.mark.req("V3-13.09")
+def test_a_cancel_ends_a_resting_order_and_gives_back_what_risk_held(world: World) -> None:
+    order = world.submit(limit_price="99.00")
+    assert order["state"] == "WORKING" and [r["status"] for r in world.held()] == ["WORKING"]
+    canceled = world.act(order["order_id"], "cancel")
+    assert canceled.status_code == 202 and canceled.json()["state"] == "CANCELED"
+    assert world.act(order["order_id"], "cancel").json()["state"] == "CANCELED"
+    world.h.pump()
+    assert world.held() == [] and world.position() == 0
+    assert world.timeline(order)[-2:] == ["ORDER_STATE:CANCEL_PENDING", "ORDER_STATE:CANCELED"]
+
+
+@pytest.mark.req("V3-13.09", "V3-10.02")
+def test_a_fill_that_beats_the_cancel_stands(world: World) -> None:
+    order = world.submit(limit_price="99.00")
+    world.h.market.set_price(world.instrument, "98.90", "98.95")
+    world.h.run(world.h.venue.advance())  # filled at the venue; the order manager has not heard
+    answer = world.act(order["order_id"], "cancel").json()
+    assert answer["state"] == "FILLED" and answer["filled_quantity"] == "10"
+    world.h.pump()
+    assert world.position() == 10 and world.held() == []
+
+
+@pytest.mark.req("V3-13.10")
+def test_a_replace_is_a_new_risk_checked_order_and_the_old_one_is_cancelled(world: World) -> None:
+    old = world.submit(limit_price="99.00")
+    answer = world.act(old["order_id"], "replace", limit_price="100.05", quantity="12")
+    assert answer.status_code == 202, answer.text
+    new = answer.json()
+    assert new["order_id"] != old["order_id"] and new["state"] == "FILLED"
+    assert new["intent"]["replaces_order_id"] == old["order_id"] and new["filled_quantity"] == "12"
+    assert new["intent"]["decision_id"] != old["intent"]["decision_id"]
+    assert world.get(old["order_id"])["state"] == "CANCELED"
+    world.h.pump()
+    assert world.position() == 12 and world.held() == []
+    assert world.timeline(new)[:3] == ["CANDIDATE_ADMITTED:RECEIVED", "RISK_DECIDED:APPROVED", "DECISION_MADE:APPROVED"]  # fmt: skip
+
+
+@pytest.mark.req("V3-13.10")
+def test_a_replace_risk_would_refuse_leaves_the_order_as_it_was(world: World) -> None:
+    old = world.submit(limit_price="99.00")
+    refused = world.act(old["order_id"], "replace", quantity="1000000")
+    assert refused.status_code == 422 and refused.json()["reason_codes"] == ["RISK_LIMIT"]
+    assert world.get(old["order_id"])["state"] == "WORKING" and len(venue_orders(world)) == 1
+    assert world.act(old["order_id"], "replace").status_code == 422
+
+
+@pytest.mark.req("V3-13.10", "V3-10.02")
+def test_a_replace_that_loses_to_a_fill_sends_nothing(world: World) -> None:
+    old = world.submit(limit_price="99.00")
+    world.h.market.set_price(world.instrument, "98.90", "98.95")
+    world.h.run(world.h.venue.advance())
+    lost = world.act(old["order_id"], "replace", limit_price="98.00")
+    assert lost.status_code == 409
+    assert world.get(old["order_id"])["state"] == "FILLED"
+    assert len(venue_orders(world)) == 1
+    world.h.pump()
+    assert world.position() == 10 and world.held() == []
+
+
+@pytest.mark.req("V3-11.12")
+def test_a_halt_refuses_new_orders_and_cancels_resting_ones(world: World) -> None:
+    from aadhi_contracts import models
+
+    resting = world.submit(limit_price="99.00")
+    officer = world.h.user(world.tenant, models.Role.RISK_OFFICER, account=world.account)
+    halt = world.h.risk_client.post(
+        "/v1/risk/halts", headers=officer | world.h.key(),
+        json={"scope": "ACCOUNT", "scope_id": world.account, "reason": "test halt"},
+    )  # fmt: skip
+    assert halt.status_code in (200, 201), halt.text
+    refused = world.submit(type="MARKET")
+    assert refused["state"] == "RISK_REJECTED" and "HALTED" in refused["reason_codes"]
+    world.h.pump()
+    assert world.get(resting["order_id"])["state"] == "CANCELED"
+    world.h.pump()
+    assert world.held() == []
+
+
+@pytest.mark.req("V3-10.05")
+def test_after_a_restart_resting_orders_work_on_and_a_send_in_flight_is_unknown(
+    world: World,
+) -> None:
+    from aadhi_adapter_paper.venue import PaperVenue
+    from aadhi_oms.orders import worker
+
+    resting = world.submit(limit_price="99.00")
+    in_flight = world.submit(limit_price="99.00")
+    world.h.rows(world.tenant, "UPDATE orders SET state = 'SUBMITTING' WHERE order_id = %s RETURNING order_id", in_flight["order_id"])  # fmt: skip
+    # A new process: the venue's memory is gone, the database is not.
+    world.h.venue = world.h.oms.venue = PaperVenue(world.h._quote, clock=world.h.clock)
+    world.h.run(worker.recover(world.h.oms))
+    assert world.get(in_flight["order_id"])["state"] == "UNKNOWN"
+    world.h.market.set_price(world.instrument, "98.90", "98.95")
+    world.h.pump()
+    assert world.get(resting["order_id"])["state"] == "FILLED"
+    assert world.get(in_flight["order_id"])["state"] == "REJECTED"
+    world.h.pump()
+    assert world.position() == 10 and world.held() == []
+
+
+@pytest.mark.req("V3-13.08")
+def test_a_preview_estimates_cost_and_keeps_nothing(world: World) -> None:
+    body = world.h.request(world.account, world.instrument, type="MARKET", quantity="10")
+    preview = world.h.client.post("/v1/orders/preview", headers=world.trader | world.h.key(), json=body)  # fmt: skip
+    assert preview.status_code == 200, preview.text
+    seen = preview.json()
+    assert (
+        seen["would_be_accepted"] is True and seen["simulated"] is True and seen["mode"] == "PAPER"
+    )
+    assert seen["estimated_notional"]["currency"] == "INR"
+    assert seen["estimated_costs"]["fee_schedule_version"] == "paper-v1"
+    big = world.h.client.post("/v1/orders/preview", headers=world.trader | world.h.key(), json=body | {"quantity": "1000000"}).json()  # fmt: skip
+    assert big["would_be_accepted"] is False and big["reason_codes"] == ["RISK_LIMIT"]
+    assert world.h.rows(world.tenant, "SELECT order_id FROM orders") == [] and world.held() == []
+
+
+@pytest.mark.req("V3-13.09")
+def test_orders_are_seen_only_by_their_tenant_and_by_those_with_the_account(world: World) -> None:
+    from aadhi_contracts import models
+    from aadhi_sdk.ids import new_id
+
+    order = world.submit(type="MARKET")
+    stranger = world.h.user(new_id("tenant"), account=world.account)
+    colleague = world.h.user(world.tenant, account=new_id("account"))
+    officer = world.h.user(world.tenant, models.Role.COMPLIANCE_OFFICER)
+    path = f"/v1/orders/{order['order_id']}"
+    assert world.h.client.get(path, headers=stranger).status_code == 404
+    assert world.h.client.get(path, headers=colleague).status_code == 404
+    assert world.h.client.get(path, headers=officer).status_code == 200
+    assert world.h.client.get("/v1/orders", headers=stranger).json()["items"] == []
+    assert world.h.client.get("/v1/orders", headers=colleague).json()["items"] == []
+    assert [o["order_id"] for o in world.h.client.get("/v1/orders", headers=world.trader).json()["items"]] == [order["order_id"]]  # fmt: skip
+    body = world.h.request(world.account, world.instrument)
+    assert world.h.client.post("/v1/orders", headers=colleague | world.h.key(), json=body).status_code == 403  # fmt: skip
+    assert world.h.client.post("/v1/orders", headers=officer | world.h.key(), json=body).status_code == 403  # fmt: skip
+    assert (
+        world.h.client.post(f"{path}/cancel", headers=stranger | world.h.key()).status_code == 404
+    )
+    listed = world.h.client.get("/v1/orders", headers=world.trader, params={"state": "FILLED", "limit": 1}).json()  # fmt: skip
+    assert len(listed["items"]) == 1 and listed["next_cursor"] is None
+
+
+@pytest.mark.req("V3-10.01")
+def test_an_order_never_sent_expires_and_frees_its_reservation(world: World) -> None:
+    order = world.submit(limit_price="99.00")
+    world.h.rows(world.tenant, "UPDATE orders SET state = 'APPROVED' WHERE order_id = %s RETURNING order_id", order["order_id"])  # fmt: skip
+    world.h.clock.advance(minutes=2)
+    world.h.pump()
+    assert world.get(order["order_id"])["state"] == "EXPIRED"
