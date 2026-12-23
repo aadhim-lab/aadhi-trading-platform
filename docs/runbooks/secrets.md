@@ -8,7 +8,7 @@ secret is in the repository, in an image, in a command line or in an environment
 |---|---|---|
 | `postgres_admin_password` | Database administrator (deploy, backup) | Full database access from inside the server |
 | `database_url_<service>` | That service only | That service's own schema |
-| `service_secret_<service>` | That service, to get its service token | Impersonating that service inside the private network |
+| `service_secret_<service>` | That service (control included), to get its service token | Impersonating that service inside the private network |
 | `control_service_secret_hashes` | Control (hashes only) | Nothing usable |
 | `control_signing_key` | Control: signs sign-in tokens | Forged sign-in tokens until rotated |
 | `control_data_key` | Control: encrypts second-factor secrets | With the database, people's second factors |

@@ -57,7 +57,7 @@ def test_every_file_is_private_and_made_once(etc: Path) -> None:
         "postgres_admin_password", "postgres_monitor_password", "redis_password",
         "control_signing_key", "control_data_key", "control_service_secret_hashes", "passport_keys",
         *(f"database_url_{s}" for s in SERVICES),
-        *(f"service_secret_{s}" for s in SERVICES if s != "control"),
+        *(f"service_secret_{s}" for s in SERVICES),
     }  # fmt: skip
     assert names == expected
     before = {p.name: p.read_bytes() for p in secrets_dir.iterdir()}
@@ -68,7 +68,7 @@ def test_every_file_is_private_and_made_once(etc: Path) -> None:
     assert {p.name: p.read_bytes() for p in secrets_dir.iterdir()} == before
     assert (
         len({v for k, v in before.items() if k.startswith(("database_url_", "service_secret_"))})
-        == 19
+        == 20
     )
 
 
@@ -88,7 +88,7 @@ def test_the_control_service_accepts_what_was_made(
     settings = Settings.from_env()
     assert settings.missing_secrets == []
     assert settings.database_url and settings.database_url.startswith("postgresql://svc_control:")
-    assert set(settings.service_secret_hashes) == set(SERVICES) - {"control"}
+    assert set(settings.service_secret_hashes) == set(SERVICES)
     for service, digest in settings.service_secret_hashes.items():
         value = (secrets_dir / f"service_secret_{service}").read_text().strip()
         assert hashlib.sha256(value.encode()).hexdigest() == digest

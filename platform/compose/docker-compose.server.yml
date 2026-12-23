@@ -84,6 +84,7 @@ services:
       AADHI_CONTROL_SERVICE_SECRET_HASHES_FILE: /run/secrets/control_service_secret_hashes
     secrets:
       - { source: database_url_control, target: database_url }
+      - { source: service_secret_control, target: service_secret }
       - control_signing_key
       - control_data_key
       - control_service_secret_hashes
@@ -395,6 +396,7 @@ secrets:
   database_url_research: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_research" }
   database_url_risk: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_risk" }
   database_url_tca: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_tca" }
+  service_secret_control: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_control" }
   service_secret_data: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_data" }
   service_secret_ingress: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_ingress" }
   service_secret_ledger: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_ledger" }

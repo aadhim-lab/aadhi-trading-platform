@@ -49,7 +49,9 @@ for service in $AADHI_SERVICES; do
     printf 'postgresql://svc_%s:%s@postgres:5432/aadhi_quant\n' "$service" "$(random)" \
       | put "database_url_$service" "$SERVICE_UID"
   fi
-  [ "$service" = control ] || random | put "service_secret_$service" "$SERVICE_UID"
+  # Its secret buys a short-lived service token from control (control has one too, for
+  # the events it sends itself).
+  random | put "service_secret_$service" "$SERVICE_UID"
 done
 
 # The control service keeps only the hash of each service's secret. Rebuilt every time so
@@ -58,7 +60,6 @@ done
   printf '{'
   first=1
   for service in $AADHI_SERVICES; do
-    [ "$service" = control ] && continue
     digest="$(tr -d '\n' < "$AADHI_SECRETS_DIR/service_secret_$service" | sha256sum | cut -d' ' -f1)"
     [ "$first" -eq 1 ] || printf ','
     first=0

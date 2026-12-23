@@ -96,9 +96,7 @@ def test_every_container_is_locked_down() -> None:
 
 def test_each_container_gets_only_its_own_secrets() -> None:
     for service in SERVICES:
-        expected = {f"database_url_{service}"}
-        if service != "control":
-            expected.add(f"service_secret_{service}")
+        expected = {f"database_url_{service}", f"service_secret_{service}"}
         if service == "control":
             expected |= {"control_signing_key", "control_data_key", "control_service_secret_hashes"}
         if service == "passport":
