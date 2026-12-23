@@ -297,6 +297,7 @@ components:
         policy_version: { type: integer }
         mandate_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
         kill_epoch: { type: integer, format: int64, description: Kill-switch epoch seen at decision time. A later epoch voids the approval. }
+        passport_event_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Hash of the signed Passport event that records the final decision. An approval always has one. Absent inside the Passport's own copy of the risk decision. }
         decided_at: { $ref: '#/components/schemas/Timestamp' }
         expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         mode: { $ref: '#/components/schemas/ExecutionMode' }

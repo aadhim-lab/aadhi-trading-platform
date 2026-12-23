@@ -1,0 +1,183 @@
+"""What the order manager asks of other services, and how.
+
+- the risk service decides every intent, and is told about every fill and every ending;
+- the Passport signs the record of what happened to an approved order, and the candidate of
+  an order a person placed by hand;
+- the data service gives the quote the simulated venue fills against.
+
+Each is called over its API with the order manager's own token for the tenant. ``Unavailable``
+means no usable answer came, and is never read as permission. ``Refused`` carries the other
+service's reasoned no.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable
+from datetime import datetime
+from typing import Any, Protocol
+
+import httpx
+from aadhi_contracts import ContractModel, models
+from aadhi_sdk.errors import ApiError
+from pydantic import ValidationError
+
+__all__ = [
+    "HttpMarket",
+    "HttpPassport",
+    "HttpRisk",
+    "MarketPort",
+    "PassportPort",
+    "Refused",
+    "RiskPort",
+    "TokenSource",
+    "Unavailable",
+]
+
+
+class Unavailable(Exception):
+    """The other service gave no usable answer."""
+
+
+class Refused(Exception):
+    """The other service answered, and the answer is no."""
+
+    def __init__(self, status: int, code: str, detail: str, reason_codes: list[str]) -> None:
+        super().__init__(f"{status} {code}: {detail}")
+        self.status, self.code, self.detail, self.reason_codes = status, code, detail, reason_codes
+
+
+class TokenSource(Protocol):
+    def token_for(self, tenant_id: str) -> Awaitable[str]: ...
+
+
+class RiskPort(Protocol):
+    async def reserve(self, intent: models.OrderIntent, key: str) -> models.RiskDecision: ...
+
+    async def preview(self, intent: models.OrderIntent) -> models.RiskPreview: ...
+
+    async def reservation(self, tenant_id: str, reservation_id: str, action: str, body: dict[str, Any], key: str) -> models.RiskReservation:  # fmt: skip
+        """``action`` is confirm, unknown or release."""
+        ...
+
+    async def active_halts(self, tenant_id: str) -> list[models.Halt]: ...
+
+
+class PassportPort(Protocol):
+    async def append(self, tenant_id: str, *, decision_id: str, event_type: str, event_time: datetime, payload: dict[str, Any], key: str) -> dict[str, Any]: ...  # fmt: skip
+
+
+class MarketPort(Protocol):
+    async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None: ...
+
+
+class _Client:
+    def __init__(
+        self,
+        base_url: str,
+        tokens: TokenSource,
+        *,
+        timeout_seconds: float = 3.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._base_url, self._tokens = base_url.rstrip("/"), tokens
+        self._timeout, self._transport = timeout_seconds, transport
+
+    async def _call(
+        self,
+        tenant_id: str,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        params: dict[str, str] | None = None,
+        key: str | None = None,
+        ok: tuple[int, ...] = (200,),
+    ) -> Any:
+        try:
+            token = await self._tokens.token_for(tenant_id)
+            headers = {"Authorization": f"Bearer {token}"}
+            if key:
+                headers["Idempotency-Key"] = key
+            async with httpx.AsyncClient(
+                base_url=self._base_url, timeout=self._timeout, transport=self._transport
+            ) as client:
+                response = await client.request(method, path, json=json, params=params, headers=headers)  # fmt: skip
+        except (httpx.HTTPError, ApiError, OSError) as exc:
+            raise Unavailable(f"{path}: {type(exc).__name__}") from exc
+        if response.status_code in ok:
+            try:
+                return response.json()
+            except ValueError as exc:
+                raise Unavailable(f"{path}: unreadable answer") from exc
+        if 400 <= response.status_code < 500 and response.status_code not in (401, 408, 429):
+            try:
+                problem = response.json()
+            except ValueError:
+                problem = {}
+            raise Refused(
+                response.status_code,
+                str(problem.get("code", "")),
+                str(problem.get("detail", "")),
+                [str(c) for c in problem.get("reason_codes") or []],
+            )
+        raise Unavailable(f"{path}: {response.status_code}")
+
+
+class HttpRisk(_Client):
+    """The risk service (``packages/contracts/openapi/risk.yaml``)."""
+
+    async def reserve(self, intent: models.OrderIntent, key: str) -> models.RiskDecision:
+        data = await self._call(intent.tenant_id, "POST", "/internal/v1/risk/reservations", json=intent.to_wire(), key=key)  # fmt: skip
+        return _parse(models.RiskDecision, data)
+
+    async def preview(self, intent: models.OrderIntent) -> models.RiskPreview:
+        data = await self._call(intent.tenant_id, "POST", "/internal/v1/risk/preview", json=intent.to_wire(), key=f"preview-{intent.intent_id}")  # fmt: skip
+        return _parse(models.RiskPreview, data)
+
+    async def reservation(self, tenant_id: str, reservation_id: str, action: str, body: dict[str, Any], key: str) -> models.RiskReservation:  # fmt: skip
+        path = f"/internal/v1/risk/reservations/{reservation_id}/{action}"
+        return _parse(models.RiskReservation, await self._call(tenant_id, "POST", path, json=body, key=key))  # fmt: skip
+
+    async def active_halts(self, tenant_id: str) -> list[models.Halt]:
+        data = await self._call(tenant_id, "GET", "/v1/risk/halts", params={"limit": "500"})
+        page = _parse(models.HaltPage, data)
+        return [h for h in page.items if h.status.value == "ACTIVE"]
+
+
+class HttpPassport(_Client):
+    """The Passport service: ``POST /internal/v1/passport/events``."""
+
+    async def append(self, tenant_id: str, *, decision_id: str, event_type: str, event_time: datetime, payload: dict[str, Any], key: str) -> dict[str, Any]:  # fmt: skip
+        body = {
+            "decision_id": decision_id,
+            "event_type": event_type,
+            "event_time": event_time.isoformat().replace("+00:00", "Z"),
+            "payload": payload,
+        }
+        signed: dict[str, Any] = await self._call(tenant_id, "POST", "/internal/v1/passport/events", json=body, key=key, ok=(201,))  # fmt: skip
+        if not signed.get("signature"):
+            raise Unavailable("the Passport returned an unsigned event")
+        return signed
+
+
+class HttpMarket(_Client):
+    """The data service: the latest quote of one instrument."""
+
+    async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
+        try:
+            data = await self._call(tenant_id, "GET", "/v1/markets/quotes", params={"instrument_ids": instrument_id})  # fmt: skip
+        except Refused:
+            return None
+        items = data.get("items", []) if isinstance(data, dict) else []
+        for item in items:
+            quote = _parse(models.Quote, item)
+            if quote.instrument_id == instrument_id:
+                return quote
+        return None
+
+
+def _parse[T: ContractModel](model: type[T], data: Any) -> T:
+    try:
+        return model.model_validate(data)
+    except (ValidationError, ValueError) as exc:
+        raise Unavailable(f"unreadable {model.__name__}") from exc

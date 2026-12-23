@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from fastapi import FastAPI
 
 from aadhi_risk import __version__, halts, mandates, policies, reservations
 from aadhi_risk.context import SERVICE, Risk
 
-__all__ = ["SERVICE", "app", "create_app", "migrations_directory"]
+__all__ = ["OUTBOX", "SERVICE", "app", "create_app", "migrations_directory"]
+
+OUTBOX = OutboxTable(id_column="outbox_id", order_by="outbox_id")
 
 
 def migrations_directory() -> Path:
@@ -36,6 +39,9 @@ def create_app(risk: Risk | None = None) -> FastAPI:
         configure_logging=risk is None,
     )
     app.state.risk = state
+    if risk is None:
+        # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
+        attach_relay(app, relay_from_env(SERVICE, state.database, table=OUTBOX))
 
     async def close_database() -> None:
         if state.database is not None:
