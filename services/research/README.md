@@ -36,9 +36,12 @@ to be proposed to risk. It proposes or declines; it never approves and has no pa
 
 The only fee schedule so far is `paper-assumed@1`: assumed, deliberately high costs for the
 simulated venue, not any broker's tariff. A venue's own schedule is added to `ScheduleBook`
-when that venue is connected. Open: the PostgreSQL candidate store and the service token for
-the Passport call, both waiting on WP-02; until they exist the running service refuses
-submissions.
+when that venue is connected. 
+
+VORO calls the Passport service at `AADHI_PASSPORT_URL` with this service's own token, which
+it gets from the control service (`AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET`). If any of the
+three is missing it refuses every submission. Only the strategy runtime's token
+(`service:research`) may submit. Open: the PostgreSQL candidate store.
 
 ## Status
 
