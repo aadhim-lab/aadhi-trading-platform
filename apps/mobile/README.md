@@ -76,4 +76,4 @@ signing outside the repository (`android/key.properties` for Android, which is i
 - Opening an invitation link straight into the app, which needs the final app identifiers. For
   now the link opens the web app, or is pasted into the app.
 - Signed store builds, which wait for the Google and Apple developer accounts.
-- Price charts. Copies of a decision record and checking their signatures; the web app has them.
+- Copies of a decision record and checking their signatures; the web app has them.

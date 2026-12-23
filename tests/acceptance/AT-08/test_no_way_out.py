@@ -65,6 +65,7 @@ async def test_every_request_that_names_a_mode_or_venue_refuses_a_live_one(
     }
     # The Passport and the audit trail record decisions and decide nothing.
     records_only = {
+        "applyAlertEvents",
         "appendPassportEvent",
         "applyLedgerEvents",
         "applyTcaEvents",

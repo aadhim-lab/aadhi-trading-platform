@@ -50,7 +50,10 @@ def database() -> testing.TestDatabase:
 async def db(database: testing.TestDatabase) -> AsyncIterator[Database]:
     with psycopg.connect(database.admin_dsn, autocommit=True) as conn:
         # Each test starts with an empty outbox; only the test database's owner can do this.
-        conn.execute("TRUNCATE research.outbox, research.voro_candidates, research.voro_requests")
+        conn.execute(
+            "TRUNCATE research.outbox, research.voro_candidates, research.voro_signals, "
+            "research.voro_requests"
+        )
     pool = Database(database.service_dsn("research"), service="research")
     yield pool
     await pool.close()

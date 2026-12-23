@@ -308,6 +308,10 @@ class Backend {
   Future<List<api.Mandate>> mandates(String accountId) async =>
       (await _signedIn(() => _risk.listMandates(accountId: accountId, limit: 100))).items;
 
+  /// Asks for a permission. It allows nothing until it is approved.
+  Future<api.Mandate> proposeMandate(api.MandateCreate terms, {required String key}) =>
+      _signedIn(() => _risk.createMandate(key, terms));
+
   Future<api.Mandate> approveMandate(String mandateId, {required String key}) =>
       _signedIn(() => _risk.approveMandate(mandateId, key));
 
@@ -331,6 +335,26 @@ class Backend {
 
   /// Latest quotes. The server marks a stale quote; it never hides one.
   Future<api.QuoteList> quotes(List<String> instrumentIds) => _signedIn(() => _data.getQuotes(instrumentIds));
+
+  /// How many candles a chart shows, however long the screen stays open.
+  static const chartCandles = 120;
+
+  /// The newest candles of one length, oldest first.
+  Future<api.CandlePage> candles(String instrumentId, api.CandleInterval interval) async {
+    final length = switch (interval) {
+      api.CandleInterval.n1m => const Duration(minutes: 1),
+      api.CandleInterval.n5m => const Duration(minutes: 5),
+      api.CandleInterval.n15m => const Duration(minutes: 15),
+      api.CandleInterval.n1h => const Duration(hours: 1),
+      api.CandleInterval.n1d => const Duration(days: 1),
+    };
+    final to = DateTime.now().toUtc();
+    // Markets close overnight and at weekends, so look back further than the candles wanted.
+    final from = to.subtract(length * (chartCandles * 4));
+    final page = await _signedIn(() => _data.getCandles(instrumentId, interval, from, to, limit: 500));
+    if (page.items.length > chartCandles) page.items = page.items.sublist(page.items.length - chartCandles);
+    return page;
+  }
 
   final Map<String, api.Instrument> _known = {};
 

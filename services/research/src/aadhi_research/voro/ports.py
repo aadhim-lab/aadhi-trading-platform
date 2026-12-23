@@ -6,13 +6,14 @@ import asyncio
 import base64
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
 import httpx
 from aadhi_contracts import models
 from aadhi_sdk.ids import is_valid_id
 
 __all__ = [
+    "SIGNAL_OWNER",
     "CandidateStore",
     "HttpMarketPort",
     "HttpPassportPort",
@@ -100,6 +101,11 @@ class HttpPassportPort:
         return signed
 
 
+SIGNAL_OWNER: Final = "signal_owner"
+"""Key added to a draft handed to a duplicate of a signal: the first request's idempotency
+key, under which that decision is continued and kept."""
+
+
 class MarketUnavailable(Exception):
     """The market data service could not be asked. Nothing is decided on a guess."""
 
@@ -156,10 +162,20 @@ class HttpMarketPort:
 
 class CandidateStore(Protocol):
     async def begin(
-        self, tenant_id: str, idempotency_key: str, request_hash: str, draft: Record
+        self,
+        tenant_id: str,
+        idempotency_key: str,
+        request_hash: str,
+        draft: Record,
+        *,
+        signal_key: str | None = None,
     ) -> Record:
         """Remember a draft for this request, or return the one already remembered, so a
-        retry continues the same decision instead of starting a second one."""
+        retry continues the same decision instead of starting a second one.
+
+        With ``signal_key``, the first request for a signal owns it. A different request
+        for the same signal gets the owner's draft back, with the owner's idempotency key
+        under ``SIGNAL_OWNER``, and nothing of its own is kept."""
         ...
 
     async def complete(
@@ -209,13 +225,24 @@ class InMemoryCandidateStore:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._drafts: dict[tuple[str, str], tuple[str, Record]] = {}
+        self._signals: dict[tuple[str, str], str] = {}
         self._records: dict[tuple[str, str], Record] = {}
         self._outbox: list[tuple[str, Record]] = []
 
     async def begin(
-        self, tenant_id: str, idempotency_key: str, request_hash: str, draft: Record
+        self,
+        tenant_id: str,
+        idempotency_key: str,
+        request_hash: str,
+        draft: Record,
+        *,
+        signal_key: str | None = None,
     ) -> Record:
         async with self._lock:
+            if signal_key is not None:
+                owner = self._signals.setdefault((tenant_id, signal_key), idempotency_key)
+                if owner != idempotency_key:
+                    return {**self._drafts[(tenant_id, owner)][1], SIGNAL_OWNER: owner}
             seen = self._drafts.get((tenant_id, idempotency_key))
             if seen is None:
                 self._drafts[(tenant_id, idempotency_key)] = (request_hash, draft)
