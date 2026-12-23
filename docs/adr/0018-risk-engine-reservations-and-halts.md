@@ -70,6 +70,12 @@ passes the risk service, and if risk cannot answer, the answer is no.
   idempotency key, and tries again with a growing wait (2 seconds up to 5 minutes) for as
   long as it takes. No request waits for the audit store, so an outage delays a record and
   never a halt. A refused record is kept and tried again too: it is a fault to repair.
+- **The status a person reads** (`getRiskStatus`) is worked out by the functions a decision
+  uses: `account_marks` for the opening mark and the peak, `engine.day_loss` and
+  `engine.drawdown_pct` for the arithmetic. It reads REACHED exactly when the engine refuses
+  new exposure for a loss limit, NEAR_LIMIT from 80% of either limit, and UNKNOWN with a
+  reason when the ledger gives no value or the currency is not the policy's. Reading it
+  writes nothing: the marks still move only when a decision is made.
 
 ## Consequences
 
