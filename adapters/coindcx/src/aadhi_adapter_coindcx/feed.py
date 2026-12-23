@@ -143,6 +143,7 @@ class CoinDCXFeed:
             data_source=models.DataSource.EXCHANGE_PUBLIC_INTERNAL,
             simulated=False,
             notes="Public prices for internal testing only. No orders, accounts or keys.",
+            extra={"candle_intervals": ",".join(code for code, _ in _INTERVALS.values())},
         )
 
     @property

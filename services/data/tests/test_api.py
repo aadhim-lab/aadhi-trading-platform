@@ -50,7 +50,7 @@ def test_service_health_and_contract_conformance() -> None:
     assert conformance.unexpected_routes(app, SERVICE) == set()
     assert conformance.missing_operations(app, SERVICE) == ()
     assert {op.operation_id for op in operations.owned_by(SERVICE)} == {
-        "listInstruments", "registerInstruments", "getInstrument", "getQuotes", "getCandles",
+        "listConnectors", "listInstruments", "registerInstruments", "getInstrument", "getQuotes", "getCandles",
     }  # fmt: skip
 
 

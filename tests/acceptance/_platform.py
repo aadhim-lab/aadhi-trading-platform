@@ -876,6 +876,7 @@ class Workspace:
 
     async def _look_at_markets(self) -> None:
         p, who = self.platform, self.manager
+        await p.call("listConnectors", who)
         await p.call("listInstruments", who)
         await p.call("getInstrument", who, instrument_id=self.instrument)
         await p.call("getQuotes", who, params={"instrument_ids": self.instrument})
