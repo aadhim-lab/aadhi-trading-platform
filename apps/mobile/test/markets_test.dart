@@ -10,11 +10,6 @@ import 'support/fakes.dart';
 void main() {
   final brand = loadBrand();
 
-  Future<void> settle(WidgetTester tester) async {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-    await tester.pumpAndSettle();
-  }
-
   Future<FakeServer> openMarkets(WidgetTester tester, void Function(FakeServer) arrange) async {
     final t = buildSession(signedIn: true);
     arrange(t.server);

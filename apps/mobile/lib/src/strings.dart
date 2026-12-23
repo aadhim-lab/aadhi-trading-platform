@@ -11,6 +11,7 @@ abstract final class Strings {
   static const home = 'Home';
   static const accounts = 'Accounts';
   static const markets = 'Markets';
+  static const portfolio = 'Portfolio';
   static const settings = 'Settings';
   static const retry = 'Try again';
   static const unlock = 'Unlock';
@@ -84,6 +85,24 @@ abstract final class Strings {
   static const minQuantity = 'Smallest quantity';
   static const calendar = 'Trading calendar';
   static const status = 'Status';
+  static const account = 'Account';
+  static const equity = 'Equity';
+  static const cash = 'Cash';
+  static const notTracked = 'Not tracked';
+  static const netPnl = 'Net profit or loss';
+  static const realisedPnl = 'Realised profit or loss';
+  static const unrealisedPnl = 'Unrealised profit or loss';
+  static const feesRecorded = 'Fees recorded';
+  static const positionsCost = 'Cost of open positions';
+  static const marketValue = 'Market value';
+  static const noMarketValue = 'Market value is not shown for this account.';
+  static const partialValuation = 'Some positions have no price. Totals cover only what could be valued.';
+  static const openPositions = 'Open positions';
+  static const noPositions = 'No open positions';
+  static const quantity = 'Qty';
+  static const averageCost = 'Avg';
+  static const noLicensedPrice = 'No licensed price';
+  static const noPriceYet = 'No price yet';
   static const signedInAs = 'Signed in as';
   static const server = 'Server';
   static const about = 'About';
@@ -115,6 +134,37 @@ abstract final class Strings {
     if (wire == null || !Decimal.isValid(wire)) return noPrice;
     return currency == null ? wire : '$wire $currency';
   }
+
+  static String money(api.Money? money) => money == null ? noPrice : amount(money.amount, money.currency);
+
+  /// Profit or loss always carries its sign, so it never depends on colour: `+120.50 INR`,
+  /// `−80.00 INR`. Zero has no sign. Returns the text and -1, 0 or 1 for the direction.
+  static (String, int) signedMoney(api.Money? money) {
+    final value = money == null ? null : Decimal.tryParse(money.amount);
+    if (money == null || value == null) return (noPrice, 0);
+    if (value.isZero) return ('${money.amount} ${money.currency}', 0);
+    return value.isNegative
+        ? ('\u2212${money.amount.substring(1)} ${money.currency}', -1)
+        : ('+${money.amount} ${money.currency}', 1);
+  }
+
+  static String sourceConfidence(api.SourceConfidence confidence) => switch (confidence) {
+    api.SourceConfidence.SYNTHETIC => 'Synthetic data',
+    api.SourceConfidence.USER_IMPORTED => 'Imported by you, not verified by the broker',
+    api.SourceConfidence.SOURCE_ATTESTED => 'Attested by the source',
+    api.SourceConfidence.VENUE_REPORTED => 'Reported by the venue',
+    api.SourceConfidence.RECONCILED => 'Reconciled',
+  };
+
+  /// Why a figure has no value. A missing figure is explained, never shown as zero.
+  static String absence(api.AbsenceReason reason) => switch (reason) {
+    api.AbsenceReason.NOT_APPLICABLE => 'Does not apply',
+    api.AbsenceReason.NOT_YET_AVAILABLE => noPriceYet,
+    api.AbsenceReason.NOT_LICENSED => noLicensedPrice,
+    api.AbsenceReason.NOT_PROVIDED => 'Not provided',
+    api.AbsenceReason.REDACTED => 'Hidden',
+    api.AbsenceReason.UNVERIFIABLE => 'Cannot be verified',
+  };
 
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {

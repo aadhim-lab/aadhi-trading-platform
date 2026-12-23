@@ -110,6 +110,16 @@ class SessionController extends ChangeNotifier {
   /// Asks the server again who is signed in and what is switched on.
   Future<void> refresh() => _loadProfile(quiet: _status == SessionStatus.signedIn);
 
+  /// Gets a fresh access token. The token lists the accounts it may act on, so an account
+  /// opened after sign-in is refused by other services until the token is renewed.
+  Future<bool> renewAccess() async {
+    try {
+      return await _renewAccess();
+    } on ApiFailure {
+      return false;
+    }
+  }
+
   /// Screens report failures of their own calls here, so an ended session signs out everywhere.
   void reportFailure(ApiFailure failure) {
     if (failure.isUnauthenticated && _status != SessionStatus.signedOut) {

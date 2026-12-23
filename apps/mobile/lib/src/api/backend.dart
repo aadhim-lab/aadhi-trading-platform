@@ -21,6 +21,7 @@ class ApiFailure implements Exception {
   final String? traceId;
 
   bool get isUnauthenticated => kind == ApiFailureKind.unauthenticated;
+  bool get isForbidden => code == 'FORBIDDEN';
 
   @override
   String toString() => 'ApiFailure($kind, status: $status, code: $code, trace: $traceId)';
@@ -41,12 +42,14 @@ class Backend {
     _client.addDefaultHeader('Accept', 'application/json, application/problem+json');
     _control = api.ControlApi(_client);
     _data = api.DataApi(_client);
+    _ledger = api.LedgerApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
   late final api.ApiClient _client;
   late final api.ControlApi _control;
   late final api.DataApi _data;
+  late final api.LedgerApi _ledger;
   final Duration timeout;
   String? _accessToken;
 
@@ -100,6 +103,11 @@ class Backend {
   /// Latest quotes. The server marks a stale quote; it never hides one.
   Future<api.QuoteList> quotes(List<String> instrumentIds) => _signedIn(() => _data.getQuotes(instrumentIds));
 
+  Future<api.Portfolio> portfolio(String accountId) => _signedIn(() => _ledger.getPortfolio(accountId));
+
+  Future<api.PositionPage> positions(String accountId, {String? cursor}) =>
+      _signedIn(() => _ledger.listPositions(accountId, cursor: cursor, limit: 100));
+
   /// A signed-in call. When the access token has expired it is renewed once and the call
   /// is repeated. Only reads and idempotent requests go through here, so a repeat is safe.
   Future<T> _signedIn<T>(Future<T?> Function() request) async {
@@ -132,8 +140,15 @@ class Backend {
       throw const ApiFailure(kind: ApiFailureKind.offline);
     } on FormatException catch (error) {
       throw ApiFailure(kind: ApiFailureKind.unexpected, detail: error.message);
+      // The generated parser throws a TypeError, not an Exception, when a required field is
+      // missing or an enum has a value this build does not know. Say so; never crash a screen.
+      // ignore: avoid_catching_errors
+    } on TypeError {
+      throw const ApiFailure(kind: ApiFailureKind.unexpected, detail: _unreadable);
     }
   }
+
+  static const _unreadable = 'The server sent an answer this version of the app could not read.';
 
   /// Reads the `application/problem+json` body the contract promises for every error.
   static ApiFailure failureFrom(api.ApiException error) {
@@ -142,10 +157,7 @@ class Backend {
     if (error.innerException != null) {
       return error.code == HttpStatus.badRequest
           ? const ApiFailure(kind: ApiFailureKind.offline)
-          : const ApiFailure(
-              kind: ApiFailureKind.unexpected,
-              detail: 'The server sent an answer the app could not read.',
-            );
+          : const ApiFailure(kind: ApiFailureKind.unexpected, detail: _unreadable);
     }
     Map<String, dynamic>? problem;
     try {

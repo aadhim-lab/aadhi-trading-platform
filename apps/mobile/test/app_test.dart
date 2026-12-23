@@ -16,7 +16,7 @@ void main() {
   Future<void> pumpApp(WidgetTester tester, SessionController session) async {
     await tester.pumpWidget(AadhiApp(brand: brand, session: session));
     await tester.runAsync(session.restore);
-    await tester.pumpAndSettle();
+    await settle(tester);
   }
 
   Future<void> enter(WidgetTester tester, String label, String text) =>
@@ -26,8 +26,7 @@ void main() {
   Future<void> press(WidgetTester tester, Finder target) async {
     await tester.ensureVisible(target);
     await tester.tap(target);
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-    await tester.pumpAndSettle();
+    await settle(tester);
   }
 
   final signInButton = find.widgetWithText(FilledButton, Strings.signIn);
@@ -108,9 +107,8 @@ void main() {
   testWidgets('rule 7: every signed-in section shows the simulated strip', (tester) async {
     final t = buildSession(signedIn: true);
     await pumpApp(tester, t.session);
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     final strip = find.text('${brand.simulatedLabel} · ${Strings.paperOnly}');
-    for (final section in [Strings.home, Strings.markets, Strings.accounts, Strings.settings]) {
+    for (final section in [Strings.home, Strings.markets, Strings.portfolio, Strings.accounts, Strings.settings]) {
       await tester.tap(find.widgetWithText(NavigationDestination, section));
       await tester.pumpAndSettle();
       expect(strip, findsOneWidget, reason: section);

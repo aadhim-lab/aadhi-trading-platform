@@ -6,7 +6,21 @@ import 'package:aadhi_mobile/src/brand/brand.dart';
 import 'package:aadhi_mobile/src/session/session_controller.dart';
 import 'package:aadhi_mobile/src/session/stores.dart';
 import 'package:http/http.dart' as http;
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Lets the requests a screen started finish, then draws the result. Requests run on real
+/// time while the widget test clock is fake, so a plain pumpAndSettle would wait on a spinner
+/// that can never stop.
+Future<void> settle(WidgetTester tester) async {
+  for (var round = 0; round < 40; round++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+    await tester.pump(const Duration(milliseconds: 400));
+    if (find.byWidgetPredicate((w) => w is ProgressIndicator).evaluate().isEmpty) break;
+  }
+  await tester.pumpAndSettle();
+}
 
 /// The real brand file, so the tests fail if the app and packages/brand ever disagree.
 Brand loadBrand() =>
@@ -57,6 +71,11 @@ class FakeServer {
   List<Map<String, dynamic>> accounts = [accountJson()];
   List<Map<String, dynamic>> instruments = [instrumentJson()];
   List<Map<String, dynamic>> quotes = [quoteJson()];
+  Map<String, dynamic> portfolio = portfolioJson();
+  List<Map<String, dynamic>> positions = [positionJson()];
+
+  /// Access tokens that do not yet list a newly opened account, as the real services refuse them.
+  final tokensWithoutAccount = <String>{};
 
   static const email = 'asha@example.test';
   static const password = 'correct horse battery';
@@ -156,6 +175,11 @@ class FakeServer {
           ],
         });
     }
+    if (path.startsWith('/v1/accounts/') && (path.endsWith('/portfolio') || path.endsWith('/positions'))) {
+      if (!authorised) return _problem(401);
+      if (tokensWithoutAccount.contains(validAccess)) return _problem(403, code: 'FORBIDDEN');
+      return _json(200, path.endsWith('/portfolio') ? portfolio : {'items': positions, 'next_cursor': null});
+    }
     if (path.startsWith('/v1/markets/instruments/')) {
       if (!authorised) return _problem(401);
       final found = instruments.where((i) => path.endsWith(i['instrument_id'] as String));
@@ -167,13 +191,13 @@ class FakeServer {
   static http.Response _json(int status, Object body) =>
       http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
 
-  static http.Response _problem(int status, {String? detail}) => http.Response(
+  static http.Response _problem(int status, {String? detail, String? code}) => http.Response(
     jsonEncode({
       'type': 'about:blank',
       'title': status == 401 ? 'Sign in again' : 'Request failed',
       'status': status,
       'detail': ?detail,
-      'code': status == 401 ? 'UNAUTHENTICATED' : 'INTERNAL',
+      'code': code ?? (status == 401 ? 'UNAUTHENTICATED' : 'INTERNAL'),
       'trace_id': 'trace-123',
     }),
     status,
@@ -279,4 +303,72 @@ Map<String, dynamic> quoteJson({String id = relianceId, String? last = '2456.70'
   'stale': stale,
   'data_source': 'SYNTHETIC',
   'sequence': 42,
+};
+
+Map<String, dynamic> _inr(String amount) => {'amount': amount, 'currency': 'INR'};
+
+/// A paper account the ledger could value in full.
+Map<String, dynamic> portfolioJson() => {
+  'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'base_currency': 'INR',
+  'cash': [_inr('75432.10')],
+  'cash_tracked': true,
+  'equity': _inr('100000.00'),
+  'gross_exposure': _inr('24567.00'),
+  'net_exposure': _inr('24567.00'),
+  'positions_cost': _inr('24000.00'),
+  'positions_value': _inr('24567.00'),
+  'realized_pnl': _inr('-320.50'),
+  'unrealized_pnl': _inr('567.00'),
+  'net_pnl': _inr('246.50'),
+  'fees_paid': _inr('12.40'),
+  'open_positions': 1,
+  'valuation_complete': true,
+  'reconciliation_status': 'NOT_APPLICABLE',
+  'source_confidence': 'SYNTHETIC',
+  'absences': <Object>[],
+  'as_of': '2026-12-23T10:15:00Z',
+  'mode': 'PAPER',
+  'simulated': true,
+};
+
+/// Imported history: no licensed price, so the ledger cannot value it.
+Map<String, dynamic> importedPortfolioJson() => {
+  ...portfolioJson(),
+  'cash': <Object>[],
+  'cash_tracked': false,
+  'equity': _inr('999999.99'),
+  'positions_value': null,
+  'unrealized_pnl': _inr('888888.88'),
+  'net_pnl': null,
+  'realized_pnl': _inr('1500.00'),
+  'fees_paid': _inr('0.00'),
+  'valuation_complete': false,
+  'source_confidence': 'USER_IMPORTED',
+  'absences': [
+    {'field': 'positions_value', 'reason': 'NOT_LICENSED'},
+    {'field': 'cash', 'reason': 'NOT_PROVIDED'},
+  ],
+  'mode': 'RESEARCH',
+  'simulated': false,
+};
+
+Map<String, dynamic> positionJson({bool valued = true, bool simulated = true}) => {
+  'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'instrument_id': relianceId,
+  'quantity': '10',
+  'average_cost': _inr('2400.00'),
+  'cost_basis': _inr('24000.00'),
+  'market_price': valued ? _inr('2456.70') : null,
+  'market_value': valued ? _inr('24567.00') : null,
+  'unrealized_pnl': valued ? _inr('567.00') : null,
+  'realized_pnl': _inr('0.00'),
+  'price_stale': false,
+  'absences': valued
+      ? <Object>[]
+      : [
+          {'field': 'market_price', 'reason': 'NOT_LICENSED'},
+        ],
+  'as_of': '2026-12-23T10:15:00Z',
+  'simulated': simulated,
 };
