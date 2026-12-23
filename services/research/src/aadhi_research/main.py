@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
 
 import httpx
 from aadhi_sdk.auth import TokenVerifier
@@ -13,6 +16,12 @@ from aadhi_sdk.tokens import ServiceTokenClient, verifier_from_env
 from fastapi import FastAPI
 
 from aadhi_research import __version__
+from aadhi_research.backtest import api as backtest_api
+from aadhi_research.backtest.data import HttpMarketData, MarketData, UnavailableMarketData
+from aadhi_research.backtest.service import BacktestService
+from aadhi_research.strategy import api as strategy_api
+from aadhi_research.strategy.service import StrategyService
+from aadhi_research.strategy.store import InMemoryResearchStore, ResearchStore
 from aadhi_research.voro.api import build_router as build_voro_router
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import (
@@ -71,49 +80,83 @@ def market_from_env() -> tuple[MarketPort | None, httpx.AsyncClient | None]:
     return HttpMarketPort(client, tokens.token_for), client
 
 
+def backtest_market_from_env() -> MarketData:
+    """Prices for backtests, read from the data service with the caller's own token. The
+    address is ``AADHI_DATA_SERVICE_URL``. Without it a deployed service uses the default
+    address; in development and tests there is no data service and a backtest fails closed."""
+    url = os.environ.get(DATA_URL_ENV, "").strip()
+    if not url and os.environ.get("AADHI_ENV", "development") not in _LOCAL_ENVIRONMENTS:
+        url = DEFAULT_DATA_URL
+    return HttpMarketData(url) if url else UnavailableMarketData()
+
+
 def create_app(
-    *, voro: VoroService | None = None, token_verifier: TokenVerifier | None = None
+    *,
+    voro: VoroService | None = None,
+    store: ResearchStore | None = None,
+    market: MarketData | None = None,
+    token_verifier: TokenVerifier | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
     """Build the app. Routers for the operations in ``packages/contracts/openapi/research.yaml``
     are added here by WP-10, WP-14.
 
     Without a ``voro`` argument VORO is configured from the environment
     (``store_from_env``, ``passport_from_env``). If it has no store or no Passport service
-    it refuses every submission."""
+    it refuses every submission.
+
+    Without a ``store`` strategies and backtests are kept in memory, which suits development
+    only. Without a ``market`` prices are read from the data service named by
+    ``AADHI_DATA_SERVICE_URL`` (``backtest_market_from_env``)."""
     client: httpx.AsyncClient | None = None
     market_client: httpx.AsyncClient | None = None
-    store: CandidateStore | None = None
+    candidate_store: CandidateStore | None = None
     configured = voro is not None
     if voro is None:
-        store = store_from_env()
+        candidate_store = store_from_env()
         passport, client = passport_from_env()
-        if store is None:
+        if candidate_store is None:
             passport = UnconfiguredPassport()
-        market, market_client = market_from_env()
-        voro = VoroService(store or InMemoryCandidateStore(), passport, market=market)
+        voro_market, market_client = market_from_env()
+        voro = VoroService(
+            candidate_store or InMemoryCandidateStore(), passport, market=voro_market
+        )
     voro_service = voro
 
-    async def store_ready() -> bool:
+    async def voro_store_ready() -> bool:
         if configured:
             return True
-        ping = getattr(store, "ping", None)
-        return store is not None and (ping is None or bool(await ping()))
+        ping = getattr(candidate_store, "ping", None)
+        return candidate_store is not None and (ping is None or bool(await ping()))
 
+    research_store = store or InMemoryResearchStore()
+    if market is None:
+        market = backtest_market_from_env()
+    options: dict[str, Any] = {"clock": clock} if clock is not None else {}
+    strategies = StrategyService(research_store, **options)
+    backtests = BacktestService(research_store, strategies, market, **options)
     app = create_service(
         SERVICE,
         version=__version__,
-        routers=[build_voro_router(voro_service)],
-        readiness_checks={"voro_store": store_ready},
+        routers=[
+            build_voro_router(voro_service),
+            strategy_api.build_router(strategies),
+            backtest_api.build_router(backtests),
+        ],
+        readiness_checks={"voro_store": voro_store_ready, "store": research_store.ping},
         token_verifier=token_verifier or verifier_from_env(),
     )
+    app.state.idempotency_exempt_paths = strategy_api.IDEMPOTENCY_EXEMPT
     app.state.voro = voro_service
+    app.state.strategies = strategies
+    app.state.backtests = backtests
     for opened in (client, market_client):
         if opened is not None:
             app.router.on_shutdown.append(opened.aclose)
-    if isinstance(store, PostgresCandidateStore):
+    if isinstance(candidate_store, PostgresCandidateStore):
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
-        attach_relay(app, relay_from_env(SERVICE, store.database))
-    close = getattr(store, "close", None)
+        attach_relay(app, relay_from_env(SERVICE, candidate_store.database))
+    close = getattr(candidate_store, "close", None)
     if close is not None:
         app.router.on_shutdown.append(close)
     return app
