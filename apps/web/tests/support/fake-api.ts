@@ -752,6 +752,43 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const account = url.searchParams.get("account_id");
         return json({ items: state.bots.filter((item) => !account || item.account_id === account) } satisfies S["BotPage"]);
       }
+      if (path === "/v1/bots" && method === "POST") {
+        const input = body as S["BotCreate"];
+        const owner = state.strategies.find((item) => item.versions.some((v) => v.strategy_version_id === input.strategy_version_id));
+        const capital = (input.parameters as { capital: S["Money"] }).capital;
+        const bot: S["Bot"] = {
+          ...input,
+          bot_id: id("bot"),
+          kind: owner?.kind ?? "CUSTOM_RULES",
+          state: "STOPPED",
+          capital,
+          cash: capital,
+          fees_paid: { amount: "0", currency: capital.currency },
+          realized_pnl: { amount: "0", currency: capital.currency },
+          holdings: [],
+          recent_activity: [],
+          created_at: T0,
+          mode: "PAPER",
+          simulated: true,
+        };
+        state.bots.unshift(bot);
+        return remember(bot, 201);
+      }
+      if ((found = match(/^\/v1\/bots\/([^/]+)(?:\/(start|pause|resume|stop))?$/))) {
+        const bot = state.bots.find((item) => item.bot_id === found![1]);
+        if (!bot) return problem(404, "NOT_FOUND", "Bot not found");
+        if (!found[2]) return json(bot);
+        bot.state = found[2] === "stop" ? "STOPPED" : found[2] === "pause" ? "PAUSED" : "RUNNING";
+        bot.state_reason = { start: "Started by a person.", resume: "Resumed by a person.", pause: "Paused by a person.", stop: "Stopped by a person." }[found[2]]!;
+        return remember({ ...bot }, 200);
+      }
+      if ((found = match(/^\/v1\/strategy-versions\/([^/]+)$/)) && method === "GET") {
+        for (const item of state.strategies) {
+          const version = item.versions.find((v) => v.strategy_version_id === found![1]);
+          if (version) return json({ strategy_id: item.strategy_id, name: item.name, kind: item.kind, status: item.status, version } satisfies S["StrategyVersionDetail"]);
+        }
+        return problem(404, "NOT_FOUND", "Strategy version not found");
+      }
       if ((found = match(/^\/v1\/risk\/policies\/([^/]+)$/))) {
         const current = state.policies[found[1]!];
         if (method === "GET") return current ? json(current) : problem(404, "NOT_FOUND", "Risk policy not found");
@@ -907,6 +944,12 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if (path === "/v1/mandates" && method === "GET") {
         const account = url.searchParams.get("account_id");
         return json({ items: state.mandates.filter((item) => !account || item.account_id === account) } satisfies S["MandatePage"]);
+      }
+      if (path === "/v1/mandates" && method === "POST") {
+        const terms = body as S["MandateCreate"];
+        const mandate: S["Mandate"] = { mandate_id: id("mdt"), account_id: terms.account_id, version: 1, status: "PROPOSED", terms, proposed_by: IDS.user, created_at: T0 };
+        state.mandates.unshift(mandate);
+        return remember({ ...mandate }, 201);
       }
       if ((found = match(/^\/v1\/mandates\/([^/]+)\/(approve|revoke)$/)) && method === "POST") {
         const mandate = state.mandates.find((item) => item.mandate_id === found![1]);

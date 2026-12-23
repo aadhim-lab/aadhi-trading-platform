@@ -65,7 +65,7 @@ export function TradeScreen({ instrumentId = null }: { instrumentId?: string | n
   );
 }
 
-function Notice({ children }: { children: ReactNode }) {
+export function Notice({ children }: { children: ReactNode }) {
   return (
     <div role="status" className="flex gap-2 text-sm">
       <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />

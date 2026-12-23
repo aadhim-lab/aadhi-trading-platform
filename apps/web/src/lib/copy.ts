@@ -13,6 +13,7 @@ export const copy = {
   portfolio: "Portfolio",
   strategies: "Strategies",
   opportunities: "Opportunities",
+  bots: "Bots",
   reports: "Reports",
   importTrades: "Import trades",
   costs: "Costs",
@@ -414,4 +415,14 @@ export const REPLAY_STATUS: Record<Schemas["ScenarioJob"]["status"], string> = {
   MISMATCHED: "Different decision",
   UNVERIFIABLE: "Cannot be checked",
   FAILED: "Could not finish",
+};
+
+/** What came of one pass of a bot. */
+export const BOT_OUTCOME: Record<Schemas["BotActivity"]["outcome"], string> = {
+  ORDERED: "Order placed",
+  NO_ACTION: "Nothing to do",
+  SKIPPED: "Skipped",
+  HALTED: "Halted",
+  FAILED: "Failed",
+  CONTROL: "Changed",
 };

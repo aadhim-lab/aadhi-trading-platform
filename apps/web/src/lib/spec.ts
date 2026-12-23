@@ -68,6 +68,15 @@ export function readTunable(spec: Spec): Array<{ path: string; values: string }>
   return Object.entries(tunable).flatMap(([path, values]) => (Array.isArray(values) ? [{ path, values: values.join(", ") }] : []));
 }
 
+/** The values a bot may choose from for each tunable parameter, as the version lists them. */
+export function tunableChoices(spec: Spec): Array<{ path: string; values: ReadonlyArray<string | number> }> {
+  const tunable = spec.tunable;
+  if (!isObject(tunable)) return [];
+  return Object.entries(tunable).flatMap(([path, values]) =>
+    Array.isArray(values) ? [{ path, values: values.filter((value): value is string | number => typeof value === "string" || typeof value === "number") }] : [],
+  );
+}
+
 /** "params.indicators.fast.period" as "fast period". */
 export function parameterName(path: string): string {
   return path.replace(/^(params|risk)\.(indicators\.)?/, "").replaceAll(/[._]/g, " ");

@@ -1,6 +1,6 @@
 "use client";
 
-import { unwrap, type Schemas } from "@aadhi/contracts";
+import { ApiProblemError, newIdempotencyKey, unwrap, type Schemas } from "@aadhi/contracts";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isProblem, useApi } from "./api";
 import { OPEN_ORDER_STATES } from "./copy";
@@ -557,10 +557,10 @@ export function useOrder(orderId: string) {
   });
 }
 
-export function useOrderHistory(accountId: string, state: Schemas["OrderState"] | "") {
+export function useOrderHistory(accountId: string, state: Schemas["OrderState"] | "", botId = "") {
   const api = useApi();
   return useInfiniteQuery({
-    queryKey: ["order-history", accountId, state] as const,
+    queryKey: ["order-history", accountId, state, botId] as const,
     initialPageParam: null as string | null,
     getNextPageParam: (page: Schemas["OrderPage"]) => page.next_cursor ?? null,
     // Followed closely while anything is open, so a cancel or an emergency stop shows quickly.
@@ -570,7 +570,7 @@ export function useOrderHistory(accountId: string, state: Schemas["OrderState"] 
       unwrap(
         await api.GET("/v1/orders", {
           params: {
-            query: { account_id: accountId, limit: 25, ...(state ? { state } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
+            query: { account_id: accountId, limit: 25, ...(state ? { state } : {}), ...(botId ? { bot_id: botId } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
           },
           signal,
         }),
@@ -792,6 +792,7 @@ export function useBacktests(strategyId: string) {
   const api = useApi();
   return useInfiniteQuery({
     queryKey: ["backtests", strategyId] as const,
+    enabled: strategyId !== "",
     initialPageParam: null as string | null,
     getNextPageParam: (page: Schemas["BacktestPage"]) => page.next_cursor ?? null,
     refetchInterval: (query) =>
@@ -910,5 +911,85 @@ export function useReplay(started: Schemas["ScenarioJob"] | undefined) {
     refetchInterval: (query) => (query.state.data && !running(query.state.data) ? false : 1_500),
     queryFn: async ({ signal }) =>
       unwrap(await api.GET("/v1/replays/{replay_id}", { params: { path: { replay_id: started?.replay_id ?? "" } }, signal })),
+  });
+}
+
+/** One immutable version and the strategy it belongs to. A saved version never changes. */
+export function useStrategyVersion(versionId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["strategy-version", versionId] as const,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/strategy-versions/{strategy_version_id}", { params: { path: { strategy_version_id: versionId } }, signal })),
+  });
+}
+
+export function useBot(botId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["bot", botId] as const,
+    refetchInterval: 5_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/bots/{bot_id}", { params: { path: { bot_id: botId } }, signal })),
+  });
+}
+
+export type BotAction = "start" | "pause" | "resume" | "stop";
+
+export function useControlBot(botId: string) {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ action, key }: { action: BotAction; key: string }) =>
+      unwrap(
+        await api.POST("/v1/bots/{bot_id}/{action}", {
+          params: { path: { bot_id: botId, action }, header: { "Idempotency-Key": key } },
+        }),
+      ),
+    onSuccess: (bot) => queries.setQueryData(["bot", botId], bot),
+    onSettled: async () => {
+      await queries.invalidateQueries({ queryKey: ["bot", botId] });
+      await queries.invalidateQueries({ queryKey: ["bots"] });
+      await queries.invalidateQueries({ queryKey: ["order-history"] });
+    },
+  });
+}
+
+export interface BotSetup {
+  mandate: Schemas["MandateCreate"];
+  /** False in an organisation, where a second person approves. */
+  approve: boolean;
+  bot: Omit<Schemas["BotCreate"], "mandate_id">;
+  /** One key for each of the three steps, so that asking again never does a step twice. */
+  keys: { propose: string; approve: string; create: string };
+}
+
+/**
+ * Propose the bot's bounds, approve them when the person may, then create the bot stopped.
+ * If the bot itself is refused, its permission is withdrawn: none is left without a bot.
+ */
+export function useSetUpBot() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ mandate, approve, bot, keys: use }: BotSetup) => {
+      const proposed = unwrap(await api.POST("/v1/mandates", { params: { header: { "Idempotency-Key": use.propose } }, body: mandate }));
+      const path = { mandate_id: proposed.mandate_id };
+      if (approve) unwrap(await api.POST("/v1/mandates/{mandate_id}/approve", { params: { path, header: { "Idempotency-Key": use.approve } } }));
+      try {
+        return unwrap(
+          await api.POST("/v1/bots", { params: { header: { "Idempotency-Key": use.create } }, body: { ...bot, mandate_id: proposed.mandate_id } }),
+        );
+      } catch (error) {
+        // A lost connection or a server fault leaves the outcome open: the same keys settle it.
+        if (error instanceof ApiProblemError && error.status < 500) {
+          await api.POST("/v1/mandates/{mandate_id}/revoke", { params: { path, header: { "Idempotency-Key": newIdempotencyKey() } } });
+        }
+        throw error;
+      }
+    },
+    onSettled: async () => {
+      await queries.invalidateQueries({ queryKey: ["bots"] });
+      await queries.invalidateQueries({ queryKey: ["mandates"] });
+    },
   });
 }

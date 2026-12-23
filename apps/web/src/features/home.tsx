@@ -18,6 +18,7 @@ import {
   MODE,
   OPEN_ORDER_STATES,
   ORDER_STATE,
+  STRATEGY_KIND,
   copy,
   humanize,
   reasonText,
@@ -107,7 +108,12 @@ function AttentionCard({ account }: { account: Schemas["Account"] }) {
   }
   for (const bot of bots.data ?? []) {
     if (bot.state === "HALTED" || bot.state === "ERROR") {
-      items.push({ key: bot.bot_id, text: `${bot.name}: ${bot.state_reason ?? BOT_STATE[bot.state]}`, href: "/risk", action: "See risk" });
+      items.push({
+        key: bot.bot_id,
+        text: `${bot.name}: ${bot.state_reason ?? BOT_STATE[bot.state]}`,
+        href: `/bots/${bot.bot_id}` as Route,
+        action: "Open the bot",
+      });
     }
   }
   if (items.length === 0) return null;
@@ -271,7 +277,7 @@ function OpenOrdersCard({ accountId }: { accountId: string }) {
   );
 }
 
-const BOT_TONE: Record<Bot["state"], Tone> = {
+export const BOT_TONE: Record<Bot["state"], Tone> = {
   RUNNING: "positive",
   STARTING: "accent",
   PAUSED: "warning",
@@ -289,15 +295,17 @@ function BotsCard({ accountId }: { accountId: string }) {
       ) : bots.isError ? (
         <Failure error={bots.error} onRetry={() => void bots.refetch()} what="bots" />
       ) : bots.data.length === 0 ? (
-        <Empty title="No bots on this account" />
+        <Empty title="No bots on this account">A bot follows the rules of one of your strategies.</Empty>
       ) : (
         <ul className="divide-y divide-line">
           {bots.data.map((bot) => (
             <li key={bot.bot_id} className="flex items-center justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0">
               <span className="min-w-0">
-                <span className="block truncate font-medium">{bot.name}</span>
+                <Link href={`/bots/${bot.bot_id}`} className="block truncate font-medium text-accent-text hover:underline">
+                  {bot.name}
+                </Link>
                 <span className="text-xs text-fg-muted">
-                  {humanize(bot.kind)}
+                  {STRATEGY_KIND[bot.kind] ?? humanize(bot.kind)}
                   {bot.state_reason ? ` · ${bot.state_reason}` : ""}
                 </span>
               </span>

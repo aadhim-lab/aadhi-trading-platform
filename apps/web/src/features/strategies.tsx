@@ -28,7 +28,7 @@ import {
   useStrategyTemplates,
   useSuspendStrategy,
 } from "@/lib/queries";
-import { canBuildStrategies, canSetLimits } from "@/lib/roles";
+import { canBuildStrategies, canSetLimits, canTrade } from "@/lib/roles";
 import { readWeights, readableSummary, type Spec } from "@/lib/spec";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
@@ -149,6 +149,11 @@ export function StrategyScreen({ strategyId }: { strategyId: string }) {
       <PageHeader title={data.name}>
         <Badge>{kindOf(data.kind)}</Badge>
         <Badge tone={STATUS_TONE[data.status] ?? "neutral"}>{STRATEGY_STATUS[data.status]}</Badge>
+        {latest && canTrade(roles) && data.status !== "SUSPENDED" && data.status !== "RETIRED" ? (
+          <Link href={`/bots/new?strategy=${data.strategy_id}`} className={buttonClass("secondary", "sm")}>
+            Run as a bot
+          </Link>
+        ) : null}
       </PageHeader>
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="space-y-4">
