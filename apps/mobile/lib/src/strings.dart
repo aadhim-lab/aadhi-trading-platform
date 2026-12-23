@@ -80,6 +80,34 @@ abstract final class Strings {
   static const asOf = 'As of';
   static const priceSource = 'Price source';
   static const tradingRules = 'Trading rules';
+  static const priceHistory = 'Price history';
+  static const noPriceHistory = 'No price history for this period';
+  static const noPriceHistoryDetail = 'The market may have been closed. Try a longer candle.';
+  static const candleLength = 'Candle length';
+  static const candleOpen = 'Open';
+  static const candleHigh = 'High';
+  static const candleLow = 'Low';
+  static const candleClose = 'Close';
+  static const candleUp = 'up';
+  static const candleDown = 'down';
+  static const lowestShown = 'Lowest shown';
+  static const highestShown = 'Highest shown';
+  static String candleInterval(api.CandleInterval interval) => switch (interval) {
+    api.CandleInterval.n1m => '1 min',
+    api.CandleInterval.n5m => '5 min',
+    api.CandleInterval.n15m => '15 min',
+    api.CandleInterval.n1h => '1 hour',
+    api.CandleInterval.n1d => '1 day',
+  };
+  static String priceHistoryOf(String symbol, int candles) => 'Price history of $symbol. $candles candles.';
+  static String candleSpoken(
+    String at, {
+    required String open,
+    required String high,
+    required String low,
+    required String close,
+    required String direction,
+  }) => '$at. $candleOpen $open, $candleHigh $high, $candleLow $low, $candleClose $close, $direction.';
   static const tickSize = 'Tick size';
   static const lotSize = 'Lot size';
   static const minQuantity = 'Smallest quantity';

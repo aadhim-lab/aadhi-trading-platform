@@ -103,6 +103,7 @@ class FakeServer {
   List<Map<String, dynamic>> accounts = [accountJson()];
   List<Map<String, dynamic>> instruments = [instrumentJson()];
   List<Map<String, dynamic>> quotes = [quoteJson()];
+  Map<String, List<Map<String, dynamic>>> candles = {};
   Map<String, dynamic> portfolio = portfolioJson();
   List<Map<String, dynamic>> positions = [positionJson()];
 
@@ -311,6 +312,16 @@ class FakeServer {
             for (final quote in quotes)
               if (ids.contains(quote['instrument_id'])) quote,
           ],
+        });
+      case '/v1/markets/candles':
+        if (!authorised) return _problem(401);
+        final interval = request.url.queryParameters['interval']!;
+        return _json(200, {
+          'instrument_id': request.url.queryParameters['instrument_id'],
+          'interval': interval,
+          'data_source': 'SYNTHETIC',
+          'items': candles[interval] ?? const <Object>[],
+          'next_cursor': null,
         });
     }
     if (path.startsWith('/v1/accounts/') && (path.endsWith('/portfolio') || path.endsWith('/positions'))) {
