@@ -37,8 +37,9 @@ def create_app(
     """Build the app.
 
     Everything it depends on can be passed in, which is how tests control time and break
-    verifies sign-in tokens against the key set named by ``AADHI_AUTH_JWKS_URL`` (401 without it).
-    answers 401 to every request until the control service's token verifier is installed.
+    feeds. With no arguments it serves the seeded instruments and the synthetic market, and
+    verifies sign-in tokens against the key set named by ``AADHI_AUTH_JWKS_URL``. Without
+    that variable every request answers 401.
     """
     master = master or load_seed()
     sink = event_sink or MemoryEventSink()
