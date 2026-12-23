@@ -178,9 +178,11 @@ jobs:
         with:
           fetch-depth: 0
       - name: Secret scan of the full history
+        # The whole history of what is being merged, not of every branch on the remote:
+        # a finding on another thread's branch is reported on that branch's own pull request.
         run: |
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 \
-            detect --source /repo --redact --no-banner --exit-code 1
+            detect --source /repo --redact --no-banner --exit-code 1 --log-opts="HEAD"
       - uses: astral-sh/setup-uv@v5
         with:
           version: ${{ env.UV_VERSION }}
