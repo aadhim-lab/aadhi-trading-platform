@@ -1,0 +1,5 @@
+# False positives only, one fingerprint each (commit:file:rule:line). Each was checked by hand.
+# In each, the scanner read a Python type annotation as a credential. No secret is there.
+bf0711aee9a163efff03d5147d511a96e4666228:services/control/src/aadhi_control/settings.py:generic-api-key:42
+bf0711aee9a163efff03d5147d511a96e4666228:services/control/src/aadhi_control/settings.py:generic-api-key:70
+3244496cd9dfe42ab05daa402ac75e3a252b8454:services/control/src/aadhi_control/settings.py:generic-api-key:40

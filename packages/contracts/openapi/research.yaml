@@ -142,6 +142,20 @@ paths:
       parameters: [{ name: candidate_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Evidence., content: { application/json: { schema: { $ref: '#/components/schemas/DecisionEvidence' } } } }
+  /internal/v1/opportunities:
+    post:
+      operationId: submitOpportunity
+      summary: Give VORO one candidate to evaluate. The answer is a proposal or a no-trade decision, never an order.
+      description: >-
+        VORO estimates every cost, works out the net edge, has the independent validator re-check it
+        and records each step as a signed Passport event before it answers. A candidate it declines
+        is recorded in the same way. If a cost, a quote or the confidence is missing it abstains.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-09.14, V3-09.22, V3-09.23]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OpportunitySubmission' } } } }
+      responses:
+        '201': { description: Evaluated and recorded., content: { application/json: { schema: { $ref: '#/components/schemas/DecisionEvidence' } } } }
   /v1/research/evaluations:
     post:
       operationId: createEvaluation
@@ -458,6 +472,49 @@ components:
         expected: { $ref: '#/components/schemas/DecimalString' }
         high: { $ref: '#/components/schemas/DecimalString' }
         horizon_seconds: { type: integer }
+    QuoteSnapshot:
+      type: object
+      description: The top of the book VORO priced the candidate against. A missing side or size is left out, never estimated.
+      required: [as_of]
+      additionalProperties: false
+      properties:
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        bid: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        ask: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        bid_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        ask_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        snapshot_id: { type: string, nullable: true }
+    OpportunitySubmission:
+      type: object
+      description: One candidate from a strategy, bot or signal. Prices and forecasts are per unit of the instrument, in `currency`.
+      required: [account_id, strategy_version, instrument_id, venue_id, asset_class, side, quantity, currency, observation_time, expiry_time, mode]
+      additionalProperties: false
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        strategy_version: { type: string, minLength: 1, maxLength: 120 }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        venue_id: { type: string, minLength: 1, maxLength: 40 }
+        asset_class: { $ref: '#/components/schemas/AssetClass' }
+        side: { $ref: '#/components/schemas/Side' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        contract_multiplier: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Units of the underlying per contract. One when left out. }
+        currency: { $ref: '#/components/schemas/Currency' }
+        quote: { allOf: [{ $ref: '#/components/schemas/QuoteSnapshot' }], nullable: true }
+        forecast_range: { allOf: [{ $ref: '#/components/schemas/ForecastRange' }], nullable: true, description: Forecast price per unit at the horizon. }
+        confidence: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Between 0 and 1. }
+        calibration_ref: { type: string, nullable: true }
+        funding_rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Funding rate per interval for a perpetual contract. Positive means longs pay. }
+        funding_interval_seconds: { type: integer, minimum: 1, nullable: true }
+        eligibility_status: { type: string, enum: [ELIGIBLE, INELIGIBLE, UNKNOWN], nullable: true, description: From the instrument and account checks. UNKNOWN when left out. }
+        observation_time: { $ref: '#/components/schemas/Timestamp' }
+        expiry_time: { $ref: '#/components/schemas/Timestamp' }
+        feature_snapshot_id: { type: string, nullable: true }
+        feature_pipeline_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        model_version: { type: string, nullable: true }
+        original_model_output_ref: { type: string, nullable: true }
+        source_signal_id: { type: string, nullable: true }
+        benchmark_ref: { type: string, nullable: true }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
     OpportunityCandidate:
       type: object
       description: A candidate VORO evaluated (Version 3.0 section 9.2). Holds no secrets or credentials.
@@ -487,6 +544,19 @@ components:
         liquidity_snapshot: { type: object, additionalProperties: true, nullable: true }
         scenario_losses: { type: array, items: { $ref: '#/components/schemas/Money' } }
         benchmark_ref: { type: string, nullable: true }
+        quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        contract_multiplier: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        asset_class: { allOf: [{ $ref: '#/components/schemas/AssetClass' }], nullable: true }
+        currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true }
+        funding_rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        funding_interval_seconds: { type: integer, nullable: true }
+        reference_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Mid price of the quote the candidate was priced against. }
+        quote: { allOf: [{ $ref: '#/components/schemas/QuoteSnapshot' }], nullable: true }
+        threshold: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: The least conservative net edge the policy accepts for this candidate. }
+        source_signal_id: { type: string, nullable: true }
+        feature_pipeline_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        original_model_output_ref: { type: string, nullable: true }
+        absences: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Typed reason for every input VORO needed and did not have. }
         policy_version: { type: string }
         eligibility_status: { type: string, enum: [ELIGIBLE, INELIGIBLE, UNKNOWN] }
         validator_result: { type: string, enum: [ATTESTED, REJECTED, PENDING], nullable: true }

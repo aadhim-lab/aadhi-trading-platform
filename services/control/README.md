@@ -8,8 +8,8 @@ Sign-in with MFA, tenants, memberships, roles, accounts, audit log and brand con
 | Lane | Platform |
 | Contract | [`packages/contracts/openapi/control.yaml`](../../packages/contracts/openapi/control.yaml) |
 | Database schema | `control` (own role `svc_control`; no other service reads or writes it) |
-| Tables it will own | tenants, users, memberships, sessions, accounts, audit_events |
-| Events it produces | audit.recorded/v1 |
+| Tables it owns | users, mfa_totp, recovery_codes, attempt_throttle, tenants, memberships, invitations, sessions, accounts, membership_accounts, audit_events, audit_heads, outbox |
+| Events it produces | audit.recorded/v1, account.opened/v1 |
 | Events it consumes | (none) |
 
 ## Failure behaviour
@@ -18,13 +18,53 @@ Issues the access tokens every other service trusts. If it is down nobody can si
 
 ## Status
 
-Foundation only: the service starts, answers `/healthz`, `/readyz` and `/version`, and
-serves nothing else. `make conformance` lists the contract operations still to build.
+Built: every beta operation in the contract (29 of 29). Sign-in by invitation with mandatory
+authenticator MFA, rotating refresh tokens, sessions, step-up, workspaces, members, roles
+with separation of duties, account assignments, paper and import-only accounts, the
+hash-chained audit trail, service tokens and audit ingestion for other services.
+Decisions: [`docs/adr/0012`](../../docs/adr/0012-sign-in-sessions-and-service-identity.md).
+
+Not built yet: open sign-up, email verification, password reset by email, passkeys, SSO,
+the outbox relay to the event bus.
+
+## For other services
+
+```python
+from aadhi_sdk import tokens
+from aadhi_sdk.db import database_from_env
+
+app = create_service("risk", routers=[...], token_verifier=tokens.verifier_from_env())
+db = database_from_env("risk")
+async with db.tenant(principal.tenant_id) as conn:
+    ...  # row-level security applies
+```
+
+- `AADHI_AUTH_JWKS_URL` points at this service's `/v1/auth/jwks`.
+- `tokens.ServiceTokenClient.from_env("risk")` gets the service's own token for a tenant
+  (`AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET`); `tokens.require_service("oms")` guards an
+  endpoint that only another service may call.
+- `aadhi_sdk.db.migrate`, `aadhi_sdk.idempotency` and `aadhi_sdk.testing` (a throwaway
+  PostgreSQL and signed test tokens) are shared; do not write your own.
+
+## Configuration
+
+| Variable | Meaning |
+|---|---|
+| `AADHI_DATABASE_URL` | Connection as `svc_control`. Without it every data endpoint answers 503. |
+| `AADHI_CONTROL_SIGNING_KEY` or `_FILE` | Ed25519 private key (PEM). Required outside development. |
+| `AADHI_CONTROL_RETIRED_KEYS` | JWKS of earlier public keys, during a rotation. |
+| `AADHI_CONTROL_DATA_KEY` or `_FILE` | 32 bytes, base64. Encrypts authenticator secrets. Required outside development. |
+| `AADHI_CONTROL_SERVICE_SECRET_HASHES` | JSON map of service name to the SHA-256 of its secret. |
+| `AADHI_BRAND_FILE` | Path of `brand.json` when the repository layout is not present. |
 
 ## Run
 
 ```
 make contracts
+make dev-up
+export AADHI_DATABASE_URL=postgresql://svc_control@localhost:5432/aadhi_quant
+uv run python -m aadhi_control.cli migrate
+uv run python -m aadhi_control.cli create-workspace --name "My workspace" --kind INDIVIDUAL --admin-email you@example.com
 uv run uvicorn aadhi_control.main:app --reload --port 8000
-uv run pytest services/control
+uv run pytest services/control        # needs local PostgreSQL binaries (initdb, pg_ctl)
 ```

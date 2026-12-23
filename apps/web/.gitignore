@@ -1,0 +1,5 @@
+# Written by scripts/brand.mjs from packages/brand (execution plan rule 9)
+/src/styles/brand.css
+/public/brand/
+/next-env.d.ts
+/.next/
