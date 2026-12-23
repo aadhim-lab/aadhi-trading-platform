@@ -1,0 +1,12 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/brand
+!packages/contracts/ts
+!packages/sdk/ts
+!apps/web
+**/node_modules
+**/.next
+**/coverage
+**/*.tsbuildinfo

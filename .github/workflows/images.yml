@@ -1,0 +1,87 @@
+# Builds the release images of a commit on main and stores them, private, in this
+# repository's container registry: one per service, the web app and the edge proxy, each
+# tagged with the commit (never "latest"), with a software bill of materials, build
+# provenance and a signature. Nothing here deploys: the server pulls a commit's images only
+# when the owner runs platform/server/deploy.sh (docs/runbooks/deploy-and-rollback.md).
+name: Images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write # keyless signing of the images
+
+concurrency:
+  group: images-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.11.32"
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.28.0"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  build:
+    name: Build ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [control, data, ingress, ledger, oms, passport, replay, research, risk, tca, web, edge]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync --all-packages --frozen
+      - run: uv run python packages/contracts/scripts/generate.py python
+      - if: matrix.image == 'edge'
+        run: make edge-routes
+      - if: matrix.image == 'web'
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - if: matrix.image == 'web'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - if: matrix.image == 'web'
+        run: pnpm install --frozen-lockfile && uv run python packages/contracts/scripts/generate.py ts
+      - name: Choose the image recipe
+        id: recipe
+        run: |
+          case "${{ matrix.image }}" in
+            web|edge) echo "file=platform/docker/${{ matrix.image }}.Dockerfile" >> "$GITHUB_OUTPUT" ;;
+            *) echo "file=platform/docker/service.Dockerfile" >> "$GITHUB_OUTPUT" ;;
+          esac
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: push
+        with:
+          context: .
+          file: ${{ steps.recipe.outputs.file }}
+          build-args: |
+            SERVICE=${{ matrix.image }}
+            COMMIT=${{ github.sha }}
+          tags: ${{ steps.recipe.outputs.name }}:${{ github.sha }}
+          push: true
+          sbom: true
+          provenance: mode=max
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign the image
+        run: cosign sign --yes "${{ steps.recipe.outputs.name }}@${{ steps.push.outputs.digest }}"

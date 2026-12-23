@@ -25,6 +25,9 @@ RUN uv venv /opt/venv \
  && uv pip install --python /opt/venv/bin/python --no-cache -r /tmp/requirements.txt \
  && uv pip install --python /opt/venv/bin/python --no-cache --no-deps \
       ./packages/contracts/python ./packages/sdk/python "./services/${SERVICE}"
+# Only this service's migrations go into its image (a service may have none yet).
+RUN mkdir -p /src/migrations \
+ && if [ -d "services/${SERVICE}/migrations" ]; then cp -r "services/${SERVICE}/migrations/." /src/migrations/; fi
 
 FROM python:${PYTHON_VERSION}-slim
 ARG SERVICE
@@ -33,6 +36,11 @@ ENV AADHI_SERVICE=${SERVICE} AADHI_COMMIT=${COMMIT} AADHI_ENV=production \
     PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN groupadd --system --gid 10001 aadhi && useradd --system --uid 10001 --gid aadhi --no-create-home aadhi
 COPY --from=build /opt/venv /opt/venv
+# The brand file (name, domain, notices) and each service's database migrations travel in
+# the image, so a release is one immutable thing and a rollback brings back matching files.
+COPY packages/brand/brand.json /app/brand/brand.json
+COPY --from=build /src/migrations /app/migrations
+ENV AADHI_BRAND_FILE=/app/brand/brand.json AADHI_MIGRATIONS_DIR=/app/migrations
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \

@@ -1320,6 +1320,138 @@
    "calendar": "XBOM",
    "status": "ACTIVE",
    "data_source": "USER_HISTORY"
+  },
+  {
+   "instrument_id": "ins_01mahvcpsyem1bc65524wecksr",
+   "symbol": "BTCINR",
+   "name": "Bitcoin / Indian Rupee",
+   "venue": "COINDCX",
+   "asset_class": "CRYPTO_SPOT",
+   "base_currency": "BTC",
+   "quote_currency": "INR",
+   "isin": null,
+   "tick_size": "0.01",
+   "lot_size": "0.00001",
+   "min_quantity": "0.00001",
+   "min_notional": {
+    "amount": "100",
+    "currency": "INR"
+   },
+   "contract_multiplier": "1",
+   "expiry": null,
+   "calendar": "24x7",
+   "status": "ACTIVE",
+   "data_source": "EXCHANGE_PUBLIC_INTERNAL"
+  },
+  {
+   "instrument_id": "ins_01mahvcpsyem1bc65524weckt0",
+   "symbol": "ETHINR",
+   "name": "Ether / Indian Rupee",
+   "venue": "COINDCX",
+   "asset_class": "CRYPTO_SPOT",
+   "base_currency": "ETH",
+   "quote_currency": "INR",
+   "isin": null,
+   "tick_size": "0.01",
+   "lot_size": "0.0001",
+   "min_quantity": "0.0001",
+   "min_notional": {
+    "amount": "100",
+    "currency": "INR"
+   },
+   "contract_multiplier": "1",
+   "expiry": null,
+   "calendar": "24x7",
+   "status": "ACTIVE",
+   "data_source": "EXCHANGE_PUBLIC_INTERNAL"
+  },
+  {
+   "instrument_id": "ins_01mahvcpsyem1bc65524weckt6",
+   "symbol": "SOLINR",
+   "name": "Solana / Indian Rupee",
+   "venue": "COINDCX",
+   "asset_class": "CRYPTO_SPOT",
+   "base_currency": "SOL",
+   "quote_currency": "INR",
+   "isin": null,
+   "tick_size": "0.01",
+   "lot_size": "0.001",
+   "min_quantity": "0.001",
+   "min_notional": {
+    "amount": "100",
+    "currency": "INR"
+   },
+   "contract_multiplier": "1",
+   "expiry": null,
+   "calendar": "24x7",
+   "status": "ACTIVE",
+   "data_source": "EXCHANGE_PUBLIC_INTERNAL"
+  },
+  {
+   "instrument_id": "ins_01mahvcpsyem1bc65524wecktd",
+   "symbol": "XRPINR",
+   "name": "XRP / Indian Rupee",
+   "venue": "COINDCX",
+   "asset_class": "CRYPTO_SPOT",
+   "base_currency": "XRP",
+   "quote_currency": "INR",
+   "isin": null,
+   "tick_size": "0.0001",
+   "lot_size": "0.1",
+   "min_quantity": "0.1",
+   "min_notional": {
+    "amount": "100",
+    "currency": "INR"
+   },
+   "contract_multiplier": "1",
+   "expiry": null,
+   "calendar": "24x7",
+   "status": "ACTIVE",
+   "data_source": "EXCHANGE_PUBLIC_INTERNAL"
+  },
+  {
+   "instrument_id": "ins_01mahvcpsyem1bc65524wecktr",
+   "symbol": "BTCUSDT",
+   "name": "Bitcoin / Tether",
+   "venue": "COINDCX",
+   "asset_class": "CRYPTO_SPOT",
+   "base_currency": "BTC",
+   "quote_currency": "USDT",
+   "isin": null,
+   "tick_size": "0.01",
+   "lot_size": "0.00001",
+   "min_quantity": "0.00001",
+   "min_notional": {
+    "amount": "1",
+    "currency": "USDT"
+   },
+   "contract_multiplier": "1",
+   "expiry": null,
+   "calendar": "24x7",
+   "status": "ACTIVE",
+   "data_source": "EXCHANGE_PUBLIC_INTERNAL"
+  },
+  {
+   "instrument_id": "ins_01mahvcpsyem1bc65524wecktt",
+   "symbol": "ETHUSDT",
+   "name": "Ether / Tether",
+   "venue": "COINDCX",
+   "asset_class": "CRYPTO_SPOT",
+   "base_currency": "ETH",
+   "quote_currency": "USDT",
+   "isin": null,
+   "tick_size": "0.01",
+   "lot_size": "0.0001",
+   "min_quantity": "0.0001",
+   "min_notional": {
+    "amount": "1",
+    "currency": "USDT"
+   },
+   "contract_multiplier": "1",
+   "expiry": null,
+   "calendar": "24x7",
+   "status": "ACTIVE",
+   "data_source": "EXCHANGE_PUBLIC_INTERNAL"
   }
  ]
 }

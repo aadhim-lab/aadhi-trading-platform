@@ -40,12 +40,14 @@ source = { editable = "adapters/coindcx" }
 dependencies = [
     { name = "aadhi-contracts" },
     { name = "aadhi-sdk" },
+    { name = "httpx" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "aadhi-contracts", editable = "packages/contracts/python" },
     { name = "aadhi-sdk", editable = "packages/sdk/python" },
+    { name = "httpx", specifier = ">=0.27,<1" },
 ]
 
 [[package]]
@@ -121,6 +123,7 @@ name = "aadhi-data"
 version = "0.1.0"
 source = { editable = "services/data" }
 dependencies = [
+    { name = "aadhi-adapter-coindcx" },
     { name = "aadhi-contracts" },
     { name = "aadhi-sdk" },
     { name = "fastapi" },
@@ -129,6 +132,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aadhi-adapter-coindcx", editable = "adapters/coindcx" },
     { name = "aadhi-contracts", editable = "packages/contracts/python" },
     { name = "aadhi-sdk", editable = "packages/sdk/python" },
     { name = "fastapi", specifier = ">=0.115,<1" },
