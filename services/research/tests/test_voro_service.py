@@ -441,3 +441,24 @@ def test_voro_has_no_way_to_reach_an_order() -> None:
         assert forbidden not in source, forbidden
     posts = [line for line in source.splitlines() if ".post(" in line and "router" not in line]
     assert len(posts) == 1, "the only call VORO makes is to the Passport service"
+
+
+def test_an_nse_candidate_is_costed_at_the_published_rates_and_says_so(world: World) -> None:
+    evidence = world.submit(world.submission(venue_id="NSE")).json()
+    candidate = evidence["candidate"]
+    assert candidate["decision_code"] == "PROPOSED", candidate["reason_codes"]
+    assert candidate["assumptions_id"] == "zerodha-equity@2026-12-23+slippage-assumed@1"
+    costs = candidate["cost_breakdown"]
+    assert costs["fee_schedule_version"] == candidate["assumptions_id"]
+    assert (costs["brokerage"], costs["depository"]) == ("0.00", "13.00")
+    assert "Not confirmed by the account owner" in evidence["cost_basis"]
+    assert "An estimate" in evidence["cost_basis"]
+    models.DecisionEvidence.model_validate(evidence)
+    # Read back later, the evidence still carries where the rates came from.
+    again = world.get(f"/v1/opportunities/{candidate['candidate_id']}/evidence").json()
+    assert again["cost_basis"] == evidence["cost_basis"]
+
+    paper = world.submit(world.submission()).json()
+    assert paper["candidate"]["assumptions_id"] == "paper-assumed@1"
+    assert paper["cost_basis"].startswith("Assumed")
+    assert paper["candidate"]["cost_breakdown"].get("depository") is None

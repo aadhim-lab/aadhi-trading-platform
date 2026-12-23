@@ -23,7 +23,9 @@ from aadhi_research.voro.policy import VoroPolicy
 __all__ = ["CHECKLIST_VERSION", "VALIDATOR_IDENTITY", "attest"]
 
 VALIDATOR_IDENTITY: Final = "voro-validator@1"
-CHECKLIST_VERSION: Final = "voro-checks@1"
+CHECKLIST_VERSION: Final = "voro-checks@2"
+"""@2 counts the depository charge, where a venue's schedule has one, in the total. A record
+without that line is checked exactly as under @1."""
 ATTESTATION_TTL: Final = timedelta(seconds=60)
 _UNHASHED: Final = frozenset(
     {"candidate_hash", "validator_result", "decision_code", "decision_reason", "reason_codes"}
@@ -32,6 +34,8 @@ _COST_PARTS: Final = (
     "brokerage", "exchange_fees", "taxes", "stamp_duty", "regulatory_fees",
     "spread", "slippage", "funding", "fx",
 )  # fmt: skip
+_OPTIONAL_COST_PARTS: Final = ("depository",)
+"""Charged on some venues only. Counted when the record has them."""
 _SIMULATED_MODES: Final = frozenset({"RESEARCH", "PAPER"})
 
 
@@ -78,8 +82,13 @@ def _findings(candidate: Mapping[str, Any], policy: VoroPolicy, now: datetime) -
     total: Decimal | None = None
     if cost is not None:
         parts = [Decimal(cost[name]) for name in _COST_PARTS if cost.get(name) is not None]
+        extra = [Decimal(cost[name]) for name in _OPTIONAL_COST_PARTS if cost.get(name) is not None]
         total = Decimal(cost["total"])
-        if len(parts) != len(_COST_PARTS) or any(p < 0 for p in parts) or sum(parts) != total:
+        if (
+            len(parts) != len(_COST_PARTS)
+            or any(p < 0 for p in [*parts, *extra])
+            or sum(parts) + sum(extra) != total
+        ):
             fail()
         if cost.get("currency") != currency:
             fail()

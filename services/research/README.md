@@ -38,6 +38,16 @@ The only fee schedule so far is `paper-assumed@1`: assumed, deliberately high co
 simulated venue, not any broker's tariff. A venue's own schedule is added to `ScheduleBook`
 when that venue is connected. 
 
+A candidate for venue `NSE` or `BSE` (shares and ETFs, in INR) is costed from the shared
+published schedule in `aadhi_sdk.fees`, the same one cost analysis uses, so both show the
+same charges for the same trade. A candidate does not say whether it is held overnight, so
+it is costed as a delivery trade bought and sold again, the dearer case, with the
+depository charge on the sale as its own line. Slippage is not a published rate and stays
+assumed; the recorded version names both (`zerodha-equity@2026-12-23+slippage-assumed@1`).
+The rates are read from the broker's public page and are not confirmed by the account
+owner. The evidence says so in `cost_basis`. A trade the published schedule does not cover
+(derivatives, another currency) gets no estimate, never zero. 
+
 VORO calls the Passport service at `AADHI_PASSPORT_URL` with this service's own token, which
 it gets from the control service (`AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET`). If any of the
 three is missing it refuses every submission. Only the strategy runtime's token

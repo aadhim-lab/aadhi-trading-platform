@@ -24,7 +24,7 @@ from aadhi_sdk.service import trace_id
 from aadhi_sdk.tokens import service_scope
 
 from aadhi_research.voro import validator
-from aadhi_research.voro.costs import ScheduleBook
+from aadhi_research.voro.costs import ScheduleBook, basis_of
 from aadhi_research.voro.engine import evaluate, wire_time
 from aadhi_research.voro.policy import PolicyBook
 from aadhi_research.voro.ports import (
@@ -255,6 +255,9 @@ class VoroService:
             "attestation": draft["attestation"],
             "risk_decision": None,
             "plain_reason": plain_reason(draft["final"]),
+            "cost_basis": basis_of(
+                str(draft["final"]["venue_ids"][0]), draft["final"].get("assumptions_id")
+            ),
             "simulated": True,
         }
         await self._store.complete(
