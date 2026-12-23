@@ -1137,6 +1137,33 @@ abstract final class Strings {
     api.AbsenceReason.UNVERIFIABLE => 'Cannot be checked',
   };
 
+  // Where an account stands against its loss limits.
+
+  static String todayAgainstLimits(String account) => 'Today against the limits: $account';
+  static const dayResult = 'Result of the day';
+  static const dayLoss = 'Loss of the day';
+  static const fallFromPeak = 'Fall from the peak';
+  static String ofLimit(String used, String limit) => '$used of $limit';
+  static String riskDaySince(DateTime start, String zone) => 'The risk day began ${moment(start)} ($zone).';
+
+  static String riskState(api.RiskStatusStateEnum state) => switch (state) {
+    api.RiskStatusStateEnum.OK => 'Within the limits',
+    api.RiskStatusStateEnum.NEAR_LIMIT => 'Near a limit',
+    api.RiskStatusStateEnum.REACHED => 'Limit reached',
+    _ => 'Not known',
+  };
+
+  static String riskStateDetail(api.RiskStatusStateEnum state) => switch (state) {
+    api.RiskStatusStateEnum.NEAR_LIMIT => '80% or more of a loss limit is used.',
+    api.RiskStatusStateEnum.REACHED => 'Orders that add risk are refused.',
+    _ => 'Orders that add risk are refused until the figures are known.',
+  };
+
+  static String riskUnknown(api.RiskStatusUnknownReasonEnum reason) => switch (reason) {
+    api.RiskStatusUnknownReasonEnum.ACCOUNT_VALUE_UNAVAILABLE => 'What the account is worth cannot be read now.',
+    _ => 'The account holds a currency the limits cannot be measured in.',
+  };
+
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {
     final utc = time.toUtc().toIso8601String();

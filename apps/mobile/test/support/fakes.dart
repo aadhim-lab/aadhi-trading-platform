@@ -119,6 +119,7 @@ class FakeServer {
   /// The risk service: stops in the order made, limits, mandates and decisions.
   List<Map<String, dynamic>> halts = [];
   Map<String, dynamic>? riskPolicy = riskPolicyJson();
+  Map<String, dynamic> riskStatus = riskStatusJson();
   Map<String, String>? refusedLimit;
   List<Map<String, dynamic>> mandates = [];
   List<Map<String, dynamic>> decisions = [];
@@ -374,6 +375,9 @@ class FakeServer {
         ];
         return _json(200, halts.first);
       }
+      if (path.startsWith('/v1/risk/status/')) {
+        return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskStatus);
+      }
       if (path == '/v1/risk/events') return _json(200, {'items': decisions, 'next_cursor': null});
       if (path == '/v1/mandates' && posted) {
         final proposer = (me['user'] as Map)['user_id'] as String;
@@ -514,6 +518,32 @@ const testBaseUrl = 'https://api.test';
     clock: clock,
   );
   return (session: session, server: server, store: store, auth: auth);
+}
+
+Map<String, dynamic> riskStatusJson({
+  String state = 'OK',
+  String? unknown,
+  String result = '-1200.00',
+  String loss = '1200.00',
+}) {
+  Map<String, dynamic>? inr(String amount) => unknown == null ? {'amount': amount, 'currency': 'INR'} : null;
+  return {
+    'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+    'state': state,
+    'unknown_reason': unknown,
+    'policy_version': 3,
+    'day_start': '2026-12-22T18:30:00Z',
+    'time_zone': 'Asia/Kolkata',
+    'day_start_equity': inr('500000.00'),
+    'equity': inr('498800.00'),
+    'day_pnl': inr(result),
+    'daily_loss': inr(loss),
+    'max_daily_loss': {'amount': '15000.00', 'currency': 'INR'},
+    'drawdown_pct': unknown == null ? '0.24' : null,
+    'max_drawdown_pct': '10',
+    'as_of': '2026-12-23T10:00:00Z',
+    'simulated': true,
+  };
 }
 
 Map<String, dynamic> meJson({bool liveTradingEnabled = false}) => {

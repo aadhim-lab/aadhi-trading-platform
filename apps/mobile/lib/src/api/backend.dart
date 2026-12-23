@@ -296,6 +296,16 @@ class Backend {
     }
   }
 
+  /// Today's loss and the fall from the peak against the limits, or null when none were ever set.
+  Future<api.RiskStatus?> riskStatus(String accountId) async {
+    try {
+      return await _signedIn(() => _risk.getRiskStatus(accountId));
+    } on ApiFailure catch (failure) {
+      if (failure.isNotFound) return null;
+      rethrow;
+    }
+  }
+
   /// [version] is the version being replaced, 0 for the first. The server refuses the change
   /// when someone else has changed the limits since.
   Future<api.RiskPolicy> updateRiskPolicy(
