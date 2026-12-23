@@ -149,6 +149,23 @@ class Backend {
     ),
   );
 
+  /// Opens an account on the simulated venue, with simulated money.
+  Future<api.Account> createPaperAccount({
+    required String name,
+    required api.Money startingCash,
+    required String key,
+  }) => _signedIn(
+    () => _control.createAccount(
+      key,
+      api.AccountCreate(
+        name: name,
+        kind: api.AccountKind.PAPER,
+        baseCurrency: startingCash.currency,
+        startingCash: startingCash,
+      ),
+    ),
+  );
+
   /// Uploads a tradebook to be read. Nothing is added to the account until [confirmImport].
   Future<api.ImportJob> createImport({
     required String accountId,

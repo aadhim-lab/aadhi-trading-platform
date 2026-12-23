@@ -75,5 +75,4 @@ signing outside the repository (`android/key.properties` for Android, which is i
   email and password, authenticator code or recovery code, first-time authenticator setup,
   renewal with single-use refresh tokens, and sign-out that revokes the session on the server.
 - Signed store builds, which wait for the Google and Apple developer accounts.
-- Opening a paper account in the app; the web app can.
 - Charts, strategy and Passport sections.

@@ -227,7 +227,10 @@ class FakeServer {
         if (!authorised) return _problem(401);
         if (request.method == 'POST') {
           final account = opened.putIfAbsent(key!, () {
-            final created = importedAccountJson(name: body['name'] as String);
+            final name = body['name'] as String;
+            final created = body['kind'] == 'PAPER'
+                ? {...accountJson(name: name), 'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2t'}
+                : importedAccountJson(name: name);
             accounts = [...accounts, created];
             tokensWithoutAccount.add(validAccess);
             return created;

@@ -180,6 +180,15 @@ abstract final class Strings {
   static const totalQuantity = 'Total quantity';
   static const changeNotConfirmed =
       'No answer came back, so the change may or may not have been made. Go back and look at your orders before changing anything again.';
+  static const newPaperAccount = 'New paper account';
+  static const name = 'Name';
+  static const currency = 'Currency';
+  static const startingCash = 'Starting cash';
+  static const startingCashDetail = 'Simulated money. It is not real and cannot be withdrawn.';
+  static const createAccount = 'Create account';
+  static const limitsNext = 'Orders are refused until the account has risk limits. Set them on the Risk screen.';
+  static String decimalPlaces(String currency, int places) =>
+      places == 0 ? '$currency has no decimal places.' : '$currency has at most $places decimal places.';
   static const noPaperAccount = 'You have no paper account yet';
   static const noPaperAccountDetail =
       'Orders are placed from a paper account, on a simulated venue with simulated money.';
