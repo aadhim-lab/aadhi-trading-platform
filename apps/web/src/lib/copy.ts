@@ -12,6 +12,7 @@ export const copy = {
   trade: "Trade",
   portfolio: "Portfolio",
   strategies: "Strategies",
+  opportunities: "Opportunities",
   importTrades: "Import trades",
   costs: "Costs",
   more: "More",

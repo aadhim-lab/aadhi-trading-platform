@@ -836,3 +836,32 @@ export function useCreateBacktest() {
     },
   });
 }
+
+export function useOpportunities(accountId: string, decision: Schemas["DecisionCode"] | "") {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["opportunities", accountId, decision] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["OpportunityPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/opportunities", {
+          params: {
+            query: { account_id: accountId, limit: 50, ...(decision ? { decision_code: decision } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+          signal,
+        }),
+      ),
+  });
+}
+
+/** Everything behind one evaluated idea. It never changes once recorded. */
+export function useOpportunity(candidateId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["opportunity", candidateId] as const,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/opportunities/{candidate_id}/evidence", { params: { path: { candidate_id: candidateId } }, signal })),
+  });
+}

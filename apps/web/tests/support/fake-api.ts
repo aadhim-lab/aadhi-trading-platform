@@ -87,6 +87,7 @@ export interface FakeState {
   costSummaries: Record<string, S["TcaSummary"]>;
   costReports: Record<string, S["TcaReport"][]>;
   strategies: S["Strategy"][];
+  opportunities: S["DecisionEvidence"][];
   templates: S["StrategyTemplate"][];
   costModels: S["CostModel"][];
   backtests: S["Backtest"][];
@@ -280,6 +281,7 @@ export function seed(): FakeState {
     costSummaries: {},
     costReports: {},
     strategies: [],
+    opportunities: [],
     templates: [],
     costModels: [],
     backtests: [],
@@ -771,6 +773,16 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/tca/orders" && method === "GET") {
         return json({ items: state.costReports[url.searchParams.get("account_id") ?? ""] ?? [] } satisfies S["TcaReportPage"]);
+      }
+      if (path === "/v1/opportunities" && method === "GET") {
+        const account = url.searchParams.get("account_id");
+        const code = url.searchParams.get("decision_code");
+        const items = state.opportunities.map((item) => item.candidate).filter((item) => item.account_scope === account && (!code || item.decision_code === code));
+        return json({ items } satisfies S["OpportunityPage"]);
+      }
+      if ((found = match(/^\/v1\/opportunities\/([^/]+)\/evidence$/)) && method === "GET") {
+        const evidence = state.opportunities.find((item) => item.candidate.candidate_id === found![1]);
+        return evidence ? json(evidence) : problem(404, "NOT_FOUND", "Opportunity not found");
       }
       if (path === "/v1/strategy-templates" && method === "GET") return json({ items: state.templates } satisfies S["StrategyTemplateList"]);
       if (path === "/v1/cost-models" && method === "GET") return json({ items: state.costModels } satisfies S["CostModelList"]);
