@@ -102,7 +102,7 @@ describe("app shell (V3-03.12)", () => {
     expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Home", "Markets", "Trade", "Portfolio"]);
     await user.click(within(tabs).getByRole("button", { name: "More" }));
     const sheet = screen.getByRole("dialog", { name: "More" });
-    expect(within(sheet).getAllByRole("link").map((link) => link.textContent)).toEqual(["Strategies", "Accounts", "Costs", "Risk", "People", "Audit trail", "Settings"]);
+    expect(within(sheet).getAllByRole("link").map((link) => link.textContent)).toEqual(["Strategies", "Accounts", "Costs", "Reports", "Risk", "People", "Audit trail", "Settings"]);
   });
 
   it("says on every screen when trading is stopped", async () => {

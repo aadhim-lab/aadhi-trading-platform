@@ -90,6 +90,9 @@ export function StrategiesScreen() {
       <PageHeader title={copy.strategies}>
         <span>Write trading rules and test them on past prices before they go anywhere near an account.</span>
         {rows.length > 0 ? start : null}
+        <Link href="/strategies/opportunities" className={buttonClass("secondary")}>
+          {copy.opportunities}
+        </Link>
       </PageHeader>
       <Card flush>
         {strategies.isPending ? (
