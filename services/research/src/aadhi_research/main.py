@@ -17,8 +17,10 @@ from aadhi_research.voro.api import build_router as build_voro_router
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import (
     CandidateStore,
+    HttpMarketPort,
     HttpPassportPort,
     InMemoryCandidateStore,
+    MarketPort,
     PassportPort,
     UnconfiguredPassport,
 )
@@ -27,6 +29,8 @@ from aadhi_research.voro.service import VoroService
 SERVICE = "research"
 _LOCAL_ENVIRONMENTS = {"development", "test"}
 PASSPORT_URL_ENV = "AADHI_PASSPORT_URL"
+DATA_URL_ENV = "AADHI_DATA_SERVICE_URL"
+DEFAULT_DATA_URL = "http://data:8000"
 
 
 def store_from_env() -> CandidateStore | None:
@@ -53,6 +57,20 @@ def passport_from_env() -> tuple[PassportPort, httpx.AsyncClient | None]:
     return HttpPassportPort(client, tokens.token_for), client
 
 
+def market_from_env() -> tuple[MarketPort | None, httpx.AsyncClient | None]:
+    """The market data service, read with this service's own token. It is connected
+    whenever this service has an identity (``AADHI_CONTROL_URL``, ``AADHI_SERVICE_SECRET``),
+    at ``AADHI_DATA_SERVICE_URL`` or the default address. VORO then prices every candidate
+    against the quote served there. Without an identity, as in a unit test, VORO uses the
+    quote sent with the candidate."""
+    tokens = ServiceTokenClient.from_env(SERVICE)
+    if tokens is None:
+        return None, None
+    url = os.environ.get(DATA_URL_ENV, "").strip() or DEFAULT_DATA_URL
+    client = httpx.AsyncClient(base_url=url, timeout=3.0)
+    return HttpMarketPort(client, tokens.token_for), client
+
+
 def create_app(
     *, voro: VoroService | None = None, token_verifier: TokenVerifier | None = None
 ) -> FastAPI:
@@ -63,6 +81,7 @@ def create_app(
     (``store_from_env``, ``passport_from_env``). If it has no store or no Passport service
     it refuses every submission."""
     client: httpx.AsyncClient | None = None
+    market_client: httpx.AsyncClient | None = None
     store: CandidateStore | None = None
     configured = voro is not None
     if voro is None:
@@ -70,7 +89,8 @@ def create_app(
         passport, client = passport_from_env()
         if store is None:
             passport = UnconfiguredPassport()
-        voro = VoroService(store or InMemoryCandidateStore(), passport)
+        market, market_client = market_from_env()
+        voro = VoroService(store or InMemoryCandidateStore(), passport, market=market)
     voro_service = voro
 
     async def store_ready() -> bool:
@@ -87,8 +107,9 @@ def create_app(
         token_verifier=token_verifier or verifier_from_env(),
     )
     app.state.voro = voro_service
-    if client is not None:
-        app.router.on_shutdown.append(client.aclose)
+    for opened in (client, market_client):
+        if opened is not None:
+            app.router.on_shutdown.append(opened.aclose)
     if isinstance(store, PostgresCandidateStore):
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
         attach_relay(app, relay_from_env(SERVICE, store.database))

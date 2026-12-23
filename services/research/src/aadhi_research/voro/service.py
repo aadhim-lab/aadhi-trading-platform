@@ -30,6 +30,8 @@ from aadhi_research.voro.policy import PolicyBook
 from aadhi_research.voro.ports import (
     CandidateStore,
     IdempotencyMismatch,
+    MarketPort,
+    MarketUnavailable,
     PassportPort,
     PassportUnavailable,
 )
@@ -88,9 +90,14 @@ class VoroService:
         policies: PolicyBook | None = None,
         schedules: ScheduleBook | None = None,
         clock: Callable[[], datetime] = _utc_now,
+        market: MarketPort | None = None,
     ) -> None:
+        """With ``market``, VORO prices every candidate against the quote the market data
+        service serves and ignores any quote the submitter sent. Without it, the
+        submitter's quote is used."""
         self._store = store
         self._passport = passport
+        self._market = market
         self._policies = policies or PolicyBook()
         self._schedules = schedules or ScheduleBook()
         self._clock = clock
@@ -220,6 +227,15 @@ class VoroService:
             raise ApiError.forbidden("Only the strategy runtime may submit an opportunity.")
         tenant_id = principal.tenant_id
         request_hash = sha256_hex(sub.model_dump(mode="json"))
+        if self._market is not None:
+            try:
+                served = await self._market.quote(tenant_id, sub.instrument_id)
+            except MarketUnavailable as exc:
+                # Fail closed, and record nothing: the caller may try again.
+                log.warning("market data not available", extra={"fields": {"why": str(exc)}})
+                raise ApiError.dependency_unavailable("Market data") from None
+            # No quote served means no quote: VORO then declines for incomplete evidence.
+            sub = sub.model_copy(update={"quote": served})
         try:
             draft = await self._store.begin(
                 tenant_id, idempotency_key, request_hash, self._draft(tenant_id, sub)

@@ -157,7 +157,11 @@ def evaluate(
             reason(R.INCOMPLETE_EVIDENCE)
         else:
             age = now - quote.as_of
-            stale = age > timedelta(seconds=policy.max_quote_age_seconds) or age < -CLOCK_SKEW
+            stale = (
+                bool(quote.stale)
+                or age > timedelta(seconds=policy.max_quote_age_seconds)
+                or age < -CLOCK_SKEW
+            )
             if stale:
                 reason(R.STALE_DATA)
         for name in cost.missing:
