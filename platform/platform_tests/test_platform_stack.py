@@ -315,5 +315,9 @@ def test_event_routes_reach_an_internal_operation_of_a_service_in_the_stack(
             "trade.fill/v1",
             "account.opened/v1",
         } <= set(routes)
+        # Cost analysis hears of every trade, fill and order state (services/tca).
+        tca = "http://tca:8000/internal/v1/tca/events"
+        for topic in ("import.trade/v1", "import.applied/v1", "trade.fill/v1", "order.state/v1"):
+            assert tca in routes[topic], topic
         assert set(routes) <= declared
         assert {url for urls in routes.values() for url in urls} <= intakes
