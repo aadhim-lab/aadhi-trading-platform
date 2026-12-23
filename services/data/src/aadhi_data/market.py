@@ -15,6 +15,7 @@ from aadhi_sdk.errors import ApiError
 
 from aadhi_data.calendars import get_calendar
 from aadhi_data.clock import Clock, system_clock
+from aadhi_data.connectors import CapabilityTable
 from aadhi_data.entitlements import visible_sources
 from aadhi_data.instruments import InstrumentMaster
 from aadhi_data.quality import QualityMonitor
@@ -59,6 +60,7 @@ class MarketService:
         self._registry: Registry = registry or MemoryRegistry()
         self._master = master
         self._feeds = feeds
+        self._capabilities = CapabilityTable(master, feeds)
         self._monitor = monitor
         self._clock = clock
 
@@ -77,6 +79,9 @@ class MarketService:
             # The same answer for "does not exist" and "not yours to see".
             raise ApiError.not_found("Instrument")
         return instrument
+
+    def list_connectors(self, principal: Principal) -> models.ConnectorList:
+        return self._capabilities.visible(principal)
 
     async def list_instruments(
         self,
@@ -186,6 +191,8 @@ class MarketService:
         if len(instrument_ids) > 100:
             raise ApiError.validation("At most 100 instruments per request.")
         instruments = [await self._visible(principal, i) for i in dict.fromkeys(instrument_ids)]
+        for instrument in instruments:
+            self._capabilities.require(instrument)
         await self.refresh(instruments)
         now = self._clock()
         items = []
@@ -222,6 +229,7 @@ class MarketService:
         limit: int,
     ) -> models.CandlePage:
         instrument = await self._visible(principal, instrument_id)
+        self._capabilities.require(instrument, interval)
         if end <= start:
             raise ApiError.validation("'to' must be after 'from'.")
         if end - start > MAX_CANDLE_RANGE:

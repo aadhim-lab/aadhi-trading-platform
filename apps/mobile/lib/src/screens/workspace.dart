@@ -10,6 +10,8 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../imports/tradebook_picker.dart';
 import '../reports/file_sharer.dart';
+import '../risk/authority.dart';
+import 'audit.dart';
 import 'change_password.dart';
 import 'costs.dart';
 import 'emergency_stop.dart';
@@ -17,6 +19,7 @@ import 'import_trades.dart';
 import 'markets.dart';
 import 'new_account.dart';
 import 'opportunities.dart';
+import 'people.dart';
 import 'portfolio.dart';
 import 'reports.dart';
 import 'risk.dart';
@@ -140,6 +143,24 @@ class _WorkspaceState extends State<Workspace> {
                   child: ReportsSection(session: session, sharer: widget.sharer),
                 ),
               ),
+              onPeople: (session.me?.managesPeople ?? false)
+                  ? () => _open(
+                      SectionScreen(
+                        title: Strings.people,
+                        session: session,
+                        child: PeopleSection(session: session),
+                      ),
+                    )
+                  : null,
+              onAudit: (session.me?.readsAudit ?? false)
+                  ? () => _open(
+                      SectionScreen(
+                        title: Strings.audit,
+                        session: session,
+                        child: AuditSection(session: session),
+                      ),
+                    )
+                  : null,
               onSettings: () => _open(
                 SectionScreen(
                   title: Strings.settings,
@@ -205,6 +226,8 @@ class _MoreSection extends StatelessWidget {
     required this.onOpportunities,
     required this.onCosts,
     required this.onReports,
+    required this.onPeople,
+    required this.onAudit,
     required this.onSettings,
   });
 
@@ -214,6 +237,10 @@ class _MoreSection extends StatelessWidget {
   final VoidCallback onOpportunities;
   final VoidCallback onCosts;
   final VoidCallback onReports;
+
+  /// Null for a person whose roles do not include it.
+  final VoidCallback? onPeople;
+  final VoidCallback? onAudit;
   final VoidCallback onSettings;
 
   @override
@@ -226,9 +253,12 @@ class _MoreSection extends StatelessWidget {
         (Icons.lightbulb_outline, Strings.opportunities, onOpportunities),
         (Icons.receipt_long_outlined, Strings.costs, onCosts),
         (Icons.description_outlined, Strings.reports, onReports),
+        (Icons.people_outline, Strings.people, onPeople),
+        (Icons.history_edu_outlined, Strings.audit, onAudit),
         (Icons.settings_outlined, Strings.settings, onSettings),
       ])
-        ListTile(leading: Icon(icon), title: Text(label), trailing: const Icon(Icons.chevron_right), onTap: open),
+        if (open != null)
+          ListTile(leading: Icon(icon), title: Text(label), trailing: const Icon(Icons.chevron_right), onTap: open),
     ],
   );
 }

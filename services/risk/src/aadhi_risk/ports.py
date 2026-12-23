@@ -25,18 +25,25 @@ from pydantic import ValidationError
 
 __all__ = [
     "AccountValue",
+    "AuditTrail",
     "DecisionRecord",
+    "HttpAuditTrail",
     "HttpDecisionRecord",
     "HttpMarketView",
     "HttpPortfolioView",
     "MarketView",
     "PortfolioView",
+    "Refused",
     "Unavailable",
 ]
 
 
 class Unavailable(Exception):
     """The other service could not answer. Never treated as permission."""
+
+
+class Refused(Exception):
+    """The other service answered, and the answer was no."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,3 +208,34 @@ class HttpDecisionRecord(_ServiceClient):
         if not signed.get("signature") or not signed.get("event_hash"):
             raise Unavailable(f"{path}: the event came back unsigned")
         return signed
+
+
+class AuditTrail(Protocol):
+    async def record(self, tenant_id: str, draft: dict[str, Any], *, key: str) -> None:
+        """Append one record to the tenant's audit trail. Raises ``Unavailable`` when the
+        trail cannot be reached and ``Refused`` when it will not take the record."""
+        ...
+
+
+class HttpAuditTrail(_ServiceClient):
+    """Control service: ``POST /internal/v1/audit/events`` with the risk service's token."""
+
+    async def record(self, tenant_id: str, draft: dict[str, Any], *, key: str) -> None:
+        path = "/internal/v1/audit/events"
+        try:
+            token = await self._tokens.token_for(tenant_id)
+            async with httpx.AsyncClient(
+                base_url=self._base_url, timeout=self._timeout, transport=self._transport
+            ) as client:
+                response = await client.post(
+                    path,
+                    json=draft,
+                    headers={"Authorization": f"Bearer {token}", "Idempotency-Key": key},
+                )
+        except (httpx.HTTPError, ApiError) as exc:
+            raise Unavailable(path) from exc
+        if response.status_code in (200, 201):
+            return
+        if response.status_code in (400, 403, 404, 409, 422):
+            raise Refused(f"{path}: {response.status_code}")
+        raise Unavailable(f"{path}: {response.status_code}")

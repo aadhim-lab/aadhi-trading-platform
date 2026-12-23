@@ -8,6 +8,7 @@ import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/account_chooser.dart';
 import '../widgets/brand_widgets.dart';
+import '../widgets/day_row.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/loader_card.dart';
 
@@ -131,17 +132,6 @@ class _ReportsState extends State<_Reports> {
     });
   }
 
-  Future<void> _pick(DateTime? current, ValueChanged<DateTime?> chosen) async {
-    final now = DateTime.now().toUtc();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: current ?? DateTime.utc(now.year, now.month, now.day),
-      firstDate: DateTime.utc(2000),
-      lastDate: DateTime.utc(now.year, now.month, now.day),
-    );
-    if (mounted && picked != null) setState(() => chosen(DateTime.utc(picked.year, picked.month, picked.day)));
-  }
-
   @override
   Widget build(BuildContext context) => RefreshIndicator(
     onRefresh: _reports.load,
@@ -207,8 +197,8 @@ class _ReportsState extends State<_Reports> {
           onChanged: busy ? null : (format) => setState(() => _format = format ?? _format),
         ),
         const SizedBox(height: 8),
-        _dayRow(Strings.firstDay, _from, (day) => _from = day, enabled: !busy),
-        _dayRow(Strings.lastDay, _to, (day) => _to = day, enabled: !busy),
+        DayRow(Strings.firstDay, _from, busy ? null : (day) => setState(() => _from = day), clearable: true),
+        DayRow(Strings.lastDay, _to, busy ? null : (day) => setState(() => _to = day), clearable: true),
         if (!_daysOk) Text(Strings.daysWrong, style: TextStyle(color: theme.colorScheme.error)),
         Text(Strings.daysNote, style: theme.textTheme.bodySmall),
         if (_submission.failure != null) FailureView(failure: _submission.failure!, compact: true),
@@ -218,19 +208,6 @@ class _ReportsState extends State<_Reports> {
       ],
     );
   }
-
-  Widget _dayRow(String label, DateTime? value, ValueChanged<DateTime?> chosen, {required bool enabled}) => Row(
-    children: [
-      Expanded(child: Text(label)),
-      if (value != null)
-        TextButton(onPressed: enabled ? () => setState(() => chosen(null)) : null, child: const Text(Strings.clearDay)),
-      OutlinedButton(
-        key: ValueKey(label),
-        onPressed: enabled ? () => _pick(value, chosen) : null,
-        child: Text(value == null ? Strings.anyDay : Strings.day(value)),
-      ),
-    ],
-  );
 
   Widget _list(BuildContext context, api.ReportPage page, Map<String, String> names) {
     final theme = Theme.of(context);

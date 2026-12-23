@@ -19,6 +19,7 @@ from aadhi_sdk.ids import new_id
 from fastapi import APIRouter, Header, Request, Response
 from psycopg.types.json import Jsonb
 
+from aadhi_risk import audit
 from aadhi_risk import limits as limit_rules
 from aadhi_risk.context import LIMIT_SETTERS, RiskDep, require_id, require_user, sees_account
 
@@ -133,6 +134,12 @@ async def update_risk_policy(
         if row is None:
             raise RuntimeError("the policy was not stored")
         policy = policy_model(row)
+        await audit.note(
+            conn, risk, principal, action="risk.policy.changed", resource_type="risk_policy",
+            resource_id=account_id,
+            before={"version": version, "limits": current["limits"]} if current else None,
+            after={"version": version + 1, "policy_id": row["policy_id"], "limits": row["limits"]},
+        )  # fmt: skip
         response = await idempotency.complete(conn, tenant, key, 200, policy)
     response.headers["ETag"] = _etag(policy.version)
     return response
