@@ -80,6 +80,7 @@ def generate_python(doc: dict[str, Any], registry: dict[str, Any]) -> None:
             "--use-double-quotes",
             "--field-constraints",
             "--disable-timestamp",
+            "--strict-nullable",
         ]
     )  # fmt: skip
     text = models.read_text(encoding="utf-8")
