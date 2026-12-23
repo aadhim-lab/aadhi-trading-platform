@@ -1,0 +1,39 @@
+import type { Schemas } from "@aadhi/contracts";
+import { House, ScrollText, Settings, ShieldAlert, Wallet, type LucideIcon } from "lucide-react";
+import type { Route } from "next";
+import { copy } from "@/lib/copy";
+
+type Role = Schemas["Role"];
+
+export interface NavItem {
+  href: Route;
+  label: string;
+  icon: LucideIcon;
+  /** Shown only to these roles. The server enforces access; this only hides what would be refused. */
+  roles?: readonly Role[];
+}
+
+/**
+ * One list drives the side bar on a desktop and the tab bar on a phone. A section is added
+ * here when its screen works against the real service, not before.
+ */
+export const NAV: readonly NavItem[] = [
+  { href: "/", label: copy.home, icon: House },
+  { href: "/accounts", label: copy.accounts, icon: Wallet },
+  { href: "/risk", label: copy.risk, icon: ShieldAlert },
+  {
+    href: "/audit",
+    label: copy.audit,
+    icon: ScrollText,
+    roles: ["TENANT_ADMIN", "COMPLIANCE_OFFICER", "RISK_OFFICER", "PLATFORM_SUPPORT"],
+  },
+  { href: "/settings", label: copy.settings, icon: Settings },
+];
+
+export function visibleNav(roles: readonly Role[] | undefined): readonly NavItem[] {
+  return NAV.filter((item) => !item.roles || item.roles.some((role) => roles?.includes(role)));
+}
+
+export function isCurrent(href: string, pathname: string): boolean {
+  return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+}
