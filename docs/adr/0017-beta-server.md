@@ -14,9 +14,11 @@ must stay completely separate from the existing AADHI servers (rule 8).
 
 **One server, Docker Compose, images by commit.** `platform/compose/docker-compose.server.yml`
 runs the edge, the web app, the ten services, PostgreSQL, Redis, Redpanda and monitoring.
-The pipeline builds one image per service, the web app and the edge for every commit on
-`main`, tagged with the commit, with a bill of materials, provenance and a signature, in the
-repository's private registry. The brand file and each service's migrations are inside its
+Before a deployment the pipeline builds one image per service, the web app and the edge from
+the newest commit on `main`, tagged with the commit, with a bill of materials, provenance and
+a signature, in the repository's
+registry (public, like the code). It is started by hand, because most commits
+are never deployed. The brand file and each service's migrations are inside its
 image, so a release is one immutable set.
 
 **A person deploys.** Nothing in the pipeline reaches the server. The owner or operator runs
