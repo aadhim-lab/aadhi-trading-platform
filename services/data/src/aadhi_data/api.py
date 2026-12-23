@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from aadhi_contracts import models
@@ -13,10 +13,12 @@ from aadhi_sdk.idempotency import key_of
 from fastapi import APIRouter, Header, Query, Request, Response
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
 
+from aadhi_data.corporate_actions import CorporateActions
 from aadhi_data.market import MarketService
+from aadhi_data.news import NewsService
 from aadhi_data.personal import PersonalService
 
-__all__ = ["build_personal_router", "build_router"]
+__all__ = ["build_actions_router", "build_news_router", "build_personal_router", "build_router"]
 
 _IDS = TypeAdapter(list[IdStr])
 
@@ -75,6 +77,30 @@ def build_router(service: MarketService) -> APIRouter:
                 "instrument_ids must be a comma-separated list of IDs."
             ) from None
         return await service.get_quotes(principal, ids)
+
+    @router.get(
+        "/candles/compare",
+        response_model=models.CandleSeriesSet,
+        operation_id="getCandleSeries",
+    )
+    async def get_candle_series(
+        principal: CurrentPrincipal,
+        instrument_ids: Annotated[str, Query(max_length=400)],
+        interval: models.CandleInterval,
+        start: Annotated[AwareDatetime, Query(alias="from")],
+        end: Annotated[AwareDatetime, Query(alias="to")],
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    ) -> models.CandleSeriesSet:
+        try:
+            ids = _IDS.validate_python([part for part in instrument_ids.split(",") if part])
+        except ValidationError:
+            raise ApiError.validation(
+                "instrument_ids must be a comma-separated list of IDs."
+            ) from None
+        return await service.get_candle_series(
+            principal, instrument_ids=ids, interval=interval,
+            start=_utc(start), end=_utc(end), limit=limit,
+        )  # fmt: skip
 
     @router.get("/candles", response_model=models.CandlePage, operation_id="getCandles")
     async def get_candles(
@@ -207,5 +233,50 @@ def build_personal_router(service: PersonalService) -> APIRouter:
         body: models.PriceAlertRearm | None = None,
     ) -> models.PriceAlert:
         return await service.rearm_alert(principal, price_alert_id, body)
+
+    return router
+
+
+def build_actions_router(service: CorporateActions) -> APIRouter:
+    router = APIRouter(prefix="/v1/markets/corporate-actions", tags=["markets"])
+
+    @router.get("", response_model=models.CorporateActionList, operation_id="listCorporateActions")
+    async def list_actions(
+        principal: CurrentPrincipal,
+        instrument_id: IdStr,
+        start: Annotated[date | None, Query(alias="from")] = None,
+        end: Annotated[date | None, Query(alias="to")] = None,
+    ) -> models.CorporateActionList:
+        return await service.list(principal, instrument_id=instrument_id, start=start, end=end)
+
+    @router.post(
+        "",
+        response_model=models.CorporateAction,
+        status_code=201,
+        operation_id="recordCorporateAction",
+    )
+    async def record_action(
+        principal: CurrentPrincipal, body: models.CorporateActionInput, request: Request
+    ) -> models.CorporateAction:
+        return await service.record(principal, body, key_of(request))
+
+    @router.delete("/{corporate_action_id}", status_code=204, operation_id="removeCorporateAction")
+    async def remove_action(principal: CurrentPrincipal, corporate_action_id: IdStr) -> Response:
+        await service.remove(principal, corporate_action_id)
+        return Response(status_code=204)
+
+    return router
+
+
+def build_news_router(service: NewsService) -> APIRouter:
+    router = APIRouter(prefix="/v1/markets", tags=["markets"])
+
+    @router.get("/news", response_model=models.NewsList, operation_id="listNews")
+    async def list_news(
+        principal: CurrentPrincipal,
+        instrument_id: IdStr,
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    ) -> models.NewsList:
+        return await service.list(principal, instrument_id=instrument_id, limit=limit)
 
     return router

@@ -174,6 +174,50 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OpportunitySubmission' } } } }
       responses:
         '201': { description: Evaluated and recorded., content: { application/json: { schema: { $ref: '#/components/schemas/DecisionEvidence' } } } }
+  /internal/v1/cost-observations:
+    post:
+      operationId: applyCostObservations
+      summary: Deliver cost analysis results to VORO's cost learning. Service callers only; the tenant comes from the token.
+      description: >-
+        Takes `tca.calculated/v1` and `tca.revised/v1` from cost analysis. For each executed order VORO
+        keeps what the trade cost beside what its cost model expects for the same trade. No account, order
+        or person is kept. Delivery is idempotent by analysis ID. Nothing delivered here changes a rate.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-09.21]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CostObservationBatch' } } } }
+      responses:
+        '200': { description: What happened to the events., content: { application/json: { schema: { $ref: '#/components/schemas/CostObservationResult' } } } }
+  /v1/cost-calibrations:
+    get:
+      operationId: listCostCalibrations
+      summary: The cost calibration registry, newest first. Summaries only; no single trade can be read from it.
+      x-phase: beta
+      x-req: [V3-28.11]
+      responses:
+        '200': { description: Calibrations., content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibrationList' } } } }
+    post:
+      operationId: createCostCalibration
+      summary: Compare estimated with actual costs over a window and register the result as a proposed calibration.
+      description: >-
+        One calibration is registered for each cost model version seen in the window. Each gets the next
+        version number of its venue, instrument class and currency. A calibration is evidence for review.
+        It never changes the rates VORO uses.
+      x-phase: beta
+      x-req: [V3-09.21, V3-28.11]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibrationRequest' } } } }
+      responses:
+        '201': { description: Registered., content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibrationList' } } } }
+  /v1/cost-calibrations/{calibration_id}/decision:
+    post:
+      operationId: decideCostCalibration
+      summary: Record a person's approval or rejection of a proposed calibration. A service can never decide.
+      x-phase: beta
+      x-req: [V3-28.11]
+      parameters: [{ name: calibration_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibrationDecision' } } } }
+      responses:
+        '200': { description: Decided., content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibration' } } } }
   /v1/research/evaluations:
     post:
       operationId: createEvaluation
@@ -668,6 +712,89 @@ components:
         duplicate: { type: boolean, nullable: true, description: 'True when the submission repeated a signal that was already submitted (same account, strategy version, instrument, side and source_signal_id). The evidence is that of the first submission; no second candidate, decision or Passport event exists.' }
         cost_basis: { type: string, nullable: true, description: 'Where the fee rates behind the cost estimate come from. They are published or assumed rates, not confirmed by the account owner; the estimate is not the charge.' }
         simulated: { type: boolean }
+    CostObservationBatch:
+      type: object
+      required: [events]
+      additionalProperties: false
+      properties:
+        events: { type: array, minItems: 1, maxItems: 1000, items: { $ref: '#/components/schemas/EventEnvelope' } }
+    CostObservationResult:
+      type: object
+      required: [received, applied, duplicates, skipped]
+      properties:
+        received: { type: integer }
+        applied: { type: integer }
+        duplicates: { type: integer }
+        skipped: { type: integer, description: 'Events that are not an executed order, or whose instrument is not known.' }
+    CostCalibrationRequest:
+      type: object
+      required: [venue_id, asset_class, currency, from, to]
+      additionalProperties: false
+      properties:
+        venue_id: { type: string, minLength: 1, maxLength: 40 }
+        asset_class: { $ref: '#/components/schemas/AssetClass' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        from: { $ref: '#/components/schemas/Timestamp' }
+        to: { $ref: '#/components/schemas/Timestamp' }
+    CostErrorRange:
+      type: object
+      description: An average over the observations with its 90% range, in basis points of turnover.
+      required: [observations]
+      properties:
+        observations: { type: integer }
+        mean: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        low: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        high: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+    CostCalibration:
+      type: object
+      description: >-
+        One versioned comparison of a cost model with what trades cost, for one venue, instrument class
+        and currency over one window (Version 3.0 section 28.11). Totals and averages only.
+      x-carries-results: true
+      required: [calibration_id, version, venue_id, asset_class, currency, window_from, window_to, observations, turnover, expected_explicit, actual_explicit, explicit_error_bps, actual_slippage_bps, drift, drift_reasons, drift_rule, status, created_by, created_at, statement, notes, simulated]
+      properties:
+        calibration_id: { $ref: '#/components/schemas/Id' }
+        version: { type: integer, minimum: 1, description: 'Counts up within a venue, instrument class and currency.' }
+        venue_id: { type: string }
+        asset_class: { $ref: '#/components/schemas/AssetClass' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        cost_model_version: { type: string, nullable: true, description: The fee schedule version the estimates were made with. Absent when no schedule covers the cohort. }
+        window_from: { $ref: '#/components/schemas/Timestamp' }
+        window_to: { $ref: '#/components/schemas/Timestamp' }
+        observations: { type: integer, description: Executed orders in the window. }
+        turnover: { $ref: '#/components/schemas/DecimalString' }
+        expected_explicit: { $ref: '#/components/schemas/DecimalString', description: What the model estimates for the orders whose fees were recorded. }
+        actual_explicit: { $ref: '#/components/schemas/DecimalString', description: The fees recorded for the same orders. }
+        explicit_error_bps: { $ref: '#/components/schemas/CostErrorRange', description: Actual minus expected. Positive means the model is too low. }
+        expected_slippage_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        actual_slippage_bps: { $ref: '#/components/schemas/CostErrorRange' }
+        fill_rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Executed over intended quantity. The rest is execution failure. }
+        drift: { type: string, enum: [WITHIN_RANGE, DRIFT, NOT_ENOUGH_DATA, NO_MODEL] }
+        drift_reasons: { type: array, items: { type: string } }
+        drift_rule: { type: string, description: The fixed rule that judged drift. }
+        status: { type: string, enum: [PROPOSED, APPROVED, REJECTED] }
+        created_by: { $ref: '#/components/schemas/Id' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        decided_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        decided_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        decision_note: { type: string, nullable: true }
+        statement: { type: string, description: What an approval does and does not do. }
+        notes: { type: array, items: { type: string }, description: What the figures leave out. }
+        simulated: { type: boolean }
+    CostCalibrationList:
+      type: object
+      x-carries-results: true
+      required: [items, simulated]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CostCalibration' } }
+        simulated: { type: boolean }
+    CostCalibrationDecision:
+      type: object
+      required: [decision]
+      additionalProperties: false
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        note: { type: string, maxLength: 1000 }
     ExperimentProtocol:
       type: object
       description: Evaluation plan fixed before the run (Version 3.0 sections 8.2 and 25.1).

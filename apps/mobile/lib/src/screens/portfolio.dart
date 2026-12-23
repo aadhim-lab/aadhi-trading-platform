@@ -37,6 +37,7 @@ class _PortfolioSectionState extends State<PortfolioSection> {
   ApiFailure? _failure;
   bool _loading = true;
   int _generation = 0;
+  late final VoidCallback _stopListening;
 
   Backend get _backend => widget.session.backend;
 
@@ -44,6 +45,16 @@ class _PortfolioSectionState extends State<PortfolioSection> {
   void initState() {
     super.initState();
     _load();
+    // Read again on the way back when another section is shown.
+    _stopListening = widget.session.live.listen({api.StreamTopic.portfolio, api.StreamTopic.fills}, () {
+      if (widget.active) _load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _stopListening();
+    super.dispose();
   }
 
   @override

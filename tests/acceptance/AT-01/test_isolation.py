@@ -29,12 +29,14 @@ DENIED = {403, 404}
 # before and after to prove it.
 KEEPS_OWN_COPY = {
     "updateRiskPolicy", "createMandate", "createHalt", "recordAuditEvent", "submitOpportunity",
-    "applyLedgerEvents", "applyTcaEvents", "applyAlertEvents", "appendPassportEvent",  # only once the event is rewritten to name the attacker's tenant
+    "applyLedgerEvents", "applyTcaEvents", "applyAlertEvents", "applyCostObservations",
+    "appendPassportEvent",  # only once the event is rewritten to name the attacker's tenant
 }  # fmt: skip
 CARRIES_TENANT = {
     "applyAlertEvents",
     "applyLedgerEvents",
     "applyTcaEvents",
+    "applyCostObservations",
     "appendPassportEvent",
     "reserveRisk",
     "previewRisk",
@@ -76,10 +78,12 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
     # filtered to what the person may see: here they must come back without the accounts.
     everyone = {
         "getMe", "getTenant", "createStreamTicket", "listSessions", "changePassword",
-        "listAccounts", "listConnectors", "listInstruments", "getInstrument", "getQuotes", "getCandles",
+        "listAccounts", "listConnectors", "listInstruments", "getInstrument", "getQuotes", "getCandles", "getCandleSeries", "listNews",
         "registerInstruments", "listReports",
         # Watchlists and price alerts belong to the person. Someone else's answers 404.
         "listWatchlists", "createWatchlist", "listPriceAlerts", "createPriceAlert",
+        # Corporate actions recorded from a statement belong to the workspace.
+        "listCorporateActions", "recordCorporateAction",
         "listOpportunities", "listMandates",
         "listRiskEvents", "listHalts", "listAlerts", "listOrders", "verifyPassportManifest",
         # Strategies and backtests belong to the whole workspace, not to an account.
@@ -97,6 +101,8 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         "createAccount": trader, "updateRiskPolicy": trader, "createMandate": officer,
         "createStrategy": officer, "createStrategyVersion": officer,
         "createBacktest": officer,
+        # Cost calibrations are for research, risk, compliance and the administrator.
+        "listCostCalibrations": trader, "createCostCalibration": trader,
     }  # fmt: skip
     allowed = set()
     for sent in replayable(busy):

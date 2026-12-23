@@ -19,7 +19,7 @@ Marks quotes stale instead of hiding them. Stale or missing prices block new ord
 
 ## Status
 
-Built (WP-04 and decision record 0016): all 16 contract operations. WP-06: the CoinDCX price feed.
+Built (WP-04 and decision record 0016): all 21 contract operations. WP-06: the CoinDCX price feed.
 
 - **Instrument master** (`instruments.py`, `seed/instruments.json`, `calendars.py`): 69
   instruments with tick, lot, minimum quantity, currency, calendar and ISIN. Search by symbol
@@ -50,10 +50,21 @@ Built (WP-04 and decision record 0016): all 16 contract operations. WP-06: the C
   against fresh quotes only, never a stale price or a closed market. An alert fires once,
   writes `market.alert.triggered/v1` to the outbox and waits to be re-armed. It informs
   only. See decision record 0028.
+- **Corporate actions** (`corporate_actions.py`, `seed/corporate_actions.json`): the
+  simulated market's dividend schedule, and splits, bonus issues and dividends that people
+  record from their own statements for NSE and BSE securities. The effect on shares is an
+  exact fraction. The ledger applies it; this service only states it. See decision record
+  0029.
+- **Headlines** (`listNews`): for a real listed share or coin, recent headlines as links to
+  the publishers, found by the GDELT Project and shown with its citation. No article text,
+  no images, nothing from an exchange or broker site, nothing for simulated instruments.
+  Off unless `AADHI_DATA_NEWS_ENABLED=true`. See decision record 0031.
+- **Charts side by side** (`getCandleSeries`): candles of up to eight instruments on one
+  shared time axis. A long range is cut at the same moment for every series.
 - **Fault injection** (`synthetic/faults.py`): `FaultyFeed` for the AT-03 cases.
 
 Not built yet: the message-bus sink (events go to an in-memory sink until the platform bus
-exists), NSE and BSE holiday lists, corporate actions, and a licensed NSE and BSE
+exists), NSE and BSE holiday lists, exchange-sourced corporate actions, and a licensed NSE and BSE
 reference list (23 large caps and one ETF per exchange are seeded; everything else is
 registered from the user's own records).
 
