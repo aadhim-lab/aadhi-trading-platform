@@ -1,0 +1,206 @@
+"""What VORO needs from outside: the Passport service, and somewhere to keep candidates."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import Any, Protocol
+
+import httpx
+from aadhi_sdk.ids import is_valid_id
+
+__all__ = [
+    "CandidateStore",
+    "HttpPassportPort",
+    "IdempotencyMismatch",
+    "InMemoryCandidateStore",
+    "PassportPort",
+    "PassportUnavailable",
+    "UnconfiguredPassport",
+]
+
+Record = dict[str, Any]
+
+
+class PassportUnavailable(Exception):
+    """The Passport service did not sign the event. Nothing may be proposed."""
+
+
+class IdempotencyMismatch(Exception):
+    """An idempotency key was reused with a different request."""
+
+
+class PassportPort(Protocol):
+    async def append(
+        self,
+        tenant_id: str,
+        *,
+        decision_id: str,
+        event_type: str,
+        event_time: datetime,
+        payload: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Have one event signed and stored. Returns the signed event or raises."""
+        ...
+
+
+class UnconfiguredPassport:
+    """Used until the Passport service's address and a service token are configured.
+    Every candidate is refused: without a signed record there is no decision."""
+
+    async def append(self, tenant_id: str, **_: Any) -> dict[str, Any]:
+        raise PassportUnavailable("the Passport service is not configured")
+
+
+class HttpPassportPort:
+    """Calls ``POST /internal/v1/passport/events`` with this service's own token."""
+
+    def __init__(
+        self, client: httpx.AsyncClient, token_for_tenant: Callable[[str], Awaitable[str]]
+    ) -> None:
+        self._client = client
+        self._token_for_tenant = token_for_tenant
+
+    async def append(
+        self,
+        tenant_id: str,
+        *,
+        decision_id: str,
+        event_type: str,
+        event_time: datetime,
+        payload: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        try:
+            token = await self._token_for_tenant(tenant_id)
+            response = await self._client.post(
+                "/internal/v1/passport/events",
+                json={
+                    "decision_id": decision_id,
+                    "event_type": event_type,
+                    "event_time": event_time.isoformat().replace("+00:00", "Z"),
+                    "payload": payload,
+                },
+                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": idempotency_key},
+            )
+        except httpx.HTTPError as exc:
+            raise PassportUnavailable(type(exc).__name__) from exc
+        if response.status_code != 201:
+            raise PassportUnavailable(f"the Passport service answered {response.status_code}")
+        signed: dict[str, Any] = response.json()
+        if not signed.get("signature") or signed.get("decision_id") != decision_id:
+            raise PassportUnavailable("the Passport service did not return a signed event")
+        return signed
+
+
+class CandidateStore(Protocol):
+    async def begin(
+        self, tenant_id: str, idempotency_key: str, request_hash: str, draft: Record
+    ) -> Record:
+        """Remember a draft for this request, or return the one already remembered, so a
+        retry continues the same decision instead of starting a second one."""
+        ...
+
+    async def complete(
+        self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record]
+    ) -> None:
+        """Store the finished evidence and its events together."""
+        ...
+
+    async def get(self, tenant_id: str, candidate_id: str) -> Record | None: ...
+
+    async def page(
+        self,
+        tenant_id: str,
+        *,
+        account_ids: frozenset[str] | None,
+        decision_code: str | None,
+        cursor: str | None,
+        limit: int,
+    ) -> tuple[list[Record], str | None]:
+        """Newest first. ``account_ids`` of ``None`` means every account in the tenant."""
+        ...
+
+    async def outbox(self) -> list[Record]: ...
+
+
+def _encode_cursor(candidate_id: str) -> str:
+    return base64.urlsafe_b64encode(candidate_id.encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> str:
+    try:
+        candidate_id = base64.b64decode(
+            cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True
+        ).decode()
+    except (ValueError, UnicodeDecodeError):
+        raise ValueError("not a cursor") from None
+    if not is_valid_id(candidate_id, "candidate"):
+        raise ValueError("not a cursor")
+    return candidate_id
+
+
+class InMemoryCandidateStore:
+    """Keeps everything in the process. For tests and local development only."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._drafts: dict[tuple[str, str], tuple[str, Record]] = {}
+        self._records: dict[tuple[str, str], Record] = {}
+        self._outbox: list[Record] = []
+
+    async def begin(
+        self, tenant_id: str, idempotency_key: str, request_hash: str, draft: Record
+    ) -> Record:
+        async with self._lock:
+            seen = self._drafts.get((tenant_id, idempotency_key))
+            if seen is None:
+                self._drafts[(tenant_id, idempotency_key)] = (request_hash, draft)
+                return draft
+            if seen[0] != request_hash:
+                raise IdempotencyMismatch
+            return seen[1]
+
+    async def complete(
+        self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record]
+    ) -> None:
+        async with self._lock:
+            request_hash, draft = self._drafts[(tenant_id, idempotency_key)]
+            self._drafts[(tenant_id, idempotency_key)] = (request_hash, {**draft, "record": record})
+            self._records[(tenant_id, str(record["candidate"]["candidate_id"]))] = record
+            self._outbox.extend(envelopes)
+
+    async def get(self, tenant_id: str, candidate_id: str) -> Record | None:
+        return self._records.get((tenant_id, candidate_id))
+
+    async def page(
+        self,
+        tenant_id: str,
+        *,
+        account_ids: frozenset[str] | None,
+        decision_code: str | None,
+        cursor: str | None,
+        limit: int,
+    ) -> tuple[list[Record], str | None]:
+        before = _decode_cursor(cursor) if cursor else None
+        matching = sorted(
+            (
+                record
+                for (tenant, candidate_id), record in self._records.items()
+                if tenant == tenant_id
+                and (before is None or candidate_id < before)
+                and (account_ids is None or record["candidate"]["account_scope"] in account_ids)
+                and (decision_code is None or record["candidate"]["decision_code"] == decision_code)
+            ),
+            key=lambda record: str(record["candidate"]["candidate_id"]),
+            reverse=True,
+        )
+        items = matching[:limit]
+        more = len(matching) > limit
+        return items, _encode_cursor(str(items[-1]["candidate"]["candidate_id"])) if more else None
+
+    async def outbox(self) -> list[Record]:
+        return list(self._outbox)

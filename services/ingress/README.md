@@ -8,7 +8,7 @@ Read-only file imports with preview, duplicate detection and mapping review. Sig
 | Lane | Data |
 | Contract | [`packages/contracts/openapi/ingress.yaml`](../../packages/contracts/openapi/ingress.yaml) |
 | Database schema | `ingress` (own role `svc_ingress`; no other service reads or writes it) |
-| Tables it will own | imports, import_rows, mappings, signals |
+| Tables | imports, import_rows, trades, idempotency_keys, event_sequences, outbox |
 | Events it produces | import.applied/v1, import.trade/v1, signal.ingested/v1, signal.rejected/v1 |
 | Events it consumes | (none) |
 
@@ -18,8 +18,32 @@ Imports are untrusted input and never create orders. A failed parse changes noth
 
 ## Status
 
-Foundation only: the service starts, answers `/healthz`, `/readyz` and `/version`, and
-serves nothing else. `make conformance` lists the contract operations still to build.
+Built (WP-05): `createImport`, `getImport`, `confirmImport`. Signal ingress is Phase 2.
+
+- **Upload and preview** (`service.py`): parses the file, matches instruments through the
+  data service, and stores a preview with counts of new, duplicate, amended, unrecognised
+  and invalid rows. Nothing counts until the import is confirmed.
+- **Confirm**: records trades and writes `import.trade/v1` and `import.applied/v1` to the
+  outbox in one transaction. The same file twice changes nothing. A changed row is appended
+  as a correction that `supersedes` the earlier trade.
+- **Storage** (`pg.py`, `migrations/`): PostgreSQL with `tenant_id` and forced row-level
+  security on every table. `store.py` has the in-memory store used in development.
+- **Limits**: 10 MB, 200,000 rows, capped cell length; workbooks with macros and
+  decompression bombs are refused. The uploaded file itself is not kept, only its SHA-256,
+  the normalised rows and their row numbers.
+
+Not built yet: publishing the outbox to the message bus, a mapping screen for unrecognised
+instruments (re-upload the file once the instrument list has grown), F&O symbols, and
+`GENERIC_CSV`.
+
+## Configuration
+
+| Variable | Meaning |
+|---|---|
+| `AADHI_DATABASE_URL` | PostgreSQL URL for role `svc_ingress`. Required in production. |
+| `AADHI_DATA_SERVICE_URL` | Base URL of the data service. Default `http://data:8000`. |
+
+Apply migrations with `aadhi_sdk.db.migrate(url, service="ingress", directory=...)`.
 
 ## Run
 

@@ -16,6 +16,30 @@ Strategy SDK and builder, backtester with walk-forward, and VORO opportunity sco
 
 Output is a proposal only. AI output is structured and untrusted and never calculates money. If costs or confidence are unavailable, VORO abstains.
 
+## VORO (WP-10)
+
+`aadhi_research.voro` decides whether a candidate has enough edge left, after every cost,
+to be proposed to risk. It proposes or declines; it never approves and has no path to an order.
+
+- **Costs** (`costs.py`): brokerage, exchange and regulatory fees, taxes, stamp duty, spread,
+  slippage and funding from a versioned fee schedule and the quote, for the way in and the
+  way out. Each is rounded up. A missing input is named and the estimate refused.
+- **Verdict** (`engine.py`): net edge is gross edge minus all costs; the conservative net
+  edge also takes off a share of the forecast's uncertainty and is held to the policy's
+  threshold. Reasons: `COST_EXCEEDS_EDGE`, `LOW_CONFIDENCE`, `STALE_DATA`, `RISK_LIMIT`
+  (order too large for the book), `INELIGIBLE`, `EXPIRED`, `INCOMPLETE_EVIDENCE`.
+- **Validator** (`validator.py`): shares no code with the engine, redoes the arithmetic and
+  attests or rejects the record. A proposal it does not attest is not proposed.
+- **Record** (`service.py`): candidate, eligibility, attestation and the proposal or the
+  no-trade decision are each signed by the Passport service before VORO answers. If the
+  Passport service cannot sign, the answer is an error and a retry continues the same decision.
+
+The only fee schedule so far is `paper-assumed@1`: assumed, deliberately high costs for the
+simulated venue, not any broker's tariff. A venue's own schedule is added to `ScheduleBook`
+when that venue is connected. Open: the PostgreSQL candidate store and the service token for
+the Passport call, both waiting on WP-02; until they exist the running service refuses
+submissions.
+
 ## Status
 
 Foundation only: the service starts, answers `/healthz`, `/readyz` and `/version`, and

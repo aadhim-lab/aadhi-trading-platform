@@ -8,6 +8,8 @@ dependencies = [
   "aadhi-contracts",
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.32",
+  "argon2-cffi>=23.1",
+  "cryptography>=43",
 ]
 
 [build-system]

@@ -1,0 +1,123 @@
+import type { Schemas } from "@aadhi/contracts";
+
+/**
+ * Words shared with the Android and iPhone apps. Change a word here and tell the mobile
+ * thread, so the three clients keep saying the same thing.
+ */
+export const copy = {
+  signIn: "Sign in",
+  signOut: "Sign out",
+  home: "Home",
+  accounts: "Accounts",
+  risk: "Risk",
+  audit: "Audit trail",
+  settings: "Settings",
+  paperOnly: "Paper trading only",
+  liveOff: "Live trading is off",
+  notAvailableYet: "Not available yet",
+  emergencyStop: "Emergency stop",
+} as const;
+
+export const ACCOUNT_KIND: Record<Schemas["AccountKind"], string> = {
+  PAPER: "Paper account",
+  IMPORTED: "Imported account",
+};
+
+export const MODE: Record<Schemas["ExecutionMode"], string> = {
+  RESEARCH: "Research",
+  PAPER: "Paper",
+  ASSISTED: "Assisted",
+  AUTONOMOUS: "Autonomous",
+};
+
+export const ROLE: Record<Schemas["Role"], string> = {
+  RETAIL_TRADER: "Trader",
+  RESEARCHER: "Researcher",
+  PORTFOLIO_MANAGER: "Portfolio manager",
+  TRADER_OPERATOR: "Trading operator",
+  RISK_OFFICER: "Risk officer",
+  COMPLIANCE_OFFICER: "Compliance officer",
+  TENANT_ADMIN: "Workspace admin",
+  PLATFORM_SUPPORT: "Platform support",
+  STRATEGY_PUBLISHER: "Strategy publisher",
+};
+
+export const ORDER_STATE: Record<Schemas["OrderState"], string> = {
+  CREATED: "Created",
+  RISK_REJECTED: "Rejected by risk",
+  APPROVED: "Approved",
+  SUBMITTING: "Submitting",
+  ACKNOWLEDGED: "Acknowledged",
+  WORKING: "Working",
+  PARTIALLY_FILLED: "Partly filled",
+  FILLED: "Filled",
+  CANCEL_PENDING: "Cancel pending",
+  REPLACE_PENDING: "Change pending",
+  CANCELED: "Cancelled",
+  REJECTED: "Rejected",
+  EXPIRED: "Expired",
+  UNKNOWN: "Unknown, being reconciled",
+};
+
+/** Orders that can still fill, or whose outcome is not yet known. */
+export const OPEN_ORDER_STATES: ReadonlySet<Schemas["OrderState"]> = new Set([
+  "CREATED",
+  "APPROVED",
+  "SUBMITTING",
+  "ACKNOWLEDGED",
+  "WORKING",
+  "PARTIALLY_FILLED",
+  "CANCEL_PENDING",
+  "REPLACE_PENDING",
+  "UNKNOWN",
+]);
+
+export const BOT_STATE: Record<Schemas["BotState"], string> = {
+  STOPPED: "Stopped",
+  STARTING: "Starting",
+  RUNNING: "Running",
+  PAUSED: "Paused",
+  HALTED: "Halted",
+  ERROR: "Error",
+};
+
+export const HALT_SCOPE: Record<Schemas["HaltScope"], string> = {
+  PLATFORM: "Whole platform",
+  TENANT: "Whole workspace",
+  ACCOUNT: "One account",
+  STRATEGY: "One strategy",
+  BOT: "One bot",
+};
+
+export const RECONCILIATION: Record<Schemas["Portfolio"]["reconciliation_status"], string> = {
+  RECONCILED: "Reconciled",
+  PENDING: "Reconciliation pending",
+  EXCEPTION: "Reconciliation needs review",
+  NOT_APPLICABLE: "No reconciliation needed",
+};
+
+const PROBLEM: Partial<Record<Schemas["ErrorCode"], string>> = {
+  UNAUTHENTICATED: "Your session has ended. Sign in again.",
+  MFA_REQUIRED: "This needs your second sign-in step.",
+  FORBIDDEN: "Your role does not allow this.",
+  NOT_FOUND: "This no longer exists.",
+  RATE_LIMITED: "Too many requests. Wait a moment and try again.",
+  LIVE_TRADING_DISABLED: "Live trading is off. Everything here is simulated.",
+  NOT_ENTITLED: "Your plan does not include this.",
+  HALTED: "Trading is halted for this scope.",
+  STALE_DATA: "Market data is out of date, so this was refused.",
+  DEPENDENCY_UNAVAILABLE: "This part of the platform is not responding.",
+  INTERNAL: "Something went wrong on our side.",
+};
+
+/** A sentence for a problem code. Falls back to the server's own detail. */
+export function problemText(code: Schemas["ErrorCode"], detail?: string): string {
+  return PROBLEM[code] ?? detail ?? "The request could not be completed.";
+}
+
+/** Reason codes read as words: DAILY_LOSS_LIMIT becomes "Daily loss limit". */
+export function humanize(code: string): string {
+  if (code === "OK") return "OK";
+  const text = code.replaceAll(/[._]/g, " ").toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

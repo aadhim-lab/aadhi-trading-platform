@@ -1,0 +1,510 @@
+/**
+ * A stand-in for the API, for tests and for looking at the screens on a developer's machine.
+ * It is typed against the generated contract, so it stops compiling the day it drifts from
+ * the real API. It is never part of the built app.
+ */
+import type { Problem, Schemas } from "@aadhi/contracts";
+
+type S = Schemas;
+
+const T0 = "2026-12-24T09:15:00.000000Z";
+export const IDS = {
+  tenant: "ten_01jg2m4t6y8a0c2e4g6j8m0p2r",
+  user: "usr_01jg2m4t6y8a0c2e4g6j8m0p2r",
+  paper: "acc_01jg2m4t6y8a0c2e4g6j8m0p2r",
+  imported: "acc_01jg2m4t6y8a0c2e4g6j8m0p3s",
+  instrument: "ins_01jg2m4t6y8a0c2e4g6j8m0p2r",
+  session: "ses_01jg2m4t6y8a0c2e4g6j8m0p2r",
+} as const;
+
+export const CREDENTIALS = { email: "asha@example.com", password: "correct horse battery staple", code: "123456" };
+
+let counter = 0;
+function id(prefix: string): string {
+  counter += 1;
+  return `${prefix}_01jg2m4t6y8a0c2e4g6j8${counter.toString(32).padStart(5, "0").replaceAll(/[ilou]/g, "0")}`;
+}
+
+function order(state: S["OrderState"], side: S["Side"], quantity: string, filled: string): S["Order"] {
+  const orderId = id("ord");
+  return {
+    order_id: orderId,
+    account_id: IDS.paper,
+    intent: {
+      intent_id: id("int"),
+      tenant_id: IDS.tenant,
+      account_id: IDS.paper,
+      instrument_id: IDS.instrument,
+      side,
+      type: "LIMIT",
+      quantity,
+      limit_price: "2450.50",
+      time_in_force: "DAY",
+      client_order_id: `web-${orderId}`,
+      source: "MANUAL",
+      mode: "PAPER",
+      decision_time: T0,
+      expires_at: T0,
+      intent_hash: "a".repeat(64),
+    },
+    state,
+    filled_quantity: filled,
+    remaining_quantity: "0",
+    venue: "PAPER",
+    created_at: T0,
+    updated_at: T0,
+    state_sequence: 2,
+    mode: "PAPER",
+    simulated: true,
+  };
+}
+
+export interface FakeState {
+  me: S["Me"];
+  accounts: S["Account"][];
+  portfolios: Record<string, S["Portfolio"]>;
+  orders: S["Order"][];
+  bots: S["Bot"][];
+  halts: S["Halt"][];
+  riskDecisions: S["RiskDecision"][];
+  audit: S["AuditEvent"][];
+  sessions: S["Session"][];
+  instruments: S["Instrument"][];
+  mfaEnrolled: boolean;
+}
+
+export function seed(): FakeState {
+  const money = (amount: string): S["Money"] => ({ amount, currency: "INR" });
+  return {
+    mfaEnrolled: true,
+    me: {
+      user: { user_id: IDS.user, display_name: "Asha Rao", email: CREDENTIALS.email, mfa_enrolled: true },
+      tenant: { tenant_id: IDS.tenant, name: "Rao Capital", kind: "ORGANIZATION", created_at: T0 },
+      membership: { tenant_id: IDS.tenant, user_id: IDS.user, roles: ["TENANT_ADMIN", "RISK_OFFICER"] },
+      mode_ceiling: "PAPER",
+      live_trading_enabled: false,
+      surfaces: [
+        { surface: "paper_trading", enabled: true },
+        { surface: "live_trading", enabled: false, reason_code: "LIVE_TRADING_DISABLED" },
+      ],
+    },
+    accounts: [
+      {
+        account_id: IDS.paper,
+        tenant_id: IDS.tenant,
+        name: "Paper INR",
+        kind: "PAPER",
+        base_currency: "INR",
+        mode: "PAPER",
+        simulated: true,
+        status: "ACTIVE",
+        created_at: T0,
+      },
+      {
+        account_id: IDS.imported,
+        tenant_id: IDS.tenant,
+        name: "Zerodha history",
+        kind: "IMPORTED",
+        broker: "zerodha",
+        base_currency: "INR",
+        mode: "RESEARCH",
+        simulated: false,
+        status: "ACTIVE",
+        created_at: T0,
+      },
+    ],
+    portfolios: {
+      [IDS.paper]: {
+        account_id: IDS.paper,
+        base_currency: "INR",
+        cash: [money("812340.25")],
+        equity: money("1012345.60"),
+        gross_exposure: money("200005.35"),
+        net_exposure: money("200005.35"),
+        realized_pnl: money("15230.10"),
+        unrealized_pnl: money("-2884.50"),
+        fees_paid: money("412.75"),
+        reconciliation_status: "RECONCILED",
+        as_of: new Date().toISOString(),
+        mode: "PAPER",
+        simulated: true,
+      },
+    },
+    orders: [order("WORKING", "BUY", "25", "0"), order("PARTIALLY_FILLED", "SELL", "10", "4"), order("FILLED", "BUY", "5", "5"), order("UNKNOWN", "BUY", "1", "0")],
+    bots: [
+      {
+        bot_id: id("bot"),
+        name: "Nifty trend follower",
+        account_id: IDS.paper,
+        kind: "TREND_FOLLOWING",
+        strategy_version_id: id("stv"),
+        mandate_id: id("man"),
+        instrument_ids: [IDS.instrument],
+        schedule: { kind: "MARKET_HOURS", timezone: "Asia/Kolkata" },
+        state: "RUNNING",
+        created_at: T0,
+        mode: "PAPER",
+        simulated: true,
+      },
+      {
+        bot_id: id("bot"),
+        name: "BTC grid",
+        account_id: IDS.paper,
+        kind: "GRID",
+        strategy_version_id: id("stv"),
+        mandate_id: id("man"),
+        instrument_ids: [IDS.instrument],
+        schedule: { kind: "CONTINUOUS", timezone: "Asia/Kolkata" },
+        state: "PAUSED",
+        state_reason: "Paused by you",
+        created_at: T0,
+        mode: "PAPER",
+        simulated: true,
+      },
+    ],
+    halts: [],
+    riskDecisions: [
+      {
+        risk_decision_id: id("rsk"),
+        account_id: IDS.paper,
+        intent_id: id("int"),
+        intent_hash: "b".repeat(64),
+        outcome: "REJECTED",
+        reason_codes: ["RISK_LIMIT"],
+        checks: [
+          { check: "max_order_notional", passed: false, limit: "100000", observed: "250000" },
+          { check: "max_daily_loss", passed: true },
+        ],
+        policy_version: 3,
+        kill_epoch: 0,
+        decided_at: T0,
+        mode: "PAPER",
+        simulated: true,
+      },
+      {
+        risk_decision_id: id("rsk"),
+        account_id: IDS.paper,
+        intent_id: id("int"),
+        intent_hash: "c".repeat(64),
+        outcome: "APPROVED",
+        reason_codes: ["OK"],
+        checks: [{ check: "max_order_notional", passed: true }],
+        policy_version: 3,
+        kill_epoch: 0,
+        decided_at: T0,
+        mode: "PAPER",
+        simulated: true,
+      },
+    ],
+    audit: Array.from({ length: 60 }, (_, index) => ({
+      audit_id: id("aud"),
+      tenant_id: IDS.tenant,
+      actor_id: IDS.user,
+      actor_type: "USER" as const,
+      action: index % 3 === 0 ? "risk.halt.created" : "account.created",
+      resource_type: index % 3 === 0 ? "halt" : "account",
+      resource_id: IDS.paper,
+      occurred_at: T0,
+      correlation_id: `corr-${index}`,
+      record_hash: index.toString(16).padStart(64, "0"),
+    })),
+    sessions: [
+      { session_id: IDS.session, device_name: "Chrome on Windows", created_at: T0, last_used_at: T0, expires_at: T0, current: true },
+      { session_id: id("ses"), device_name: "Pixel 9", created_at: T0, last_used_at: T0, expires_at: T0, current: false },
+    ],
+    instruments: [
+      {
+        instrument_id: IDS.instrument,
+        symbol: "RELIANCE",
+        name: "Reliance Industries",
+        venue: "NSE",
+        asset_class: "EQUITY",
+        quote_currency: "INR",
+        tick_size: "0.05",
+        lot_size: "1",
+        status: "ACTIVE",
+        data_source: "SYNTHETIC",
+      } as S["Instrument"],
+    ],
+  };
+}
+
+export interface Recorded {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  headers: Headers;
+  body: unknown;
+}
+
+export interface FakeApi {
+  state: FakeState;
+  /** Every request received, oldest first. */
+  requests: Recorded[];
+  /** Make the next matching call fail once, to test error screens and retries. */
+  failNext(method: string, path: string, problem: Partial<Problem> & { status: number; code: Problem["code"] }): void;
+  /** Answer a request for a path under the API base, for example /v1/me. */
+  handle(request: Request): Promise<Response>;
+  /** A fetch for createApiClient({ baseUrl, fetch }). */
+  fetch: typeof globalThis.fetch;
+  /** Tokens that are currently good. */
+  accessTokens: Set<string>;
+  refreshTokens: Set<string>;
+  refreshCalls: number;
+}
+
+function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", "x-aadhi-simulated": "true", ...extra },
+  });
+}
+
+function problem(status: number, code: Problem["code"], title: string, more: Partial<Problem> = {}): Response {
+  const body: Problem = { type: "about:blank", title, status, code, trace_id: "0af7651916cd43dd8448eb211c80319c", request_id: "req-test-1", ...more };
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/problem+json" } });
+}
+
+export function createFakeApi(options: { requireAuth?: boolean; basePath?: string } = {}): FakeApi {
+  const basePath = options.basePath ?? "/api";
+  const state = seed();
+  const requests: Recorded[] = [];
+  const failures: Array<{ method: string; path: string; response: () => Response }> = [];
+  const idempotent = new Map<string, { body: string; result: unknown; status: number }>();
+  const accessTokens = new Set<string>();
+  const refreshTokens = new Set<string>();
+  const mfaTokens = new Set<string>();
+
+  const api: FakeApi = {
+    state,
+    requests,
+    accessTokens,
+    refreshTokens,
+    refreshCalls: 0,
+    failNext(method, path, details) {
+      failures.push({ method, path, response: () => problem(details.status, details.code, details.title ?? "Refused", details) });
+    },
+    fetch: ((input: RequestInfo | URL, init?: RequestInit) => api.handle(new Request(input, init))) as typeof globalThis.fetch,
+    async handle(request) {
+      const url = new URL(request.url);
+      const path = url.pathname.startsWith(basePath) ? url.pathname.slice(basePath.length) : url.pathname;
+      const method = request.method;
+      const text = method === "GET" || method === "HEAD" ? "" : await request.text();
+      const body: unknown = text ? JSON.parse(text) : undefined;
+      requests.push({ method, path, query: url.searchParams, headers: request.headers, body });
+
+      const failure = failures.findIndex((item) => item.method === method && item.path === path);
+      if (failure !== -1) return failures.splice(failure, 1)[0]!.response();
+
+      const tokens = (): S["TokenPair"] => {
+        const pair: S["TokenPair"] = {
+          access_token: `access-${id("tok")}`,
+          token_type: "Bearer",
+          expires_in: 600,
+          refresh_token: `refresh-${id("tok")}`,
+          refresh_expires_in: 1_209_600,
+          session_id: IDS.session,
+        };
+        accessTokens.add(pair.access_token);
+        refreshTokens.add(pair.refresh_token);
+        return pair;
+      };
+
+      // Sign-in. No bearer token on these.
+      if (path === "/v1/auth/sign-in" && method === "POST") {
+        const { email, password } = body as S["SignInRequest"];
+        if (email !== CREDENTIALS.email || password !== CREDENTIALS.password) {
+          return problem(401, "UNAUTHENTICATED", "Sign-in failed");
+        }
+        const mfaToken = `mfa-${id("tok")}`;
+        mfaTokens.add(mfaToken);
+        const result: S["SignInResult"] = {
+          status: state.mfaEnrolled ? "MFA_REQUIRED" : "MFA_ENROLMENT_REQUIRED",
+          mfa_token: mfaToken,
+          mfa_token_expires_in: 300,
+          methods: state.mfaEnrolled ? ["TOTP", "RECOVERY_CODE"] : ["TOTP"],
+        };
+        return json(result);
+      }
+      if (path === "/v1/auth/mfa/totp" && method === "POST") {
+        if (!mfaTokens.has((body as S["TotpEnrolmentStart"]).mfa_token)) return problem(401, "UNAUTHENTICATED", "Expired");
+        const result: S["TotpEnrolment"] = {
+          secret: "JBSWY3DPEHPK3PXP",
+          otpauth_uri: "otpauth://totp/Example:asha%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example",
+          digits: 6,
+          period_seconds: 30,
+        };
+        return json(result);
+      }
+      if (path === "/v1/auth/mfa/totp/confirm" && method === "POST") {
+        const input = body as S["TotpEnrolmentConfirm"];
+        if (!mfaTokens.has(input.mfa_token)) return problem(401, "UNAUTHENTICATED", "Expired");
+        if (input.code !== CREDENTIALS.code) return problem(422, "VALIDATION_FAILED", "Wrong code", { detail: "That code is not right." });
+        mfaTokens.delete(input.mfa_token);
+        state.mfaEnrolled = true;
+        const result: S["TotpEnrolmentResult"] = { tokens: tokens(), recovery_codes: ["AAAA-1111", "BBBB-2222", "CCCC-3333", "DDDD-4444"] };
+        return json(result);
+      }
+      if (path === "/v1/auth/mfa/verify" && method === "POST") {
+        const input = body as S["MfaVerify"];
+        if (!mfaTokens.has(input.mfa_token)) return problem(401, "UNAUTHENTICATED", "Expired");
+        if (input.code !== CREDENTIALS.code && input.recovery_code !== "AAAA-1111") {
+          return problem(401, "UNAUTHENTICATED", "Sign-in failed");
+        }
+        mfaTokens.delete(input.mfa_token);
+        return json(tokens());
+      }
+      if (path === "/v1/auth/refresh" && method === "POST") {
+        api.refreshCalls += 1;
+        const token = (body as S["RefreshRequest"]).refresh_token;
+        // Single use: a second use of the same token ends the session.
+        if (!refreshTokens.delete(token)) {
+          refreshTokens.clear();
+          accessTokens.clear();
+          return problem(401, "UNAUTHENTICATED", "Session ended");
+        }
+        return json(tokens());
+      }
+      if (path === "/v1/auth/sign-out" && method === "POST") {
+        refreshTokens.delete((body as S["RefreshRequest"]).refresh_token);
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/v1/auth/invitations/accept" && method === "POST") {
+        const input = body as S["InvitationAccept"];
+        if (input.invitation_token !== "good-invitation") return problem(404, "NOT_FOUND", "Invitation not found");
+        const user: S["User"] = { user_id: IDS.user, display_name: input.display_name, mfa_enrolled: false };
+        return json(user, 201);
+      }
+      if (path === "/v1/brand" && method === "GET") return json({});
+
+      if (options.requireAuth) {
+        const bearer = request.headers.get("authorization")?.replace(/^Bearer /, "");
+        if (!bearer || !accessTokens.has(bearer)) return problem(401, "UNAUTHENTICATED", "Not signed in");
+      }
+
+      // Every change needs an idempotency key; a repeat returns the first answer.
+      const key = request.headers.get("idempotency-key");
+      if (method !== "GET") {
+        if (!key || key.length < 16) return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency key required");
+        const seen = idempotent.get(key);
+        if (seen) {
+          return seen.body === text ? json(seen.result, seen.status) : problem(409, "IDEMPOTENCY_CONFLICT", "Key reused with a different body");
+        }
+      }
+      const remember = (result: unknown, status: number): Response => {
+        if (key) idempotent.set(key, { body: text, result, status });
+        return status === 204 ? new Response(null, { status }) : json(result, status);
+      };
+
+      const match = (pattern: RegExp): RegExpMatchArray | null => path.match(pattern);
+      let found: RegExpMatchArray | null;
+
+      if (path === "/v1/me" && method === "GET") return json(state.me);
+      if (path === "/v1/accounts" && method === "GET") return json({ items: state.accounts } satisfies S["AccountPage"]);
+      if (path === "/v1/accounts" && method === "POST") {
+        const input = body as S["AccountCreate"];
+        if (typeof input.starting_cash?.amount !== "string") {
+          return problem(422, "VALIDATION_FAILED", "Invalid", { errors: [{ field: "starting_cash.amount", message: "must be a decimal string" }] });
+        }
+        const account: S["Account"] = {
+          account_id: id("acc"),
+          tenant_id: IDS.tenant,
+          name: input.name,
+          kind: input.kind,
+          base_currency: input.base_currency,
+          mode: "PAPER",
+          simulated: true,
+          status: "ACTIVE",
+          created_at: new Date().toISOString(),
+        };
+        state.accounts.push(account);
+        const zero = { amount: "0", currency: input.base_currency };
+        state.portfolios[account.account_id] = {
+          account_id: account.account_id,
+          base_currency: input.base_currency,
+          cash: [input.starting_cash],
+          equity: input.starting_cash,
+          gross_exposure: zero,
+          net_exposure: zero,
+          realized_pnl: zero,
+          unrealized_pnl: zero,
+          fees_paid: zero,
+          reconciliation_status: "NOT_APPLICABLE",
+          as_of: new Date().toISOString(),
+          mode: "PAPER",
+          simulated: true,
+        };
+        return remember(account, 201);
+      }
+      if ((found = match(/^\/v1\/accounts\/([^/]+)\/portfolio$/)) && method === "GET") {
+        const portfolio = state.portfolios[found[1]!];
+        return portfolio ? json({ ...portfolio, as_of: new Date().toISOString() }) : problem(404, "NOT_FOUND", "No portfolio");
+      }
+      if (path === "/v1/orders" && method === "GET") {
+        const account = url.searchParams.get("account_id");
+        return json({ items: state.orders.filter((item) => !account || item.account_id === account) } satisfies S["OrderPage"]);
+      }
+      if (path === "/v1/bots" && method === "GET") {
+        const account = url.searchParams.get("account_id");
+        return json({ items: state.bots.filter((item) => !account || item.account_id === account) } satisfies S["BotPage"]);
+      }
+      if (path === "/v1/risk/halts" && method === "GET") return json({ items: state.halts } satisfies S["HaltPage"]);
+      if (path === "/v1/risk/halts" && method === "POST") {
+        const input = body as S["HaltCreate"];
+        const open = state.orders.filter((item) => item.state === "WORKING" || item.state === "PARTIALLY_FILLED").length;
+        const halt: S["Halt"] = {
+          halt_id: id("hlt"),
+          tenant_id: IDS.tenant,
+          scope: input.scope,
+          scope_id: input.scope_id ?? null,
+          status: "ACTIVE",
+          reason: input.reason,
+          kill_epoch: state.halts.length + 1,
+          created_by: IDS.user,
+          created_at: new Date().toISOString(),
+          open_orders_at_halt: open,
+          cancel_requests_sent: input.cancel_open_orders === false ? 0 : open,
+          unresolved_exposure: state.orders.some((item) => item.state === "UNKNOWN"),
+        };
+        state.halts.unshift(halt);
+        return remember(halt, 201);
+      }
+      if ((found = match(/^\/v1\/risk\/halts\/([^/]+)\/resume$/)) && method === "POST") {
+        const halt = state.halts.find((item) => item.halt_id === found![1]);
+        if (!halt) return problem(404, "NOT_FOUND", "No such halt");
+        const input = body as S["HaltResume"];
+        if (!input.reconciliation_confirmed) return problem(409, "CONFLICT", "Reconcile first", { reason_codes: ["UNKNOWN_ORDER"] });
+        halt.status = "RESUMED";
+        halt.resumed_by = IDS.user;
+        halt.resumed_at = new Date().toISOString();
+        return remember(halt, 200);
+      }
+      if (path === "/v1/risk/events" && method === "GET") {
+        const account = url.searchParams.get("account_id");
+        return json({ items: state.riskDecisions.filter((item) => !account || item.account_id === account) } satisfies S["RiskDecisionPage"]);
+      }
+      if (path === "/v1/audit/events" && method === "GET") {
+        const action = url.searchParams.get("action");
+        const rows = state.audit.filter((item) => !action || item.action === action);
+        const start = Number(url.searchParams.get("cursor") ?? "0");
+        const limit = Number(url.searchParams.get("limit") ?? "50");
+        const next = start + limit < rows.length ? String(start + limit) : null;
+        return json({ items: rows.slice(start, start + limit), next_cursor: next } satisfies S["AuditEventPage"]);
+      }
+      if (path === "/v1/audit/integrity" && method === "GET") {
+        return json({ intact: true, records_checked: state.audit.length, head_hash: "f".repeat(64) } satisfies S["AuditIntegrity"]);
+      }
+      if (path === "/v1/sessions" && method === "GET") return json({ items: state.sessions } satisfies S["SessionList"]);
+      if ((found = match(/^\/v1\/sessions\/([^/]+)$/)) && method === "DELETE") {
+        state.sessions = state.sessions.filter((item) => item.session_id !== found![1]);
+        return remember(null, 204);
+      }
+      if ((found = match(/^\/v1\/markets\/instruments\/([^/]+)$/)) && method === "GET") {
+        const instrument = state.instruments.find((item) => item.instrument_id === found![1]);
+        return instrument ? json(instrument) : problem(404, "NOT_FOUND", "No such instrument");
+      }
+      return problem(404, "NOT_FOUND", `No fake for ${method} ${path}`);
+    },
+  };
+  return api;
+}

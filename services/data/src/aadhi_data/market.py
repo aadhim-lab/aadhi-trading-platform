@@ -1,0 +1,234 @@
+"""The market service: instruments, quotes and candles, each from the feed of its source."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from aadhi_contracts import models
+from aadhi_sdk.auth import Principal
+from aadhi_sdk.errors import ApiError
+
+from aadhi_data.calendars import get_calendar
+from aadhi_data.clock import Clock, system_clock
+from aadhi_data.entitlements import visible_sources
+from aadhi_data.instruments import InstrumentMaster
+from aadhi_data.quality import QualityMonitor
+
+__all__ = ["MAX_CANDLE_RANGE", "MarketService"]
+
+log = logging.getLogger("aadhi.data.market")
+
+MAX_CANDLE_RANGE = timedelta(days=366 * 10)
+_FEED_TIMEOUT_SECONDS = 3.0
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _encode_time(moment: datetime) -> str:
+    return base64.urlsafe_b64encode(moment.isoformat().encode()).decode().rstrip("=")
+
+
+def _decode_time(cursor: str) -> datetime:
+    try:
+        text = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+        moment = datetime.fromisoformat(text)
+    except Exception:
+        raise ApiError.validation("The cursor is not valid.") from None
+    if moment.tzinfo is None:
+        raise ApiError.validation("The cursor is not valid.")
+    return moment
+
+
+class MarketService:
+    """Feeds are keyed by data source. A source with no feed has no prices to serve."""
+
+    def __init__(
+        self,
+        master: InstrumentMaster,
+        feeds: dict[models.DataSource, Any],
+        monitor: QualityMonitor,
+        *,
+        clock: Clock = system_clock,
+    ) -> None:
+        self._master = master
+        self._feeds = feeds
+        self._monitor = monitor
+        self._clock = clock
+
+    @property
+    def monitor(self) -> QualityMonitor:
+        return self._monitor
+
+    # -- instruments ------------------------------------------------------------------
+
+    def _visible(self, principal: Principal, instrument_id: str) -> models.Instrument:
+        instrument = self._master.find(instrument_id)
+        if instrument is None or instrument.data_source not in visible_sources(principal):
+            # The same answer for "does not exist" and "not yours to see".
+            raise ApiError.not_found("Instrument")
+        return instrument
+
+    def list_instruments(
+        self,
+        principal: Principal,
+        *,
+        q: str | None,
+        asset_class: models.AssetClass | None,
+        venue: str | None,
+        cursor: str | None,
+        limit: int,
+    ) -> models.InstrumentPage:
+        try:
+            items, next_cursor = self._master.search(
+                q=q, asset_class=asset_class, venue=venue, cursor=cursor, limit=limit,
+                sources=visible_sources(principal),
+            )  # fmt: skip
+        except ValueError:
+            raise ApiError.validation("The cursor is not valid.") from None
+        return models.InstrumentPage(items=items, next_cursor=next_cursor)
+
+    def get_instrument(self, principal: Principal, instrument_id: str) -> models.Instrument:
+        return self._visible(principal, instrument_id)
+
+    # -- quotes -----------------------------------------------------------------------
+
+    async def refresh(self, instruments: Sequence[models.Instrument]) -> None:
+        """Pull the feeds for ``instruments`` and pass every quote through the monitor.
+
+        A feed that fails or answers late changes nothing: the last good quotes stay and age.
+        """
+        by_source: dict[models.DataSource, list[models.Instrument]] = {}
+        for instrument in instruments:
+            by_source.setdefault(instrument.data_source, []).append(instrument)
+        now = self._clock()
+        for source, group in by_source.items():
+            feed = self._feeds.get(source)
+            if feed is None:
+                continue
+            try:
+                quotes = await asyncio.wait_for(
+                    feed.get_quotes([i.instrument_id for i in group]), _FEED_TIMEOUT_SECONDS
+                )
+            except Exception as error:
+                log.warning(
+                    "feed did not answer",
+                    extra={"fields": {"source": source.value, "error": type(error).__name__}},
+                )
+                continue
+            wanted = {i.instrument_id: i for i in group}
+            for quote in quotes:
+                target = wanted.get(quote.instrument_id)
+                if target is None or quote.data_source is not source:
+                    continue  # a feed may only speak for its own instruments and source
+                self._monitor.observe(quote, now=now, open_since=self._open_since(target, now))
+
+    def _open_since(self, instrument: models.Instrument, now: datetime) -> datetime | None:
+        session = get_calendar(instrument.calendar or "24x7").session_at(now)
+        return session.open if session is not None else None
+
+    async def get_quotes(
+        self, principal: Principal, instrument_ids: Sequence[str]
+    ) -> models.QuoteList:
+        if not instrument_ids:
+            raise ApiError.validation("Give at least one instrument.")
+        if len(instrument_ids) > 100:
+            raise ApiError.validation("At most 100 instruments per request.")
+        instruments = [self._visible(principal, i) for i in dict.fromkeys(instrument_ids)]
+        await self.refresh(instruments)
+        now = self._clock()
+        items = []
+        for instrument in instruments:
+            market_open = get_calendar(instrument.calendar or "24x7").is_open(now)
+            quote = self._monitor.latest(instrument.instrument_id, now=now, market_open=market_open)
+            items.append(quote if quote is not None else self._no_price(instrument, now))
+        return models.QuoteList(items=items)
+
+    @staticmethod
+    def _no_price(instrument: models.Instrument, now: datetime) -> models.Quote:
+        """There is no price to show. Said plainly, as a stale quote without prices."""
+        return models.Quote(
+            instrument_id=instrument.instrument_id,
+            currency=instrument.quote_currency,
+            as_of=_EPOCH,
+            received_at=now,
+            stale=True,
+            data_source=instrument.data_source,
+            sequence=0,
+        )
+
+    # -- candles ----------------------------------------------------------------------
+
+    async def get_candles(
+        self,
+        principal: Principal,
+        *,
+        instrument_id: str,
+        interval: models.CandleInterval,
+        start: datetime,
+        end: datetime,
+        cursor: str | None,
+        limit: int,
+    ) -> models.CandlePage:
+        instrument = self._visible(principal, instrument_id)
+        if end <= start:
+            raise ApiError.validation("'to' must be after 'from'.")
+        if end - start > MAX_CANDLE_RANGE:
+            raise ApiError.validation("The range is too long. Ask for at most ten years.")
+        if cursor:
+            resume = _decode_time(cursor)
+            if not start <= resume < end:
+                raise ApiError.validation("The cursor does not belong to this range.")
+            start = resume
+        feed = self._feeds.get(instrument.data_source)
+        items: list[models.Candle] = []
+        following: datetime | None = None
+        if feed is not None:
+            try:
+                if hasattr(feed, "get_candles_page"):
+                    items, following = await feed.get_candles_page(
+                        instrument_id, interval, start, end, limit=limit
+                    )
+                else:
+                    now = self._clock()
+                    fetched = [
+                        c
+                        for c in await feed.get_candles(instrument_id, interval, start, end)
+                        if start <= c.start < end and c.start <= now and _well_formed(c)
+                    ]
+                    fetched.sort(key=lambda c: c.start)
+                    items = fetched[:limit]
+                    following = fetched[limit].start if len(fetched) > limit else None
+            except ApiError:
+                raise
+            except Exception as error:
+                log.warning(
+                    "candles unavailable",
+                    extra={
+                        "fields": {
+                            "source": instrument.data_source.value,
+                            "error": type(error).__name__,
+                        }
+                    },
+                )
+                raise ApiError.dependency_unavailable("The price history source") from None
+        return models.CandlePage(
+            instrument_id=instrument_id,
+            interval=interval,
+            data_source=instrument.data_source,
+            items=items,
+            next_cursor=_encode_time(following) if following is not None else None,
+        )
+
+
+def _well_formed(candle: models.Candle) -> bool:
+    """A candle from an outside source is served only if its four prices are consistent."""
+    return (
+        candle.low > 0
+        and candle.volume >= 0
+        and candle.low <= min(candle.open, candle.close)
+        and candle.high >= max(candle.open, candle.close)
+    )
