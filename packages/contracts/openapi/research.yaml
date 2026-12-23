@@ -63,6 +63,15 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersionCreate' } } } }
       responses:
         '201': { description: Version created., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersion' } } } }
+  /v1/strategy-versions/{strategy_version_id}:
+    get:
+      operationId: getStrategyVersion
+      summary: One immutable version with the state of its strategy. Read by the bot runtime before it runs a version.
+      x-phase: beta
+      x-req: [V3-13.05]
+      parameters: [{ name: strategy_version_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Version., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersionDetail' } } } }
   /v1/strategies/{strategy_id}/promotion:
     post:
       operationId: requestStrategyPromotion
@@ -236,6 +245,16 @@ components:
         change_note: { type: string }
         created_by: { $ref: '#/components/schemas/Id' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
+    StrategyVersionDetail:
+      type: object
+      description: A version together with what a runner must know about its strategy. A suspended strategy must not open new exposure.
+      required: [strategy_id, name, kind, status, version]
+      properties:
+        strategy_id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/StrategyKind' }
+        status: { $ref: '#/components/schemas/StrategyStatus' }
+        version: { $ref: '#/components/schemas/StrategyVersion' }
     BacktestRequest:
       type: object
       required: [strategy_version_id, instrument_ids, from, to, initial_capital, cost_model_version, mode]

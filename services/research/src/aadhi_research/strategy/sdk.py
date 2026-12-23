@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from aadhi_contracts import models
 
@@ -184,3 +184,12 @@ class Strategy(Protocol):
     def on_bar(self, context: Context) -> Decision: ...
 
     def on_fill(self, fill: Fill) -> None: ...
+
+    def snapshot(self) -> dict[str, Any]:
+        """What the strategy remembers between bars, as plain JSON data. A bot stores it
+        after every bar so that a restart continues where the run stopped."""
+        ...
+
+    def restore(self, state: Mapping[str, Any]) -> None:
+        """Take back what ``snapshot`` returned."""
+        ...

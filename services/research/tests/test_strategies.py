@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -114,3 +115,27 @@ def test_momentum_and_breakout_templates_trade_on_a_trending_path() -> None:
         for fill in result.fills:
             held += fill.quantity if fill.side == "BUY" else -fill.quantity
             assert held >= 0
+
+
+def test_a_strategy_continues_from_its_snapshot_exactly() -> None:
+    """A bot stores what a strategy remembers after each bar. A fresh strategy given that
+    snapshot decides the rest of the run exactly as the one that never stopped."""
+    import json
+
+    from aadhi_research.strategy.builtin import DcaStrategy, GridStrategy
+    from aadhi_research.strategy.sdk import Fill
+    from aadhi_research.strategy.spec import DcaParams, GridParams, Risk
+
+    grid_params = GridParams(lower=Decimal(90), upper=Decimal(110), levels=5, order_amount=Decimal(1000))  # fmt: skip
+    first = GridStrategy(grid_params, Risk(), "ins")
+    first.on_fill(Fill(datetime(2026, 1, 1, tzinfo=UTC), "ins", "BUY", Decimal(10), Decimal(95), Decimal(95), Decimal(1), "LIMIT", "", "grid:buy:1", False, None))  # fmt: skip
+    state = json.loads(json.dumps(first.snapshot()))
+    second = GridStrategy(grid_params, Risk(), "ins")
+    second.restore(state)
+    assert second.snapshot() == first.snapshot() == {"held": ["0", "10", "0", "0", "0"], "stopped": False}  # fmt: skip
+
+    dca = DcaStrategy(DcaParams(amount=Decimal(100), every_bars=1, max_buys=3), Risk())
+    dca._buys["ins"] = 2
+    again = DcaStrategy(DcaParams(amount=Decimal(100), every_bars=1, max_buys=3), Risk())
+    again.restore(json.loads(json.dumps(dca.snapshot())))
+    assert again._buys == {"ins": 2}

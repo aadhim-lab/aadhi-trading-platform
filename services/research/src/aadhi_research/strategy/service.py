@@ -162,6 +162,17 @@ class StrategyService:
             raise ApiError.not_found("Strategy")
         return strategy
 
+    async def version_detail(self, principal: Principal, strategy_version_id: str) -> models.StrategyVersionDetail:  # fmt: skip
+        require_read(principal)
+        strategy, version, _ = await self.version(principal, strategy_version_id)
+        return models.StrategyVersionDetail(
+            strategy_id=strategy.strategy_id,
+            name=strategy.name,
+            kind=strategy.kind,
+            status=strategy.status,
+            version=version,
+        )
+
     async def list(self, principal: Principal, cursor: str | None, limit: int) -> models.StrategyPage:  # fmt: skip
         require_read(principal)
         found = await self._store.list_strategies(principal.tenant_id)

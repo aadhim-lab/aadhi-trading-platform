@@ -44,6 +44,13 @@ def build_router(service: StrategyService) -> APIRouter:
     async def get_strategy(principal: CurrentPrincipal, strategy_id: IdStr) -> models.Strategy:
         return await service.get(principal, strategy_id)
 
+    @router.get(
+        "/v1/strategy-versions/{strategy_version_id}",
+        response_model=models.StrategyVersionDetail, operation_id="getStrategyVersion",
+    )  # fmt: skip
+    async def get_strategy_version(principal: CurrentPrincipal, strategy_version_id: IdStr) -> models.StrategyVersionDetail:  # fmt: skip
+        return await service.version_detail(principal, strategy_version_id)
+
     @router.post(
         "/v1/strategies/{strategy_id}/versions", status_code=201,
         response_model=models.StrategyVersion, operation_id="createStrategyVersion",
