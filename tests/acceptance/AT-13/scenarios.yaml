@@ -1,0 +1,30 @@
+# What AT-13 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-13
+scenarios:
+  - id: AT-13.01
+    proves: "A candidate whose costs exceed its expected edge is rejected"
+    evidence: automated
+    due: beta
+  - id: AT-13.02
+    proves: "A candidate without enough liquidity is rejected"
+    evidence: automated
+    due: beta
+  - id: AT-13.03
+    proves: "A candidate built on stale data becomes a no-trade"
+    evidence: automated
+    due: beta
+  - id: AT-13.04
+    proves: "A candidate with low confidence or high uncertainty is abstained from"
+    evidence: automated
+    due: beta
+  - id: AT-13.05
+    proves: "No order exists for any ineligible or no-trade candidate"
+    evidence: automated
+    due: beta
+  - id: AT-13.06
+    proves: "Every decision, rejections and no-trades included, has recorded evidence"
+    evidence: automated
+    due: beta

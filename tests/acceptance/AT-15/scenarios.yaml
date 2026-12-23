@@ -1,0 +1,27 @@
+# What AT-15 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-15
+scenarios:
+  - id: AT-15.01
+    proves: "An expired or suspended connector blocks new exposure"
+    evidence: automated
+    due: beta
+  - id: AT-15.02
+    proves: "An expired legal scope or policy blocks new exposure"
+    evidence: automated
+    due: beta
+  - id: AT-15.03
+    proves: "The block is enforced by the server, so it holds on web, mobile and the API alike"
+    evidence: automated
+    due: beta
+  - id: AT-15.04
+    proves: "Cancelling orders and reconciliation stay available while new exposure is blocked"
+    evidence: automated
+    due: beta
+  - id: AT-15.05
+    proves: "The same with a real partner contract's expiry"
+    evidence: external
+    due: later
+    needs: "A real partner contract"

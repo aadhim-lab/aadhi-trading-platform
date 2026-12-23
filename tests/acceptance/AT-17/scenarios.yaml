@@ -1,0 +1,48 @@
+# What AT-17 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-17
+scenarios:
+  - id: AT-17.01
+    proves: "A hostile user cannot raise their own role or act outside it"
+    evidence: automated
+    due: beta
+  - id: AT-17.02
+    proves: "A hostile or faulty AI agent cannot exceed its mandate"
+    evidence: automated
+    due: beta
+  - id: AT-17.03
+    proves: "The kill switch cannot be bypassed, and cannot be lifted by a role without that right"
+    evidence: automated
+    due: beta
+  - id: AT-17.04
+    proves: "A synthetic cost shock makes the affected candidates fail their checks"
+    evidence: automated
+    due: beta
+  - id: AT-17.05
+    proves: "When two feeds disagree the instrument is flagged and its orders are blocked"
+    evidence: automated
+    due: beta
+  - id: AT-17.06
+    proves: "An invalid signature is refused wherever a signature is checked"
+    evidence: automated
+    due: beta
+  - id: AT-17.07
+    proves: "A lapsed entitlement stops new exposure from the affected features without stranding open orders"
+    evidence: automated
+    due: beta
+  - id: AT-17.08
+    proves: "After a crash the state is restored with no duplicate order"
+    evidence: automated
+    due: beta
+  - id: AT-17.09
+    proves: "Customer complaint handling"
+    evidence: external
+    due: later
+    needs: "A staffed support process"
+  - id: AT-17.10
+    proves: "Independent security review"
+    evidence: external
+    due: later
+    needs: "An independent security review"

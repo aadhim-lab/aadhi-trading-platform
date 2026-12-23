@@ -1,0 +1,31 @@
+# What AT-14 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-14
+scenarios:
+  - id: AT-14.01
+    proves: "The locked holdout cannot be read before the promotion evaluation"
+    evidence: automated
+    due: later
+  - id: AT-14.02
+    proves: "Promotion compares against a benchmark, with uncertainty, net of costs"
+    evidence: automated
+    due: later
+  - id: AT-14.03
+    proves: "The author of a strategy cannot approve its promotion"
+    evidence: automated
+    due: later
+  - id: AT-14.04
+    proves: "Champion and challenger run side by side, and a promotion can be rolled back"
+    evidence: automated
+    due: later
+  - id: AT-14.05
+    proves: "A promotion with inadequate evidence is rejected"
+    evidence: automated
+    due: later
+  - id: AT-14.06
+    proves: "Thirty days of evidence on a permitted feed, reviewed independently"
+    evidence: external
+    due: later
+    needs: "30 days on a permitted feed and an independent reviewer"

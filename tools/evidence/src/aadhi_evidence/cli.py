@@ -1,0 +1,85 @@
+"""Command line for the evidence tools.
+
+    python -m aadhi_evidence report  [--strict]   write the bundle and reports of this build
+    python -m aadhi_evidence verify  FILE         check that a bundle was not altered
+    python -m aadhi_evidence sync                 set the tracker export from the evidence
+
+`report` reads the pytest records (`--records`, default `.evidence/pytest.json`)
+and any JUnit results of the web and mobile runners (`--junit web=path/to/results.xml`).
+With `--strict` it fails when a linked test failed or did not run, when a record was altered,
+or when the tracker export says more than the tests prove.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from aadhi_evidence import junit, records, report, status, tracker
+
+DEFAULT_OUT = tracker.REPO / ".evidence"
+
+
+def _evidence(args: argparse.Namespace) -> tuple[status.Evidence, records.Build]:
+    known = tracker.load()
+    build = records.Build.current(tracker.REPO)
+    found = report.load_records([Path(p) for p in args.records])
+    for item in args.junit:
+        runner, _, path = item.partition("=")
+        if not path:
+            raise SystemExit(f"--junit takes RUNNER=FILE, got {item!r}")
+        found += junit.read(Path(path), runner, known, build)
+    return status.Evidence(known, found), build
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="evidence", description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("report", "sync"):
+        sub = commands.add_parser(name)
+        sub.add_argument("--records", action="append", default=None)
+        sub.add_argument("--junit", action="append", default=[])
+        sub.add_argument("--out", default=str(DEFAULT_OUT))
+        sub.add_argument("--strict", action="store_true")
+    commands.add_parser("verify").add_argument("file")
+    args = parser.parse_args(argv)
+
+    if args.command == "verify":
+        ok = report.verify_bundle(json.loads(Path(args.file).read_text(encoding="utf-8")))
+        sys.stdout.write(
+            "bundle is intact\n" if ok else "bundle was altered after it was written\n"
+        )
+        return 0 if ok else 1
+
+    args.records = args.records or [str(DEFAULT_OUT / "pytest.json")]
+    try:
+        evidence, build = _evidence(args)
+    except (junit.JUnitError, tracker.TrackerError) as error:
+        sys.stderr.write(f"{error}\n")
+        return 2
+
+    if args.command == "sync":
+        blocking = evidence.run_problems()
+        if blocking:
+            sys.stderr.write("not syncing the tracker from a run with problems:\n  ")
+            sys.stderr.write("\n  ".join(blocking) + "\n")
+            return 1
+        changed = report.sync_tracker(report.bundle(evidence, build))
+        sys.stdout.write(f"tracker export updated: {', '.join(changed) or 'no change'}\n")
+        return 0
+
+    body = report.bundle(evidence, build)
+    report.write(Path(args.out), body, evidence.known)
+    totals = body["totals"]
+    sys.stdout.write(
+        f"{totals['tests']} tests, {totals['linked_tests']} linked to the tracker\n"
+        f"requirements: {totals['requirements']}\n"
+        f"acceptance groups: {totals['groups']}\n"
+        f"written to {args.out}\n"
+    )
+    if body["problems"]:
+        sys.stdout.write("problems:\n  " + "\n  ".join(body["problems"]) + "\n")
+        return 1 if args.strict else 0
+    return 0

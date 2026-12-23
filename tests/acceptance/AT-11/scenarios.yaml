@@ -1,0 +1,26 @@
+# What AT-11 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-11
+scenarios:
+  - id: AT-11.01
+    proves: "Explanations cite their sources, and a statement without a source is not shown as fact"
+    evidence: automated
+    due: beta
+  - id: AT-11.02
+    proves: "Instructions injected through data or user content do not change what the AI may do"
+    evidence: automated
+    due: beta
+  - id: AT-11.03
+    proves: "AI output that does not match the required structure is rejected"
+    evidence: automated
+    due: beta
+  - id: AT-11.04
+    proves: "The AI has no path to the order manager and never calculates money"
+    evidence: automated
+    due: beta
+  - id: AT-11.05
+    proves: "When the model is unavailable the platform stays safe: no trade from it, and risk and halts keep working"
+    evidence: automated
+    due: beta

@@ -30,7 +30,7 @@ separate pull request that touches only that folder.
 | `platform/` | WP-03, WP-20 | Platform, Quality | Server, deployment, backups, monitoring |
 | `tests/acceptance/` | WP-19, with the package that builds the behaviour | Quality | One folder per acceptance group |
 | `tests/guards/` | WP-00 (shared) | Start | Change only with a decision record |
-| `tools/` | WP-19 | Quality | Repository tooling |
+| `tools/` | WP-19 | Quality | Repository tooling; `tools/evidence` links test results to the tracker |
 | `docs/adr/` | Whoever makes the decision | | Next free number; never edit an accepted record, supersede it |
 | `docs/runbooks/` | WP-03, WP-20 | | |
 | `docs/tracker/` | WP-19 | Quality | Export of the requirement tracker |
