@@ -4,9 +4,9 @@ import type { Schemas } from "@aadhi/contracts";
 import Link from "next/link";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
-import { Card, Stat } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { DataList, type Column } from "@/components/ui/data-list";
-import { Freshness, MoneyText, PnlText } from "@/components/ui/money";
+import { Freshness } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import {
@@ -16,13 +16,13 @@ import {
   MODE,
   OPEN_ORDER_STATES,
   ORDER_STATE,
-  RECONCILIATION,
   copy,
   humanize,
 } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useBots, useHalts, useMe, useOrders, usePortfolio, useRiskEvents } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
+import { PortfolioSummary } from "./portfolio-summary";
 
 type Order = Schemas["Order"];
 type Bot = Schemas["Bot"];
@@ -98,44 +98,7 @@ function PortfolioCard({ accountId }: { accountId: string }) {
       ) : portfolio.isError ? (
         <Failure error={portfolio.error} onRetry={() => void portfolio.refetch()} what="the account value" />
       ) : data ? (
-        <>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-5 md:grid-cols-4">
-            <Stat label="Equity">
-              <MoneyText value={data.equity} />
-            </Stat>
-            <Stat label="Realised profit or loss">
-              <PnlText value={data.realized_pnl} />
-            </Stat>
-            <Stat label="Unrealised profit or loss">
-              <PnlText value={data.unrealized_pnl} />
-            </Stat>
-            <Stat label="Fees paid">
-              <MoneyText value={data.fees_paid} />
-            </Stat>
-            <Stat label="Cash">
-              {data.cash.length === 0 ? (
-                "None"
-              ) : (
-                <span className="flex flex-col">
-                  {data.cash.map((money) => (
-                    <MoneyText key={money.currency} value={money} />
-                  ))}
-                </span>
-              )}
-            </Stat>
-            <Stat label="Gross exposure">
-              <MoneyText value={data.gross_exposure} />
-            </Stat>
-            <Stat label="Net exposure">
-              <MoneyText value={data.net_exposure} />
-            </Stat>
-          </dl>
-          <p className="mt-4 text-xs text-fg-muted">
-            <Badge tone={data.reconciliation_status === "EXCEPTION" ? "warning" : "neutral"}>
-              {RECONCILIATION[data.reconciliation_status]}
-            </Badge>
-          </p>
-        </>
+        <PortfolioSummary data={data} />
       ) : null}
     </Card>
   );
