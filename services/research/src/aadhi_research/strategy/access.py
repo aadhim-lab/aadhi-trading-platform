@@ -10,6 +10,7 @@ from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
+from aadhi_sdk.tokens import service_scope
 
 __all__ = ["page", "request_hash", "require_read", "require_write"]
 
@@ -19,13 +20,15 @@ _WRITE: Final = frozenset(
 )  # fmt: skip
 _READ: Final = _WRITE | {R.RISK_OFFICER, R.COMPLIANCE_OFFICER}
 SERVICE_READ_SCOPE: Final = "research:read"
+# The order manager runs bots from strategy versions, so it reads them. It changes nothing.
+_READING_SERVICES: Final = frozenset({SERVICE_READ_SCOPE, service_scope("oms")})
 
 T = TypeVar("T")
 
 
 def require_read(principal: Principal) -> None:
     if principal.actor_type == "SERVICE":
-        if SERVICE_READ_SCOPE not in principal.scopes:
+        if _READING_SERVICES.isdisjoint(principal.scopes):
             raise ApiError.forbidden()
     elif not principal.has_any_role(_READ):
         raise ApiError.forbidden()

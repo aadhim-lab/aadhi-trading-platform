@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
+from typing import Any
 
 from aadhi_sdk.money import Rounding, quantize_to_step
 
@@ -127,6 +128,12 @@ class RuleStrategy:
     def on_fill(self, fill: Fill) -> None:
         return None
 
+    def snapshot(self) -> dict[str, Any]:
+        return {}
+
+    def restore(self, state: Mapping[str, Any]) -> None:
+        return None
+
     def on_bar(self, context: Context) -> Decision:
         orders: list[OrderRequest] = []
         cancel: list[str] = []
@@ -171,6 +178,15 @@ class GridStrategy:
             self._held[int(level)] += fill.quantity
         elif kind == "grid:sell":
             self._held[int(level)] -= fill.quantity
+
+    def snapshot(self) -> dict[str, Any]:
+        return {"held": [format(q, "f") for q in self._held], "stopped": self._stopped}
+
+    def restore(self, state: Mapping[str, Any]) -> None:
+        held = [Decimal(q) for q in state.get("held", [])]
+        if len(held) == len(self._held):
+            self._held = held
+        self._stopped = bool(state.get("stopped", False))
 
     def on_bar(self, context: Context) -> Decision:
         view = context.views.get(self._instrument_id)
@@ -229,6 +245,12 @@ class DcaStrategy:
     def on_fill(self, fill: Fill) -> None:
         return None
 
+    def snapshot(self) -> dict[str, Any]:
+        return {"buys": dict(self._buys)}
+
+    def restore(self, state: Mapping[str, Any]) -> None:
+        self._buys = {str(k): int(v) for k, v in dict(state.get("buys", {})).items()}
+
     def on_bar(self, context: Context) -> Decision:
         orders: list[OrderRequest] = []
         cancel: list[str] = []
@@ -269,6 +291,12 @@ class RebalanceStrategy:
         self._params = params
 
     def on_fill(self, fill: Fill) -> None:
+        return None
+
+    def snapshot(self) -> dict[str, Any]:
+        return {}
+
+    def restore(self, state: Mapping[str, Any]) -> None:
         return None
 
     def on_bar(self, context: Context) -> Decision:
@@ -324,6 +352,12 @@ class BuyAndHold:
 
     def on_fill(self, fill: Fill) -> None:
         return None
+
+    def snapshot(self) -> dict[str, Any]:
+        return {"waiting": list(self._waiting)}
+
+    def restore(self, state: Mapping[str, Any]) -> None:
+        self._waiting = [str(i) for i in state.get("waiting", self._waiting)]
 
     def on_bar(self, context: Context) -> Decision:
         orders = []
