@@ -1,0 +1,39 @@
+# What AT-22 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-22
+scenarios:
+  - id: AT-22.01
+    proves: "Buy and sell costs match golden values from an independent second calculation"
+    evidence: automated
+    due: beta
+  - id: AT-22.02
+    proves: "Partial-fill and no-fill cases match golden values"
+    evidence: automated
+    due: beta
+  - id: AT-22.03
+    proves: "FX and fee cases match golden values"
+    evidence: automated
+    due: beta
+  - id: AT-22.04
+    proves: "A missing benchmark is reported as unavailable, never estimated silently"
+    evidence: automated
+    due: beta
+  - id: AT-22.05
+    proves: "No best-execution claim is made that the data does not support"
+    evidence: automated
+    due: beta
+  - id: AT-22.06
+    proves: "Cohort comparisons use only lawful cohorts above the minimum size"
+    evidence: automated
+    due: later
+  - id: AT-22.07
+    proves: "The cost model is calibrated on held-out data and approved before use"
+    evidence: automated
+    due: later
+  - id: AT-22.08
+    proves: "Costs checked against real reconciled trades"
+    evidence: external
+    due: later
+    needs: "Real reconciled trades"

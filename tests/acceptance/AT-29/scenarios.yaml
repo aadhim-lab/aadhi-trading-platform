@@ -1,0 +1,26 @@
+# What AT-29 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-29
+scenarios:
+  - id: AT-29.01
+    proves: "Paid pilot evidence"
+    evidence: external
+    due: later
+    needs: "Paid pilots"
+  - id: AT-29.02
+    proves: "Realistic 24-month economics"
+    evidence: external
+    due: later
+    needs: "Supplier quotes and pilot data"
+  - id: AT-29.03
+    proves: "Margin and runway from quotes"
+    evidence: external
+    due: later
+    needs: "Supplier quotes"
+  - id: AT-29.04
+    proves: "Finance review before scaling"
+    evidence: external
+    due: later
+    needs: "A finance reviewer"

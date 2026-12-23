@@ -20,6 +20,7 @@ members = [
     "aadhi-contracts",
     "aadhi-control",
     "aadhi-data",
+    "aadhi-evidence",
     "aadhi-ingress",
     "aadhi-ledger",
     "aadhi-oms",
@@ -131,6 +132,23 @@ requires-dist = [
 ]
 
 [[package]]
+name = "aadhi-evidence"
+version = "0.1.0"
+source = { editable = "tools/evidence" }
+dependencies = [
+    { name = "aadhi-sdk" },
+    { name = "pytest" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aadhi-sdk", editable = "packages/sdk/python" },
+    { name = "pytest", specifier = ">=8.3" },
+    { name = "pyyaml", specifier = ">=6.0.2" },
+]
+
+[[package]]
 name = "aadhi-ingress"
 version = "0.1.0"
 source = { editable = "services/ingress" }
@@ -194,6 +212,7 @@ source = { editable = "services/passport" }
 dependencies = [
     { name = "aadhi-contracts" },
     { name = "aadhi-sdk" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -202,6 +221,7 @@ dependencies = [
 requires-dist = [
     { name = "aadhi-contracts", editable = "packages/contracts/python" },
     { name = "aadhi-sdk", editable = "packages/sdk/python" },
+    { name = "cryptography", specifier = ">=43" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]

@@ -1,6 +1,6 @@
 # Owner: services/control (WP-02). Sign-in, tenants, roles, accounts, audit, brand.
 #
-# Sign-in in short (docs/adr/0011-sign-in-sessions-and-service-identity.md):
+# Sign-in in short (docs/adr/0012-sign-in-sessions-and-service-identity.md):
 #   1. acceptInvitation   the invited person sets a name and a password (the beta is by invitation)
 #   2. signIn             email and password; never returns API tokens, only a short-lived mfa_token
 #   3. startTotpEnrolment + confirmTotpEnrolment   first sign-in: enrol an authenticator app

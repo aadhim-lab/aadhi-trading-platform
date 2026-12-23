@@ -1,0 +1,32 @@
+# What AT-25 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-25
+scenarios:
+  - id: AT-25.01
+    proves: "Orders originate from the approved partner's hosting"
+    evidence: external
+    due: later
+    needs: "Broker and exchange approval"
+  - id: AT-25.02
+    proves: "Automated orders are classified and tagged as the rules require"
+    evidence: automated
+    due: later
+  - id: AT-25.03
+    proves: "Limits and registration are enforced"
+    evidence: automated
+    due: later
+  - id: AT-25.04
+    proves: "An expired policy is denied"
+    evidence: automated
+    due: later
+  - id: AT-25.05
+    proves: "An unapproved IP address, region, strategy or channel is denied"
+    evidence: automated
+    due: later
+  - id: AT-25.06
+    proves: "The arrangement confirmed as compliant"
+    evidence: external
+    due: later
+    needs: "Counsel"

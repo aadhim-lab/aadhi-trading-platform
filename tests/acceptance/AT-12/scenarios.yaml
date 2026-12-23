@@ -1,0 +1,30 @@
+# What AT-12 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-12
+scenarios:
+  - id: AT-12.01
+    proves: "Production signing of the Android and iPhone apps"
+    evidence: external
+    due: later
+    needs: "Apple and Google developer accounts and signing keys"
+  - id: AT-12.02
+    proves: "Store approval and region policy"
+    evidence: external
+    due: later
+    needs: "Approval by the Apple and Google stores"
+  - id: AT-12.03
+    proves: "Crash, offline and upgrade tests on real devices"
+    evidence: external
+    due: later
+    needs: "Real devices"
+  - id: AT-12.04
+    proves: "The app keeps working through loss of connection and an upgrade, on emulator builds"
+    evidence: automated
+    due: later
+  - id: AT-12.05
+    proves: "Support and incident drills"
+    evidence: external
+    due: later
+    needs: "Staffed support"

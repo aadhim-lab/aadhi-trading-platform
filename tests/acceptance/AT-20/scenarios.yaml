@@ -1,0 +1,34 @@
+# What AT-20 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-20
+scenarios:
+  - id: AT-20.01
+    proves: "A historical decision replays to the same result"
+    evidence: automated
+    due: beta
+  - id: AT-20.02
+    proves: "When recorded inputs are missing the replay says it is unverifiable instead of guessing"
+    evidence: automated
+    due: beta
+  - id: AT-20.03
+    proves: "Replay uses the frozen recorded inputs, not current data"
+    evidence: automated
+    due: beta
+  - id: AT-20.04
+    proves: "Replay has no look-ahead"
+    evidence: automated
+    due: beta
+  - id: AT-20.05
+    proves: "Replay has no order side effects and no order access"
+    evidence: automated
+    due: beta
+  - id: AT-20.06
+    proves: "Actual and hypothetical results are labelled apart"
+    evidence: automated
+    due: beta
+  - id: AT-20.07
+    proves: "Counterfactual replay: what a changed input would have decided"
+    evidence: automated
+    due: later

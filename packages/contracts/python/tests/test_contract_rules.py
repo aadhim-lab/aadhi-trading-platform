@@ -137,7 +137,7 @@ def test_every_operation_has_an_owner_phase_and_unique_id() -> None:
 
 
 # Platform rules in the bundled document -----------------------------------------------------
-# Sign-in (ADR 0011). These carry no Idempotency-Key, because a stored token must never be
+# Sign-in (ADR 0012). These carry no Idempotency-Key, because a stored token must never be
 # replayed, and all but the last two are public, because they are how a person gets a token.
 SIGN_IN_OPERATIONS = {
     "acceptInvitation", "signIn", "startTotpEnrolment", "confirmTotpEnrolment", "verifyMfa",

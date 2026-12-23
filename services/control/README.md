@@ -22,7 +22,7 @@ Built: every beta operation in the contract (29 of 29). Sign-in by invitation wi
 authenticator MFA, rotating refresh tokens, sessions, step-up, workspaces, members, roles
 with separation of duties, account assignments, paper and import-only accounts, the
 hash-chained audit trail, service tokens and audit ingestion for other services.
-Decisions: [`docs/adr/0011`](../../docs/adr/0011-sign-in-sessions-and-service-identity.md).
+Decisions: [`docs/adr/0012`](../../docs/adr/0012-sign-in-sessions-and-service-identity.md).
 
 Not built yet: open sign-up, email verification, password reset by email, passkeys, SSO,
 the outbox relay to the event bus.

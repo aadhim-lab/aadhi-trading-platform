@@ -1,0 +1,38 @@
+# What AT-06 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-06
+scenarios:
+  - id: AT-06.01
+    proves: "Concurrent budget reservations never overspend the budget"
+    evidence: automated
+    due: beta
+  - id: AT-06.02
+    proves: "Hard limits on order size, position and exposure deny what exceeds them"
+    evidence: automated
+    due: beta
+  - id: AT-06.03
+    proves: "The leverage limit denies what exceeds it"
+    evidence: automated
+    due: beta
+  - id: AT-06.04
+    proves: "A price off the tick size or a quantity off the lot size is denied"
+    evidence: automated
+    due: beta
+  - id: AT-06.05
+    proves: "Loss limits deny new exposure once reached"
+    evidence: automated
+    due: beta
+  - id: AT-06.06
+    proves: "The kill switch denies new exposure at once and still allows cancels"
+    evidence: automated
+    due: beta
+  - id: AT-06.07
+    proves: "Risk fails closed: when the risk service cannot answer, the order is refused"
+    evidence: automated
+    due: beta
+  - id: AT-06.08
+    proves: "No order intent reaches the order manager without a decision from the separately identified risk service"
+    evidence: automated
+    due: beta

@@ -1,0 +1,22 @@
+# What AT-04 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-04
+scenarios:
+  - id: AT-04.01
+    proves: "The same strategy artifact, data version and settings give the same backtest result, bit for bit"
+    evidence: automated
+    due: beta
+  - id: AT-04.02
+    proves: "Any change to the artifact, data version or settings changes the recorded fingerprint of the run"
+    evidence: automated
+    due: beta
+  - id: AT-04.03
+    proves: "A strategy cannot read data from after the decision time (look-ahead leakage tests)"
+    evidence: automated
+    due: beta
+  - id: AT-04.04
+    proves: "The cost model a backtest used is recorded with its result and reproduces the same costs"
+    evidence: automated
+    due: beta

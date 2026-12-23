@@ -2,7 +2,7 @@
 
 The control service signs access tokens with Ed25519 (``EdDSA``) and publishes its public
 keys at ``/v1/auth/jwks``. Every other service verifies tokens with ``JwtTokenVerifier``
-and builds its ``Principal`` from the verified claims (ADR 0005, ADR 0011).
+and builds its ``Principal`` from the verified claims (ADR 0005, ADR 0012).
 
     from aadhi_sdk.tokens import verifier_from_env
     app = create_service("risk", routers=[...], token_verifier=verifier_from_env())

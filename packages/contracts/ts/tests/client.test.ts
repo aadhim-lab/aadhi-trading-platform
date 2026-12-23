@@ -51,7 +51,7 @@ describe("generated types", () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toContain("createHalt");
     expect(OPERATIONS.filter((op) => op.public).map((op) => op.operation_id).sort()).toEqual([
-      // Sign-in operations are public because they are how a person gets a token (ADR 0011).
+      // Sign-in operations are public because they are how a person gets a token (ADR 0012).
       "acceptInvitation",
       "confirmTotpEnrolment",
       "getBrand",
