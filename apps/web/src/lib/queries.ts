@@ -1198,3 +1198,27 @@ export function useAskAssistant() {
     onSettled: () => queries.invalidateQueries({ queryKey: ["assistant-usage"] }),
   });
 }
+
+export function useCorporateActions(instrumentId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["corporate-actions", instrumentId] as const,
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/markets/corporate-actions", { params: { query: { instrument_id: instrumentId } }, signal })).items,
+  });
+}
+
+export type CorporateActionChange = { kind: "record"; body: Schemas["CorporateActionInput"] } | { kind: "remove"; id: string };
+
+export function useChangeCorporateAction(instrumentId: string) {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ change, key }: { change: CorporateActionChange; key: string }): Promise<void> => {
+      const header = { "Idempotency-Key": key };
+      if (change.kind === "record") unwrap(await api.POST("/v1/markets/corporate-actions", { params: { header }, body: change.body }));
+      else unwrap(await api.DELETE("/v1/markets/corporate-actions/{corporate_action_id}", { params: { path: { corporate_action_id: change.id }, header } }));
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["corporate-actions", instrumentId] }),
+  });
+}

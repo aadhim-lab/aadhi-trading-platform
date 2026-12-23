@@ -92,6 +92,7 @@ export interface FakeState {
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   priceAlerts: S["PriceAlert"][];
+  corporateActions: S["CorporateAction"][];
   reports: S["Report"][];
   /** What running a decision again answers. */
   replay: Partial<S["ScenarioJob"]>;
@@ -298,6 +299,7 @@ export function seed(): FakeState {
     },
     watchlists: [],
     priceAlerts: [],
+    corporateActions: [],
     reports: [],
     replay: {},
     strategies: [],
@@ -861,6 +863,31 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const next: S["Watchlist"] = { ...list, name: input.name, instrument_ids: input.instrument_ids ?? [], version: list.version + 1 };
         state.watchlists[index] = next;
         return remember(next, 200);
+      }
+      if (path === "/v1/markets/corporate-actions" && method === "GET") {
+        const wanted = url.searchParams.get("instrument_id");
+        return json({ items: state.corporateActions.filter((item) => item.instrument_id === wanted) } satisfies S["CorporateActionList"]);
+      }
+      if (path === "/v1/markets/corporate-actions" && method === "POST") {
+        const action: S["CorporateAction"] = {
+          ...(body as S["CorporateActionInput"]),
+          corporate_action_id: id("cact"),
+          factor_numerator: 1,
+          factor_denominator: 1,
+          currency: "INR",
+          origin: "USER_RECORDED",
+          data_source: "USER_HISTORY",
+          simulated: false,
+          recorded_at: T0,
+        };
+        state.corporateActions.push(action);
+        return remember(action, 201);
+      }
+      if ((found = match(/^\/v1\/markets\/corporate-actions\/([^/]+)$/)) && method === "DELETE") {
+        const index = state.corporateActions.findIndex((item) => item.corporate_action_id === found![1]);
+        if (index < 0) return problem(404, "NOT_FOUND", "Corporate action not found");
+        state.corporateActions.splice(index, 1);
+        return remember(null, 204);
       }
       if (path === "/v1/markets/price-alerts" && method === "GET") return json({ items: state.priceAlerts } satisfies S["PriceAlertPage"]);
       if (path === "/v1/markets/price-alerts" && method === "POST") {

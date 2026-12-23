@@ -94,3 +94,10 @@ export function formatFact(value: string | null | undefined): string {
 export function formatPercent(value: string): string {
   return `${formatQuantity(value.includes(".") ? value.replace(/\.?0+$/, "") : value)}%`;
 }
+
+const DAY = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** A calendar day such as "2026-07-15", the same day wherever it is read. */
+export function formatDay(day: string): string {
+  return DAY.format(new Date(`${day}T00:00:00Z`));
+}

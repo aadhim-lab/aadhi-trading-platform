@@ -489,3 +489,9 @@ export function readable(text: string): string {
     .replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)/g, (time) => formatDateTime(time))
     .replace(/\b[A-Z]+(?:_[A-Z0-9]+)+\b/g, (code) => code.replaceAll("_", " ").toLowerCase());
 }
+
+export const CORPORATE_ACTION: Record<Schemas["CorporateActionType"], string> = {
+  DIVIDEND: "Dividend",
+  BONUS: "Bonus shares",
+  SPLIT: "Split",
+};

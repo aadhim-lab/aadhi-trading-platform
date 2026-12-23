@@ -16,6 +16,7 @@ import { Empty, Failure, Loading } from "@/components/ui/states";
 import { cn } from "@/lib/cn";
 import { ASSET_CLASS, DATA_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
+import { CorporateActionsCard } from "./corporate-actions";
 import { WatchCard } from "./watch";
 import { useCandles, useInstrument, useInstruments, useQuotes, PRICED_VENUE, type InstrumentFilter } from "@/lib/queries";
 
@@ -301,6 +302,8 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
         </Card>
 
         <WatchCard instrument={data} hasPrice={Boolean(quote?.last)} />
+
+        <CorporateActionsCard instrument={data} />
 
         <Card title="Trading rules">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm md:grid-cols-4">
