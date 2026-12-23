@@ -122,6 +122,16 @@ void main() {
     expect(find.text(Strings.alertOver), findsOneWidget);
   });
 
+  testWidgets('an alert of a kind this build does not know is shown plainly and hides no other', (tester) async {
+    await open(tester, [
+      alertJson('2r'),
+      alertJson('2s', kind: 'SOMETHING_NEW', severity: 'INFO', title: 'A new kind of alert', subject: 'NEW_THING'),
+    ]);
+    await tap(tester, find.byTooltip(Strings.alertsUnseen(2)));
+    expect(find.text('Trading is halted'), findsOneWidget);
+    expect(find.text('A new kind of alert'), findsOneWidget);
+  });
+
   testWidgets('without an answer an alert is not shown as seen', (tester) async {
     final server = await open(tester, [alertJson('2r')]);
     await tap(tester, find.byTooltip(Strings.alertsUnseen(1)));

@@ -364,12 +364,37 @@ class Backend {
 
   // What needs a person's attention.
 
-  Future<api.AlertPage> alerts({api.AlertStatus? status, int limit = 50}) =>
-      _signedIn(() => _control.listAlerts(status: status, limit: limit));
+  /// An alert of a kind this build does not know must not hide the others, a halt least of
+  /// all. It is shown in the server's own words, as a warning.
+  Future<api.AlertPage> alerts({api.AlertStatus? status, int limit = 50}) => _signedIn(() async {
+    final response = await _control.listAlertsWithHttpInfo(status: status, limit: limit);
+    final text = utf8.decode(response.bodyBytes);
+    if (response.statusCode != HttpStatus.ok) throw api.ApiException(response.statusCode, text);
+    final page = jsonDecode(text);
+    if (page case {'items': final List<Object?> items}) {
+      String known(Object? value, List<Object> values, Object otherwise) =>
+          '${values.any((v) => '$v' == value) ? value : otherwise}';
+      for (final item in items.whereType<Map<String, dynamic>>()) {
+        item['kind'] = known(item['kind'], api.AlertKind.values, api.AlertKind.RISK_REJECTED);
+        item['severity'] = known(item['severity'], api.AlertSeverity.values, api.AlertSeverity.WARNING);
+        item['subject_type'] = known(
+          item['subject_type'],
+          api.AlertSubjectTypeEnum.values,
+          api.AlertSubjectTypeEnum.RISK_DECISION,
+        );
+      }
+    }
+    return api.AlertPage.fromJson(page);
+  });
 
   /// Records that a person has seen it. A halt or an unknown order stays open until it ends.
-  Future<api.Alert> acknowledgeAlert(String alertId, {required String key}) =>
-      _signedIn(() => _control.acknowledgeAlert(alertId, key));
+  Future<bool> acknowledgeAlert(String alertId, {required String key}) => _signedIn(() async {
+    final response = await _control.acknowledgeAlertWithHttpInfo(alertId, key);
+    if (response.statusCode != HttpStatus.ok) {
+      throw api.ApiException(response.statusCode, utf8.decode(response.bodyBytes));
+    }
+    return true;
+  });
 
   // Orders, on the simulated venue only.
 
