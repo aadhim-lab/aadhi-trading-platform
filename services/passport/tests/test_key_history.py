@@ -17,7 +17,7 @@ from typing import Any
 import psycopg
 import pytest
 from aadhi_passport import cli
-from aadhi_passport.keyhistory import KeyHistoryConflict, reconcile
+from aadhi_passport.keyhistory import HANDOVER_MARGIN, KeyHistoryConflict, reconcile
 from aadhi_passport.keys import (
     KeyRing,
     PublicKeyRecord,
@@ -26,6 +26,8 @@ from aadhi_passport.keys import (
     rotate_key_file,
 )
 from aadhi_passport.main import create_app
+from aadhi_passport.pgstore import PostgresPassportStore
+from aadhi_passport.verifier import verify_manifest
 from aadhi_sdk import testing
 from aadhi_sdk.db import Database, migrate
 from fastapi.testclient import TestClient
@@ -85,12 +87,21 @@ async def test_a_rotation_retires_the_old_key_in_the_history(
     first = new_key_file(T0)
     await reconcile(database, ring_of(first))
     rotated = rotate_key_file(first, T0 + timedelta(days=30))
-    await reconcile(database, ring_of(rotated))
+    restart = T0 + timedelta(days=30, minutes=7)
+    ring = ring_of(rotated)
+    await reconcile(database, ring, clock=lambda: restart)
 
     rows = stored(key_database)
     old, new = (entry["key_id"] for entry in rotated["keys"])
-    assert (rows[old]["status"], rows[old]["valid_to"]) == ("RETIRED", T0 + timedelta(days=30))
+    assert (rows[old]["status"], rows[old]["valid_to"]) == ("RETIRED", restart + HANDOVER_MARGIN)
     assert (rows[new]["status"], rows[new]["valid_to"]) == ("ACTIVE", None)
+    assert ring.get(old).valid_to == restart + HANDOVER_MARGIN  # type: ignore[union-attr]
+
+    # Later restarts keep that end: it is never moved again, earlier or later.
+    again = ring_of(rotated)
+    await reconcile(database, again, clock=lambda: restart + timedelta(days=9))
+    assert again.get(old).valid_to == restart + HANDOVER_MARGIN  # type: ignore[union-attr]
+    assert stored(key_database) == rows
 
 
 async def test_a_key_the_file_lost_is_read_back_so_old_passports_still_verify(
@@ -106,13 +117,17 @@ async def test_a_key_the_file_lost_is_read_back_so_old_passports_still_verify(
     # The file is gone. A new one is made from nothing, with no memory of the old key.
     replacement = ring_of(new_key_file(T0 + timedelta(days=3)))
     assert replacement.get(old_key.key_id) is None
-    restored = await reconcile(database, replacement)
+    restart = T0 + timedelta(days=3, hours=2)
+    restored = await reconcile(database, replacement, clock=lambda: restart)
 
     assert [record.key_id for record in restored] == [old_key.key_id]
     kept = replacement.get(old_key.key_id)
     assert kept is not None and kept.verify(signature, message)
-    assert (kept.status, kept.valid_to) == ("RETIRED", T0 + timedelta(days=3))
-    assert kept.covers(T0 + timedelta(days=1)) and not kept.covers(T0 + timedelta(days=4))
+    # Its period ends when the service came back with the new file, not when that file was
+    # made: until then an instance could still have been signing with the old key.
+    assert (kept.status, kept.valid_to) == ("RETIRED", restart + HANDOVER_MARGIN)
+    assert kept.covers(T0 + timedelta(days=3, hours=1))
+    assert not kept.covers(T0 + timedelta(days=4))
     rows = stored(key_database)
     assert sorted(row["status"] for row in rows.values()) == ["ACTIVE", "RETIRED"]
 
@@ -181,3 +196,85 @@ def test_the_service_keeps_the_history_at_start_up_and_will_not_start_on_a_confl
     key_file.write_text(json.dumps(first))
     with pytest.raises(KeyHistoryConflict), TestClient(create_app()):
         pass
+
+
+def test_a_rotation_ends_the_old_key_when_the_file_is_rewritten_rounded_up() -> None:
+    first = new_key_file(T0)
+    rotated = rotate_key_file(first, T0 + timedelta(days=1, microseconds=400_000))
+    old, new = rotated["keys"]
+    assert old["valid_to"] == "2026-12-24T09:00:01Z", "an event at 09:00:00.9 is still covered"
+    assert new["valid_from"] == "2026-12-24T09:00:00Z"
+    assert "private_key" not in old
+
+
+def test_what_the_old_key_signs_between_the_rotation_and_the_restart_still_verifies(
+    key_database: testing.TestDatabase, make_world: Any
+) -> None:
+    """AT-19.05. The service keeps signing with the old key until it restarts with the new
+    file. Those Passports verify, and after the restart the old key signs nothing more."""
+
+    def store() -> PostgresPassportStore:
+        return PostgresPassportStore(
+            Database(key_database.service_dsn("passport"), service="passport", max_size=4)
+        )
+
+    def sync(ring: KeyRing, moment: datetime) -> None:
+        async def run() -> None:
+            db = Database(key_database.service_dsn("passport"), service="passport")
+            try:
+                await reconcile(db, ring, clock=lambda: moment)
+            finally:
+                await db.close()
+
+        asyncio.run(run())
+
+    first = new_key_file(T0 - timedelta(days=1))
+    old_key, old_ring = parse_key_file(first)
+    assert old_key is not None
+    sync(old_ring, T0 - timedelta(days=1))
+    old = make_world(store=store(), signing_key=old_key, keys=old_ring)
+    decision, _ = old.admitted()
+
+    # The operator rotates the file. The running service does not know and signs on.
+    rotated_at = old.clock.now + timedelta(minutes=1)
+    rotated = rotate_key_file(first, rotated_at)
+    new_key, new_ring = parse_key_file(rotated)
+    assert new_key is not None
+    old.clock.now = rotated_at + timedelta(minutes=10)
+    late = old.must_append(
+        decision, "ELIGIBILITY_CHECKED", {"eligibility_status": "ELIGIBLE", "reason_codes": ["OK"]}
+    )
+    assert late["signing_key_id"] == old_key.key_id
+    manifest = old.manifest(decision)
+    by_the_file_alone = verify_manifest(manifest, ring_of(rotated))
+    assert by_the_file_alone["valid"] is False, "the file says the key ended at the rotation"
+
+    # The service restarts with the new file. The old key's period ends here.
+    restart = rotated_at + timedelta(minutes=20)
+    sync(new_ring, restart)
+    new = make_world(store=store(), signing_key=new_key, keys=new_ring)
+    new.clock.now = restart + timedelta(minutes=1)
+    published = KeyRing.from_wire(new.client.get("/v1/passport/keys").json())
+    assert published.get(old_key.key_id).valid_to == restart + HANDOVER_MARGIN  # type: ignore[union-attr]
+    assert verify_manifest(manifest, published)["valid"] is True
+
+    # An instance still running with the old file can sign nothing more.
+    old.clock.now = restart + timedelta(minutes=2)
+    refused = old.append(decision, "PROPOSED", {"cost_estimate_ref": "c", "uncertainty": "0.1"})
+    assert refused.status_code == 503, refused.text
+    export = old.client.post(
+        f"/v1/decisions/{decision}/exports",
+        json={"formats": ["JSON_MANIFEST"]},
+        headers=old.headers("trader", idempotent=True),
+    )
+    assert export.status_code == 503, export.text
+
+    # The new key signs from here on, and its Passports verify with the same history.
+    fresh, _ = new.admitted()
+    assert (
+        new.must_append(
+            fresh, "ELIGIBILITY_CHECKED", {"eligibility_status": "ELIGIBLE", "reason_codes": ["OK"]}
+        )["signing_key_id"]
+        == new_key.key_id
+    )
+    assert verify_manifest(new.manifest(fresh), published)["valid"] is True

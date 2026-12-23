@@ -25,7 +25,12 @@ secret is in the repository, in an image, in a command line or in an environment
   `control_signing_key`, deploy. Tokens signed with the old key stay valid for at most ten
   minutes.
 - **The Passport key**: `python -m aadhi_passport.keys rotate` on the existing file (see
-  `services/passport/README.md`). Old records stay verifiable with the retired key.
+  `services/passport/README.md`), then `deploy.sh <current commit>` so the service restarts
+  with it. The old key's period ends at that restart, which the service records in its
+  database; what it signed between the rotation and the restart stays verifiable, and
+  after the restart the old key can sign nothing. Restart every Passport instance: one
+  left running with the old file answers 503 to every write. Old records stay verifiable
+  with the retired key.
 - **The data key** cannot simply be replaced: second-factor secrets are encrypted with it.
   Treat a leak as an incident: replace the key and have every person enrol their second
   factor again (`operator.sh reset-mfa`).
