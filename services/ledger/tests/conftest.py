@@ -24,6 +24,7 @@ from aadhi_ledger.ports import InstrumentTerms, Price
 from aadhi_ledger.service import LedgerService
 from aadhi_ledger.store import MemoryStore
 from aadhi_sdk import testing
+from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 from fastapi.testclient import TestClient
@@ -34,7 +35,7 @@ ACCOUNT, OTHER_ACCOUNT, ACCOUNT_B = new_id("account"), new_id("account"), new_id
 RELIANCE, TCS, SIMBANK, NIFTYFUT, BTCUSDT = (new_id("instrument") for _ in range(5))
 TABLES = (
     "accounts, inbox, trades, ledger_entries, trade_bookings, positions, reconciliation_cases, "
-    "event_sequences, outbox, reports"
+    "event_sequences, outbox, reports, journal_notes, journal_note_revisions"
 )
 
 
@@ -92,6 +93,19 @@ class FakeMarket:
         return result
 
 
+class FakeAudit:
+    """Stands in for the control service's audit trail."""
+
+    def __init__(self) -> None:
+        self.records: list[tuple[str, models.AuditEventDraft]] = []
+        self.down = False
+
+    async def record(self, tenant_id: str, draft: models.AuditEventDraft) -> None:
+        if self.down:
+            raise ApiError.dependency_unavailable("The audit trail")
+        self.records.append((tenant_id, draft))
+
+
 @pytest.fixture(scope="session")
 def ledger_database() -> testing.TestDatabase:
     database = testing.postgres().create_database()
@@ -108,6 +122,7 @@ class World:
     clock: Clock
     tokens: testing.TokenFactory
     service: LedgerService
+    audit: FakeAudit
     _sequence: dict[str, int] = field(default_factory=dict)
     _key: int = 0
 
@@ -119,6 +134,16 @@ class World:
         token = self.tokens.token(
             tenant_id=tenant, roles=[models.Role.RETAIL_TRADER], account_ids=list(accounts)
         )
+        return {"Authorization": f"Bearer {token}"}
+
+    def person(
+        self, subject: str, tenant: str = TENANT_A, accounts: tuple[str, ...] = (ACCOUNT,)
+    ) -> dict[str, str]:
+        """A named user: notes belong to the person who wrote them."""
+        token = self.tokens.token(
+            subject=subject, tenant_id=tenant, roles=[models.Role.RETAIL_TRADER],
+            account_ids=list(accounts),
+        )  # fmt: skip
         return {"Authorization": f"Bearer {token}"}
 
     def service_caller(self, name: str, tenant: str = TENANT_A) -> dict[str, str]:
@@ -250,9 +275,12 @@ def build_world(
         store = MemoryStore()
     market, clock, tokens = FakeMarket(), Clock(), testing.TokenFactory()
     service = LedgerService(store, market, cost_basis=method, clock=clock)
-    app = create_app(token_verifier=tokens.verifier(), store=store, market=market, service=service)
+    audit = FakeAudit()
+    app = create_app(
+        token_verifier=tokens.verifier(), store=store, market=market, service=service, audit=audit
+    )
     with TestClient(app) as client:
-        yield World(client, store, kind, market, clock, tokens, service)
+        yield World(client, store, kind, market, clock, tokens, service, audit)
 
 
 @pytest.fixture(params=["memory", "postgres"])

@@ -50,6 +50,7 @@ from aadhi_data.synthetic.faults import FaultyFeed
 from aadhi_ingress import main as ingress_main
 from aadhi_ingress.pg import PostgresStore as ImportStore
 from aadhi_ingress.resolver import DataServiceResolver
+from aadhi_ledger.journal import ControlAudit
 from aadhi_ledger.main import create_app as ledger_app
 from aadhi_ledger.pg import PostgresStore as BookStore
 from aadhi_ledger.ports import DataServiceMarket
@@ -488,7 +489,10 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
     )
     book = BookStore(database.service_dsn("ledger"))
     p.apps["ledger"] = ledger_app(
-        token_verifier=verifier(), store=book, market=DataServiceMarket(client("data"))
+        token_verifier=verifier(),
+        store=book,
+        market=DataServiceMarket(client("data")),
+        audit=ControlAudit(tokens("ledger"), client("control")),
     )
     evidence = PostgresPassportStore(db("passport"))
 
@@ -928,6 +932,23 @@ class Workspace:
         await p.call("listReports", who)
         await p.call("getReport", who, report_id=report["report_id"])
         await p.call("downloadReport", who, report_id=report["report_id"])
+        note = await p.call(
+            "createJournalNote", who,
+            json={"account_id": self.imported, "text": "Why I took this trade.", "tags": ["plan"]},
+        )  # fmt: skip
+        self._own(note["note_id"])
+        current = {"If-Match": '"1"'}
+        await p.call("listJournalNotes", who, params={"account_id": self.imported})
+        await p.call("getJournalNote", who, note_id=note["note_id"])
+        await p.call(
+            "updateJournalNote", who, note_id=note["note_id"], headers=current,
+            json={"tags": ["plan", "review"]},
+        )  # fmt: skip
+        spare = await p.call(
+            "createJournalNote", who, json={"account_id": self.imported, "text": "A slip."}
+        )
+        self._own(spare["note_id"])
+        await p.call("deleteJournalNote", who, note_id=spare["note_id"], headers=current)
 
     async def _research(self) -> None:
         p, who = self.platform, self.manager

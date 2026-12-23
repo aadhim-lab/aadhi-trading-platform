@@ -16,6 +16,7 @@ from fastapi import FastAPI
 
 from aadhi_ledger import __version__, book
 from aadhi_ledger.api import build_router
+from aadhi_ledger.journal import AuditTrail, JournalService, audit_from_env
 from aadhi_ledger.ports import DataServiceMarket, Market
 from aadhi_ledger.service import LedgerService
 from aadhi_ledger.store import LedgerStore, MemoryStore, Tx
@@ -53,6 +54,7 @@ def create_app(
     store: LedgerStore | None = None,
     market: Market | None = None,
     service: LedgerService | None = None,
+    audit: AuditTrail | None = None,
 ) -> FastAPI:
     """Build the app. Everything it depends on can be passed in, which is how tests run it."""
     store = store or _default_store()
@@ -62,15 +64,21 @@ def create_app(
     if service is None:
         method = book.CostBasis(os.environ.get("AADHI_LEDGER_COST_BASIS", "FIFO"))
         service = LedgerService(store, market, cost_basis=method)
+    audit = audit or audit_from_env()
+    journal = JournalService(store, audit)
     app = create_service(
         SERVICE,
         version=__version__,
-        routers=[build_router(service)],
+        routers=[build_router(service, journal)],
         token_verifier=token_verifier or verifier_from_env(),
         readiness_checks={"store": store.ready},
     )
     app.state.ledger = service
     app.state.store = store
+    app.state.journal = journal
+    audit_close = getattr(audit, "close", None)
+    if audit_close is not None:
+        app.router.on_shutdown.append(audit_close)
     opener, closer = getattr(store, "open", None), getattr(store, "close", None)
     if opener is not None and closer is not None:
         app.router.on_startup.append(opener)

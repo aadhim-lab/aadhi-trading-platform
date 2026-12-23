@@ -71,6 +71,69 @@ paths:
           content:
             text/csv: { schema: { type: string } }
             application/json: { schema: { $ref: '#/components/schemas/ReportDocument' } }
+  /v1/journal/notes:
+    get:
+      operationId: listJournalNotes
+      summary: A person's notes on an account and its trades, newest first. People only; no service reads notes.
+      x-phase: beta
+      x-req: [V3-29.06]
+      parameters:
+        - { name: account_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: trade_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: order_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: instrument_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: tag, in: query, required: false, schema: { $ref: '#/components/schemas/JournalTag' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Notes., content: { application/json: { schema: { $ref: '#/components/schemas/JournalNotePage' } } } }
+    post:
+      operationId: createJournalNote
+      summary: Write a note on an account, or on one of its trades, orders or instruments. Recorded in the audit trail.
+      x-phase: beta
+      x-req: [V3-29.06]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/JournalNoteDraft' } } } }
+      responses:
+        '201':
+          description: The note.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/JournalNote' } } }
+  /v1/journal/notes/{note_id}:
+    get:
+      operationId: getJournalNote
+      summary: One note, with its version in the ETag header.
+      x-phase: beta
+      x-req: [V3-29.06]
+      parameters: [{ name: note_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200':
+          description: The note.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/JournalNote' } } }
+    patch:
+      operationId: updateJournalNote
+      summary: Change the text or tags of a note. Only its author; needs If-Match. Recorded in the audit trail.
+      x-phase: beta
+      x-req: [V3-29.06]
+      parameters:
+        - { name: note_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/IfMatch' }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/JournalNoteChange' } } } }
+      responses:
+        '200':
+          description: The changed note.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/JournalNote' } } }
+    delete:
+      operationId: deleteJournalNote
+      summary: Remove a note. Only its author; needs If-Match. The note and its history are kept for the audit trail.
+      x-phase: beta
+      x-req: [V3-29.06]
+      parameters:
+        - { name: note_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/IfMatch' }
+      responses:
+        '204': { description: Removed. }
   /internal/v1/ledger/events:
     post:
       operationId: applyLedgerEvents
@@ -88,6 +151,59 @@ paths:
         '200': { description: What happened to each event., content: { application/json: { schema: { $ref: '#/components/schemas/LedgerEventResult' } } } }
 components:
   schemas:
+    JournalTag:
+      type: string
+      description: A short lower-case label.
+      pattern: '^[a-z0-9][a-z0-9_-]{0,23}$'
+      example: breakout
+    JournalNoteText:
+      type: string
+      minLength: 1
+      maxLength: 2000
+      description: >-
+        Plain text written by a person. It is stored and shown as written. It is never given to
+        an AI model and is never treated as an instruction.
+    JournalNoteDraft:
+      type: object
+      required: [account_id, text]
+      additionalProperties: false
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        trade_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'A fill or an imported trade of the account. Its order and instrument are filled in from it.' }
+        order_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        text: { $ref: '#/components/schemas/JournalNoteText' }
+        tags: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/JournalTag' } }
+    JournalNoteChange:
+      type: object
+      description: At least one of text and tags. What is left out stays as it is.
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        text: { $ref: '#/components/schemas/JournalNoteText' }
+        tags: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/JournalTag' } }
+    JournalNote:
+      type: object
+      required: [note_id, account_id, text, tags, author_id, created_at, updated_at, version, simulated]
+      properties:
+        note_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        trade_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        order_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        instrument_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        text: { $ref: '#/components/schemas/JournalNoteText' }
+        tags: { type: array, items: { $ref: '#/components/schemas/JournalTag' } }
+        author_id: { type: string, description: The person who wrote the note. Only they can change or remove it. }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+        version: { type: integer, minimum: 1, description: Increases by one on every change. Send it in If-Match. }
+        simulated: { type: boolean, description: 'True when the note is about a simulated trade, or about an account that is simulated or not yet known to the ledger.' }
+    JournalNotePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/JournalNote' } }
+        next_cursor: { type: string, nullable: true }
     EntryDirection:
       type: string
       enum: [DEBIT, CREDIT]
