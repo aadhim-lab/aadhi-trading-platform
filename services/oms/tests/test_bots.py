@@ -315,6 +315,7 @@ def test_a_bot_decides_once_on_a_candle(world: BotWorld) -> None:
     assert len(world.orders(bot_id)) == 2
 
 
+@pytest.mark.req("V3-04.12")
 def test_a_pass_cut_off_after_planning_is_finished_from_the_same_plan(world: BotWorld, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     """The plan is stored before any order is created. If the service stops there, or half
     way through sending, the next pass sends exactly the stored orders and no others."""
@@ -622,9 +623,10 @@ def test_a_bot_that_could_not_be_run_safely_is_refused(world: BotWorld, change: 
 def test_a_bot_needs_a_real_version_real_instruments_and_a_strategy_that_fits(world: BotWorld) -> None:  # fmt: skip
     version_id = world.registry.add(DCA)
     mandate_id = world.mandate(version_id)
-    post = lambda body: world.client.post(
-        "/v1/bots", headers=world.trader | world.h.key(), json=body
-    )  # noqa: E731
+
+    def post(body: dict[str, Any]) -> Any:
+        return world.client.post("/v1/bots", headers=world.trader | world.h.key(), json=body)
+
     assert post(world.body(new_id("strategy_version"), mandate_id)).status_code == 404
     assert post(world.body(version_id, mandate_id, instrument_ids=[new_id("instrument")])).status_code == 404  # fmt: skip
     second = world.h.market.add("OTHER")
@@ -639,7 +641,6 @@ def test_a_bot_needs_a_real_version_real_instruments_and_a_strategy_that_fits(wo
     assert post(world.body(version_id, mandate_id)).status_code == 503
 
 
-@pytest.mark.req("V3-07.03")
 def test_every_change_of_a_bot_is_published_as_a_simulated_event(world: BotWorld) -> None:
     world.history("100", "100")
     bot_id = world.started(DCA)["bot_id"]
@@ -664,6 +665,7 @@ def test_every_change_of_a_bot_is_published_as_a_simulated_event(world: BotWorld
 # -- the scheduler -------------------------------------------------------------------------
 
 
+@pytest.mark.req("V3-04.12")
 def test_the_scheduler_runs_due_bots_of_every_tenant_and_leaves_the_rest(database: testing.TestDatabase) -> None:  # fmt: skip
     harness = OmsHarness(database)
     try:
@@ -742,6 +744,7 @@ def test_a_grid_bot_rests_buys_below_the_price_and_sells_one_level_up(world: Bot
     assert open_now == []
 
 
+@pytest.mark.req("V3-04.12")
 def test_a_grid_bot_continues_after_a_restart_of_the_service(world: BotWorld) -> None:
     """A new runtime holds nothing but the database. It knows which levels are held."""
     grid = spec_of("GRID", {"lower": "90", "upper": "110", "levels": 5, "order_amount": "5000"})

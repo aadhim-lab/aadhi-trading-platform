@@ -27,5 +27,6 @@ supersedes them and says so.
 | [0021](0021-cost-analysis-estimates-and-absences.md) | Cost analysis estimates charges from a labelled schedule, and leaves out what it cannot measure |
 | [0023](0023-outbox-relay-and-direct-delivery.md) | Outbox relay and direct delivery of events for the beta |
 | [0024](0024-order-manager-and-the-simulated-venue.md) | Order manager: risk first, a signed record, one send, and a simulated venue |
+| [0025](0025-bots-run-strategy-versions-through-the-order-manager.md) | Bots run strategy versions through the order manager |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.

@@ -86,6 +86,7 @@ def check(schedule: dict[str, Any]) -> None:
         if not schedule.get("cron"):
             raise ScheduleError("A cron schedule needs the cron field.")
         _cron(str(schedule["cron"]))
+        next_run(schedule, datetime(2026, 1, 1, tzinfo=UTC))  # refuses a date that never comes
     elif kind not in ("CONTINUOUS", "MARKET_HOURS"):
         raise ScheduleError("Unknown schedule kind.")
 
