@@ -4,6 +4,7 @@ from the verified token."""
 from __future__ import annotations
 
 import base64
+import logging
 from decimal import Decimal
 from typing import Annotated
 
@@ -14,12 +15,14 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import ID_PATTERN
 from fastapi import APIRouter, Depends, Query, Request, Response
 
+from aadhi_oms.orders import worker
 from aadhi_oms.orders.core import OVERSEERS, Oms
 from aadhi_oms.orders.ports import Refused, Unavailable
 
 __all__ = ["router"]
 
 router = APIRouter()
+log = logging.getLogger("aadhi.oms")
 SIMULATED = {"X-Aadhi-Simulated": "true"}
 
 
@@ -59,7 +62,12 @@ async def preview_order(body: models.OrderRequest, principal: CurrentPrincipal, 
     except (Unavailable, Refused) as exc:
         raise ApiError.dependency_unavailable("The risk service") from exc
     if seen.estimated_notional is None:
-        raise ApiError.stale_data("There is no current price for this instrument, so no estimate can be given.")  # fmt: skip
+        if seen.quote_stale:
+            raise ApiError.stale_data("There is no current price for this instrument, so no estimate can be given.")  # fmt: skip
+        raise ApiError.risk_rejected(
+            [code.value for code in seen.reason_codes],
+            "The risk service cannot assess this order, so no estimate can be given.",
+        )
     notional = seen.estimated_notional
     return models.OrderPreview.model_validate(
         {
@@ -75,12 +83,21 @@ async def preview_order(body: models.OrderRequest, principal: CurrentPrincipal, 
     )
 
 
+async def _tell_risk(oms: Oms, tenant_id: str) -> None:
+    try:
+        await worker.deliver(oms, tenant_id)
+    except Exception:  # the worker delivers it on its next pass
+        log.exception("could not deliver follow-ups for %s right away", tenant_id)
+
+
 @router.post("/v1/orders", status_code=202, response_model=models.Order)
 async def submit_order(body: models.OrderRequest, principal: CurrentPrincipal, oms: OmsDep) -> Response:  # fmt: skip
     oms.may_trade(principal, body.account_id)
     row, created = await oms.create(principal.tenant_id, body)
     if created:
         row = await oms.process(principal.tenant_id, row["order_id"], manual=body.decision_id is None)  # fmt: skip
+        if row["state"] == "UNKNOWN":  # risk locks the reservation now, not at the next pass
+            await _tell_risk(oms, principal.tenant_id)
     async with oms.db.tenant(principal.tenant_id) as conn:
         return _answer(await oms.view(conn, row), 202)
 
@@ -151,4 +168,6 @@ async def cancel_order(order_id: str, principal: CurrentPrincipal, oms: OmsDep) 
 @router.post("/v1/orders/{order_id}/replace", status_code=202, response_model=models.Order)
 async def replace_order(order_id: str, body: models.OrderReplace, principal: CurrentPrincipal, oms: OmsDep) -> Response:  # fmt: skip
     row = await oms.replace(principal, order_id, body)
+    if row["state"] == "UNKNOWN":
+        await _tell_risk(oms, principal.tenant_id)
     return _answer(await _visible(oms, principal, row["order_id"]), 202)

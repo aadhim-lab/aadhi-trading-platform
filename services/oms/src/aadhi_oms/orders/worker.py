@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from datetime import timedelta
 from typing import Any
 
@@ -154,28 +155,56 @@ async def enforce_halts(oms: Oms, tenant_id: str) -> int:
     return asked
 
 
+async def _guarded(what: str, step: Awaitable[Any]) -> None:
+    """Run one step of the pass. Its failure is logged and never stops the steps after it."""
+    try:
+        await step
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.exception("order manager worker: %s failed", what)
+
+
+async def _look_after(oms: Oms, tenant_id: str, row: Row) -> None:
+    now = oms.clock()
+    state, order_id = row["state"], row["order_id"]
+    intent = models.OrderIntent.model_validate(row["intent"])
+    if state in ("CREATED", "APPROVED") and intent.expires_at <= now:
+        await oms._end_unsent(tenant_id, order_id, "EXPIRED", ["EXPIRED"], release=True)
+    elif state == "SUBMITTING" and row["updated_at"] + STALE_SUBMIT <= now:
+        await oms.mark_unknown(tenant_id, order_id)
+    elif state == "UNKNOWN":
+        await oms.resolve_unknown(tenant_id, order_id)
+    elif state == "CANCEL_PENDING":
+        await oms.cancel(tenant_id, order_id)
+    elif state == "REPLACE_PENDING" and row["updated_at"] + STALE_REPLACE <= now:
+        await oms._restore(tenant_id, order_id)
+
+
+async def _match(oms: Oms) -> None:
+    assert oms.venue is not None
+    for seen in await oms.venue.advance():
+        await _guarded(f"applying the venue's report for {seen.order_id}", oms.apply(seen.intent.tenant_id, seen.order_id, seen))  # fmt: skip
+
+
+async def _tenant_pass(oms: Oms, tenant_id: str) -> None:
+    # What risk must know comes first: an UNKNOWN order locks its reservation before the
+    # venue is asked about it, whether or not the venue or the prices can be reached.
+    await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))
+    await _guarded(f"enforcing halts of {tenant_id}", enforce_halts(oms, tenant_id))
+    for row in await _open_orders(oms, tenant_id):
+        await _guarded(f"looking after order {row['order_id']}", _look_after(oms, tenant_id, row))
+    await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))
+
+
 async def pump(oms: Oms) -> None:
+    """One pass. Every step, tenant and order is on its own: prices, the venue, risk or the
+    Passport being out of reach stops only the step that needs it, never halts or follow-ups."""
     if oms.database is None or oms.venue is None:
         return
-    for seen in await oms.venue.advance():
-        await oms.apply(seen.intent.tenant_id, seen.order_id, seen)
-    now = oms.clock()
+    await _guarded("matching resting orders", _match(oms))
     for tenant_id in await _tenants_with_work(oms):
-        for row in await _open_orders(oms, tenant_id):
-            state, order_id = row["state"], row["order_id"]
-            intent = models.OrderIntent.model_validate(row["intent"])
-            if state in ("CREATED", "APPROVED") and intent.expires_at <= now:
-                await oms._end_unsent(tenant_id, order_id, "EXPIRED", ["EXPIRED"], release=True)
-            elif state == "SUBMITTING" and row["updated_at"] + STALE_SUBMIT <= now:
-                await oms.mark_unknown(tenant_id, order_id)
-            elif state == "UNKNOWN":
-                await oms.resolve_unknown(tenant_id, order_id)
-            elif state == "CANCEL_PENDING":
-                await oms.cancel(tenant_id, order_id)
-            elif state == "REPLACE_PENDING" and row["updated_at"] + STALE_REPLACE <= now:
-                await oms._restore(tenant_id, order_id)
-        await enforce_halts(oms, tenant_id)
-        await deliver(oms, tenant_id)
+        await _guarded(f"the pass for {tenant_id}", _tenant_pass(oms, tenant_id))
 
 
 def attach_worker(app: FastAPI, oms: Oms, *, interval_seconds: float = 1.0) -> None:
