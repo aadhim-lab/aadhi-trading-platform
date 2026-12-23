@@ -46,6 +46,9 @@ components:
         original_decision_code: { allOf: [{ $ref: '#/components/schemas/DecisionCode' }], nullable: true }
         replayed_decision_code: { allOf: [{ $ref: '#/components/schemas/DecisionCode' }], nullable: true }
         seed: { type: integer }
+        outcome_kind: { type: string, enum: [VERIFICATION, HYPOTHETICAL], description: 'VERIFICATION re-checks what was decided and carries no result. HYPOTHETICAL is an estimate of an alternative and is never an actual result.' }
+        differences: { type: array, items: { type: string }, description: Names of the recorded values the replay did not reproduce. Empty when it matched. }
+        detail: { type: string, description: Plain statement of what the replay found. }
         hypothetical_outcome: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Counterfactual estimate. Never a realised result or a missed loss. }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }

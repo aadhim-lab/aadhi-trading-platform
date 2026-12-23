@@ -16,10 +16,28 @@ Replay of stored decisions against their original inputs.
 
 Runs with no order access and no venue credentials. What cannot be reconstructed is reported as UNVERIFIABLE.
 
+## What it does
+
+`POST /v1/replays` with `replay_type: EVIDENCE` fetches the decision's signed manifest from
+the Passport service, has it verified, and re-runs VORO's decision from the inputs recorded
+in the candidate event, as of the moment the decision was first made and with the policy
+and fee schedule versions the record names. The result is:
+
+- `MATCHED`: the same numbers, the same validator result and the same decision.
+- `MISMATCHED`: they differ; `differences` names what did not reproduce.
+- `UNVERIFIABLE`: the record lacks inputs, names rules that are not known, or its
+  signatures do not hold. It is never a guess.
+
+Replay reads only the Passport service. It has no client for orders, risk, venues or market
+data, and it adds no event to the decision it replays. It imports VORO's rules
+(`aadhi_research.voro`) as a library, because replaying the original rules means running them.
+
 ## Status
 
-Foundation only: the service starts, answers `/healthz`, `/readyz` and `/version`, and
-serves nothing else. `make conformance` lists the contract operations still to build.
+Evidence replay is built and tested (`tests/acceptance/AT-20`, scenarios 01 to 05).
+Counterfactual replay is Phase 2 and is refused. It verifies VORO's own decision; a later
+decision by risk or a person is not re-run. Open: the PostgreSQL store and the service token
+for the Passport call; until then the running service answers "temporarily unavailable".
 
 ## Run
 
