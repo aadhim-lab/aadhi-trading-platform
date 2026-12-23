@@ -17,6 +17,10 @@ describe("exact display of money and quantities (rule 4)", () => {
     expect(formatMoney({ amount: "0.000", currency: "INR" })).toBe("₹0.00");
   });
 
+  it("shows an endless average to eight decimals", () => {
+    expect(formatMoney({ amount: "17182346.28571428571428571428571429", currency: "INR" })).toBe("₹1,71,82,346.28571429");
+  });
+
   it("prints the sign of a profit or loss, so colour is never the only cue (V3-03.15)", () => {
     expect(formatSignedMoney({ amount: "120.5", currency: "INR" })).toEqual({ text: "+₹120.50", sign: "gain" });
     expect(formatSignedMoney({ amount: "-45.10", currency: "INR" })).toEqual({ text: "\u2212₹45.10", sign: "loss" });
