@@ -67,6 +67,8 @@ class RunResult:
     decisions: list[tuple[datetime, tuple[OrderRequest, ...], tuple[str, ...]]] = field(default_factory=list)  # fmt: skip
     bars: int = 0
     bars_exposed: int = 0
+    peak_participation: Decimal = _ZERO
+    """Largest share of one bar's volume that a single fill took, as a fraction."""
 
     @property
     def net_pnl(self) -> Decimal:
@@ -228,6 +230,8 @@ class _Book:
             realised=realised,
         )  # fmt: skip
         self.result.fills.append(fill)
+        if bar.volume > 0:
+            self.result.peak_participation = max(self.result.peak_participation, quantity / bar.volume)  # fmt: skip
         self.strategy.on_fill(fill)
         return quantity
 

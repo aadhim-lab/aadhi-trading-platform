@@ -40,9 +40,11 @@ class _AadhiAppState extends State<AadhiApp> {
     super.initState();
     _lifecycle = AppLifecycleListener(
       onInactive: () => setState(() => _inForeground = false),
+      onHide: widget.session.live.leftForeground,
       onPause: widget.session.appLeftForeground,
       onResume: () {
         widget.session.appReturnedToForeground();
+        widget.session.live.returnedToForeground();
         setState(() => _inForeground = true);
       },
     );

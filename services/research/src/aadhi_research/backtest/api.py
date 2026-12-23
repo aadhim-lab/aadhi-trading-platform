@@ -58,4 +58,11 @@ def build_router(service: BacktestService) -> APIRouter:
     async def get_backtest_equity_curve(principal: CurrentPrincipal, backtest_id: IdStr) -> models.BacktestEquityCurve:  # fmt: skip
         return await service.equity_curve(principal, backtest_id)
 
+    @router.get(
+        "/v1/backtests/{backtest_id}/trades", response_model=models.BacktestTrades,
+        operation_id="getBacktestTrades",
+    )  # fmt: skip
+    async def get_backtest_trades(principal: CurrentPrincipal, backtest_id: IdStr) -> models.BacktestTrades:  # fmt: skip
+        return await service.trades(principal, backtest_id)
+
     return router

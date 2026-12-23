@@ -32,16 +32,19 @@ class _AlertsActionState extends State<AlertsAction> {
     () => widget.session.backend.alerts(status: api.AlertStatus.OPEN, limit: 1),
   );
   late final ForegroundTimer _timer;
+  late final VoidCallback _stopListening;
 
   @override
   void initState() {
     super.initState();
     _alerts.load();
     _timer = ForegroundTimer(const Duration(seconds: 30), _alerts.load);
+    _stopListening = widget.session.live.listen({api.StreamTopic.alerts}, _alerts.load);
   }
 
   @override
   void dispose() {
+    _stopListening();
     _timer.dispose();
     _alerts.dispose();
     super.dispose();
@@ -93,16 +96,19 @@ class _AlertsSectionState extends State<AlertsSection> {
   );
   late final _seen = Submission(widget.session);
   late final ForegroundTimer _timer;
+  late final VoidCallback _stopListening;
 
   @override
   void initState() {
     super.initState();
     _alerts.load();
     _timer = ForegroundTimer(const Duration(seconds: 30), _alerts.load);
+    _stopListening = widget.session.live.listen({api.StreamTopic.alerts}, _alerts.load);
   }
 
   @override
   void dispose() {
+    _stopListening();
     _timer.dispose();
     _seen.dispose();
     _alerts.dispose();

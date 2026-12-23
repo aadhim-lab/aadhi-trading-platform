@@ -31,7 +31,8 @@ supersedes them and says so.
 | [0026](0026-alerts-from-events-in-the-control-service.md) | Alerts are made from events, in the control service |
 | [0027](0027-live-updates-as-hints.md) | Live updates are hints, sent by the control service |
 | [0028](0028-watchlists-and-price-alerts.md) | Watchlists and price alerts |
-| [0029](0029-one-eligibility-table-refused-by-default.md) | One eligibility table, refused by default and marked unconfirmed |
+| [0029](0029-corporate-actions.md) | Corporate actions |
 | [0030](0030-usage-counted-from-events.md) | Usage is counted from events |
+| [0031](0031-one-eligibility-table-refused-by-default.md) | One eligibility table, refused by default and marked unconfirmed |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.

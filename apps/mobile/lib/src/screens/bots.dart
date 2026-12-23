@@ -1,0 +1,404 @@
+import 'package:aadhi_contracts/api.dart' as api;
+import 'package:material_ui/material_ui.dart';
+
+import '../api/foreground_timer.dart';
+import '../api/loader.dart';
+import '../brand/app_theme.dart';
+import '../orders/order_flow.dart';
+import '../session/session_controller.dart';
+import '../strings.dart';
+import '../widgets/account_chooser.dart';
+import '../widgets/brand_widgets.dart';
+import '../widgets/failure_view.dart';
+import '../widgets/form_parts.dart';
+import '../widgets/loader_card.dart';
+import '../widgets/order_parts.dart';
+import 'bot_form.dart';
+import 'emergency_stop.dart';
+import 'orders.dart';
+
+/// The bots of an account. They run on the server; this only shows and steers them.
+class BotsSection extends StatelessWidget {
+  const BotsSection({super.key, required this.session});
+
+  final SessionController session;
+
+  @override
+  Widget build(BuildContext context) => AccountChooser(
+    session: session,
+    builder: (context, account) => _AccountBots(session: session, account: account),
+  );
+}
+
+class _AccountBots extends StatefulWidget {
+  const _AccountBots({required this.session, required this.account});
+
+  final SessionController session;
+  final api.Account account;
+
+  @override
+  State<_AccountBots> createState() => _AccountBotsState();
+}
+
+class _AccountBotsState extends State<_AccountBots> {
+  static const _page = 50;
+
+  int _limit = _page;
+  late final _bots = Loader(
+    widget.session,
+    () => widget.session.forAccount(() => widget.session.backend.bots(widget.account.accountId, limit: _limit)),
+  );
+  late final ForegroundTimer _timer;
+  late final VoidCallback _stopListening;
+
+  @override
+  void initState() {
+    super.initState();
+    _bots.load();
+    _timer = ForegroundTimer(const Duration(seconds: 30), _bots.load, live: widget.session.live);
+    _stopListening = widget.session.live.listen(
+      {api.StreamTopic.bots},
+      accountId: widget.account.accountId,
+      _bots.load,
+    );
+  }
+
+  @override
+  void dispose() {
+    _stopListening();
+    _timer.dispose();
+    _bots.dispose();
+    super.dispose();
+  }
+
+  Future<void> _open(String botId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BotScreen(session: widget.session, botId: botId),
+      ),
+    );
+    if (mounted) await _bots.load();
+  }
+
+  Future<void> _new() async {
+    final created = await Navigator.of(context).push(
+      MaterialPageRoute<api.Bot>(
+        builder: (_) => BotFormScreen(session: widget.session, account: widget.account),
+      ),
+    );
+    if (!mounted) return;
+    // Without an answer the bot may still have been made, so the list is read again.
+    created == null ? await _bots.load() : await _open(created.botId);
+  }
+
+  @override
+  Widget build(BuildContext context) => RefreshIndicator(
+    onRefresh: _bots.load,
+    child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(Strings.botsIntro),
+          if (widget.account.simulated && (widget.session.me?.canTrade ?? false)) ...[
+            const SizedBox(height: 16),
+            FilledButton(onPressed: _new, child: const Text(Strings.newBot)),
+          ],
+          LoaderCard<api.BotPage>(
+            title: Strings.bots,
+            simulated: true,
+            loader: _bots,
+            builder: (context, page) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (page.items.isEmpty) const Text(Strings.noBots, style: TextStyle(fontWeight: FontWeight.w600)),
+                for (final bot in page.items)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    onTap: () => _open(bot.botId),
+                    title: Text(bot.name),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(Strings.strategyKind(bot.kind)),
+                        if (bot.stateReason != null) Text(bot.stateReason!),
+                        const SizedBox(height: 4),
+                        BotStateChip(bot.state),
+                      ],
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                  ),
+                if (page.nextCursor != null && _limit < 200)
+                  TextButton(
+                    onPressed: _bots.loading
+                        ? null
+                        : () {
+                            _limit += _page;
+                            _bots.load();
+                          },
+                    child: const Text(Strings.loadMore),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class BotStateChip extends StatelessWidget {
+  const BotStateChip(this.state, {super.key});
+
+  final api.BotState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = SemanticColors.of(context);
+    return StatusChip(
+      Strings.botState(state),
+      color: switch (state) {
+        api.BotState.RUNNING => colors.positive,
+        api.BotState.PAUSED => colors.warning,
+        api.BotState.HALTED || api.BotState.ERROR => colors.negative,
+        api.BotState.STARTING => Theme.of(context).colorScheme.primary,
+        api.BotState.STOPPED => Theme.of(context).colorScheme.outline,
+      },
+    );
+  }
+}
+
+enum BotAction {
+  start(Strings.startBot, Strings.startBotDetail),
+  resume(Strings.resumeBot, Strings.resumeBotDetail),
+  pause(Strings.pauseBot, Strings.pauseBotDetail),
+  stop(Strings.stopBot, Strings.stopBotDetail);
+
+  const BotAction(this.label, this.detail);
+
+  final String label;
+  final String detail;
+
+  /// What makes sense in a state. The server decides again.
+  static List<BotAction> forState(api.BotState state) => switch (state) {
+    api.BotState.STOPPED => const [start],
+    api.BotState.ERROR => const [start, stop],
+    api.BotState.PAUSED || api.BotState.HALTED => const [resume, stop],
+    api.BotState.RUNNING => const [pause, stop],
+    api.BotState.STARTING => const [stop],
+  };
+}
+
+/// One bot: its state, its controls, its own money and what it did and why.
+class BotScreen extends StatefulWidget {
+  const BotScreen({super.key, required this.session, required this.botId});
+
+  final SessionController session;
+  final String botId;
+
+  @override
+  State<BotScreen> createState() => _BotScreenState();
+}
+
+class _BotScreenState extends State<BotScreen> {
+  late final _bot = Loader(
+    widget.session,
+    () => widget.session.forAccount(() => widget.session.backend.bot(widget.botId)),
+  );
+  late final _control = Submission(widget.session);
+  late final ForegroundTimer _timer;
+  late final VoidCallback _stopListening;
+
+  @override
+  void initState() {
+    super.initState();
+    _bot.load();
+    _timer = ForegroundTimer(const Duration(seconds: 15), _bot.load, live: widget.session.live);
+    _stopListening = widget.session.live.listen({api.StreamTopic.bots}, _bot.load);
+  }
+
+  @override
+  void dispose() {
+    _stopListening();
+    _timer.dispose();
+    _control.dispose();
+    _bot.dispose();
+    super.dispose();
+  }
+
+  Future<void> _act(BotAction action) async {
+    await _control.send(action, (key) => widget.session.backend.controlBot(widget.botId, action.name, key: key));
+    // Read again in every case: without an answer the action may still have worked.
+    if (mounted) await _bot.load();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text(Strings.bot),
+      actions: [EmergencyStopAction(session: widget.session)],
+      bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
+    ),
+    body: SafeArea(
+      child: RefreshIndicator(
+        onRefresh: _bot.load,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LoaderCard<api.Bot>(title: Strings.stateTitle, simulated: true, loader: _bot, builder: _state),
+              ListenableBuilder(
+                listenable: _bot,
+                builder: (context, _) {
+                  final bot = _bot.value?.$1;
+                  if (bot == null) return const SizedBox.shrink();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _Part(title: Strings.botMoney, simulated: true, children: _money(bot)),
+                      _Part(title: Strings.botActivity, simulated: true, children: _activity(context, bot)),
+                      _Part(title: Strings.howItRuns, children: _setup(bot)),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _state(BuildContext context, api.Bot bot) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(bot.name, style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          BotStateChip(bot.state),
+          StatusChip(Strings.strategyKind(bot.kind), color: Theme.of(context).colorScheme.outline),
+        ],
+      ),
+      if (bot.stateReason != null) ...[const SizedBox(height: 8), Text(bot.stateReason!)],
+      if (bot.nextRunAt != null) ValueRow(Strings.nextLook, Strings.moment(bot.nextRunAt!)),
+      if (bot.lastDecisionAt != null) ValueRow(Strings.lastDecision, Strings.moment(bot.lastDecisionAt!)),
+      if (widget.session.me?.canTrade ?? false)
+        ListenableBuilder(
+          listenable: _control,
+          builder: (context, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_control.failure != null) FailureView(failure: _control.failure!, compact: true),
+              for (final action in BotAction.forState(bot.state)) ...[
+                const SizedBox(height: 12),
+                action == BotAction.stop
+                    ? OutlinedButton(onPressed: _control.busy ? null : () => _act(action), child: Text(action.label))
+                    : FilledButton(onPressed: _control.busy ? null : () => _act(action), child: Text(action.label)),
+                const SizedBox(height: 4),
+                Text(action.detail, style: Theme.of(context).textTheme.bodySmall),
+              ],
+              if (_control.busy) const LinearProgressIndicator(minHeight: 2),
+            ],
+          ),
+        ),
+    ],
+  );
+
+  List<Widget> _money(api.Bot bot) => [
+    ValueRow(Strings.capital, Strings.money(bot.capital)),
+    ValueRow(Strings.cash, Strings.money(bot.cash)),
+    ValueRow(Strings.realisedPnl, Strings.signedMoney(bot.realizedPnl).$1),
+    ValueRow(Strings.costsPaid, Strings.money(bot.feesPaid)),
+    ValueRow(Strings.waitingOrders, '${bot.openOrders ?? Strings.unknownAmount}'),
+    for (final holding in bot.holdings)
+      InstrumentBuilder(
+        backend: widget.session.backend,
+        id: holding.instrumentId,
+        builder: (context, instrument) => ValueRow(
+          Strings.holds(instrument?.symbol ?? holding.instrumentId),
+          Strings.holdingAt(holding.quantity, holding.averageCost),
+        ),
+      ),
+    const SizedBox(height: 8),
+    const Text(Strings.botMoneyDetail),
+  ];
+
+  List<Widget> _activity(BuildContext context, api.Bot bot) => [
+    if (bot.recentActivity.isEmpty) const Text(Strings.noBotActivity),
+    for (final pass in bot.recentActivity)
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${Strings.moment(pass.at)} · ${Strings.botOutcome(pass.outcome)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            // The words carry the alert, not the icon's colour alone.
+            pass.alert ? WarningNote(Strings.needsAttention(pass.summary)) : Text(pass.summary),
+            for (final orderId in pass.orderIds)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => OrderScreen(session: widget.session, orderId: orderId),
+                    ),
+                  ),
+                  child: const Text(Strings.seeTheOrder),
+                ),
+              ),
+          ],
+        ),
+      ),
+  ];
+
+  List<Widget> _setup(api.Bot bot) => [
+    for (final id in bot.instrumentIds)
+      InstrumentBuilder(
+        backend: widget.session.backend,
+        id: id,
+        builder: (context, instrument) => ValueRow(Strings.instrument, instrument?.symbol ?? id),
+      ),
+    ValueRow(Strings.whenItLooks, Strings.botSchedule(bot.schedule)),
+    ValueRow(Strings.madeAt, Strings.moment(bot.createdAt)),
+    const SizedBox(height: 8),
+    const Text(Strings.botRunsOnServer),
+  ];
+}
+
+class _Part extends StatelessWidget {
+  const _Part({required this.title, required this.children, this.simulated = false});
+
+  final String title;
+  final List<Widget> children;
+  final bool simulated;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.only(top: 16),
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium)),
+              if (simulated) const SimulatedBadge(),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...children,
+        ],
+      ),
+    ),
+  );
+}
