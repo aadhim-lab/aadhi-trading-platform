@@ -54,6 +54,15 @@ python -m aadhi_passport.keys rotate keys.json > next.json  # retire it, add a n
 A retired key keeps verifying events from its own period and cannot sign later ones. A
 revoked key verifies nothing.
 
+The public half of every key is also kept in the `signing_keys` table (`keyhistory.py`),
+so it is backed up with the evidence. At start-up the service stores the keys of its file
+and reads back any key the file no longer lists, so a Passport signed before the file was
+replaced or lost still verifies. If the file contradicts the stored history (a different
+public key under the same ID, or a retired or revoked key made usable again) the service
+does not start. To revoke a key, set its status to `REVOKED` in the key file; the table
+follows at the next start. Private keys are never written to the database, so the key file
+itself still needs its own safe copy: without it the service cannot sign with that key.
+
 ## Storage
 
 With `AADHI_DATABASE_URL` set, the service keeps events, exports and its outbox in

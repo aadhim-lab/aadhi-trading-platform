@@ -134,6 +134,14 @@ class KeyRing:
     def get(self, key_id: str) -> PublicKeyRecord | None:
         return self._records.get(key_id)
 
+    def add(self, record: PublicKeyRecord) -> None:
+        """Add a key from the stored history. It can verify; it can never be the signer."""
+        if record.key_id in self._records:
+            raise ValueError(f"key {record.key_id} is listed twice")
+        if record.status == ACTIVE:
+            raise ValueError("a key added from the stored history may not be active")
+        self._records[record.key_id] = record
+
     def records(self) -> list[PublicKeyRecord]:
         return sorted(self._records.values(), key=lambda r: (r.valid_from, r.key_id))
 
