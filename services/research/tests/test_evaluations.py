@@ -28,7 +28,9 @@ def plan(version_id: str, **changes: Any) -> dict[str, Any]:
     } | changes  # fmt: skip
 
 
-def backtested(world: World, strategy_id: str | None = None, spec: dict[str, Any] | None = None) -> str:
+def backtested(
+    world: World, strategy_id: str | None = None, spec: dict[str, Any] | None = None
+) -> str:
     """A version with one successful backtest that stops where the held-out data starts."""
     strategy_id = strategy_id or world.strategy()["strategy_id"]
     version_id = str(world.version(strategy_id, spec)["strategy_version_id"])
