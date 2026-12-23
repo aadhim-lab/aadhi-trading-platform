@@ -1,0 +1,288 @@
+"""VORO as a service: evaluate, validate, record, then answer.
+
+The order matters. Every step is a signed Passport event before the next one happens, and
+the evidence is stored and announced only after the last of them is signed. If the Passport
+service cannot sign, the caller gets an error and no proposal exists.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, Final
+
+from aadhi_contracts import format_decimal, models
+from aadhi_sdk.auth import Principal
+from aadhi_sdk.canonical import sha256_hex
+from aadhi_sdk.errors import ApiError
+from aadhi_sdk.events import new_event
+from aadhi_sdk.ids import new_id
+from aadhi_sdk.service import trace_id
+
+from aadhi_research.voro import validator
+from aadhi_research.voro.costs import ScheduleBook
+from aadhi_research.voro.engine import evaluate, wire_time
+from aadhi_research.voro.policy import PolicyBook
+from aadhi_research.voro.ports import (
+    CandidateStore,
+    IdempotencyMismatch,
+    PassportPort,
+    PassportUnavailable,
+)
+
+__all__ = ["SUBMIT_SCOPE", "VoroService", "plain_reason"]
+
+PRODUCER: Final = "research"
+SUBMIT_SCOPE: Final = "voro:submit"
+_OVERSIGHT: Final = frozenset(
+    {models.Role.RISK_OFFICER, models.Role.COMPLIANCE_OFFICER, models.Role.TENANT_ADMIN}
+)
+_VERDICT_TEXT: Final = {
+    "PROPOSED": "Proposed to risk. Nothing is approved until the risk service decides.",
+    "NO_TRADE": "No trade.",
+    "REJECTED": "Rejected.",
+    "EXPIRED": "Expired before it could be evaluated.",
+}
+_REASON_TEXT: Final = {
+    "EXPIRED": "the candidate expired",
+    "INELIGIBLE": "the instrument or account is not eligible",
+    "COST_EXCEEDS_EDGE": "after costs the estimated edge is below the required level",
+    "LOW_CONFIDENCE": "confidence is too low or the forecast too uncertain",
+    "STALE_DATA": "the market data was stale",
+    "RISK_LIMIT": "the order is too large for the liquidity shown",
+    "INCOMPLETE_EVIDENCE": "required evidence is missing",
+    "LIVE_TRADING_DISABLED": "live trading is disabled",
+}
+
+log = logging.getLogger("aadhi.research.voro")
+Record = dict[str, Any]
+
+
+def plain_reason(candidate: Record) -> str:
+    """A sentence built only from the recorded verdict, codes and absences."""
+    text = _VERDICT_TEXT.get(str(candidate["decision_code"]), str(candidate["decision_code"]))
+    reasons = [_REASON_TEXT.get(c, c) for c in candidate.get("reason_codes") or [] if c != "OK"]
+    if reasons:
+        text += f" Reason: {'; '.join(reasons)}."
+    missing = [a["field"] for a in candidate.get("absences") or []]
+    if missing:
+        text += f" Missing: {', '.join(missing)}."
+    return text
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class VoroService:
+    def __init__(
+        self,
+        store: CandidateStore,
+        passport: PassportPort,
+        *,
+        policies: PolicyBook | None = None,
+        schedules: ScheduleBook | None = None,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self._store = store
+        self._passport = passport
+        self._policies = policies or PolicyBook()
+        self._schedules = schedules or ScheduleBook()
+        self._clock = clock
+
+    # -- evaluate --------------------------------------------------------------------
+
+    def _draft(self, tenant_id: str, sub: models.OpportunitySubmission) -> Record:
+        now = self._clock()
+        policy = self._policies.for_strategy(sub.strategy_version)
+        evaluation = evaluate(
+            sub,
+            tenant_id=tenant_id,
+            policy=policy,
+            schedules=self._schedules,
+            now=now,
+            candidate_id=new_id("candidate"),
+            decision_id=new_id("decision"),
+            trace_id=trace_id() or "none",
+        )
+        candidate = evaluation.candidate
+        attestation = validator.attest(candidate, policy, now)
+        final = dict(candidate)
+        final["validator_result"] = attestation["result"]
+        if candidate["decision_code"] == "PROPOSED" and attestation["result"] != "ATTESTED":
+            # The validator's word is final: a proposal it does not attest is not proposed.
+            final["decision_code"] = "REJECTED"
+            final["reason_codes"] = list(attestation["reason_codes"])
+            final["decision_reason"] = final["reason_codes"][0]
+        uncertainty = None
+        if candidate["net_edge"] and candidate["conservative_net_edge"]:
+            uncertainty = format_decimal(
+                Decimal(candidate["net_edge"]["amount"])
+                - Decimal(candidate["conservative_net_edge"]["amount"])
+            )
+        return {
+            "evaluated_at": wire_time(now),
+            "candidate": candidate,
+            "attestation": attestation,
+            "final": final,
+            "cost_estimate_ref": evaluation.cost.reference() if evaluation.cost.available else None,
+            "uncertainty": uncertainty,
+            "record": None,
+        }
+
+    async def _record_in_passport(self, tenant_id: str, key: str, draft: Record) -> None:
+        candidate, final = draft["candidate"], draft["final"]
+        eligibility = str(candidate["eligibility_status"])
+        steps: list[tuple[str, Record]] = [
+            ("CANDIDATE_ADMITTED", candidate),
+            (
+                "ELIGIBILITY_CHECKED",
+                {
+                    "eligibility_status": eligibility,
+                    "reason_codes": {"ELIGIBLE": ["OK"], "INELIGIBLE": ["INELIGIBLE"]}.get(
+                        eligibility, ["INCOMPLETE_EVIDENCE"]
+                    ),
+                    "policy_version": candidate["policy_version"],
+                },
+            ),
+            ("VALIDATION_ATTESTED", draft["attestation"]),
+        ]
+        if final["decision_code"] == "PROPOSED":
+            steps.append(
+                (
+                    "PROPOSED",
+                    {
+                        "cost_estimate_ref": draft["cost_estimate_ref"],
+                        "uncertainty": draft["uncertainty"],
+                    },
+                )
+            )
+        else:
+            steps.append(
+                (
+                    "DECISION_MADE",
+                    {
+                        "decision_code": final["decision_code"],
+                        "reason_codes": final["reason_codes"],
+                        "decided_by": candidate["policy_version"],
+                    },
+                )
+            )
+        stem = hashlib.sha256(key.encode()).hexdigest()
+        when = datetime.fromisoformat(draft["evaluated_at"].replace("Z", "+00:00"))
+        for number, (event_type, payload) in enumerate(steps):
+            await self._passport.append(
+                tenant_id,
+                decision_id=str(candidate["decision_id"]),
+                event_type=event_type,
+                event_time=when,
+                payload=payload,
+                idempotency_key=f"{stem}-{number}",
+            )
+
+    def _envelopes(self, tenant_id: str, draft: Record) -> list[Record]:
+        final = models.OpportunityCandidate.model_validate(draft["final"])
+        attestation = models.ValidationAttestation.model_validate(draft["attestation"])
+        correlation = final.decision_id
+        envelopes = [
+            new_event(
+                "opportunity.candidate/v1", final, producer=PRODUCER, correlation_id=correlation,
+                sequence=0, tenant_id=tenant_id, simulated=True,
+            ),
+            new_event(
+                "validation.attested/v1", attestation, producer=PRODUCER, correlation_id=correlation,
+                sequence=0, tenant_id=tenant_id,
+            ),
+        ]  # fmt: skip
+        if final.decision_code is not models.DecisionCode.PROPOSED:
+            envelopes.append(
+                new_event(
+                    "decision.abstained/v1",
+                    final,
+                    producer=PRODUCER,
+                    correlation_id=correlation,
+                    sequence=1,
+                    tenant_id=tenant_id,
+                    simulated=True,
+                )
+            )
+        return [envelope.to_wire() for envelope in envelopes]
+
+    async def submit(
+        self, principal: Principal, sub: models.OpportunitySubmission, idempotency_key: str
+    ) -> Record:
+        if principal.actor_type != "SERVICE" or SUBMIT_SCOPE not in principal.scopes:
+            raise ApiError.forbidden("Only a service with the VORO submit scope may do this.")
+        tenant_id = principal.tenant_id
+        request_hash = sha256_hex(sub.model_dump(mode="json"))
+        try:
+            draft = await self._store.begin(
+                tenant_id, idempotency_key, request_hash, self._draft(tenant_id, sub)
+            )
+        except IdempotencyMismatch:
+            raise ApiError.idempotency_conflict() from None
+        if draft["record"] is not None:
+            return draft["record"]  # type: ignore[no-any-return]
+        try:
+            await self._record_in_passport(tenant_id, idempotency_key, draft)
+        except PassportUnavailable as exc:
+            # Fail closed. The draft is kept, so a retry with the same key continues it.
+            log.warning("passport did not sign", extra={"fields": {"why": str(exc)}})
+            raise ApiError.dependency_unavailable("The Passport service") from None
+        record = {
+            "candidate": draft["final"],
+            "attestation": draft["attestation"],
+            "risk_decision": None,
+            "plain_reason": plain_reason(draft["final"]),
+            "simulated": True,
+        }
+        await self._store.complete(
+            tenant_id, idempotency_key, record, self._envelopes(tenant_id, draft)
+        )
+        return record
+
+    # -- read ------------------------------------------------------------------------
+
+    @staticmethod
+    def _sees_every_account(principal: Principal) -> bool:
+        return principal.actor_type == "SERVICE" or principal.has_any_role(_OVERSIGHT)
+
+    async def evidence(self, principal: Principal, candidate_id: str) -> Record:
+        record = await self._store.get(principal.tenant_id, candidate_id)
+        if record is None:
+            raise ApiError.not_found("Opportunity")
+        account = str(record["candidate"]["account_scope"])
+        if not self._sees_every_account(principal) and not principal.can_access_account(account):
+            raise ApiError.forbidden("This opportunity belongs to an account you cannot see.")
+        return record
+
+    async def opportunities(
+        self,
+        principal: Principal,
+        *,
+        account_id: str | None,
+        decision_code: str | None,
+        cursor: str | None,
+        limit: int,
+    ) -> Record:
+        everything = self._sees_every_account(principal)
+        if account_id is not None:
+            if not everything and not principal.can_access_account(account_id):
+                raise ApiError.forbidden("You cannot see this account.")
+            accounts: frozenset[str] | None = frozenset({account_id})
+        else:
+            accounts = None if everything else principal.account_ids
+        try:
+            records, next_cursor = await self._store.page(
+                principal.tenant_id,
+                account_ids=accounts,
+                decision_code=decision_code,
+                cursor=cursor,
+                limit=limit,
+            )
+        except ValueError:
+            raise ApiError.validation("The cursor is not valid.") from None
+        return {"items": [record["candidate"] for record in records], "next_cursor": next_cursor}

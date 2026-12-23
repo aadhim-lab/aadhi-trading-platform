@@ -1,0 +1,194 @@
+"""The instrument master: canonical instruments with their trading rules.
+
+One record per (venue, symbol). The same symbol on two venues is two instruments, and an
+ISIN is kept so a reused symbol is never mistaken for the security it used to name.
+
+The beta universe is a reviewed file, ``seed/instruments.json``. Its identifiers were issued
+once by ``aadhi_sdk.ids.new_id`` and are fixed, so every service, test and export refers to
+the same instrument by the same ID. Three kinds of instrument are in it:
+
+- venue ``SIM``, data source ``SYNTHETIC``: fictional instruments priced by the synthetic
+  market generator. These are what paper trading and backtests run on.
+- venues ``NSE`` and ``BSE``, data source ``USER_HISTORY``: reference records for mapping a
+  user's imported trades. No prices are served for them, because no licence allows it yet.
+- venues added by price adapters (WP-06), data source ``EXCHANGE_PUBLIC_INTERNAL``.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from importlib import resources
+from typing import Any
+
+from aadhi_contracts import models
+from aadhi_sdk.ids import is_valid_id
+from aadhi_sdk.money import to_decimal
+
+from aadhi_data.calendars import get_calendar
+
+__all__ = ["InstrumentMaster", "SyntheticProfile", "load_seed"]
+
+
+@dataclass(frozen=True, slots=True)
+class SyntheticProfile:
+    """How the generator prices one synthetic instrument. Exact decimals throughout."""
+
+    base_price: Decimal
+    daily_volatility: Decimal
+    spread_bps: Decimal
+    volume_per_minute: Decimal
+    overnight_gap_ratio: Decimal
+
+    @classmethod
+    def from_seed(cls, data: dict[str, Any]) -> SyntheticProfile:
+        profile = cls(**{key: to_decimal(value) for key, value in data.items()})
+        if profile.base_price <= 0 or profile.daily_volatility <= 0:
+            raise ValueError("a synthetic profile needs a positive price and volatility")
+        if not 0 <= profile.overnight_gap_ratio < 1:
+            raise ValueError("overnight_gap_ratio must be in [0, 1)")
+        return profile
+
+
+def _check(instrument: models.Instrument) -> None:
+    """Refuse a record whose trading rules could not be used to validate an order."""
+    where = f"{instrument.venue}:{instrument.symbol}"
+    if not is_valid_id(instrument.instrument_id, "instrument"):
+        raise ValueError(f"{where}: not an instrument ID")
+    if instrument.tick_size <= 0 or instrument.lot_size <= 0:
+        raise ValueError(f"{where}: tick and lot size must be positive")
+    if instrument.min_quantity is not None and instrument.min_quantity % instrument.lot_size:
+        raise ValueError(f"{where}: minimum quantity must be a whole number of lots")
+    if instrument.contract_multiplier is not None and instrument.contract_multiplier <= 0:
+        raise ValueError(f"{where}: contract multiplier must be positive")
+    if instrument.calendar is None:
+        raise ValueError(f"{where}: a trading calendar is required")
+    get_calendar(instrument.calendar)
+    derivative = instrument.asset_class in {models.AssetClass.FUTURE, models.AssetClass.OPTION}
+    if derivative and instrument.expiry is None:
+        raise ValueError(f"{where}: a derivative needs an expiry")
+
+
+def _encode_cursor(key: tuple[str, str]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(key).encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[str, str]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        venue, symbol = json.loads(base64.urlsafe_b64decode(padded.encode()))
+    except Exception:
+        raise ValueError("cursor is not valid") from None
+    if not isinstance(venue, str) or not isinstance(symbol, str):
+        raise ValueError("cursor is not valid")
+    return venue, symbol
+
+
+class InstrumentMaster:
+    """Read-only lookup over the instrument records."""
+
+    def __init__(
+        self,
+        instruments: Iterable[models.Instrument],
+        profiles: dict[str, SyntheticProfile] | None = None,
+    ) -> None:
+        self._by_id: dict[str, models.Instrument] = {}
+        self._by_key: dict[tuple[str, str], models.Instrument] = {}
+        self._profiles = dict(profiles or {})
+        for instrument in instruments:
+            self.add(instrument)
+        for instrument_id in self._profiles:
+            if self.get(instrument_id).data_source is not models.DataSource.SYNTHETIC:
+                raise ValueError("only a SYNTHETIC instrument may have a synthetic profile")
+
+    def add(self, instrument: models.Instrument, profile: SyntheticProfile | None = None) -> None:
+        _check(instrument)
+        key = (instrument.venue, instrument.symbol)
+        if instrument.instrument_id in self._by_id or key in self._by_key:
+            raise ValueError(f"duplicate instrument {key[0]}:{key[1]}")
+        self._by_id[instrument.instrument_id] = instrument
+        self._by_key[key] = instrument
+        if profile is not None:
+            if instrument.data_source is not models.DataSource.SYNTHETIC:
+                raise ValueError("only a SYNTHETIC instrument may have a synthetic profile")
+            self._profiles[instrument.instrument_id] = profile
+
+    def __len__(self) -> int:
+        return len(self._by_id)
+
+    def find(self, instrument_id: str) -> models.Instrument | None:
+        return self._by_id.get(instrument_id)
+
+    def get(self, instrument_id: str) -> models.Instrument:
+        try:
+            return self._by_id[instrument_id]
+        except KeyError:
+            raise KeyError(f"unknown instrument {instrument_id}") from None
+
+    def by_symbol(self, venue: str, symbol: str) -> models.Instrument | None:
+        return self._by_key.get((venue, symbol))
+
+    def profile(self, instrument_id: str) -> SyntheticProfile | None:
+        return self._profiles.get(instrument_id)
+
+    def all(self) -> Sequence[models.Instrument]:
+        return [self._by_key[key] for key in sorted(self._by_key)]
+
+    def search(
+        self,
+        *,
+        q: str | None = None,
+        asset_class: models.AssetClass | None = None,
+        venue: str | None = None,
+        sources: frozenset[models.DataSource] | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[models.Instrument], str | None]:
+        """One page ordered by venue then symbol, and the cursor of the next page.
+
+        ``q`` matches the start of the symbol, an exact ISIN, or any part of the name,
+        ignoring case. ``sources`` limits the result to what the caller may see.
+        """
+        after = _decode_cursor(cursor) if cursor else None
+        needle = (q or "").strip().casefold()
+        page: list[models.Instrument] = []
+        for key in sorted(self._by_key):
+            if after is not None and key <= after:
+                continue
+            item = self._by_key[key]
+            if sources is not None and item.data_source not in sources:
+                continue
+            if venue is not None and item.venue.casefold() != venue.casefold():
+                continue
+            if asset_class is not None and item.asset_class is not asset_class:
+                continue
+            if needle and not (
+                item.symbol.casefold().startswith(needle)
+                or (item.isin or "").casefold() == needle
+                or needle in (item.name or "").casefold()
+            ):
+                continue
+            if len(page) == limit:
+                last = page[-1]
+                return page, _encode_cursor((last.venue, last.symbol))
+            page.append(item)
+        return page, None
+
+
+def load_seed() -> InstrumentMaster:
+    """The reviewed beta universe shipped with the service."""
+    raw = json.loads(
+        resources.files("aadhi_data").joinpath("seed/instruments.json").read_text("utf-8")
+    )
+    instruments = []
+    profiles = {}
+    for entry in raw["instruments"]:
+        synthetic = entry.pop("synthetic", None)
+        instrument = models.Instrument.model_validate(entry)
+        instruments.append(instrument)
+        if synthetic is not None:
+            profiles[instrument.instrument_id] = SyntheticProfile.from_seed(synthetic)
+    return InstrumentMaster(instruments, profiles)

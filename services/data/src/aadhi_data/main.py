@@ -2,18 +2,71 @@
 
 from __future__ import annotations
 
-from aadhi_sdk.service import create_service
+import os
+from typing import Any
+
+from aadhi_contracts import models
+from aadhi_sdk.auth import TokenVerifier
+from aadhi_sdk.service import ReadinessCheck, create_service
 from fastapi import FastAPI
 
 from aadhi_data import __version__
+from aadhi_data.api import build_router
+from aadhi_data.clock import Clock, system_clock
+from aadhi_data.events import EventSink, MarketEvents, MemoryEventSink
+from aadhi_data.instruments import InstrumentMaster, load_seed
+from aadhi_data.market import MarketService
+from aadhi_data.quality import QualityMonitor
+from aadhi_data.synthetic import SyntheticFeed, SyntheticMarket
 
 SERVICE = "data"
 
 
-def create_app() -> FastAPI:
-    """Build the app. Routers for the operations in ``packages/contracts/openapi/data.yaml``
-    are added here by WP-04, WP-06."""
-    return create_service(SERVICE, version=__version__, routers=[])
+def create_app(
+    *,
+    token_verifier: TokenVerifier | None = None,
+    master: InstrumentMaster | None = None,
+    feeds: dict[models.DataSource, Any] | None = None,
+    event_sink: EventSink | None = None,
+    clock: Clock = system_clock,
+) -> FastAPI:
+    """Build the app.
+
+    Everything it depends on can be passed in, which is how tests control time and break
+    feeds. With no arguments it serves the seeded instruments and the synthetic market, and
+    answers 401 to every request until the control service's token verifier is installed.
+    """
+    master = master or load_seed()
+    sink = event_sink or MemoryEventSink()
+    events = MarketEvents(sink)
+    monitor = QualityMonitor(on_issue=events.quality, on_quote=events.quote)
+    if feeds is None:
+        seed = os.environ.get("AADHI_DATA_SYNTHETIC_SEED", "aadhi-synthetic-market")
+        feeds = {
+            models.DataSource.SYNTHETIC: SyntheticFeed(master, SyntheticMarket(seed), clock=clock)
+        }
+    service = MarketService(master, feeds, monitor, clock=clock)
+
+    async def feeds_ready() -> bool:
+        return all([await feed.health() for feed in feeds.values()])
+
+    app = create_service(
+        SERVICE,
+        version=__version__,
+        routers=[build_router(service)],
+        token_verifier=token_verifier,
+        readiness_checks={"instruments": _has(master), "feeds": feeds_ready},
+    )
+    app.state.market = service
+    app.state.event_sink = sink
+    return app
+
+
+def _has(master: InstrumentMaster) -> ReadinessCheck:
+    async def check() -> bool:
+        return len(master) > 0
+
+    return check
 
 
 app = create_app()
