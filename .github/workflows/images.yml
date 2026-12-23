@@ -3,11 +3,13 @@
 # tagged with the commit (never "latest"), with a software bill of materials, build
 # provenance and a signature. Nothing here deploys: the server pulls a commit's images only
 # when the owner runs platform/server/deploy.sh (docs/runbooks/deploy-and-rollback.md).
+#
+# Started by hand before a deployment (Actions, Images, Run workflow, branch main), because it
+# is twelve jobs and most commits are never deployed. The Platform job in ci.yml still builds
+# the edge, the web app and one service on every pull request and every commit on main.
 name: Images
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +30,8 @@ env:
 jobs:
   build:
     name: Build ${{ matrix.image }}
+    # A release is always a commit on main; deploy.sh accepts nothing else.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:

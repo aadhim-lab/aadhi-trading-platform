@@ -61,7 +61,9 @@ turn live trading on.
    `/etc/aadhi/alertmanager/smtp-password` (owner 65534, mode 0400). A deployment refuses to
    start without this file, so that the platform never runs unwatched.
 
-7. **Deploy** a commit of `main` whose Images workflow has finished:
+7. **Deploy** the newest commit of `main`. First build its images: on GitHub open Actions,
+   Images, **Run workflow**, branch `main`, and wait until it has finished (a few minutes).
+   Then, with the commit shown on that run:
 
    ```
    sudo /opt/aadhi/repo/platform/server/deploy.sh <full commit>
