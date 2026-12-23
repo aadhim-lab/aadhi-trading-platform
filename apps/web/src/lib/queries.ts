@@ -865,3 +865,26 @@ export function useOpportunity(candidateId: string) {
       unwrap(await api.GET("/v1/opportunities/{candidate_id}/evidence", { params: { path: { candidate_id: candidateId } }, signal })),
   });
 }
+
+export function useReports() {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["reports"] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["ReportPage"]) => page.next_cursor ?? null,
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((page) => page.items.some((item) => item.status === "QUEUED" || item.status === "RUNNING")) ? 2_000 : false,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(await api.GET("/v1/reports", { params: { query: { limit: 50, ...(pageParam ? { cursor: pageParam } : {}) } }, signal })),
+  });
+}
+
+export function useCreateReport() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["ReportRequest"]; key: string }) =>
+      unwrap(await api.POST("/v1/reports", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["reports"] }),
+  });
+}

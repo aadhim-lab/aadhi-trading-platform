@@ -86,6 +86,7 @@ export interface FakeState {
   maxOrderNotional: number;
   costSummaries: Record<string, S["TcaSummary"]>;
   costReports: Record<string, S["TcaReport"][]>;
+  reports: S["Report"][];
   strategies: S["Strategy"][];
   opportunities: S["DecisionEvidence"][];
   templates: S["StrategyTemplate"][];
@@ -280,6 +281,7 @@ export function seed(): FakeState {
     maxOrderNotional: 100_000,
     costSummaries: {},
     costReports: {},
+    reports: [],
     strategies: [],
     opportunities: [],
     templates: [],
@@ -773,6 +775,26 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/tca/orders" && method === "GET") {
         return json({ items: state.costReports[url.searchParams.get("account_id") ?? ""] ?? [] } satisfies S["TcaReportPage"]);
+      }
+      if (path === "/v1/reports" && method === "GET") return json({ items: state.reports } satisfies S["ReportPage"]);
+      if (path === "/v1/reports" && method === "POST") {
+        const input = body as S["ReportRequest"];
+        const reportId = id("rpt");
+        const report: S["Report"] = {
+          report_id: reportId,
+          kind: input.kind,
+          format: input.format,
+          account_id: input.account_id ?? IDS.paper,
+          from: input.from ?? null,
+          to: input.to ?? null,
+          row_count: 3,
+          status: "READY",
+          download_url: `/v1/reports/${reportId}/content`,
+          created_at: T0,
+          simulated: true,
+        };
+        state.reports.unshift(report);
+        return remember(report, 202);
       }
       if (path === "/v1/opportunities" && method === "GET") {
         const account = url.searchParams.get("account_id");
