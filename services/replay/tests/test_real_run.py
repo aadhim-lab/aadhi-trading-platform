@@ -1,6 +1,6 @@
 """The decision services running together the way they are deployed: the control service
 issues each service its own token, VORO has every step signed by the Passport service over
-HTTP, the Passport keeps the evidence in PostgreSQL, and replay reads it back and re-runs
+HTTP, every service keeps its records in its own PostgreSQL schema, and replay reads it back and re-runs
 the decision. No stand-in verifier, store or token is used."""
 
 from __future__ import annotations
@@ -25,11 +25,15 @@ from aadhi_passport.keys import KeyRing, generate_signing_key
 from aadhi_passport.main import create_app as create_passport_app
 from aadhi_passport.pgstore import PostgresPassportStore
 from aadhi_passport.verifier import verify_manifest
+from aadhi_replay import cli as replay_cli
 from aadhi_replay.main import create_app as create_replay_app
-from aadhi_replay.ports import HttpPassportReader, InMemoryReplayStore
+from aadhi_replay.pgstore import PostgresReplayStore
+from aadhi_replay.ports import HttpPassportReader
 from aadhi_replay.service import ReplayService
+from aadhi_research import cli as research_cli
 from aadhi_research.main import create_app as create_research_app
-from aadhi_research.voro.ports import HttpPassportPort, InMemoryCandidateStore
+from aadhi_research.voro.pgstore import PostgresCandidateStore
+from aadhi_research.voro.ports import HttpPassportPort
 from aadhi_research.voro.service import VoroService
 from aadhi_sdk import testing
 from aadhi_sdk.db import Database, migrate
@@ -71,6 +75,7 @@ class Platform:
     passport: httpx.AsyncClient
     research: httpx.AsyncClient
     replay: httpx.AsyncClient
+    stores: dict[str, Any]
     tokens: dict[str, ServiceTokenClient]
     keys: KeyRing
     tenant: str
@@ -114,12 +119,13 @@ class Platform:
 @pytest.fixture(scope="module")
 def database() -> testing.TestDatabase:
     db = testing.postgres().create_database()
-    asyncio.run(
-        migrate(db.service_dsn("control"), service="control", directory=control_cli.migrations_directory())
-    )  # fmt: skip
-    asyncio.run(
-        migrate(db.service_dsn("passport"), service="passport", directory=passport_cli.migrations_directory())
-    )  # fmt: skip
+    for service, module in (
+        ("control", control_cli), ("passport", passport_cli),
+        ("research", research_cli), ("replay", replay_cli),
+    ):  # fmt: skip
+        asyncio.run(
+            migrate(db.service_dsn(service), service=service, directory=module.migrations_directory())
+        )  # fmt: skip
     return db
 
 
@@ -153,6 +159,10 @@ async def platform(database: testing.TestDatabase) -> AsyncIterator[Platform]:
     signing_key = generate_signing_key(datetime.now(UTC) - timedelta(days=1))
     keys = KeyRing([signing_key.public_record()])
     store = PostgresPassportStore(Database(database.service_dsn("passport"), service="passport"))
+    candidates = PostgresCandidateStore(
+        Database(database.service_dsn("research"), service="research")
+    )
+    jobs = PostgresReplayStore(Database(database.service_dsn("replay"), service="replay"))
     passport_app = create_passport_app(
         store=store, signing_key=signing_key, keys=keys, token_verifier=verifier()
     )
@@ -160,15 +170,11 @@ async def platform(database: testing.TestDatabase) -> AsyncIterator[Platform]:
         transport=httpx.ASGITransport(app=passport_app), base_url="http://passport"
     )
     research_app = create_research_app(
-        voro=VoroService(
-            InMemoryCandidateStore(), HttpPassportPort(passport, tokens["research"].token_for)
-        ),
+        voro=VoroService(candidates, HttpPassportPort(passport, tokens["research"].token_for)),
         token_verifier=verifier(),
     )
     replay_app = create_replay_app(
-        replay=ReplayService(
-            InMemoryReplayStore(), HttpPassportReader(passport, tokens["replay"].token_for)
-        ),
+        replay=ReplayService(jobs, HttpPassportReader(passport, tokens["replay"].token_for)),
         token_verifier=verifier(),
     )
 
@@ -188,12 +194,23 @@ async def platform(database: testing.TestDatabase) -> AsyncIterator[Platform]:
     try:
         other = await new_tenant(control_state.db, database)
         yield Platform(
-            control, passport, research, replay, tokens, keys, tenant, account, person, other
+            control,
+            passport,
+            research,
+            replay,
+            {"passport": store, "research": candidates, "replay": jobs},
+            tokens,
+            keys,
+            tenant,
+            account,
+            person,
+            other,
         )
     finally:
         for client in (control, passport, research, replay):
             await client.aclose()
-        await store.close()
+        for closing in (store, candidates, jobs):
+            await closing.close()
         if control_state.database is not None:
             await control_state.database.close()
 
@@ -234,6 +251,20 @@ async def test_a_decision_is_signed_stored_and_replayed_across_services(
         body = job.json()
         assert body["status"] == "MATCHED" and body["simulated"] is True, body
         assert body["outcome_kind"] == "VERIFICATION" and body["differences"] == []
+
+    # Each service stored the events it owes the bus, in its own schema.
+    topics = {
+        name: sorted({e["event_type"] for e in await store.outbox(platform.tenant)})
+        for name, store in platform.stores.items()
+    }
+    assert topics["passport"] == ["passport.event/v1"]
+    assert "opportunity.candidate/v1" in topics["research"]
+    assert "decision.abstained/v1" in topics["research"]
+    assert topics["replay"] == ["replay.completed/v1"]
+    listed = await platform.research.get("/v1/opportunities", headers=person)
+    assert {c["decision_id"] for c in listed.json()["items"]} == {
+        proposed["decision_id"], declined["decision_id"],
+    }  # fmt: skip
 
 
 async def test_a_service_token_opens_only_that_services_part(platform: Platform) -> None:

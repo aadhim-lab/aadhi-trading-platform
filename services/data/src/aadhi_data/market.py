@@ -18,6 +18,7 @@ from aadhi_data.clock import Clock, system_clock
 from aadhi_data.entitlements import visible_sources
 from aadhi_data.instruments import InstrumentMaster
 from aadhi_data.quality import QualityMonitor
+from aadhi_data.registry import MemoryRegistry, Registry, check_item
 
 __all__ = ["MAX_CANDLE_RANGE", "MarketService"]
 
@@ -52,8 +53,10 @@ class MarketService:
         feeds: dict[models.DataSource, Any],
         monitor: QualityMonitor,
         *,
+        registry: Registry | None = None,
         clock: Clock = system_clock,
     ) -> None:
+        self._registry: Registry = registry or MemoryRegistry()
         self._master = master
         self._feeds = feeds
         self._monitor = monitor
@@ -65,14 +68,17 @@ class MarketService:
 
     # -- instruments ------------------------------------------------------------------
 
-    def _visible(self, principal: Principal, instrument_id: str) -> models.Instrument:
+    async def _visible(self, principal: Principal, instrument_id: str) -> models.Instrument:
         instrument = self._master.find(instrument_id)
+        if instrument is None:
+            # Not in the master: perhaps one this tenant registered. Never another tenant's.
+            instrument = await self._registry.get(principal.tenant_id, instrument_id)
         if instrument is None or instrument.data_source not in visible_sources(principal):
             # The same answer for "does not exist" and "not yours to see".
             raise ApiError.not_found("Instrument")
         return instrument
 
-    def list_instruments(
+    async def list_instruments(
         self,
         principal: Principal,
         *,
@@ -82,17 +88,59 @@ class MarketService:
         cursor: str | None,
         limit: int,
     ) -> models.InstrumentPage:
+        own = await self._registry.all(principal.tenant_id)
         try:
             items, next_cursor = self._master.search(
                 q=q, asset_class=asset_class, venue=venue, cursor=cursor, limit=limit,
-                sources=visible_sources(principal),
+                sources=visible_sources(principal), extra=own,
             )  # fmt: skip
         except ValueError:
             raise ApiError.validation("The cursor is not valid.") from None
         return models.InstrumentPage(items=items, next_cursor=next_cursor)
 
-    def get_instrument(self, principal: Principal, instrument_id: str) -> models.Instrument:
-        return self._visible(principal, instrument_id)
+    async def get_instrument(self, principal: Principal, instrument_id: str) -> models.Instrument:
+        return await self._visible(principal, instrument_id)
+
+    async def register_instruments(
+        self, principal: Principal, request: models.InstrumentRegistrationRequest
+    ) -> models.InstrumentRegistrationResult:
+        """Give each security in the caller's own records an instrument (see ``registry``).
+
+        A security already in the master is returned from there; the rest are registered
+        for the caller's tenant only.
+        """
+        cleaned = [
+            (item.venue.strip().upper(), item.symbol.strip().upper(), item.isin.strip().upper())
+            for item in request.items
+        ]
+        refused = {index: check_item(*item) for index, item in enumerate(cleaned)}
+        known: dict[int, models.Instrument] = {}
+        to_register: list[tuple[str, str, str]] = []
+        for index, (venue, symbol, isin) in enumerate(cleaned):
+            if refused[index] is not None:
+                continue
+            listed = self._master.by_isin(venue, isin)
+            if listed is not None:
+                known[index] = listed
+            elif (venue, symbol, isin) not in to_register:
+                to_register.append((venue, symbol, isin))
+        registered = await self._registry.register(principal.tenant_id, to_register)
+        outcomes = []
+        for index, (venue, symbol, isin) in enumerate(cleaned):
+            instrument = known.get(index) or registered.get((venue, isin))
+            reason = refused[index]
+            if instrument is None and reason is None:
+                reason = "LIMIT_REACHED"
+            outcomes.append(
+                models.InstrumentRegistrationOutcome(
+                    venue=venue,
+                    symbol=symbol,
+                    isin=isin,
+                    instrument=instrument,
+                    refused=None if instrument is not None else reason,
+                )
+            )
+        return models.InstrumentRegistrationResult(items=outcomes)
 
     # -- quotes -----------------------------------------------------------------------
 
@@ -137,7 +185,7 @@ class MarketService:
             raise ApiError.validation("Give at least one instrument.")
         if len(instrument_ids) > 100:
             raise ApiError.validation("At most 100 instruments per request.")
-        instruments = [self._visible(principal, i) for i in dict.fromkeys(instrument_ids)]
+        instruments = [await self._visible(principal, i) for i in dict.fromkeys(instrument_ids)]
         await self.refresh(instruments)
         now = self._clock()
         items = []
@@ -173,7 +221,7 @@ class MarketService:
         cursor: str | None,
         limit: int,
     ) -> models.CandlePage:
-        instrument = self._visible(principal, instrument_id)
+        instrument = await self._visible(principal, instrument_id)
         if end <= start:
             raise ApiError.validation("'to' must be after 'from'.")
         if end - start > MAX_CANDLE_RANGE:

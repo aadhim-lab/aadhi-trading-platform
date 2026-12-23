@@ -10,6 +10,7 @@ from aadhi_sdk.auth import TokenVerifier
 from aadhi_sdk.db import database_from_env
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.service import create_service
+from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
 
 from aadhi_ingress import __version__
@@ -61,7 +62,7 @@ def create_app(
         SERVICE,
         version=__version__,
         routers=[build_router(service)],
-        token_verifier=token_verifier,
+        token_verifier=token_verifier or verifier_from_env(),
         readiness_checks={"store": store.ready},
     )
     app.state.imports = service
