@@ -454,7 +454,12 @@ def test_the_database_address_is_read_from_a_secret_file(tmp_path, monkeypatch) 
     """The server passes secrets as files named by ``<NAME>_FILE``."""
     from aadhi_ledger import main
 
-    for name in ("AADHI_DATABASE_URL", "AADHI_LEDGER_DATABASE_URL", "AADHI_DATABASE_URL_FILE"):
+    for name in (
+        "AADHI_DATABASE_URL",
+        "AADHI_LEDGER_DATABASE_URL",
+        "AADHI_DATABASE_URL_FILE",
+        "AADHI_EVENT_ROUTES",
+    ):
         monkeypatch.delenv(name, raising=False)
     assert main.secret("AADHI_DATABASE_URL") is None
     monkeypatch.setenv("AADHI_ENV", "production")

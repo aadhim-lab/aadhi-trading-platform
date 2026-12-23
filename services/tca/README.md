@@ -92,6 +92,7 @@ starts; no event announces the retirement.
 |---|---|
 | `AADHI_DATABASE_URL` | PostgreSQL URL for role `svc_tca`. Required in production. A secret: on the server it is the file named by `AADHI_DATABASE_URL_FILE`. |
 | `AADHI_DATA_SERVICE_URL` | Base URL of the data service. Default `http://data:8000`. |
+| `AADHI_EVENT_ROUTES` | Where the outbox relay delivers this service's events (ADR 0023). Without it, or without service credentials, events stay in the outbox. |
 | `AADHI_AUTH_JWKS_URL` | Where token signing keys are read from. |
 
 ## Run

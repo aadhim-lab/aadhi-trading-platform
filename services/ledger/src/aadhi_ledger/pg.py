@@ -347,6 +347,11 @@ class PostgresStore:
     def __init__(self, dsn: str) -> None:
         self._db = db.Database(dsn, service=SERVICE)
 
+    @property
+    def database(self) -> db.Database:
+        """For the outbox relay, which reads across tenants under its own policy."""
+        return self._db
+
     async def open(self) -> None:
         await self._db.open()
 

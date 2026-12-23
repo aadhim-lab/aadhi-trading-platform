@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import os
 from contextlib import AbstractAsyncContextManager
-from pathlib import Path
 
 import httpx
 from aadhi_sdk.auth import TokenVerifier
+from aadhi_sdk.config import secret
 from aadhi_sdk.errors import ApiError
+from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
@@ -20,15 +21,6 @@ from aadhi_ledger.service import LedgerService
 from aadhi_ledger.store import LedgerStore, MemoryStore, Tx
 
 SERVICE = "ledger"
-
-
-def secret(name: str) -> str | None:
-    """A setting that may be secret: the content of the file named by ``<name>_FILE`` (how
-    the server passes secrets), otherwise the environment variable. Never defaulted."""
-    file = os.environ.get(f"{name}_FILE", "").strip()
-    if file:
-        return Path(file).read_text(encoding="utf-8").strip() or None
-    return os.environ.get(name, "").strip() or None
 
 
 class _UnavailableStore:
@@ -83,6 +75,10 @@ def create_app(
     if opener is not None and closer is not None:
         app.router.on_startup.append(opener)
         app.router.on_shutdown.append(closer)
+    database = getattr(store, "database", None)
+    if database is not None:
+        # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
+        attach_relay(app, relay_from_env(SERVICE, database, table=OutboxTable(order_by="seq")))
     return app
 
 
