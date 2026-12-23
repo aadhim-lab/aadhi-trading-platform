@@ -53,7 +53,7 @@ def register(world: World, body: dict[str, Any], *, expect: int = 202) -> dict[s
 def test_the_plan_is_fixed_and_hashed_before_the_single_run(world: World) -> None:
     version_id = backtested(world)
     asked_before = len(world.market.asked)
-    headers = world.headers(key="evaluation-key-000001")
+    headers = world.headers()  # one key, used three times below
     first = world.client.post(PATH, json=plan(version_id), headers=headers)
     assert first.status_code == 202
     body = first.json()
