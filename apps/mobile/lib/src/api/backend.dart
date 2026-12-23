@@ -362,6 +362,55 @@ class Backend {
   Future<api.Instrument> knownInstrument(String instrumentId) async =>
       _known[instrumentId] ??= await instrument(instrumentId);
 
+  // The person's own lists of instruments and price alerts.
+
+  Future<List<api.Watchlist>> watchlists() async => (await _signedIn(_data.listWatchlists)).items;
+
+  Future<api.Watchlist> watchlist(String watchlistId) => _signedIn(() => _data.getWatchlist(watchlistId));
+
+  Future<api.Watchlist> createWatchlist(String name, List<String> instrumentIds, {required String key}) =>
+      _signedIn(() => _data.createWatchlist(key, api.WatchlistInput(name: name, instrumentIds: instrumentIds)));
+
+  /// Refused when the list changed since [list] was read, instead of losing that change.
+  Future<api.Watchlist> replaceWatchlist(
+    api.Watchlist list, {
+    required String name,
+    required List<String> instrumentIds,
+    required String key,
+  }) => _signedIn(
+    () => _data.replaceWatchlist(
+      list.watchlistId,
+      '"${list.version}"',
+      key,
+      api.WatchlistInput(name: name, instrumentIds: instrumentIds),
+    ),
+  );
+
+  Future<bool> deleteWatchlist(String watchlistId, {required String key}) =>
+      _delete(() => _data.deleteWatchlist(watchlistId, key));
+
+  Future<api.PriceAlertPage> priceAlerts({int limit = 50}) => _signedIn(() => _data.listPriceAlerts(limit: limit));
+
+  /// It informs only, and never places an order.
+  Future<api.PriceAlert> createPriceAlert(api.PriceAlertInput alert, {required String key}) =>
+      _signedIn(() => _data.createPriceAlert(key, alert));
+
+  Future<api.PriceAlert> rearmPriceAlert(String priceAlertId, {required String key}) =>
+      _signedIn(() => _data.rearmPriceAlert(priceAlertId, key));
+
+  Future<bool> deletePriceAlert(String priceAlertId, {required String key}) =>
+      _delete(() => _data.deletePriceAlert(priceAlertId, key));
+
+  /// Something already gone is deleted: an earlier try whose answer was lost did it.
+  Future<bool> _delete(Future<void> Function() request) => _signedIn(() async {
+    try {
+      await request();
+    } on api.ApiException catch (error) {
+      if (error.code != HttpStatus.notFound) rethrow;
+    }
+    return true;
+  });
+
   // What needs a person's attention.
 
   /// An alert of a kind this build does not know must not hide the others, a halt least of

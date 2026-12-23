@@ -392,6 +392,50 @@ abstract final class Strings {
   static const positiveNumber = 'Enter a number above zero.';
   static const noBot = 'No bot may trade this account';
   static const noBotDetail = 'A bot needs an approved mandate with a capital limit, a loss limit and an end date.';
+  static const myLists = 'My lists';
+  static const list = 'List';
+  static const myListsIntro = 'Instruments you follow, in your own order. Only you see your lists.';
+  static const newList = 'New list';
+  static const noLists = 'No lists yet';
+  static const emptyList = 'Nothing in this list yet';
+  static const addInstrument = 'Add an instrument';
+  static const addToList = 'Add to a list';
+  static const removeFromList = 'Remove from this list';
+  static const moveUp = 'Move up';
+  static const moveDown = 'Move down';
+  static const rename = 'Rename';
+  static const deleteList = 'Delete list';
+  static String deleteListDetail(String name) =>
+      'The list “$name” is deleted for good. The instruments themselves are not affected.';
+  static String instrumentCount(int count) => count == 1 ? '1 instrument' : '$count instruments';
+  static String changeInList(String symbol) => 'Change $symbol in this list';
+  static const priceAlerts = 'Price alerts';
+  static const priceAlertsIntro =
+      'The server watches the price, also when this app is closed, and marks the alert here once the price is reached. '
+      'It never places an order.';
+  static const noPriceAlerts = 'No price alerts yet';
+  static const noPriceAlertsDetail = 'Open an instrument under Markets to set one.';
+  static const newPriceAlert = 'New price alert';
+  static const setPriceAlert = 'Set a price alert';
+  static const risesTo = 'Rises to';
+  static const fallsTo = 'Falls to';
+  static const noteToSelf = 'Note to yourself (optional)';
+  static const watchUntil = 'Watch until (optional)';
+  static const watchAgain = 'Watch again';
+  static const alertPrice = 'Price';
+  static const save = 'Save';
+  static const delete = 'Delete';
+  static String onTheTick(String tick) => 'Prices move in steps of $tick.';
+  static String priceAlertRule(api.PriceAlertCondition condition, String price) => switch (condition) {
+    api.PriceAlertCondition.ABOVE => 'When it rises to $price or more',
+    api.PriceAlertCondition.BELOW => 'When it falls to $price or less',
+  };
+  static String priceAlertStatus(api.PriceAlertStatus status) => switch (status) {
+    api.PriceAlertStatus.ACTIVE => 'Watching',
+    api.PriceAlertStatus.TRIGGERED => 'Reached',
+    api.PriceAlertStatus.EXPIRED => 'Expired',
+  };
+  static String reachedAt(DateTime at, String price) => 'Reached ${moment(at)} at $price';
   static const alerts = 'Alerts';
   static const alertsUnknown = 'Alerts could not be read';
   static String alertsUnseen(int count) => count == 0 ? alerts : 'Alerts, $count not seen yet';
