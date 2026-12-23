@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'brand/app_theme.dart';
 import 'brand/brand.dart';
 import 'screens/gate_screens.dart';
+import 'screens/sign_in_screen.dart';
 import 'screens/workspace.dart';
 import 'session/session_controller.dart';
 import 'strings.dart';

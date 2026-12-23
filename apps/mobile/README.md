@@ -23,7 +23,7 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 |---|---|
 | `lib/src/brand/` | Reads `brand.json`; builds the light and dark themes from it |
 | `lib/src/api/backend.dart` | The one way to the backend: generated client, bearer token, contract errors |
-| `lib/src/session/` | Session, Keystore and Keychain storage, app lock with biometrics |
+| `lib/src/session/` | Sign-in steps, session renewal, Keystore and Keychain storage, app lock with biometrics |
 | `lib/src/screens/` | Sign-in, lock, and the signed-in workspace with its sections |
 | `lib/src/strings.dart` | Every word the app shows, shared with the web app's wording |
 | `tool/sync_brand.dart` | Copies the brand into the app and makes the launcher icons |
@@ -57,8 +57,8 @@ signing outside the repository (`android/key.properties` for Android, which is i
 
 ## Not done yet
 
-- Sign-in. The contract has no sign-in operation yet (WP-02 adds it). The session, storage and
-  lock around it are built; debug builds accept a pasted access token for local work, and
-  release builds have no such field.
+- Accepting an invitation and changing a password in the app. Sign-in itself is built:
+  email and password, authenticator code or recovery code, first-time authenticator setup,
+  renewal with single-use refresh tokens, and sign-out that revokes the session on the server.
 - Signed store builds, which wait for the Google and Apple developer accounts.
 - Trading, portfolio, strategy, Passport and risk sections, which arrive with their services.

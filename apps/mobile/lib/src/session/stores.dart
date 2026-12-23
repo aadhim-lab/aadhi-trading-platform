@@ -7,11 +7,20 @@ import 'package:local_auth/local_auth.dart';
 /// iPhone Keychain. Broker credentials are never sent to the device, so there is nothing
 /// here for them.
 abstract interface class SessionStore {
-  Future<String?> readAccessToken();
-  Future<void> writeAccessToken(String value);
-  Future<void> clearAccessToken();
+  Future<StoredSession?> read();
+  Future<void> write(StoredSession session);
+  Future<void> clear();
   Future<bool> readAppLock();
   Future<void> writeAppLock(bool enabled);
+}
+
+/// The two tokens of a session: the short-lived one sent with each request, and the
+/// single-use one that renews it.
+class StoredSession {
+  const StoredSession({required this.access, required this.refresh});
+
+  final String access;
+  final String refresh;
 }
 
 class SecureSessionStore implements SessionStore {
@@ -28,16 +37,29 @@ class SecureSessionStore implements SessionStore {
 
   final FlutterSecureStorage _storage;
   static const _accessKey = 'session.access';
+  static const _refreshKey = 'session.refresh';
   static const _appLockKey = 'settings.app_lock';
 
   @override
-  Future<String?> readAccessToken() => _storage.read(key: _accessKey);
+  Future<StoredSession?> read() async {
+    final access = await _storage.read(key: _accessKey);
+    final refresh = await _storage.read(key: _refreshKey);
+    if (access == null || refresh == null || access.isEmpty || refresh.isEmpty) return null;
+    return StoredSession(access: access, refresh: refresh);
+  }
 
   @override
-  Future<void> writeAccessToken(String value) => _storage.write(key: _accessKey, value: value);
+  Future<void> write(StoredSession session) async {
+    // Refresh first: if the app dies between the two writes, the newer single-use token is kept.
+    await _storage.write(key: _refreshKey, value: session.refresh);
+    await _storage.write(key: _accessKey, value: session.access);
+  }
 
   @override
-  Future<void> clearAccessToken() => _storage.delete(key: _accessKey);
+  Future<void> clear() async {
+    await _storage.delete(key: _accessKey);
+    await _storage.delete(key: _refreshKey);
+  }
 
   @override
   Future<bool> readAppLock() async => await _storage.read(key: _appLockKey) == 'on';

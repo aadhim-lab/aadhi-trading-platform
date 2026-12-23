@@ -13,17 +13,17 @@ Brand loadBrand() =>
     Brand.fromJson(jsonDecode(File('../../packages/brand/brand.json').readAsStringSync()) as Map<String, dynamic>);
 
 class MemorySessionStore implements SessionStore {
-  MemorySessionStore({this.accessToken, this.appLock = false});
+  MemorySessionStore({this.session, this.appLock = false});
 
-  String? accessToken;
+  StoredSession? session;
   bool appLock;
 
   @override
-  Future<String?> readAccessToken() async => accessToken;
+  Future<StoredSession?> read() async => session;
   @override
-  Future<void> writeAccessToken(String value) async => accessToken = value;
+  Future<void> write(StoredSession session) async => this.session = session;
   @override
-  Future<void> clearAccessToken() async => accessToken = null;
+  Future<void> clear() async => session = null;
   @override
   Future<bool> readAppLock() async => appLock;
   @override
@@ -47,7 +47,8 @@ class FakeDeviceAuth implements DeviceAuth {
   }
 }
 
-/// A stand-in server that answers with what the contract promises.
+/// A stand-in control service that behaves as the contract and the real service do:
+/// password, then a second factor, single-use refresh tokens, 401 for anything refused.
 class FakeServer {
   final requests = <http.Request>[];
   int meStatus = 200;
@@ -55,14 +56,84 @@ class FakeServer {
   Map<String, dynamic> me = meJson();
   List<Map<String, dynamic>> accounts = [accountJson()];
 
+  static const email = 'asha@example.test';
+  static const password = 'correct horse battery';
+  static const totpCode = '123456';
+  static const recoveryCode = 'rc-aaaa-bbbb';
+  bool enrolled = true;
+
+  /// The access token the server currently accepts, and the refresh token that renews it.
+  String validAccess = 'access-1';
+  String validRefresh = 'refresh-1';
+  int _issued = 1;
+  final revoked = <String>[];
+
+  List<http.Request> calls(String path) => requests.where((r) => r.url.path.endsWith(path)).toList();
+
+  /// Makes the current access token stop working, as time does.
+  void expireAccess() => validAccess = 'none';
+
+  Map<String, dynamic> _issue() {
+    _issued++;
+    validAccess = 'access-$_issued';
+    validRefresh = 'refresh-$_issued';
+    return {
+      'access_token': validAccess,
+      'token_type': 'Bearer',
+      'expires_in': 600,
+      'refresh_token': validRefresh,
+      'refresh_expires_in': 86400,
+      'session_id': 'ses_01jg2m4t6y8a0c2e4g6j8m0p2r',
+    };
+  }
+
   http.Client get client => MockClient((request) async {
     requests.add(request);
     if (offline) throw http.ClientException('no route to host');
-    if (request.url.path.endsWith('/v1/me')) {
-      return meStatus == 200 ? _json(200, me) : _problem(meStatus);
-    }
-    if (request.url.path.endsWith('/v1/accounts')) {
-      return _json(200, {'items': accounts, 'next_cursor': null});
+    final path = request.url.path.replaceFirst('/api', '');
+    final body = request.body.isEmpty ? <String, dynamic>{} : jsonDecode(request.body) as Map<String, dynamic>;
+    final authorised = request.headers['Authorization'] == 'Bearer $validAccess';
+    switch (path) {
+      case '/v1/auth/sign-in':
+        if (body['email'] != email || body['password'] != password) {
+          return _problem(401, detail: 'Email or password is not correct.');
+        }
+        return _json(200, {
+          'status': enrolled ? 'MFA_REQUIRED' : 'MFA_ENROLMENT_REQUIRED',
+          'mfa_token': 'mfa-step-token',
+          'mfa_token_expires_in': 300,
+          'methods': enrolled ? ['TOTP', 'RECOVERY_CODE'] : ['TOTP'],
+        });
+      case '/v1/auth/mfa/verify':
+        final ok = body['code'] == totpCode || body['recovery_code'] == recoveryCode;
+        if (body['mfa_token'] != 'mfa-step-token' || !ok) return _problem(401, detail: 'That code is not correct.');
+        return _json(200, _issue());
+      case '/v1/auth/mfa/totp':
+        return _json(200, {
+          'secret': 'JBSWY3DPEHPK3PXP',
+          'otpauth_uri': 'otpauth://totp/test?secret=JBSWY3DPEHPK3PXP',
+          'digits': 6,
+          'period_seconds': 30,
+        });
+      case '/v1/auth/mfa/totp/confirm':
+        if (body['code'] != totpCode) return _problem(401, detail: 'That code is not correct.');
+        enrolled = true;
+        return _json(200, {
+          'tokens': _issue(),
+          'recovery_codes': ['rc-aaaa-bbbb', 'rc-cccc-dddd'],
+        });
+      case '/v1/auth/refresh':
+        if (body['refresh_token'] != validRefresh) return _problem(401);
+        return _json(200, _issue());
+      case '/v1/auth/sign-out':
+        revoked.add(body['refresh_token'] as String);
+        return http.Response('', 204);
+      case '/v1/me':
+        if (!authorised) return _problem(401);
+        return meStatus == 200 ? _json(200, me) : _problem(meStatus);
+      case '/v1/accounts':
+        if (!authorised) return _problem(401);
+        return _json(200, {'items': accounts, 'next_cursor': null});
     }
     return _problem(404);
   });
@@ -70,11 +141,12 @@ class FakeServer {
   static http.Response _json(int status, Object body) =>
       http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
 
-  static http.Response _problem(int status) => http.Response(
+  static http.Response _problem(int status, {String? detail}) => http.Response(
     jsonEncode({
       'type': 'about:blank',
       'title': status == 401 ? 'Sign in again' : 'Request failed',
       'status': status,
+      'detail': ?detail,
       'code': status == 401 ? 'UNAUTHENTICATED' : 'INTERNAL',
       'trace_id': 'trace-123',
     }),
@@ -86,12 +158,15 @@ class FakeServer {
 const testBaseUrl = 'https://api.test/api';
 
 ({SessionController session, FakeServer server, MemorySessionStore store, FakeDeviceAuth auth}) buildSession({
-  String? storedToken,
+  bool signedIn = false,
   bool appLock = false,
   DateTime Function()? clock,
 }) {
   final server = FakeServer();
-  final store = MemorySessionStore(accessToken: storedToken, appLock: appLock);
+  final store = MemorySessionStore(
+    session: signedIn ? StoredSession(access: server.validAccess, refresh: server.validRefresh) : null,
+    appLock: appLock,
+  );
   final auth = FakeDeviceAuth();
   final session = SessionController(
     store: store,

@@ -19,7 +19,7 @@ enum SessionStatus {
 }
 
 /// Why the app returned to the sign-in screen, when it was not the user's choice.
-enum SignedOutReason { sessionEnded, tokenRefused }
+enum SignedOutReason { sessionEnded }
 
 /// Who is signed in on this device, and whether the app is locked.
 ///
@@ -47,6 +47,7 @@ class SessionController extends ChangeNotifier {
   ApiFailure? _failure;
   SignedOutReason? _signedOutReason;
   bool _appLock = false;
+  String? _refresh;
   DateTime? _leftAt;
 
   SessionStatus get status => _status;
@@ -58,12 +59,14 @@ class SessionController extends ChangeNotifier {
 
   /// Call once when the app starts.
   Future<void> restore() async {
-    final token = await _store.readAccessToken();
-    if (token == null || token.isEmpty) {
+    _backend.onAccessExpired = _renewAccess;
+    final stored = await _store.read();
+    if (stored == null) {
       _set(SessionStatus.signedOut);
       return;
     }
-    _backend.accessToken = token;
+    _refresh = stored.refresh;
+    _backend.accessToken = stored.access;
     _appLock = await _store.readAppLock();
     if (_appLock) {
       _set(SessionStatus.locked);
@@ -72,16 +75,25 @@ class SessionController extends ChangeNotifier {
     await _loadProfile();
   }
 
-  /// Starts a session from an access token issued by the control service.
-  Future<void> signInWithAccessToken(String token) async {
-    final trimmed = token.trim();
-    if (trimmed.isEmpty) return;
-    _backend.accessToken = trimmed;
-    await _store.writeAccessToken(trimmed);
-    await _loadProfile(refused: SignedOutReason.tokenRefused);
+  /// Starts a session from the tokens the control service issued at the end of sign-in.
+  Future<void> begin(api.TokenPair tokens) async {
+    await _adopt(tokens);
+    await _loadProfile();
   }
 
-  Future<void> signOut() => _endSession(null);
+  /// Revokes the session on the server, then forgets it here. The phone is signed out even
+  /// when the server cannot be reached; the session then lapses on its own.
+  Future<void> signOut() async {
+    final refresh = _refresh;
+    await _endSession(null);
+    if (refresh != null) {
+      try {
+        await _backend.signOut(refresh);
+      } on ApiFailure {
+        // Nothing more to do from here.
+      }
+    }
+  }
 
   /// Confirms the owner and opens a locked session.
   Future<bool> unlock(String reason) async {
@@ -127,7 +139,27 @@ class SessionController extends ChangeNotifier {
     if (_clock().difference(leftAt) >= lockAfter) _set(SessionStatus.locked);
   }
 
-  Future<void> _loadProfile({bool quiet = false, SignedOutReason refused = SignedOutReason.sessionEnded}) async {
+  Future<void> _adopt(api.TokenPair tokens) async {
+    _refresh = tokens.refreshToken;
+    _backend.accessToken = tokens.accessToken;
+    await _store.write(StoredSession(access: tokens.accessToken, refresh: tokens.refreshToken));
+  }
+
+  /// Trades the single-use refresh token for a new pair. False means the access token
+  /// could not be renewed; the session ends only when the server itself refuses.
+  Future<bool> _renewAccess() async {
+    final refresh = _refresh;
+    if (refresh == null) return false;
+    try {
+      await _adopt(await _backend.refreshSession(refresh));
+      return true;
+    } on ApiFailure catch (failure) {
+      if (failure.isUnauthenticated) return false;
+      rethrow;
+    }
+  }
+
+  Future<void> _loadProfile({bool quiet = false}) async {
     if (!quiet) _set(SessionStatus.loadingProfile);
     try {
       _me = await _backend.me();
@@ -136,7 +168,7 @@ class SessionController extends ChangeNotifier {
       _set(SessionStatus.signedIn);
     } on ApiFailure catch (failure) {
       if (failure.isUnauthenticated) {
-        await _endSession(refused);
+        await _endSession(SignedOutReason.sessionEnded);
       } else {
         _failure = failure;
         // Keep showing what we have if this was a background refresh.
@@ -147,11 +179,12 @@ class SessionController extends ChangeNotifier {
 
   Future<void> _endSession(SignedOutReason? reason) async {
     _backend.accessToken = null;
+    _refresh = null;
     _me = null;
     _failure = null;
     _signedOutReason = reason;
     _set(SessionStatus.signedOut);
-    await _store.clearAccessToken();
+    await _store.clear();
   }
 
   void _set(SessionStatus status) {

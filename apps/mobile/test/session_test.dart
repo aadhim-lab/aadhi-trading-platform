@@ -1,7 +1,9 @@
 // V3-04.11: native secure storage and biometrics. V3-04.13: tokens rest only in the
 // Keystore or Keychain, and the device learns who is signed in from the server.
+// V3-06.01: sessions are renewed with single-use refresh tokens and can be revoked.
 import 'package:aadhi_mobile/src/api/backend.dart';
 import 'package:aadhi_mobile/src/session/session_controller.dart';
+import 'package:aadhi_mobile/src/session/sign_in_flow.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
@@ -15,50 +17,81 @@ void main() {
   });
 
   test('V3-04.13: a stored session is sent as a bearer token and the profile comes from the server', () async {
-    final t = buildSession(storedToken: 'stored-session');
+    final t = buildSession(signedIn: true);
     await t.session.restore();
     expect(t.session.status, SessionStatus.signedIn);
     expect(t.server.requests.single.url.toString(), '$testBaseUrl/v1/me');
-    expect(t.server.requests.single.headers['Authorization'], 'Bearer stored-session');
+    expect(t.server.requests.single.headers['Authorization'], 'Bearer access-1');
     expect(t.session.me!.tenant.name, 'Rao Family Office');
     expect(t.session.me!.liveTradingEnabled, isFalse);
   });
 
-  test('V3-04.13: when the server ends the session the stored token is erased', () async {
-    final t = buildSession(storedToken: 'expired-session');
-    t.server.meStatus = 401;
-    await t.session.restore();
-    expect(t.session.status, SessionStatus.signedOut);
-    expect(t.session.signedOutReason, SignedOutReason.sessionEnded);
-    expect(t.store.accessToken, isNull);
-  });
+  group('V3-06.01 session renewal', () {
+    test('an expired access token is renewed once and the call repeated; the new pair is stored', () async {
+      final t = buildSession(signedIn: true);
+      t.server.expireAccess();
+      await t.session.restore();
+      expect(t.session.status, SessionStatus.signedIn);
+      expect(t.server.calls('/v1/auth/refresh'), hasLength(1));
+      expect(t.server.calls('/v1/me'), hasLength(2));
+      expect(t.store.session!.access, 'access-2');
+      expect(t.store.session!.refresh, 'refresh-2');
+    });
 
-  test('a 401 on any later call signs out everywhere and stops sending the token', () async {
-    final t = buildSession(storedToken: 'stored-session');
-    await t.session.restore();
-    t.session.reportFailure(const ApiFailure(kind: ApiFailureKind.unauthenticated, status: 401));
-    await pumpEventQueue();
-    expect(t.session.status, SessionStatus.signedOut);
-    expect(t.store.accessToken, isNull);
-    t.server.requests.clear();
-    await expectLater(t.session.backend.accounts(), completes);
-    expect(t.server.requests.single.headers.containsKey('Authorization'), isFalse);
+    test('calls that expire together share one renewal, because a refresh token works once', () async {
+      final t = buildSession(signedIn: true);
+      await t.session.restore();
+      t.server.expireAccess();
+      final results = await Future.wait([
+        t.session.backend.accounts(),
+        t.session.backend.accounts(),
+        t.session.backend.me(),
+      ]);
+      expect(results, hasLength(3));
+      expect(t.server.calls('/v1/auth/refresh'), hasLength(1));
+      expect(t.session.status, SessionStatus.signedIn);
+    });
+
+    test('V3-04.13: when the server refuses the refresh token the session is erased', () async {
+      final t = buildSession(signedIn: true);
+      t.server.expireAccess();
+      t.server.validRefresh = 'revoked-elsewhere';
+      await t.session.restore();
+      expect(t.session.status, SessionStatus.signedOut);
+      expect(t.session.signedOutReason, SignedOutReason.sessionEnded);
+      expect(t.store.session, isNull);
+    });
+
+    test('a 401 that renewal cannot cure, on any screen, signs out everywhere', () async {
+      final t = buildSession(signedIn: true);
+      await t.session.restore();
+      t.server.expireAccess();
+      t.server.validRefresh = 'revoked-elsewhere';
+      await expectLater(
+        t.session.backend.accounts(),
+        throwsA(isA<ApiFailure>().having((f) => f.isUnauthenticated, 'unauthenticated', isTrue)),
+      );
+      t.session.reportFailure(const ApiFailure(kind: ApiFailureKind.unauthenticated, status: 401));
+      await pumpEventQueue();
+      expect(t.session.status, SessionStatus.signedOut);
+      expect(t.store.session, isNull);
+    });
   });
 
   test('being offline keeps the session and offers a retry instead of signing out', () async {
-    final t = buildSession(storedToken: 'stored-session');
+    final t = buildSession(signedIn: true);
     t.server.offline = true;
     await t.session.restore();
     expect(t.session.status, SessionStatus.unreachable);
     expect(t.session.failure!.kind, ApiFailureKind.offline);
-    expect(t.store.accessToken, 'stored-session');
+    expect(t.store.session, isNotNull);
     t.server.offline = false;
     await t.session.refresh();
     expect(t.session.status, SessionStatus.signedIn);
   });
 
   test('a server error is shown with its code and trace reference, never as signed out', () async {
-    final t = buildSession(storedToken: 'stored-session');
+    final t = buildSession(signedIn: true);
     t.server.meStatus = 503;
     await t.session.restore();
     expect(t.session.status, SessionStatus.unreachable);
@@ -67,27 +100,59 @@ void main() {
     expect(t.session.failure!.traceId, 'trace-123');
   });
 
-  test('signing in stores the token; a refused token is erased again', () async {
-    final t = buildSession();
-    await t.session.restore();
-    await t.session.signInWithAccessToken('  fresh-session  ');
-    expect(t.session.status, SessionStatus.signedIn);
-    expect(t.store.accessToken, 'fresh-session');
+  group('V3-15.01 sign-in', () {
+    test('the password step yields no API token; only the second factor does', () async {
+      final t = buildSession();
+      await t.session.restore();
+      final flow = SignInFlow(session: t.session, deviceName: 'Test phone');
+      await flow.submitCredentials(email: ' ${FakeServer.email} ', password: FakeServer.password);
+      expect(flow.step, SignInStep.code);
+      expect(t.store.session, isNull);
+      expect(t.session.status, SessionStatus.signedOut);
+      expect(t.server.calls('/v1/auth/sign-in').single.body, contains('"device_name":"Test phone"'));
+      expect(t.server.requests.every((r) => !r.headers.containsKey('Authorization')), isTrue);
 
-    await t.session.signOut();
-    expect(t.store.accessToken, isNull);
-    expect(t.session.me, isNull);
+      await flow.submitCode('000000');
+      expect(flow.failure!.detail, 'That code is not correct.');
+      expect(t.session.status, SessionStatus.signedOut);
 
-    t.server.meStatus = 401;
-    await t.session.signInWithAccessToken('wrong');
-    expect(t.session.status, SessionStatus.signedOut);
-    expect(t.session.signedOutReason, SignedOutReason.tokenRefused);
-    expect(t.store.accessToken, isNull);
+      await flow.submitCode(FakeServer.totpCode);
+      expect(t.session.status, SessionStatus.signedIn);
+      expect(t.store.session!.access, t.server.validAccess);
+    });
+
+    test('a wrong password is a sign-in error, not an ended session', () async {
+      final t = buildSession();
+      await t.session.restore();
+      final flow = SignInFlow(session: t.session, deviceName: 'Test phone');
+      await flow.submitCredentials(email: FakeServer.email, password: 'nope');
+      expect(flow.step, SignInStep.credentials);
+      expect(flow.failure!.detail, 'Email or password is not correct.');
+      expect(t.session.signedOutReason, isNull);
+    });
+
+    test('sign out revokes the session on the server even though the phone forgets it first', () async {
+      final t = buildSession(signedIn: true);
+      await t.session.restore();
+      await t.session.signOut();
+      expect(t.store.session, isNull);
+      expect(t.session.me, isNull);
+      expect(t.server.revoked, ['refresh-1']);
+    });
+
+    test('sign out works offline: the phone is signed out regardless', () async {
+      final t = buildSession(signedIn: true);
+      await t.session.restore();
+      t.server.offline = true;
+      await t.session.signOut();
+      expect(t.session.status, SessionStatus.signedOut);
+      expect(t.store.session, isNull);
+    });
   });
 
   group('V3-04.11 app lock', () {
     test('a locked app shows nothing and asks the server nothing until the owner is confirmed', () async {
-      final t = buildSession(storedToken: 'stored-session', appLock: true);
+      final t = buildSession(signedIn: true, appLock: true);
       await t.session.restore();
       expect(t.session.status, SessionStatus.locked);
       expect(t.server.requests, isEmpty);
@@ -104,7 +169,7 @@ void main() {
 
     test('the app locks again after a minute in the background, not after a glance away', () async {
       var now = DateTime.utc(2026, 12, 23, 10);
-      final t = buildSession(storedToken: 'stored-session', appLock: true, clock: () => now);
+      final t = buildSession(signedIn: true, appLock: true, clock: () => now);
       await t.session.restore();
       await t.session.unlock('reason');
 
@@ -120,7 +185,7 @@ void main() {
     });
 
     test('turning the lock on or off needs the owner, and a phone without a screen lock cannot use it', () async {
-      final t = buildSession(storedToken: 'stored-session');
+      final t = buildSession(signedIn: true);
       await t.session.restore();
 
       t.auth.ownerPresent = false;
@@ -135,7 +200,7 @@ void main() {
       expect(await t.session.setAppLock(enabled: false, reason: 'r'), isFalse);
       expect(t.session.appLockEnabled, isTrue);
 
-      final bare = buildSession(storedToken: 'stored-session');
+      final bare = buildSession(signedIn: true);
       bare.auth.available = false;
       await bare.session.restore();
       expect(await bare.session.setAppLock(enabled: true, reason: 'r'), isFalse);

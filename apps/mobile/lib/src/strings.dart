@@ -20,14 +20,31 @@ abstract final class Strings {
       'Every order, fill and result in this app is simulated. No real order can be placed.';
   static const liveTradingOn = 'Live trading is on';
 
-  static const signInNotOpen = 'Sign-in is not open yet';
-  static const signInNotOpenDetail =
-      'This build is ready for it. Sign-in opens when the account service is switched on.';
-  static const developerAccess = 'Developer access';
-  static const developerAccessDetail = 'Debug builds only. Paste an access token issued by a local control service.';
-  static const accessToken = 'Access token';
+  static const email = 'Email';
+  static const password = 'Password';
+  static const next = 'Continue';
+  static const startAgain = 'Start again';
   static const sessionEnded = 'Your session has ended. Sign in again.';
-  static const tokenRefused = 'The server did not accept that token.';
+  static const byInvitation = 'Accounts are opened by invitation.';
+
+  static const codeTitle = 'Enter your code';
+  static const codeDetail = 'Open your authenticator app and enter the 6-digit code.';
+  static const code = '6-digit code';
+  static const useRecoveryCode = 'Use a recovery code instead';
+  static const useAppCode = 'Use the authenticator app instead';
+  static const recoveryCode = 'Recovery code';
+  static const recoveryCodeDetail = 'Enter one of the recovery codes you saved. Each works once.';
+
+  static const enrolTitle = 'Set up your authenticator app';
+  static const enrolDetail =
+      'Add a new account in an authenticator app with this key, then enter the 6-digit code it shows.';
+  static const setupKey = 'Setup key';
+  static const copy = 'Copy';
+  static const copied = 'Copied';
+  static const recoveryTitle = 'Save your recovery codes';
+  static const recoveryDetail =
+      'Each code signs you in once if you lose your authenticator app. They are shown only now. Keep them somewhere safe, not on this phone alone.';
+  static const recoverySaved = 'I have saved these codes';
 
   static const lockedTitle = 'Locked';
   static const lockedDetail = 'Confirm it is you to open your accounts.';
@@ -77,6 +94,13 @@ abstract final class Strings {
     ApiFailureKind.rejected => failure.title ?? 'The server refused the request',
     ApiFailureKind.server => 'The server had a problem',
     ApiFailureKind.unexpected => 'Something unexpected happened',
+  };
+
+  /// During sign-in a refusal means a wrong password or code, and the server says which.
+  static String signInFailure(ApiFailure failure) => switch (failure.kind) {
+    ApiFailureKind.unauthenticated ||
+    ApiFailureKind.rejected => failure.detail ?? failure.title ?? failureTitle(failure),
+    _ => '${failureTitle(failure)}. ${failureDetail(failure)}'.trim(),
   };
 
   static String failureDetail(ApiFailure failure) => switch (failure.kind) {

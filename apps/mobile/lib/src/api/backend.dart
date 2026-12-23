@@ -53,9 +53,56 @@ class Backend {
   /// Held in memory only. The session keeps the stored copy in the Keystore or Keychain.
   set accessToken(String? value) => _accessToken = value;
 
-  Future<api.Me> me() => _call(() => _control.getMe());
+  /// Called when the server answers 401 to a signed-in call. Returns true when it obtained
+  /// a new access token, and the call is then sent once more.
+  Future<bool> Function()? onAccessExpired;
+  Future<bool>? _renewal;
 
-  Future<api.AccountPage> accounts({String? cursor}) => _call(() => _control.listAccounts(cursor: cursor));
+  // Sign-in. None of these send the access token, and a 401 from them means "wrong
+  // password or code", never "session ended".
+
+  Future<api.SignInResult> signIn({required String email, required String password, required String deviceName}) =>
+      _call(() => _control.signIn(api.SignInRequest(email: email, password: password, deviceName: deviceName)));
+
+  Future<api.TokenPair> verifyMfa({required String mfaToken, String? code, String? recoveryCode}) =>
+      _call(() => _control.verifyMfa(api.MfaVerify(mfaToken: mfaToken, code: code, recoveryCode: recoveryCode)));
+
+  Future<api.TotpEnrolment> startTotpEnrolment(String mfaToken) =>
+      _call(() => _control.startTotpEnrolment(api.TotpEnrolmentStart(mfaToken: mfaToken)));
+
+  Future<api.TotpEnrolmentResult> confirmTotpEnrolment({required String mfaToken, required String code}) =>
+      _call(() => _control.confirmTotpEnrolment(api.TotpEnrolmentConfirm(mfaToken: mfaToken, code: code)));
+
+  Future<api.TokenPair> refreshSession(String refreshToken) =>
+      _call(() => _control.refreshSession(api.RefreshRequest(refreshToken: refreshToken)));
+
+  Future<void> signOut(String refreshToken) async {
+    await _call<bool>(() async {
+      await _control.signOut(api.RefreshRequest(refreshToken: refreshToken));
+      return true;
+    });
+  }
+
+  // Signed-in calls.
+
+  Future<api.Me> me() => _signedIn(() => _control.getMe());
+
+  Future<api.AccountPage> accounts({String? cursor}) => _signedIn(() => _control.listAccounts(cursor: cursor));
+
+  /// A signed-in call. When the access token has expired it is renewed once and the call
+  /// is repeated. Only reads and idempotent requests go through here, so a repeat is safe.
+  Future<T> _signedIn<T>(Future<T?> Function() request) async {
+    try {
+      return await _call(request);
+    } on ApiFailure catch (failure) {
+      final renew = onAccessExpired;
+      if (!failure.isUnauthenticated || renew == null) rethrow;
+      // Refresh tokens are single use: every waiting call shares one renewal.
+      final renewed = await (_renewal ??= renew().whenComplete(() => _renewal = null));
+      if (!renewed) rethrow;
+      return _call(request);
+    }
+  }
 
   Future<T> _call<T>(Future<T?> Function() request) async {
     try {
