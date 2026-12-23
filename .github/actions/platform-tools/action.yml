@@ -1,8 +1,8 @@
-# The tools the platform tests drive for real (platform/tests): the edge proxy with its
+# The tools the platform tests drive for real (platform/platform_tests): the edge proxy with its
 # rate-limit module, and age. With AADHI_PLATFORM_TOOLS=required a missing tool fails those
 # tests instead of skipping them.
 name: Platform test tools
-description: Install the edge proxy and age for platform/tests
+description: Install the edge proxy and age for platform/platform_tests
 runs:
   using: composite
   steps:

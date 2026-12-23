@@ -19,7 +19,7 @@ simulation only, and no file here can change that.
 | `server/` | `bootstrap.sh` (prepare a new server), `init-secrets.sh`, `deploy.sh`, `rollback.sh`, `status.sh`, `operator.sh` |
 | `backup/` | `backup.sh`, `restore-test.sh` and their timers |
 | `monitoring/` | What is watched, the alerts and where they are sent |
-| `tests/` | Runs the edge proxy and the backup scripts for real; checks the stack, alerts and scripts |
+| `platform_tests/` | Runs the edge proxy and the backup scripts for real; checks the stack, alerts and scripts |
 
 ## How a request gets in
 

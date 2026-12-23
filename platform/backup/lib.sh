@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # On the server the database is reached inside its container. For the automated test of
-# these scripts (platform/tests) AADHI_BACKUP_SOURCE_DSN points at a throwaway database and
+# these scripts (platform/platform_tests) AADHI_BACKUP_SOURCE_DSN points at a throwaway database and
 # the PostgreSQL tools on the machine are used instead.
 
 # shellcheck disable=SC2034
