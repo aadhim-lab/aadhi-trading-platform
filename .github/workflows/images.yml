@@ -1,5 +1,5 @@
-# Builds the release images of a commit on main and stores them, private, in this
-# repository's container registry: one per service, the web app and the edge proxy, each
+# Builds the release images of a commit on main and stores them in this
+# repository's container registry (public, like the code; they hold no secret): one per service, the web app and the edge proxy, each
 # tagged with the commit (never "latest"), with a software bill of materials, build
 # provenance and a signature. Nothing here deploys: the server pulls a commit's images only
 # when the owner runs platform/server/deploy.sh (docs/runbooks/deploy-and-rollback.md).

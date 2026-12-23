@@ -16,7 +16,8 @@ must stay completely separate from the existing AADHI servers (rule 8).
 runs the edge, the web app, the ten services, PostgreSQL, Redis, Redpanda and monitoring.
 Before a deployment the pipeline builds one image per service, the web app and the edge from
 the newest commit on `main`, tagged with the commit, with a bill of materials, provenance and
-a signature, in the repository's private registry. It is started by hand, because most commits
+a signature, in the repository's
+registry (public, like the code). It is started by hand, because most commits
 are never deployed. The brand file and each service's migrations are inside its
 image, so a release is one immutable set.
 
