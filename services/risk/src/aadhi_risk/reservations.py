@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
@@ -42,6 +43,7 @@ from aadhi_risk.context import (
     RISK_DAY_ZONE,
     Risk,
     RiskDep,
+    Settings,
     decode_cursor,
     encode_cursor,
     queue_event,
@@ -293,18 +295,73 @@ async def _stored(conn: Connection, intent: models.OrderIntent) -> dict[str, Any
     return decision
 
 
+async def _conduct(
+    conn: Connection, account_id: str, instrument_id: str, now: datetime
+) -> engine.Conduct:
+    """The account's open orders in the instrument, and how many it placed and let go."""
+    open_rows = await (
+        await conn.execute(
+            """
+            SELECT reservation_id, side, resting_price FROM reservations
+            WHERE account_id = %s AND instrument_id = %s
+              AND status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')
+            ORDER BY created_at, reservation_id
+            """,
+            [account_id, instrument_id],
+        )
+    ).fetchall()
+    counts = await (
+        await conn.execute(
+            """
+            SELECT
+              count(*) FILTER (WHERE created_at > %(day)s) AS placed,
+              count(*) FILTER (WHERE status IN ('RELEASED', 'EXPIRED')
+                                 AND updated_at > %(hour)s
+                                 AND NOT EXISTS (SELECT 1 FROM reservation_fills f
+                                                 WHERE f.reservation_id = r.reservation_id)
+                              ) AS unfilled
+            FROM reservations r WHERE account_id = %(a)s AND instrument_id = %(i)s
+            """,
+            {
+                "a": account_id,
+                "i": instrument_id,
+                "day": now - timedelta(days=1),
+                "hour": now - timedelta(hours=1),
+            },
+        )
+    ).fetchone()
+    if counts is None:
+        raise RuntimeError("counts were not returned")
+    return engine.Conduct(
+        resting=tuple(
+            engine.RestingOrder(r["reservation_id"], r["side"], r["resting_price"])
+            for r in open_rows
+        ),
+        orders_last_day=int(counts["placed"]),
+        unfilled_last_hour=int(counts["unfilled"]),
+    )
+
+
 async def _evaluate(
     conn: Connection,
     intent: models.OrderIntent,
     book: dict[str, Any],
     facts: tuple[models.Instrument | None, dict[str, models.Quote], AccountValue | None],
     now: datetime,
+    settings: Settings,
 ) -> tuple[engine.Verdict, dict[str, Any] | None]:
     """Load everything risk holds about the account and run the rules. Called under the
     account's lock. Returns the verdict and the policy it was checked against."""
     instrument, quotes, value = facts
     policy = await policies.latest_policy(conn, intent.account_id)
     limits = effective(models.RiskLimits.model_validate(policy["limits"])) if policy else None
+    if limits is not None:
+        limits = replace(
+            limits,
+            max_open_orders_per_instrument=settings.max_open_orders_per_instrument,
+            max_orders_per_instrument_per_day=settings.max_orders_per_instrument_per_day,
+            max_unfilled_orders_per_hour=settings.max_unfilled_orders_per_hour,
+        )
     mandate_row = None
     if intent.mandate_id is not None:
         mandate_row = await (
@@ -332,6 +389,7 @@ async def _evaluate(
     if counts is None:
         raise RuntimeError("counts were not returned")
     quote = quotes.get(intent.instrument_id)
+    conduct = await _conduct(conn, intent.account_id, intent.instrument_id, now)
     verdict = engine.evaluate(
         engine.Inputs(
             intent=intent,
@@ -346,6 +404,7 @@ async def _evaluate(
             orders_last_minute=int(counts["recent"]),
             unknown_orders=int(counts["unknown"]),
             duplicate=int(counts["duplicates"]) > 0,
+            conduct=conduct,
         )
     )
     return verdict, policy
@@ -384,7 +443,7 @@ async def preview_risk(
         now = risk.clock()
         book = await lock_account(conn, tenant, intent.account_id)
         await _expire_unconfirmed(conn, intent.account_id, now)
-        verdict, policy = await _evaluate(conn, intent, book, facts, now)
+        verdict, policy = await _evaluate(conn, intent, book, facts, now, risk.settings)
         await conn.rollback()
     quote = facts[1].get(intent.instrument_id)
     reserve = verdict.estimate
@@ -432,7 +491,7 @@ async def reserve_risk(
         now = risk.clock()
         await _expire_unconfirmed(conn, intent.account_id, now)
 
-        verdict, policy = await _evaluate(conn, intent, book, facts, now)
+        verdict, policy = await _evaluate(conn, intent, book, facts, now, risk.settings)
 
         expires_at = min(now + timedelta(seconds=risk.settings.approval_ttl_seconds), intent.expires_at)  # fmt: skip
         reservation: models.RiskReservation | None = None
@@ -445,9 +504,10 @@ async def reserve_risk(
                       tenant_id, reservation_id, account_id, instrument_id, intent_id, intent_hash,
                       side, currency, unit_price, multiplier, reserved_quantity, remaining_quantity,
                       reserved_notional, remaining_notional, status, mandate_id,
-                      strategy_version_id, bot_id, expires_at, created_at, updated_at)
+                      strategy_version_id, bot_id, expires_at, created_at, updated_at,
+                      resting_price)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'HELD', %s, %s,
-                            %s, %s, %s, %s)
+                            %s, %s, %s, %s, %s)
                     RETURNING *
                     """,
                     [
@@ -471,6 +531,7 @@ async def reserve_risk(
                         expires_at,
                         now,
                         now,
+                        intent.limit_price,
                     ],
                 )
             ).fetchone()
