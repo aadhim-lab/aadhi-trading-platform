@@ -29,11 +29,12 @@ DENIED = {403, 404}
 # before and after to prove it.
 KEEPS_OWN_COPY = {
     "updateRiskPolicy", "createMandate", "createHalt", "recordAuditEvent", "submitOpportunity",
-    "applyLedgerEvents", "applyTcaEvents", "appendPassportEvent",  # only once the event is rewritten to name the attacker's tenant
+    "applyLedgerEvents", "applyTcaEvents", "applyCostObservations", "appendPassportEvent",  # only once the event is rewritten to name the attacker's tenant
 }  # fmt: skip
 CARRIES_TENANT = {
     "applyLedgerEvents",
     "applyTcaEvents",
+    "applyCostObservations",
     "appendPassportEvent",
     "reserveRisk",
     "previewRisk",
@@ -90,6 +91,8 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         "createAccount": trader, "updateRiskPolicy": trader, "createMandate": officer,
         "createStrategy": officer, "createStrategyVersion": officer,
         "createBacktest": officer,
+        # Cost calibrations are for research, risk, compliance and the administrator.
+        "listCostCalibrations": trader, "createCostCalibration": trader,
     }  # fmt: skip
     allowed = set()
     for sent in replayable(busy):

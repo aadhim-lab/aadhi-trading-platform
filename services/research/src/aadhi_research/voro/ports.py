@@ -116,6 +116,10 @@ class MarketPort(Protocol):
         freshness flag. None when the service has no quote for the instrument."""
         ...
 
+    async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
+        """The instrument as the market data service lists it. None when it is not listed."""
+        ...
+
 
 class HttpMarketPort:
     """Reads ``GET /v1/markets/quotes`` with this service's own token."""
@@ -125,6 +129,24 @@ class HttpMarketPort:
     ) -> None:
         self._client = client
         self._token_for_tenant = token_for_tenant
+
+    async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
+        try:
+            token = await self._token_for_tenant(tenant_id)
+            response = await self._client.get(
+                f"/v1/markets/instruments/{instrument_id}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        except httpx.HTTPError as exc:
+            raise MarketUnavailable(type(exc).__name__) from exc
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise MarketUnavailable(f"the market data service answered {response.status_code}")
+        try:
+            return models.Instrument.model_validate(response.json())
+        except ValueError as exc:
+            raise MarketUnavailable("the market data service sent an unreadable answer") from exc
 
     async def quote(self, tenant_id: str, instrument_id: str) -> models.QuoteSnapshot | None:
         try:

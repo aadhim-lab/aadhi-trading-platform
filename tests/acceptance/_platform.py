@@ -69,6 +69,7 @@ from aadhi_replay.service import ReplayService
 from aadhi_research.backtest.data import HttpMarketData
 from aadhi_research.main import create_app as research_app
 from aadhi_research.strategy.pgstore import PostgresResearchStore
+from aadhi_research.voro.calibration import CalibrationService, PostgresCalibrationStore
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import HttpMarketPort, HttpPassportPort
 from aadhi_research.voro.service import VoroService
@@ -514,6 +515,11 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
             market=HttpMarketPort(client("data"), tokens("research").token_for),
             clock=p.market_clock,
         ),
+        calibrations=CalibrationService(
+            PostgresCalibrationStore(candidates.database),
+            HttpMarketPort(client("data"), tokens("research").token_for),
+            clock=p.market_clock,
+        ),
         store=PostgresResearchStore(candidates.database),
         market=HttpMarketData("http://data", transport=_Route(p, "data")),
         token_verifier=verifier(),
@@ -581,6 +587,8 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
         "control": from_control,
         "ingress": relay("ingress", import_db, ingress_main.OUTBOX),
         "oms": relay("oms", order_db, ORDER_OUTBOX),
+        # Cost analysis tells VORO's cost learning what each fill cost.
+        "tca": relay("tca", costs.database, OutboxTable(order_by="seq")),
     }
     try:
         yield p
@@ -1021,6 +1029,7 @@ class Workspace:
         await p.call("getOrderTca", who, order_id=filled["order_id"])
         for name in ("listOrderTca", "getTcaSummary"):
             await p.call(name, who, params={"account_id": self.account})
+        await self._learn_costs()
         oms = await p.service("oms", self.tenant_id)
         heard = next(
             body for _, body in p.deliveries["tca"]
@@ -1039,6 +1048,37 @@ class Workspace:
         )
         await p.call("cancelOrder", who, order_id=cancelled["order_id"])
         self.twins |= {old["order_id"]: still["order_id"], cancelled["order_id"]: still["order_id"]}
+
+    async def _learn_costs(self) -> None:
+        """Cost analysis has told VORO what the fill cost; a person reviews the comparison."""
+        p, officer = self.platform, self.officer
+        analysed = next(
+            body for _, body in p.deliveries["research"]
+            if body["events"][0]["tenant_id"] == self.tenant_id
+            and body["events"][0]["event_type"] == "tca.calculated/v1"
+        )  # fmt: skip
+        tca = await p.service("tca", self.tenant_id)
+        again = await p.call("applyCostObservations", tca, json=analysed)
+        assert again["applied"] == 0 and again["duplicates"] == again["received"], again
+        terms = await p.call("getInstrument", self.manager, instrument_id=self.instrument)
+        now = p.market_clock()
+        made = await p.call(
+            "createCostCalibration", officer,
+            json={
+                "venue_id": "PAPER", "asset_class": terms["asset_class"],
+                "currency": terms["quote_currency"],
+                "from": (now - timedelta(days=1)).isoformat(), "to": now.isoformat(),
+            },
+        )  # fmt: skip
+        assert made["simulated"] is True, made
+        calibration = made["items"][0]["calibration_id"]
+        self._own(calibration, account=False)  # a calibration belongs to the workspace
+        assert calibration in str(await p.call("listCostCalibrations", self.manager))
+        decided = await p.call(
+            "decideCostCalibration", officer, calibration_id=calibration,
+            json={"decision": "APPROVE"},
+        )  # fmt: skip
+        assert decided["status"] == "APPROVED", decided
 
     async def _control_risk(self) -> None:
         p, who, officer = self.platform, self.manager, self.officer

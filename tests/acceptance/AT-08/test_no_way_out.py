@@ -62,6 +62,8 @@ async def test_every_request_that_names_a_mode_or_venue_refuses_a_live_one(
         "previewRisk": await platform.service("oms", busy.tenant_id),
         "reserveRisk": await platform.service("oms", busy.tenant_id),
         "createAccount": busy.manager,
+        # A calibration only summarises fills already made, and all of them are simulated.
+        "createCostCalibration": busy.officer,
     }
     # The Passport and the audit trail record decisions and decide nothing.
     records_only = {
