@@ -1,5 +1,5 @@
 import type { Schemas } from "@aadhi/contracts";
-import { CandlestickChart, House, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
+import { CandlestickChart, ChartPie, House, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { Route } from "next";
 import { copy } from "@/lib/copy";
 
@@ -20,6 +20,7 @@ export interface NavItem {
 export const NAV: readonly NavItem[] = [
   { href: "/", label: copy.home, icon: House },
   { href: "/markets", label: copy.markets, icon: CandlestickChart },
+  { href: "/portfolio", label: copy.portfolio, icon: ChartPie },
   { href: "/accounts", label: copy.accounts, icon: Wallet },
   { href: "/risk", label: copy.risk, icon: ShieldAlert },
   { href: "/people", label: copy.people, icon: Users, roles: ["TENANT_ADMIN"] },
@@ -35,6 +36,9 @@ export const NAV: readonly NavItem[] = [
 export function visibleNav(roles: readonly Role[] | undefined): readonly NavItem[] {
   return NAV.filter((item) => !item.roles || item.roles.some((role) => roles?.includes(role)));
 }
+
+/** A phone's tab bar holds this many sections; the rest sit behind "More". */
+export const PHONE_TABS = 4;
 
 export function isCurrent(href: string, pathname: string): boolean {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);

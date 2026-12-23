@@ -1,11 +1,12 @@
 "use client";
 
-import { LogOut, OctagonX } from "lucide-react";
+import { Ellipsis, LogOut, OctagonX } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { SimulatedBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { EmergencyStopButton } from "@/features/emergency-stop";
 import { ApiProvider } from "@/lib/api";
 import { brand } from "@/lib/brand";
@@ -14,7 +15,7 @@ import { HALT_SCOPE, copy } from "@/lib/copy";
 import { useHalts, useMe } from "@/lib/queries";
 import { AccountProvider, useAccount } from "./account-context";
 import { Logo } from "./logo";
-import { isCurrent, visibleNav } from "./nav";
+import { PHONE_TABS, isCurrent, visibleNav } from "./nav";
 
 function toSignIn(): void {
   // A full page load on purpose: it drops everything this page held in memory.
@@ -37,6 +38,11 @@ export function Frame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const me = useMe();
   const items = visibleNav(me.data?.membership.roles);
+  // A phone shows the first sections as tabs. When more exist, the rest open from "More".
+  const tabs = items.length > PHONE_TABS + 1 ? items.slice(0, PHONE_TABS) : items;
+  const rest = items.slice(tabs.length);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const tabClass = "flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[0.6875rem] font-medium";
 
   return (
     <div className="flex min-h-dvh flex-col lg:flex-row">
@@ -95,24 +101,55 @@ export function Frame({ children }: { children: ReactNode }) {
         aria-label="Main"
         className="fixed inset-x-0 bottom-0 z-20 flex border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
       >
-        {items.map(({ href, label, icon: Icon }) => {
+        {tabs.map(({ href, label, icon: Icon }) => {
           const current = isCurrent(href, pathname);
           return (
             <Link
               key={href}
               href={href}
               aria-current={current ? "page" : undefined}
-              className={cn(
-                "flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[0.6875rem] font-medium",
-                current ? "text-accent-text" : "text-fg-muted",
-              )}
+              className={cn(tabClass, current ? "text-accent-text" : "text-fg-muted")}
             >
               <Icon aria-hidden="true" className="size-5" />
               <span className="max-w-full truncate">{label}</span>
             </Link>
           );
         })}
+        {rest.length > 0 ? (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => setMoreOpen(true)}
+            className={cn(tabClass, rest.some((item) => isCurrent(item.href, pathname)) ? "text-accent-text" : "text-fg-muted")}
+          >
+            <Ellipsis aria-hidden="true" className="size-5" />
+            <span className="max-w-full truncate">{copy.more}</span>
+          </button>
+        ) : null}
       </nav>
+      <Dialog open={moreOpen} onClose={() => setMoreOpen(false)} title={copy.more}>
+        <ul className="-mx-2">
+          {rest.map(({ href, label, icon: Icon }) => {
+            const current = isCurrent(href, pathname);
+            return (
+              <li key={href}>
+                <Link
+                  href={href}
+                  aria-current={current ? "page" : undefined}
+                  onClick={() => setMoreOpen(false)}
+                  className={cn(
+                    "flex min-h-12 items-center gap-3 rounded-lg px-3 text-sm font-medium",
+                    current ? "bg-accent-soft text-accent-text" : "hover:bg-muted",
+                  )}
+                >
+                  <Icon aria-hidden="true" className="size-5" />
+                  {label}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </Dialog>
     </div>
   );
 }

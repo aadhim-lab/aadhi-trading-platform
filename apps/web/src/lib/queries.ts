@@ -359,3 +359,83 @@ export function useCandles(instrumentId: string, interval: Schemas["CandleInterv
     },
   });
 }
+
+export function usePositions(accountId: string | null) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["positions", accountId ?? ""] as const,
+    enabled: accountId !== null,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["PositionPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/positions", {
+          params: { path: { account_id: accountId! }, query: { limit: 100, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useLedgerEntries(accountId: string | null) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["ledger", accountId ?? ""] as const,
+    enabled: accountId !== null,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["LedgerEntryPage"]) => page.next_cursor ?? null,
+    // Entries are booked a moment after an import or a fill, so keep reading.
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/ledger", {
+          params: { path: { account_id: accountId! }, query: { limit: 50, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export interface ImportUpload {
+  accountId: string;
+  source: Schemas["ImportSource"];
+  file: File;
+  key: string;
+}
+
+/** Send a file for preview. Nothing is added to the account until the import is confirmed. */
+export function useCreateImport() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ accountId, source, file, key }: ImportUpload) =>
+      unwrap(
+        await api.POST("/v1/imports", {
+          params: { header: { "Idempotency-Key": key } },
+          // The generated type describes the file as text; it is sent as the file itself.
+          body: { account_id: accountId, source, file: file as unknown as string },
+          bodySerializer(body) {
+            const form = new FormData();
+            form.set("account_id", body.account_id);
+            form.set("source", body.source);
+            form.set("file", body.file as unknown as Blob, file.name);
+            return form;
+          },
+        }),
+      ),
+  });
+}
+
+export function useConfirmImport() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ importId, key }: { importId: string; key: string }) =>
+      unwrap(
+        await api.POST("/v1/imports/{import_id}/confirm", {
+          params: { path: { import_id: importId }, header: { "Idempotency-Key": key } },
+        }),
+      ),
+    onSettled: () => queries.invalidateQueries(),
+  });
+}

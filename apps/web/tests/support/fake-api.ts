@@ -73,6 +73,11 @@ export interface FakeState {
   instruments: S["Instrument"][];
   quotes: S["Quote"][];
   candles: S["Candle"][];
+  positions: Record<string, S["Position"][]>;
+  ledger: Record<string, S["LedgerEntry"][]>;
+  imports: S["ImportJob"][];
+  /** What the next uploaded file is said to contain. */
+  nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues">;
   mfaEnrolled: boolean;
   members: S["Member"][];
   invitations: S["Invitation"][];
@@ -152,6 +157,108 @@ export function seed(): FakeState {
         mode: "PAPER",
         simulated: true,
       },
+      // Imported trades with no licensed price: the ledger gives cost and realised figures only.
+      [IDS.imported]: {
+        account_id: IDS.imported,
+        base_currency: "INR",
+        cash: [],
+        cash_tracked: false,
+        equity: money("0"),
+        gross_exposure: money("0"),
+        net_exposure: money("0"),
+        realized_pnl: money("-1250.75"),
+        unrealized_pnl: money("0"),
+        fees_paid: money("0"),
+        positions_cost: money("96020.00"),
+        positions_value: null,
+        open_positions: 1,
+        valuation_complete: false,
+        cost_basis_method: "FIFO",
+        source_confidence: "USER_IMPORTED",
+        absences: [
+          { field: "equity", reason: "NOT_LICENSED" },
+          { field: `market_value:${IDS.instrument}`, reason: "NOT_LICENSED" },
+        ],
+        reconciliation_status: "NOT_APPLICABLE",
+        as_of: new Date().toISOString(),
+        mode: "RESEARCH",
+        simulated: false,
+      },
+    },
+    positions: {
+      [IDS.paper]: [
+        {
+          account_id: IDS.paper,
+          instrument_id: IDS.instrument,
+          quantity: "68",
+          average_cost: money("2941.25"),
+          cost_basis: money("200005.00"),
+          market_price: money("2950.20"),
+          market_value: money("200613.60"),
+          unrealized_pnl: money("608.60"),
+          realized_pnl: money("15230.10"),
+          price_stale: false,
+          as_of: T0,
+          simulated: true,
+        },
+      ],
+      [IDS.imported]: [
+        {
+          account_id: IDS.imported,
+          instrument_id: IDS.instrument,
+          quantity: "40",
+          average_cost: money("2400.50"),
+          cost_basis: money("96020.00"),
+          market_price: null,
+          market_value: null,
+          unrealized_pnl: null,
+          realized_pnl: money("-1250.75"),
+          price_stale: false,
+          notes: ["SOLD_MORE_THAN_BOUGHT"],
+          absences: [{ field: "market_price", reason: "NOT_LICENSED" }],
+          source_confidence: "USER_IMPORTED",
+          as_of: T0,
+          simulated: false,
+        },
+      ],
+    },
+    ledger: {
+      [IDS.imported]: [
+        {
+          entry_id: id("ent"),
+          posting_group_id: "pgr_01jg2m4t6y8a0c2e4g6j8m0p2r",
+          account_id: IDS.imported,
+          ledger_account: "position:INR",
+          direction: "DEBIT",
+          amount: money("96020.00"),
+          instrument_id: IDS.instrument,
+          posted_at: T0,
+          effective_at: "2026-11-03T04:15:00Z",
+          source_type: "IMPORTED_TRADE",
+          source_id: "trd_1",
+          simulated: false,
+        },
+        {
+          entry_id: id("ent"),
+          posting_group_id: "pgr_01jg2m4t6y8a0c2e4g6j8m0p2r",
+          account_id: IDS.imported,
+          ledger_account: "external:INR",
+          direction: "CREDIT",
+          amount: money("96020.00"),
+          instrument_id: IDS.instrument,
+          posted_at: T0,
+          effective_at: "2026-11-03T04:15:00Z",
+          source_type: "IMPORTED_TRADE",
+          source_id: "trd_1",
+          simulated: false,
+        },
+      ],
+    },
+    imports: [],
+    nextImport: {
+      status: "NEEDS_MAPPING",
+      counts: { rows_total: 12, rows_new: 8, rows_amended: 1, rows_duplicate: 2, rows_unmapped: 1, rows_invalid: 0 },
+      issues: [{ row: 7, kind: "UNMAPPED_INSTRUMENT", message: "NSE:NEWCO is not in the instrument list yet." }],
     },
     orders: [order("WORKING", "BUY", "25", "0"), order("PARTIALLY_FILLED", "SELL", "10", "4"), order("FILLED", "BUY", "5", "5"), order("UNKNOWN", "BUY", "1", "0")],
     bots: [
@@ -347,8 +454,10 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       const url = new URL(request.url);
       const path = url.pathname.startsWith(basePath) ? url.pathname.slice(basePath.length) : url.pathname;
       const method = request.method;
-      const text = method === "GET" || method === "HEAD" ? "" : await request.text();
-      const body: unknown = text ? JSON.parse(text) : undefined;
+      const multipart = (request.headers.get("content-type") ?? "").startsWith("multipart/form-data");
+      const form = multipart ? await request.formData() : null;
+      const text = multipart || method === "GET" || method === "HEAD" ? "" : await request.text();
+      const body: unknown = form ?? (text ? JSON.parse(text) : undefined);
       requests.push({ method, path, query: url.searchParams, headers: request.headers, body });
 
       const failure = failures.findIndex((item) => item.method === method && item.path === path);
@@ -461,6 +570,22 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if (path === "/v1/accounts" && method === "GET") return json({ items: state.accounts } satisfies S["AccountPage"]);
       if (path === "/v1/accounts" && method === "POST") {
         const input = body as S["AccountCreate"];
+        if (input.kind === "IMPORTED") {
+          const account: S["Account"] = {
+            account_id: id("acc"),
+            tenant_id: IDS.tenant,
+            name: input.name,
+            kind: "IMPORTED",
+            broker: input.broker ?? null,
+            base_currency: input.base_currency,
+            mode: "RESEARCH",
+            simulated: false,
+            status: "ACTIVE",
+            created_at: new Date().toISOString(),
+          };
+          state.accounts.push(account);
+          return remember(account, 201);
+        }
         if (typeof input.starting_cash?.amount !== "string") {
           return problem(422, "VALIDATION_FAILED", "Invalid", { errors: [{ field: "starting_cash.amount", message: "must be a decimal string" }] });
         }
@@ -610,6 +735,40 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/markets\/instruments\/([^/]+)$/)) && method === "GET") {
         const instrument = state.instruments.find((item) => item.instrument_id === found![1]);
         return instrument ? json(instrument) : problem(404, "NOT_FOUND", "No such instrument");
+      }
+      if ((found = match(/^\/v1\/accounts\/([^/]+)\/positions$/)) && method === "GET") {
+        return json({ items: state.positions[found[1]!] ?? [] } satisfies S["PositionPage"]);
+      }
+      if ((found = match(/^\/v1\/accounts\/([^/]+)\/ledger$/)) && method === "GET") {
+        return json({ items: state.ledger[found[1]!] ?? [] } satisfies S["LedgerEntryPage"]);
+      }
+      if (path === "/v1/imports" && method === "POST") {
+        const file = form?.get("file");
+        const account = state.accounts.find((item) => item.account_id === form?.get("account_id"));
+        if (!account) return problem(403, "FORBIDDEN", "You do not have access to this account.");
+        if (!(file instanceof Blob)) {
+          return problem(422, "VALIDATION_FAILED", "Invalid", { errors: [{ field: "file", message: "must be a file" }] });
+        }
+        const job: S["ImportJob"] = {
+          import_id: id("imp"),
+          account_id: account.account_id,
+          source: form!.get("source") as S["ImportSource"],
+          source_sha256: "ab".repeat(32),
+          source_confidence: "USER_IMPORTED",
+          created_at: new Date().toISOString(),
+          applied_at: null,
+          ...state.nextImport,
+        };
+        state.imports.push(job);
+        return remember(job, 201);
+      }
+      if ((found = match(/^\/v1\/imports\/([^/]+)\/confirm$/)) && method === "POST") {
+        const index = state.imports.findIndex((item) => item.import_id === found![1]);
+        const job = state.imports[index];
+        if (!job) return problem(404, "NOT_FOUND", "No such import");
+        if (job.status === "REJECTED") return problem(409, "CONFLICT", "This file was rejected and cannot be confirmed.");
+        state.imports[index] = { ...job, status: "APPLIED", applied_at: new Date().toISOString() };
+        return remember(state.imports[index], 200);
       }
       if (path === "/v1/markets/instruments" && method === "GET") {
         const q = (url.searchParams.get("q") ?? "").toLowerCase();

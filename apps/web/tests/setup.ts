@@ -19,3 +19,12 @@ if (typeof HTMLDialogElement !== "undefined") {
     this.dispatchEvent(new Event("close"));
   };
 }
+
+// The test runner cannot pass a jsdom file through a Request (it fails reading the bytes with
+// this jsdom version), so uploads use the runtime's own Request, FormData, File and Blob.
+if (typeof window !== "undefined") {
+  const RuntimeRequest: unknown = Object.getPrototypeOf(globalThis.Request);
+  const runtimeForm = await new Response("", { headers: { "content-type": "application/x-www-form-urlencoded" } }).formData();
+  const { Blob: RuntimeBlob, File: RuntimeFile } = await import("node:buffer");
+  Object.assign(globalThis, { Request: RuntimeRequest, FormData: runtimeForm.constructor, Blob: RuntimeBlob, File: RuntimeFile });
+}

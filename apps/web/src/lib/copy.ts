@@ -9,6 +9,9 @@ export const copy = {
   signOut: "Sign out",
   home: "Home",
   markets: "Markets",
+  portfolio: "Portfolio",
+  importTrades: "Import trades",
+  more: "More",
   accounts: "Accounts",
   risk: "Risk",
   audit: "Audit trail",
@@ -142,4 +145,39 @@ export const DATA_SOURCE: Record<Schemas["DataSource"], string> = {
   USER_HISTORY: "From your files",
   EXCHANGE_PUBLIC_INTERNAL: "Exchange, internal use",
   LICENSED: "Licensed feed",
+};
+
+export const SOURCE_CONFIDENCE: Record<Schemas["SourceConfidence"], string> = {
+  SYNTHETIC: "Simulated",
+  USER_IMPORTED: "From your files, not checked with the broker",
+  SOURCE_ATTESTED: "Stated by the source",
+  VENUE_REPORTED: "Reported by the venue",
+  RECONCILED: "Reconciled",
+};
+
+export const IMPORT_STATUS: Record<Schemas["ImportStatus"], string> = {
+  RECEIVED: "Received",
+  PARSED: "Ready to add",
+  NEEDS_MAPPING: "Some rows not recognised",
+  CONFIRMED: "Being added",
+  APPLIED: "Added",
+  REJECTED: "Rejected",
+};
+
+export const IMPORT_ISSUE: Record<Schemas["ImportIssue"]["kind"], string> = {
+  UNMAPPED_INSTRUMENT: "Instrument not recognised",
+  INVALID_VALUE: "Value not valid",
+  MISSING_FIELD: "Value missing",
+  AMBIGUOUS_TIMESTAMP: "Time not clear",
+};
+
+export const ENTRY_SOURCE: Record<Schemas["EntrySourceType"], string> = {
+  FILL: "Fill",
+  IMPORTED_TRADE: "Imported trade",
+  FEE: "Fee",
+  TAX: "Tax",
+  DEPOSIT: "Deposit",
+  WITHDRAWAL: "Withdrawal",
+  ADJUSTMENT: "Adjustment",
+  CORRECTION: "Correction",
 };
