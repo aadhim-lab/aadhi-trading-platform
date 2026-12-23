@@ -129,6 +129,9 @@ class FakeServer {
   bool riskRefuses = false;
   final dropOnce = <String>{};
 
+  /// Fixed answers of read-only services, by path. A function is given the query.
+  final answers = <String, Map<String, dynamic> Function(Map<String, String> query)>{};
+
   /// Paths that answer 503.
   Set<String> failing = {};
 
@@ -364,6 +367,9 @@ class FakeServer {
         riskPolicy = {...riskPolicyJson(), 'version': version + 1, 'limits': body};
       }
       return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskPolicy!);
+    }
+    if (answers[path] case final answer?) {
+      return authorised ? _json(200, answer(request.url.queryParameters)) : _problem(401);
     }
     if (path.startsWith('/v1/decisions/')) {
       if (!authorised) return _problem(401);

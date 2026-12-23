@@ -1,0 +1,248 @@
+// V3-13.15 and V3-13.16, client side: opportunities and trading costs. What is unknown is
+// said to be unknown, never shown as zero, and an estimate is never shown as a result.
+import 'package:aadhi_contracts/api.dart' as api;
+import 'package:aadhi_mobile/src/app.dart';
+import 'package:aadhi_mobile/src/strings.dart';
+import 'package:aadhi_mobile/src/widgets/brand_widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/fakes.dart';
+
+const paperId = 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r';
+const candidateId = 'cnd_01jg2m4t6y8a0c2e4g6j8m0p2r';
+
+Map<String, dynamic> inr(String amount) => {'amount': amount, 'currency': 'INR'};
+
+Map<String, dynamic> costs(String total, {String? brokerage}) => {
+  'currency': 'INR',
+  'brokerage': brokerage,
+  'exchange_fees': '0.00',
+  'spread': null,
+  'total': total,
+};
+
+Map<String, dynamic> candidate({
+  String code = 'PROPOSED',
+  String reason = 'OK',
+  bool priced = true,
+  List<Map<String, String>> absences = const [],
+}) => {
+  'candidate_id': candidateId,
+  'decision_id': decisionId,
+  'tenant_id': 'ten_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'account_scope': paperId,
+  'strategy_version': 'momentum@3',
+  'instrument_ids': [relianceId],
+  'venue_ids': ['PAPER'],
+  'side': 'BUY',
+  'observation_time': '2026-12-23T09:30:00Z',
+  'expiry_time': '2026-12-23T09:35:00Z',
+  'gross_edge': priced ? inr('3000.00') : null,
+  'cost_breakdown': priced ? costs('402.96', brokerage: '100.00') : null,
+  'net_edge': priced ? inr('2597.04') : null,
+  'conservative_net_edge': priced ? inr('847.04') : null,
+  'threshold': inr('50.00'),
+  'quantity': '100',
+  'policy_version': 'voro-policy@1',
+  'eligibility_status': 'ELIGIBLE',
+  'decision_code': code,
+  'decision_reason': reason,
+  'reason_codes': [reason],
+  'absences': absences,
+  'candidate_hash': 'a' * 64,
+  'trace_id': 't',
+  'mode': 'PAPER',
+  'simulated': true,
+};
+
+Map<String, dynamic> report({String source = 'RECORDED', String total = '4.42', bool measured = true}) => {
+  'tca_id': 'tca_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'subject_id': 'ord_1',
+  'account_id': paperId,
+  'instrument_id': relianceId,
+  'stage': 'EXECUTION_OBSERVED',
+  'coverage': measured ? 'FULL_SHORTFALL' : 'FILL_ONLY',
+  'side': 'BUY',
+  'intended_quantity': '10',
+  'executed_quantity': '10',
+  'explicit_costs': costs(total, brokerage: source == 'NONE' ? null : '3.69'),
+  'cost_source': source,
+  'implementation_shortfall': measured ? inr('-12.50') : null,
+  'absences': [
+    if (!measured) {'field': 'implementation_shortfall', 'reason': 'NOT_PROVIDED'},
+  ],
+  'assumptions': ['Charged as delivery.'],
+  'calculated_at': '2026-12-23T10:15:00Z',
+  'model_version': 'tca@1',
+  'simulated': true,
+};
+
+Map<String, dynamic> summary({int without = 0, String? bps = '1.80', String total = '4.42', String? estimated}) => {
+  'account_id': paperId,
+  'cohorts': <Object>[],
+  'denominator_policy': 'Every order counts once.',
+  'orders': 3,
+  'totals': [
+    {
+      'currency': 'INR',
+      'turnover': '24500.00',
+      'explicit_costs': costs(total),
+      'explicit_cost_bps': bps,
+      'estimated_costs': estimated,
+      'orders_without_costs': without,
+    },
+  ],
+  'fee_schedules': <Object>[],
+  'simulated': true,
+};
+
+void main() {
+  final brand = loadBrand();
+
+  Future<FakeServer> open(WidgetTester tester, String section, void Function(FakeServer) arrange) async {
+    tester.view.physicalSize = const Size(900, 5000);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    final t = buildSession(signedIn: true);
+    arrange(t.server);
+    await tester.pumpWidget(AadhiApp(brand: brand, session: t.session, picker: FakePicker()));
+    await tester.runAsync(t.session.restore);
+    await settle(tester);
+    await openSection(tester, section);
+    return t.server;
+  }
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.tap(finder);
+    await settle(tester);
+  }
+
+  group('V3-13.16 opportunities', () {
+    void serve(FakeServer s, List<Map<String, dynamic>> items) {
+      s.answers['/v1/opportunities'] = (query) => {
+        'items': [
+          for (final item in items)
+            if (query['decision_code'] == null || query['decision_code'] == item['decision_code']) item,
+        ],
+        'next_cursor': null,
+      };
+      s.answers['/v1/opportunities/$candidateId/evidence'] = (_) => {
+        'candidate': items.first,
+        'attestation': null,
+        'plain_reason': 'Proposed to risk.',
+        'simulated': true,
+      };
+    }
+
+    testWidgets('declined ideas are listed with their reason, and can be filtered', (tester) async {
+      await open(
+        tester,
+        Strings.opportunities,
+        (s) => serve(s, [candidate(), candidate(code: 'NO_TRADE', reason: 'COST_EXCEEDS_EDGE')]),
+      );
+      expect(find.text('Buy RELIANCE'), findsNWidgets(2));
+      expect(find.text(Strings.sentToRisk), findsOneWidget);
+      expect(find.text(Strings.reasonCodeText('COST_EXCEEDS_EDGE')), findsOneWidget);
+      expect(find.text(Strings.estimatesNote), findsOneWidget);
+      expect(find.byType(SimulatedBadge), findsOneWidget);
+      await tap(tester, find.text(Strings.allDecisions));
+      await tap(tester, find.text('No trade').last);
+      expect(find.text('Buy RELIANCE'), findsOneWidget);
+      expect(find.text(Strings.sentToRisk), findsNothing);
+    });
+
+    testWidgets('the evidence shows the estimate as an estimate, and links the signed record', (tester) async {
+      await open(tester, Strings.opportunities, (s) => serve(s, [candidate()]));
+      await tap(tester, find.text('Buy RELIANCE'));
+      expect(find.text('847.04 INR'), findsOneWidget);
+      expect(find.text('402.96 INR'), findsOneWidget);
+      expect(find.textContaining(Strings.estimatesNote), findsOneWidget);
+      expect(find.text(Strings.noSecondCheck), findsOneWidget);
+      await tap(tester, find.text(Strings.openDecision));
+      expect(find.widgetWithText(AppBar, Strings.decision), findsOneWidget);
+    });
+
+    testWidgets('what was missing is named, and nothing missing is shown as zero', (tester) async {
+      await open(
+        tester,
+        Strings.opportunities,
+        (s) => serve(s, [
+          candidate(
+            code: 'NO_TRADE',
+            reason: 'INCOMPLETE_EVIDENCE',
+            priced: false,
+            absences: [
+              {'field': 'cost_breakdown', 'reason': 'NOT_YET_AVAILABLE'},
+            ],
+          ),
+        ]),
+      );
+      await tap(tester, find.text('Buy RELIANCE'));
+      expect(find.textContaining('Cost breakdown: ${Strings.absence(api.AbsenceReason.NOT_YET_AVAILABLE)}'), findsOneWidget);
+      expect(find.text(Strings.notWorkedOut), findsNWidgets(4));
+      expect(find.textContaining('0.00'), findsOneWidget); // the threshold of 50.00 only
+    });
+  });
+
+  group('V3-13.15 costs', () {
+    void serve(FakeServer s, {Map<String, dynamic>? total, List<Map<String, dynamic>>? reports}) {
+      s.answers['/v1/tca/summary'] = (_) => total ?? summary();
+      s.answers['/v1/tca/orders'] = (_) => {
+        'items': reports ?? [report()],
+        'next_cursor': null,
+      };
+    }
+
+    testWidgets('totals and each order are shown as the server stated them', (tester) async {
+      await open(tester, Strings.costs, serve);
+      expect(find.text('4.42 INR'), findsOneWidget);
+      expect(find.text('24500.00 INR'), findsOneWidget);
+      expect(find.text('1.80 bps'), findsOneWidget);
+      await tap(tester, find.text('Buy 10 RELIANCE'));
+      expect(find.text('Recorded with the fill'), findsOneWidget);
+      expect(find.text('0.00 INR'), findsOneWidget); // given as zero by the source
+      expect(find.text(Strings.spread), findsNothing); // not given
+      expect(find.text('-12.50 INR'), findsOneWidget);
+      expect(find.text('Charged as delivery.'), findsOneWidget);
+    });
+
+    testWidgets('unknown charges are not shown as zero', (tester) async {
+      await open(
+        tester,
+        Strings.costs,
+        (s) => serve(
+          s,
+          total: summary(without: 3, bps: null, total: '0.00'),
+          reports: [report(source: 'NONE', total: '0.00', measured: false)],
+        ),
+      );
+      expect(find.text(Strings.leftOut(3)), findsOneWidget);
+      expect(find.textContaining('${Strings.charges}: ${Strings.unknownAmount}'), findsOneWidget);
+      expect(find.text('0.00 INR'), findsNothing);
+      await tap(tester, find.text('Buy 10 RELIANCE'));
+      expect(find.text(Strings.chargesUnknown), findsOneWidget);
+      expect(find.text(Strings.absence(api.AbsenceReason.NOT_PROVIDED)), findsOneWidget);
+      expect(find.text('0.00 INR'), findsNothing);
+    });
+
+    testWidgets('an estimated part is named as an estimate', (tester) async {
+      await open(tester, Strings.costs, (s) => serve(s, total: summary(estimated: '4.42')));
+      expect(find.text(Strings.partEstimated('4.42 INR')), findsOneWidget);
+    });
+
+    testWidgets('choosing another account shows only its own costs', (tester) async {
+      final server = await open(tester, Strings.costs, (s) {
+        s.accounts = [accountJson(), importedAccountJson()];
+        s.answers['/v1/tca/summary'] = (query) => summary(total: query['account_id'] == paperId ? '4.42' : '99.10');
+        s.answers['/v1/tca/orders'] = (_) => {'items': <Object>[], 'next_cursor': null};
+      });
+      expect(find.text('4.42 INR'), findsOneWidget);
+      server.failing = {'/v1/tca/summary'};
+      await tap(tester, find.text('Practice account'));
+      await tap(tester, find.text('Zerodha history').last);
+      expect(find.text('4.42 INR'), findsNothing);
+      expect(find.text('The server had a problem'), findsOneWidget);
+    });
+  });
+}
