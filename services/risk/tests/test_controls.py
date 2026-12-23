@@ -316,3 +316,24 @@ def test_a_platform_halt_stops_every_tenant_and_only_platform_support_lifts_it(
         lifted = world.client.post(url, headers=support | world.key(), json=ok)
     assert lifted.status_code == 200 and lifted.json()["status"] == "RESUMED"
     assert world.reserve()["outcome"] == "APPROVED"
+
+
+@pytest.mark.req("V3-11.12")
+def test_an_account_halt_is_listed_only_to_those_with_the_account_or_oversight(
+    world: World,
+) -> None:
+    assert world.halt().status_code in (200, 201)
+    assert world.halt("TENANT", None, headers=world.officer).status_code in (200, 201)
+
+    def scopes(headers: dict[str, str]) -> list[str]:
+        page = world.client.get("/v1/risk/halts", headers=headers)
+        assert page.status_code == 200, page.text
+        # Platform halts left by other tests are everyone's to see; they are not the point here.
+        return sorted(h["scope"] for h in page.json()["items"] if h["scope"] != "PLATFORM")
+
+    colleague = world.h.user(world.tenant, R.PORTFOLIO_MANAGER, account_ids=[new_id("account")])
+    assert scopes(colleague) == ["TENANT"]  # why orders stop, without another account's halt
+    assert (
+        scopes(world.trader) == scopes(world.officer) == scopes(world.oms) == ["ACCOUNT", "TENANT"]
+    )
+    assert scopes(world.h.user(new_id("tenant"), R.TENANT_ADMIN)) == []

@@ -29,6 +29,7 @@ from fastapi import APIRouter, Query, Request, Response
 from aadhi_risk import engine
 from aadhi_risk.context import (
     LIMIT_SETTERS,
+    OVERSEERS,
     Risk,
     RiskDep,
     decode_cursor,
@@ -147,9 +148,18 @@ async def list_halts(
             await conn.execute(
                 """
                 SELECT * FROM halts WHERE (%(before)s::text IS NULL OR halt_id < %(before)s)
+                  AND (%(all)s OR scope <> 'ACCOUNT' OR scope_id = ANY(%(mine)s))
                 ORDER BY halt_id DESC LIMIT %(limit)s
                 """,
-                {"before": decode_cursor(cursor), "limit": limit + 1},
+                {
+                    "before": decode_cursor(cursor),
+                    "limit": limit + 1,
+                    # A halt on one account names that account, so a person sees it only with
+                    # access to the account. Wider halts stay visible: they explain why
+                    # orders stop. Overseers and platform services see every halt.
+                    "all": principal.actor_type == "SERVICE" or principal.has_any_role(OVERSEERS),
+                    "mine": sorted(principal.account_ids),
+                },
             )
         ).fetchall()
         page = rows[:limit]
