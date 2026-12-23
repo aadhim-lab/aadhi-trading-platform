@@ -77,7 +77,7 @@ not use the generated code.
 
 ## Streaming
 
-Clients subscribe over a WebSocket at `/v1/stream` (`StreamClientMessage`,
-`StreamServerMessage` in `common.yaml`). The server authorises each topic, sends a snapshot
-first, then deltas with a sequence that increases by one per topic. On a gap the client asks
-for `RESYNC`. Orders are never queued offline.
+An app gets a ticket (`createStreamTicket`) and opens a WebSocket at `/v1/stream?ticket=...`.
+The server then sends hints (`StreamMessage` in `common.yaml`): which topic changed, and for
+which account. The app fetches the matching list again through the API. After every connect the
+first message is `READY`, which means fetch everything (ADR 0027). Orders are never queued offline.

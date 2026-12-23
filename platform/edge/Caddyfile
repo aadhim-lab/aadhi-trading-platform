@@ -3,6 +3,7 @@
 #   https://<domain>/               the web app. The browser's API calls go to /api on this
 #                                   same address; the web server adds the token and forwards
 #                                   them through the private gateway below.
+#                                   Only the live connection, /v1/stream, goes past it.
 #   https://api.<domain>/v1/...     the API for the mobile apps and enterprise clients,
 #                                   routed to the owning service
 #   :8080 (private network only)    the same API routes under /api for the web server
@@ -37,6 +38,12 @@
 	}
 }
 
+(live_updates) {
+	reverse_proxy {$AADHI_UPSTREAM_CONTROL:control:8000} {
+		import upstream_defaults
+	}
+}
+
 (problem) {
 	header Content-Type application/problem+json
 	header Cache-Control no-store
@@ -55,7 +62,14 @@
 	request_body {
 		max_size 10MB
 	}
-	log
+	log {
+		# A ticket for the live connection works once and for 30 seconds. Still not logged.
+		format filter {
+			request>uri query {
+				replace ticket hidden
+			}
+		}
+	}
 	header {
 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
 		X-Content-Type-Options nosniff
@@ -111,13 +125,23 @@
 # The web app.
 {$AADHI_SITE_ADDRESS} {
 	import public_site /session/* web
-	reverse_proxy {$AADHI_UPSTREAM_WEB:web:3000} {
-		import upstream_defaults
+	# The live connection goes straight to its service: the web server does not proxy
+	# WebSockets. It is opened with a one-time ticket, not with the web app's cookie.
+	handle /v1/stream {
+		import live_updates
+	}
+	handle {
+		reverse_proxy {$AADHI_UPSTREAM_WEB:web:3000} {
+			import upstream_defaults
+		}
 	}
 }
 
 # The API for apps and enterprise clients.
 {$AADHI_API_ADDRESS} {
 	import public_site /v1/auth/* api
+	handle /v1/stream {
+		import live_updates
+	}
 	import api_routes
 }

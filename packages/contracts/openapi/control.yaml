@@ -246,13 +246,26 @@ paths:
       parameters: [{ name: alert_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: The alert., content: { application/json: { schema: { $ref: '#/components/schemas/Alert' } } } }
+  /v1/stream/tickets:
+    post:
+      operationId: createStreamTicket
+      summary: Get a one-time ticket that opens the live connection.
+      description: >-
+        Open `wss://<the same host>/v1/stream?ticket=<ticket>` within 30 seconds. A ticket works
+        once. The connection sends `StreamMessage` texts, follows this session and ends with it.
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-04.10, V3-05.02]
+      responses:
+        '201': { description: Ticket., content: { application/json: { schema: { $ref: '#/components/schemas/StreamTicket' } } } }
   /internal/v1/alerts/events:
     post:
       operationId: applyAlertEvents
-      summary: Deliver risk and order events that can raise or end an alert. Service callers only; the tenant comes from the token.
+      summary: Deliver events that can raise or end an alert, or that open apps should hear of. Service callers only; the tenant comes from the token.
       description: >-
-        Accepts `risk.decision/v1`, `risk.halt/v1` and `order.state/v1` envelopes, each from the
-        service that owns the topic. Delivery is idempotent by event ID.
+        Accepts `risk.decision/v1`, `risk.halt/v1`, `order.state/v1`, `trade.fill/v1`, `bot.state/v1`
+        and `ledger.posted/v1` envelopes, each from the service that owns the topic. Delivery is
+        idempotent by event ID.
       x-internal: true
       x-phase: beta
       x-req: [V3-17.12]
@@ -742,6 +755,12 @@ components:
         next_cursor: { type: string, nullable: true }
         open_count: { type: integer, description: 'Open alerts the caller may see, whatever the filters.' }
         unacknowledged_count: { type: integer, description: 'Open alerts nobody has acknowledged yet, for a badge.' }
+    StreamTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
     AlertEventBatch:
       type: object
       required: [events]

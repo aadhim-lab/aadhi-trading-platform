@@ -119,15 +119,16 @@ settled() {
   done
   die "not running and healthy:$bad"
 }
-expect() { # expect <status> <url>
-  local got=""
+expect() { # expect <status> <url> [curl options]
+  local want="$1" url="$2" got=""
+  shift 2
   for _ in $(seq 1 20); do
     got="$(curl -ks -o /dev/null -w '%{http_code}' --connect-timeout 3 \
-      --resolve "$DOMAIN:443:127.0.0.1" --resolve "api.$DOMAIN:443:127.0.0.1" "$2" || true)"
-    if [ "$got" = "$1" ]; then say "$2 answered $got"; return 0; fi
+      --resolve "$DOMAIN:443:127.0.0.1" --resolve "api.$DOMAIN:443:127.0.0.1" -m 15 "$@" "$url" || true)"
+    if [ "$got" = "$want" ]; then say "$url answered $got"; return 0; fi
     sleep 2
   done
-  die "$2 answered $got, expected $1"
+  die "$url answered $got, expected $want"
 }
 working() {
   settled
@@ -135,6 +136,13 @@ working() {
   expect 200 "https://api.$DOMAIN/v1/auth/jwks"
   expect 401 "https://api.$DOMAIN/v1/orders"
   expect 404 "https://api.$DOMAIN/internal/v1/service-tokens"
+  # The live connection opens through the edge on both addresses, and is then closed again
+  # because the ticket is not a real one.
+  for host in "$DOMAIN" "api.$DOMAIN"; do
+    expect 101 "https://$host/v1/stream?ticket=none" --http1.1 -H "Connection: Upgrade" \
+      -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" \
+      -H "Sec-WebSocket-Key: $(head -c 16 /dev/urandom | base64)"
+  done
 }
 working
 
