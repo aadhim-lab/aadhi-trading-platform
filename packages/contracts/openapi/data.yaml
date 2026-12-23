@@ -64,8 +64,166 @@ paths:
       x-req: [V3-02.01, V3-14.08]
       responses:
         '200': { description: Connectors., content: { application/json: { schema: { $ref: '#/components/schemas/ConnectorList' } } } }
+  /v1/markets/watchlists:
+    get:
+      operationId: listWatchlists
+      summary: The caller's own watchlists.
+      x-phase: beta
+      x-req: [V3-04.02]
+      responses:
+        '200': { description: Watchlists., content: { application/json: { schema: { $ref: '#/components/schemas/WatchlistList' } } } }
+    post:
+      operationId: createWatchlist
+      summary: Create a watchlist for the caller.
+      x-phase: beta
+      x-req: [V3-04.02]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WatchlistInput' } } } }
+      responses:
+        '201': { description: Created., headers: { ETag: { $ref: '#/components/headers/ETag' } }, content: { application/json: { schema: { $ref: '#/components/schemas/Watchlist' } } } }
+  /v1/markets/watchlists/{watchlist_id}:
+    get:
+      operationId: getWatchlist
+      summary: One of the caller's watchlists.
+      x-phase: beta
+      parameters: [{ name: watchlist_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Watchlist., headers: { ETag: { $ref: '#/components/headers/ETag' } }, content: { application/json: { schema: { $ref: '#/components/schemas/Watchlist' } } } }
+    put:
+      operationId: replaceWatchlist
+      summary: Replace the name and the ordered instruments of a watchlist. Needs If-Match.
+      x-phase: beta
+      x-req: [V3-04.02]
+      parameters:
+        - { name: watchlist_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/IfMatch' }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WatchlistInput' } } } }
+      responses:
+        '200': { description: Replaced., headers: { ETag: { $ref: '#/components/headers/ETag' } }, content: { application/json: { schema: { $ref: '#/components/schemas/Watchlist' } } } }
+    delete:
+      operationId: deleteWatchlist
+      summary: Delete one of the caller's watchlists.
+      x-phase: beta
+      parameters: [{ name: watchlist_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '204': { description: Deleted. }
+  /v1/markets/price-alerts:
+    get:
+      operationId: listPriceAlerts
+      summary: The caller's own price alerts, newest first.
+      x-phase: beta
+      x-req: [V3-04.02]
+      parameters:
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/PriceAlertStatus' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Alerts., content: { application/json: { schema: { $ref: '#/components/schemas/PriceAlertPage' } } } }
+    post:
+      operationId: createPriceAlert
+      summary: Tell the caller when an instrument's price reaches a level. It informs only and never places an order.
+      description: "Checked on the server against fresh quotes only, never a stale one. Fires once, then waits until it is re-armed."
+      x-phase: beta
+      x-req: [V3-04.02]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PriceAlertInput' } } } }
+      responses:
+        '201': { description: Created., content: { application/json: { schema: { $ref: '#/components/schemas/PriceAlert' } } } }
+  /v1/markets/price-alerts/{price_alert_id}:
+    get:
+      operationId: getPriceAlert
+      summary: One of the caller's price alerts.
+      x-phase: beta
+      parameters: [{ name: price_alert_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Alert., content: { application/json: { schema: { $ref: '#/components/schemas/PriceAlert' } } } }
+    delete:
+      operationId: deletePriceAlert
+      summary: Delete one of the caller's price alerts.
+      x-phase: beta
+      parameters: [{ name: price_alert_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '204': { description: Deleted. }
+  /v1/markets/price-alerts/{price_alert_id}/rearm:
+    post:
+      operationId: rearmPriceAlert
+      summary: Make a triggered or expired alert active again.
+      x-phase: beta
+      x-req: [V3-04.02]
+      parameters: [{ name: price_alert_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: false, content: { application/json: { schema: { $ref: '#/components/schemas/PriceAlertRearm' } } } }
+      responses:
+        '200': { description: Active again., content: { application/json: { schema: { $ref: '#/components/schemas/PriceAlert' } } } }
 components:
   schemas:
+    WatchlistInput:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        instrument_ids: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/Id' }, description: In the order shown. No instrument twice. }
+    Watchlist:
+      type: object
+      required: [watchlist_id, name, instrument_ids, version, created_at, updated_at]
+      properties:
+        watchlist_id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        instrument_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        version: { type: integer, description: Send it back as If-Match when replacing. }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+    WatchlistList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Watchlist' } }
+    PriceAlertCondition:
+      type: string
+      description: "ABOVE fires when the last price is at or above the level. BELOW fires when it is at or below."
+      enum: [ABOVE, BELOW]
+    PriceAlertStatus:
+      type: string
+      enum: [ACTIVE, TRIGGERED, EXPIRED]
+    PriceAlertInput:
+      type: object
+      required: [instrument_id, condition, price]
+      additionalProperties: false
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        condition: { $ref: '#/components/schemas/PriceAlertCondition' }
+        price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: "In the instrument's quote currency, on its tick." }
+        note: { type: string, maxLength: 140 }
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+    PriceAlertRearm:
+      type: object
+      additionalProperties: false
+      properties:
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: A new expiry. Without it the alert no longer expires. }
+    PriceAlert:
+      type: object
+      required: [price_alert_id, user_id, instrument_id, symbol, venue, condition, price, currency, status, created_at, data_source, simulated]
+      properties:
+        price_alert_id: { $ref: '#/components/schemas/Id' }
+        user_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: The owner and the only person told. }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        symbol: { type: string }
+        venue: { type: string }
+        condition: { $ref: '#/components/schemas/PriceAlertCondition' }
+        price: { $ref: '#/components/schemas/DecimalString' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        note: { type: string, nullable: true }
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        status: { $ref: '#/components/schemas/PriceAlertStatus' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        triggered_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        triggered_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The last price that fired the alert. }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        simulated: { type: boolean, description: True when the instrument's prices are generated and not from a real market. }
+    PriceAlertPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PriceAlert' } }
+        next_cursor: { type: string, nullable: true }
     Connector:
       type: object
       required: [adapter, version, venue, kind, status, data_source, asset_classes, quotes, candle_intervals, streaming, orders, simulated]
@@ -213,3 +371,15 @@ x-events:
     partition_key: instrument_id
     classification: INTERNAL
     tenant_scoped: false
+  market.alert.triggered/v1:
+    description: A price alert fired. It is sent once per arming and goes to its owner only.
+    payload: PriceAlert
+    partition_key: price_alert_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  market.alert.expired/v1:
+    description: A price alert passed its expiry without firing.
+    payload: PriceAlert
+    partition_key: price_alert_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
