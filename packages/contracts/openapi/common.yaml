@@ -1,0 +1,230 @@
+# Shared building blocks. Owned by WP-01. Every other file may reference these
+# as '#/components/schemas/<Name>'. Changes here need a note in the pull request
+# because every service and client regenerates from them.
+components:
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated key, unique per intended mutation. A repeat with the same key and body returns the original result; the same key with a different body returns 409 IDEMPOTENCY_CONFLICT.
+      schema: { type: string, minLength: 16, maxLength: 128, pattern: '^[A-Za-z0-9_\-:.]+$' }
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Optional caller-supplied request ID. Echoed in the response and in logs.
+      schema: { type: string, maxLength: 128 }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Version (ETag) of the resource being changed. A stale version returns 412.
+      schema: { type: string, maxLength: 128 }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque cursor from the previous page's `next_cursor`.
+      schema: { type: string, maxLength: 512 }
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+    AccountIdPath:
+      name: account_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+  headers:
+    X-Request-Id:
+      description: Request ID for support and tracing.
+      schema: { type: string }
+    X-Aadhi-Simulated:
+      description: Always `true` in the beta. Present on every response that carries trading results.
+      schema: { type: string, enum: ['true'] }
+    ETag:
+      description: Version of the returned resource, for use with If-Match.
+      schema: { type: string }
+  responses:
+    Problem:
+      description: Structured error.
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/X-Request-Id' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Id:
+      type: string
+      description: Stable prefixed identifier, for example `ord_01jg2m4t6y8a0c2e4g6j8m0p2r`. The prefix names the entity; the rest is a time-ordered UUIDv7 in lowercase Crockford base32.
+      pattern: '^[a-z]{2,5}_[0-9a-hjkmnp-tv-z]{26}$'
+      example: ord_01jg2m4t6y8a0c2e4g6j8m0p2r
+    DecimalString:
+      type: string
+      format: decimal
+      description: Exact decimal number as a string. Never a JSON number, never exponent notation.
+      pattern: '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$'
+      maxLength: 40
+      example: '1250.50'
+    Currency:
+      type: string
+      description: ISO 4217 code or an approved crypto asset code.
+      pattern: '^[A-Z0-9]{3,10}$'
+      example: INR
+    Money:
+      type: object
+      description: An exact amount in one currency.
+      required: [amount, currency]
+      additionalProperties: false
+      properties:
+        amount: { $ref: '#/components/schemas/DecimalString' }
+        currency: { $ref: '#/components/schemas/Currency' }
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339 timestamp in UTC.
+      example: '2026-12-24T09:15:00.000000Z'
+    Sha256:
+      type: string
+      description: Lowercase hex SHA-256 digest.
+      pattern: '^[0-9a-f]{64}$'
+    ExecutionMode:
+      type: string
+      description: Operating mode (Version 3.0 section 1.2). ASSISTED and AUTONOMOUS are live modes and are rejected with LIVE_TRADING_DISABLED until every approval exists.
+      enum: [RESEARCH, PAPER, ASSISTED, AUTONOMOUS]
+    AssetClass:
+      type: string
+      enum: [EQUITY, ETF, FUTURE, OPTION, COMMODITY, FOREX, CRYPTO_SPOT, CRYPTO_DERIVATIVE, BOND, FUND]
+    Side:
+      type: string
+      enum: [BUY, SELL]
+    DataClassification:
+      type: string
+      enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED]
+    SourceConfidence:
+      type: string
+      description: How far a record can be trusted. Imported files are never treated as broker-verified without reconciliation.
+      enum: [SYNTHETIC, USER_IMPORTED, SOURCE_ATTESTED, VENUE_REPORTED, RECONCILED]
+    AbsenceReason:
+      type: string
+      description: Why a value is absent. A null in an evidence record must carry one of these.
+      enum: [NOT_APPLICABLE, NOT_YET_AVAILABLE, NOT_LICENSED, NOT_PROVIDED, REDACTED, UNVERIFIABLE]
+    Absence:
+      type: object
+      description: Names a field that has no value and says why.
+      required: [field, reason]
+      additionalProperties: false
+      properties:
+        field: { type: string }
+        reason: { $ref: '#/components/schemas/AbsenceReason' }
+    Role:
+      type: string
+      description: Roles from Version 3.0 section 3.1.
+      enum: [RETAIL_TRADER, RESEARCHER, PORTFOLIO_MANAGER, TRADER_OPERATOR, RISK_OFFICER, COMPLIANCE_OFFICER, TENANT_ADMIN, PLATFORM_SUPPORT, STRATEGY_PUBLISHER]
+    ErrorCode:
+      type: string
+      description: Stable machine-readable error code. Clients switch on this, never on the text.
+      enum:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - MFA_REQUIRED
+        - FORBIDDEN
+        - NOT_FOUND
+        - CONFLICT
+        - IDEMPOTENCY_KEY_REQUIRED
+        - IDEMPOTENCY_CONFLICT
+        - PRECONDITION_FAILED
+        - RATE_LIMITED
+        - LIVE_TRADING_DISABLED
+        - NOT_ENTITLED
+        - RISK_REJECTED
+        - HALTED
+        - STALE_DATA
+        - UNSUPPORTED_OPERATION
+        - DEPENDENCY_UNAVAILABLE
+        - INTERNAL
+    FieldError:
+      type: object
+      required: [field, message]
+      additionalProperties: false
+      properties:
+        field: { type: string, description: JSON pointer or field path. }
+        message: { type: string }
+        code: { type: string }
+    Problem:
+      type: object
+      description: RFC 9457 problem details with AADHI extensions.
+      required: [type, title, status, code, trace_id]
+      properties:
+        type: { type: string, example: 'https://quant.aadhi.io/problems/risk-rejected' }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        code: { $ref: '#/components/schemas/ErrorCode' }
+        trace_id: { type: string }
+        request_id: { type: string }
+        reason_codes: { type: array, items: { type: string }, description: 'Deterministic reason codes, for example from the risk engine.' }
+        errors: { type: array, items: { $ref: '#/components/schemas/FieldError' } }
+    AccessTokenClaims:
+      type: object
+      description: Claims in the access token issued by the control service. Services derive tenant and permissions from these claims only.
+      required: [iss, sub, aud, exp, iat, jti, tenant_id, roles, mfa, mode_ceiling, actor_type]
+      properties:
+        iss: { type: string }
+        sub: { $ref: '#/components/schemas/Id' }
+        aud: { type: string }
+        exp: { type: integer }
+        iat: { type: integer }
+        jti: { type: string }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        scopes: { type: array, items: { type: string } }
+        account_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: Accounts this session may act on. Empty means none. }
+        mfa: { type: boolean, description: True when the session passed multi-factor sign-in. }
+        mode_ceiling: { $ref: '#/components/schemas/ExecutionMode' }
+        actor_type: { type: string, enum: [USER, SERVICE] }
+    EventEnvelope:
+      type: object
+      description: Envelope for every event on the bus (Version 3.0 section 13.2). `payload` is validated against the schema registered for `event_type`.
+      required: [event_id, event_type, schema_version, correlation_id, producer, event_time, ingest_time, partition_key, sequence, classification, simulated, payload]
+      additionalProperties: false
+      properties:
+        event_id: { $ref: '#/components/schemas/Id' }
+        event_type: { type: string, pattern: '^[a-z]+(\.[a-z_]+)+/v[0-9]+$', example: order.state/v1 }
+        schema_version: { type: integer, minimum: 1 }
+        tenant_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: Required for private events. Null only for public market data. }
+        correlation_id: { type: string, maxLength: 128 }
+        causation_id: { type: string, maxLength: 128, nullable: true }
+        producer: { type: string, description: Service identity that produced the event. }
+        event_time: { $ref: '#/components/schemas/Timestamp' }
+        ingest_time: { $ref: '#/components/schemas/Timestamp' }
+        partition_key: { type: string, maxLength: 256 }
+        sequence: { type: integer, format: int64, minimum: 0, description: Monotonic per partition key and producer. Consumers detect gaps and duplicates with it. }
+        classification: { $ref: '#/components/schemas/DataClassification' }
+        simulated: { type: boolean, description: 'True for anything produced by paper trading, backtests or synthetic data.' }
+        replayed: { type: boolean, default: false, description: True when re-delivered by an audited replay. Replayed events never route orders. }
+        payload: { type: object, additionalProperties: true }
+    StreamClientMessage:
+      type: object
+      description: Message a client sends on the WebSocket at /v1/stream.
+      required: [action, topic]
+      additionalProperties: false
+      properties:
+        action: { type: string, enum: [SUBSCRIBE, UNSUBSCRIBE, RESYNC] }
+        topic: { type: string, example: 'orders:acc_01jg2m4t6y8a0c2e4g6j8m0p2r' }
+        last_sequence: { type: integer, format: int64, nullable: true }
+    StreamServerMessage:
+      type: object
+      description: Message the server sends on the WebSocket. A SNAPSHOT is sent after every subscribe and reconnect; DELTA sequences are monotonic per topic; a gap means the client must RESYNC.
+      required: [kind, topic, sequence, sent_at]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [SNAPSHOT, DELTA, HEARTBEAT, ERROR, UNSUBSCRIBED] }
+        topic: { type: string }
+        sequence: { type: integer, format: int64 }
+        sent_at: { $ref: '#/components/schemas/Timestamp' }
+        stale: { type: boolean, default: false }
+        data: { type: object, additionalProperties: true }
+        error: { $ref: '#/components/schemas/Problem' }

@@ -1,0 +1,165 @@
+# Owner: services/ingress (WP-05). Read-only file imports and, in Phase 2, signed signal ingress.
+# Imports are untrusted input. They never create orders.
+paths:
+  /v1/imports:
+    post:
+      operationId: createImport
+      summary: Upload a broker file (for example a Zerodha tradebook) for preview.
+      x-phase: beta
+      x-req: [V3-13.15]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [account_id, source, file]
+              properties:
+                account_id: { $ref: '#/components/schemas/Id' }
+                source: { $ref: '#/components/schemas/ImportSource' }
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: Import created and parsed for preview., content: { application/json: { schema: { $ref: '#/components/schemas/ImportJob' } } } }
+  /v1/imports/{import_id}:
+    get:
+      operationId: getImport
+      summary: Import status, preview counts and rows needing mapping review.
+      x-phase: beta
+      parameters: [{ name: import_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Import., content: { application/json: { schema: { $ref: '#/components/schemas/ImportJob' } } } }
+  /v1/imports/{import_id}/confirm:
+    post:
+      operationId: confirmImport
+      summary: Confirm a previewed import. Re-importing the same file changes nothing.
+      x-phase: beta
+      parameters: [{ name: import_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Import applied., content: { application/json: { schema: { $ref: '#/components/schemas/ImportJob' } } } }
+  /v1/signals:
+    post:
+      operationId: ingestSignal
+      summary: Signed external signal. Becomes an untrusted candidate only, never an order. Phase 2.
+      x-phase: 2
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SignalEnvelope' } } } }
+      responses:
+        '202': { description: Receipt., content: { application/json: { schema: { $ref: '#/components/schemas/SignalReceipt' } } } }
+  /v1/signals/{signal_id}:
+    get:
+      operationId: getSignal
+      summary: Delivery receipt and diagnostic status of a signal. Phase 2.
+      x-phase: 2
+      parameters: [{ name: signal_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Receipt., content: { application/json: { schema: { $ref: '#/components/schemas/SignalReceipt' } } } }
+components:
+  schemas:
+    ImportSource:
+      type: string
+      enum: [ZERODHA_TRADEBOOK_CSV, ZERODHA_TRADEBOOK_XLSX, GENERIC_CSV]
+    ImportStatus:
+      type: string
+      enum: [RECEIVED, PARSED, NEEDS_MAPPING, CONFIRMED, APPLIED, REJECTED]
+    ImportCounts:
+      type: object
+      required: [rows_total, rows_new, rows_duplicate, rows_amended, rows_unmapped, rows_invalid]
+      properties:
+        rows_total: { type: integer }
+        rows_new: { type: integer }
+        rows_duplicate: { type: integer }
+        rows_amended: { type: integer }
+        rows_unmapped: { type: integer }
+        rows_invalid: { type: integer }
+    ImportJob:
+      type: object
+      required: [import_id, account_id, source, status, source_sha256, source_confidence, counts, created_at]
+      properties:
+        import_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        source: { $ref: '#/components/schemas/ImportSource' }
+        status: { $ref: '#/components/schemas/ImportStatus' }
+        source_sha256: { $ref: '#/components/schemas/Sha256' }
+        source_confidence: { $ref: '#/components/schemas/SourceConfidence' }
+        duplicate_of: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: Earlier import with the same source hash and account. }
+        counts: { $ref: '#/components/schemas/ImportCounts' }
+        issues: { type: array, items: { $ref: '#/components/schemas/ImportIssue' } }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        applied_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+    ImportIssue:
+      type: object
+      required: [row, kind, message]
+      properties:
+        row: { type: integer, description: Row number in the original file. }
+        kind: { type: string, enum: [UNMAPPED_INSTRUMENT, INVALID_VALUE, MISSING_FIELD, AMBIGUOUS_TIMESTAMP] }
+        message: { type: string }
+    ImportedTrade:
+      type: object
+      description: One executed trade from an imported file, normalised. Keeps the original row reference.
+      required: [trade_id, account_id, import_id, source_row, row_sha256, instrument_id, side, quantity, price, executed_at, source_confidence]
+      properties:
+        trade_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        import_id: { $ref: '#/components/schemas/Id' }
+        source_row: { type: integer }
+        row_sha256: { $ref: '#/components/schemas/Sha256' }
+        broker_trade_id: { type: string, nullable: true }
+        broker_order_id: { type: string, nullable: true }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        side: { $ref: '#/components/schemas/Side' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        price: { $ref: '#/components/schemas/Money' }
+        executed_at: { $ref: '#/components/schemas/Timestamp' }
+        source_confidence: { $ref: '#/components/schemas/SourceConfidence' }
+    SignalEnvelope:
+      type: object
+      description: Signed inbound signal (Version 3.0 section 28.1).
+      required: [provider_id, external_id, nonce, key_id, sent_at, expires_at, strategy_ref, account_scope_ref, instrument_id, signature]
+      additionalProperties: false
+      properties:
+        provider_id: { type: string }
+        external_id: { type: string, maxLength: 128 }
+        nonce: { type: string, minLength: 16, maxLength: 128 }
+        key_id: { type: string }
+        sent_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+        strategy_ref: { type: string }
+        account_scope_ref: { type: string }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        side: { allOf: [{ $ref: '#/components/schemas/Side' }], nullable: true }
+        desired_allocation: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        parameters: { type: object, additionalProperties: { type: string } }
+        signature: { type: string }
+    SignalReceipt:
+      type: object
+      required: [signal_id, status, received_at]
+      properties:
+        signal_id: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: [ACCEPTED_AS_CANDIDATE, QUARANTINED, REJECTED, DUPLICATE] }
+        reason_code: { type: string, nullable: true }
+        candidate_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        received_at: { $ref: '#/components/schemas/Timestamp' }
+x-events:
+  import.applied/v1:
+    description: A confirmed import was applied. The ledger consumes this.
+    payload: ImportJob
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  import.trade/v1:
+    description: One normalised trade from a confirmed import.
+    payload: ImportedTrade
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  signal.ingested/v1:
+    description: A signed external signal was accepted as an untrusted candidate. Phase 2.
+    payload: SignalReceipt
+    partition_key: signal_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  signal.rejected/v1:
+    description: A signal was rejected or quarantined. Phase 2.
+    payload: SignalReceipt
+    partition_key: signal_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true

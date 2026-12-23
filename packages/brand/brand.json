@@ -1,0 +1,38 @@
+{
+  "company_name": "AADHI",
+  "product_name": "AADHI Quant AI",
+  "short_name": "AADHI",
+  "domain": "quant.aadhi.io",
+  "support_email": null,
+  "app_identifiers": {
+    "android": null,
+    "ios": null,
+    "note": "Permanent store identifiers are set only when the owner confirms the name is final."
+  },
+  "colors": {
+    "primary": "#12B5A0",
+    "primary_on_dark": "#2DD4BF",
+    "ink": "#0B1426",
+    "surface": "#FFFFFF",
+    "surface_dark": "#0B1426",
+    "positive": "#12B5A0",
+    "negative": "#E5484D",
+    "warning": "#F5A524",
+    "simulated": "#7C5CFF"
+  },
+  "logos": {
+    "logo_light": "assets/aadhi-logo-light.svg",
+    "logo_dark": "assets/aadhi-logo-dark.svg",
+    "mark_light": "assets/aadhi-mark-light.svg",
+    "mark_dark": "assets/aadhi-mark-dark.svg",
+    "app_icon": "assets/aadhi-app-icon.svg",
+    "app_icon_rounded": "assets/aadhi-icon-rounded.svg",
+    "app_icon_1024": "assets/aadhi-app-icon-1024.png",
+    "icon_512": "assets/aadhi-icon-512.png",
+    "icon_192": "assets/aadhi-icon-192.png",
+    "apple_touch_icon": "assets/apple-touch-icon-180.png",
+    "favicon": "assets/favicon-32.png"
+  },
+  "legal_notice": "Paper trading only. Every order, fill and result shown is simulated. Nothing here is investment advice or a promise of returns.",
+  "simulated_label": "Simulated"
+}

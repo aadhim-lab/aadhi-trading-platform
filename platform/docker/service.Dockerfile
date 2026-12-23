@@ -1,0 +1,40 @@
+# One image recipe for every Python service.
+#
+#   make contracts
+#   docker build -f platform/docker/service.Dockerfile --build-arg SERVICE=risk -t aadhi/risk:<commit> .
+#
+# Build from the repository root after `make contracts`: the generated contract code is not
+# in git, so it must exist in the build context. Images are tagged with the commit, never
+# `latest` (Version 3.0 section 16.2).
+ARG PYTHON_VERSION=3.12
+
+FROM python:${PYTHON_VERSION}-slim AS build
+ARG SERVICE
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN pip install --no-cache-dir uv==0.11.32
+WORKDIR /src
+COPY pyproject.toml uv.lock ./
+COPY packages/contracts/python packages/contracts/python
+COPY packages/sdk/python packages/sdk/python
+COPY services services
+COPY adapters adapters
+RUN test -f packages/contracts/python/src/aadhi_contracts/_generated/models.py \
+    || (echo "Run 'make contracts' before building images" >&2; exit 1)
+RUN uv venv /opt/venv \
+ && uv export --frozen --no-dev --no-emit-workspace --package "aadhi-${SERVICE}" -o /tmp/requirements.txt \
+ && uv pip install --python /opt/venv/bin/python --no-cache -r /tmp/requirements.txt \
+ && uv pip install --python /opt/venv/bin/python --no-cache --no-deps \
+      ./packages/contracts/python ./packages/sdk/python "./services/${SERVICE}"
+
+FROM python:${PYTHON_VERSION}-slim
+ARG SERVICE
+ARG COMMIT=unknown
+ENV AADHI_SERVICE=${SERVICE} AADHI_COMMIT=${COMMIT} AADHI_ENV=production \
+    PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+RUN groupadd --system --gid 10001 aadhi && useradd --system --uid 10001 --gid aadhi --no-create-home aadhi
+COPY --from=build /opt/venv /opt/venv
+USER 10001:10001
+EXPOSE 8000
+HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
+  CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"]
+CMD ["sh", "-c", "exec uvicorn aadhi_${AADHI_SERVICE}.main:app --host 0.0.0.0 --port 8000 --no-server-header"]

@@ -1,0 +1,236 @@
+"""The one way to build a service.
+
+``create_service`` gives every service the same behaviour: request and trace IDs,
+``application/problem+json`` errors, health endpoints, the idempotency-key rule on changes,
+JSON logs without secrets, and protected endpoints that fail closed.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sys
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from typing import Any
+
+from aadhi_contracts import models
+from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from aadhi_sdk import __version__ as sdk_version
+from aadhi_sdk.auth import TokenVerifier, current_principal
+from aadhi_sdk.errors import PROBLEM_CONTENT_TYPE, ApiError
+from aadhi_sdk.safety import LIVE_TRADING_ENABLED
+
+__all__ = ["ReadinessCheck", "create_service", "request_id", "trace_id"]
+
+ReadinessCheck = Callable[[], Awaitable[bool]]
+
+_trace_id: ContextVar[str] = ContextVar("aadhi_trace_id", default="")
+_request_id: ContextVar[str] = ContextVar("aadhi_request_id", default="")
+_TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_\-:.]{1,128}$")
+_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9_\-:.]{16,128}$")
+_MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
+_REDACTED_KEYS = ("authorization", "password", "secret", "token", "api_key", "cookie", "otp")
+
+
+def trace_id() -> str:
+    return _trace_id.get()
+
+
+def request_id() -> str:
+    return _request_id.get()
+
+
+class _JsonFormatter(logging.Formatter):
+    def __init__(self, service: str) -> None:
+        super().__init__()
+        self._service = service
+
+    def format(self, record: logging.LogRecord) -> str:
+        entry: dict[str, Any] = {
+            "time": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
+            "level": record.levelname,
+            "service": self._service,
+            "logger": record.name,
+            "message": record.getMessage(),
+            "trace_id": _trace_id.get() or None,
+            "request_id": _request_id.get() or None,
+        }
+        principal = current_principal()
+        if principal is not None:
+            entry["tenant_id"] = principal.tenant_id
+            entry["actor"] = principal.subject
+        for key, value in getattr(record, "fields", {}).items():
+            entry[key] = "[redacted]" if any(k in key.lower() for k in _REDACTED_KEYS) else value
+        if record.exc_info:
+            entry["exception"] = self.formatException(record.exc_info)
+        return json.dumps(entry, default=str)
+
+
+def _configure_logging(service: str) -> None:
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(_JsonFormatter(service))
+    root = logging.getLogger()
+    root.handlers[:] = [handler]
+    root.setLevel(os.environ.get("AADHI_LOG_LEVEL", "INFO"))
+
+
+def _problem(error: ApiError) -> JSONResponse:
+    return JSONResponse(
+        error.to_problem(trace_id=_trace_id.get(), request_id=_request_id.get() or None),
+        status_code=error.status,
+        media_type=PROBLEM_CONTENT_TYPE,
+        headers=error.headers,
+    )
+
+
+def create_service(
+    name: str,
+    *,
+    version: str = "0.1.0",
+    routers: Sequence[APIRouter] = (),
+    readiness_checks: dict[str, ReadinessCheck] | None = None,
+    token_verifier: TokenVerifier | None = None,
+    configure_logging: bool = True,
+) -> FastAPI:
+    """Build a FastAPI app for the service called ``name`` (its folder under ``services/``)."""
+    if configure_logging:
+        _configure_logging(name)
+    log = logging.getLogger(f"aadhi.{name}")
+    environment = os.environ.get("AADHI_ENV", "development")
+    checks = dict(readiness_checks or {})
+
+    app = FastAPI(
+        title=f"{name} service",
+        version=version,
+        docs_url="/docs" if environment != "production" else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if environment != "production" else None,
+    )
+    app.state.service_name = name
+    app.state.token_verifier = token_verifier
+
+    @app.middleware("http")
+    async def _context(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        incoming = request.headers.get("x-request-id", "")
+        rid = incoming if _SAFE_ID.match(incoming) else uuid.uuid4().hex
+        match = _TRACEPARENT.match(request.headers.get("traceparent", ""))
+        tid = match.group(1) if match else uuid.uuid4().hex
+        _request_id.set(rid)
+        _trace_id.set(tid)
+        started = time.perf_counter()
+        if request.method in _MUTATING and request.url.path.startswith(("/v1/", "/internal/v1/")):
+            key = request.headers.get("idempotency-key")
+            exempt: frozenset[str] = getattr(
+                request.app.state, "idempotency_exempt_paths", frozenset()
+            )
+            if request.url.path not in exempt and (key is None or not _IDEMPOTENCY_KEY.match(key)):
+                response: Response = _problem(ApiError.idempotency_key_required())
+                response.headers["X-Request-Id"] = rid
+                return response
+        try:
+            response = await call_next(request)
+        except Exception:
+            log.exception("unhandled error")
+            response = _problem(ApiError.internal())
+        response.headers["X-Request-Id"] = rid
+        response.headers["traceparent"] = f"00-{tid}-{uuid.uuid4().hex[:16]}-01"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Aadhi-Simulated"] = "true"
+        log.info(
+            "request",
+            extra={
+                "fields": {
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                }
+            },
+        )
+        return response
+
+    @app.exception_handler(ApiError)
+    async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return _problem(exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        errors = [
+            models.FieldError(
+                field=".".join(str(part) for part in err.get("loc", ())),
+                message=str(err.get("msg", "invalid")),
+                code=str(err.get("type", "")),
+            )
+            for err in exc.errors()
+        ]
+        return _problem(ApiError.validation("One or more fields are not valid.", errors))
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+        mapping = {
+            401: ApiError.unauthenticated(),
+            403: ApiError.forbidden(),
+            404: ApiError.not_found(),
+        }
+        error = mapping.get(exc.status_code)
+        if error is None:
+            code = (
+                models.ErrorCode.VALIDATION_FAILED
+                if exc.status_code < 500
+                else models.ErrorCode.INTERNAL
+            )
+            error = ApiError(code, exc.status_code, str(exc.detail))
+        return _problem(error)
+
+    ops = APIRouter(tags=["operations"])
+
+    @ops.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, str]:
+        """Liveness: the process is up."""
+        return {"status": "ok", "service": name}
+
+    @ops.get("/readyz", include_in_schema=False)
+    async def readyz() -> JSONResponse:
+        """Readiness: every dependency this service needs is reachable."""
+        results: dict[str, bool] = {}
+        for check_name, check in checks.items():
+            try:
+                results[check_name] = bool(await check())
+            except Exception:
+                log.exception("readiness check failed", extra={"fields": {"check": check_name}})
+                results[check_name] = False
+        ready = all(results.values())
+        return JSONResponse(
+            {"status": "ready" if ready else "not_ready", "service": name, "checks": results},
+            status_code=200 if ready else 503,
+        )
+
+    @ops.get("/version", include_in_schema=False)
+    async def version_info() -> dict[str, Any]:
+        return {
+            "service": name,
+            "version": version,
+            "sdk_version": sdk_version,
+            "commit": os.environ.get("AADHI_COMMIT", "unknown"),
+            "environment": environment,
+            "live_trading_enabled": LIVE_TRADING_ENABLED,
+        }
+
+    app.include_router(ops)
+    for router in routers:
+        app.include_router(router)
+    return app

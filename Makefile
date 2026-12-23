@@ -1,0 +1,65 @@
+# One entry point for every thread and for CI. `make help` lists the targets.
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+UV := uv
+DART ?= dart
+
+.PHONY: help bootstrap contracts contracts-check lint format typecheck test test-py test-ts test-dart guards conformance check clean dev-up dev-down
+
+help: ## Show this help
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
+
+bootstrap: ## Install every dependency and generate contract code (run this first)
+	$(UV) sync --all-packages
+	pnpm install --frozen-lockfile
+	$(MAKE) contracts
+
+contracts: ## Check the contract files and generate Python, TypeScript and Dart code
+	$(UV) run python packages/contracts/scripts/generate.py
+
+contracts-check: ## Check the contract files only (fast; no code generation)
+	$(UV) run python packages/contracts/scripts/bundle.py
+	pnpm exec redocly lint packages/contracts/dist/openapi.yaml --config packages/contracts/redocly.yaml
+
+lint: ## Lint Python
+	$(UV) run ruff check .
+	$(UV) run ruff format --check .
+
+format: ## Format Python
+	$(UV) run ruff check --fix .
+	$(UV) run ruff format .
+
+typecheck: ## Type-check Python and TypeScript
+	$(UV) run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py services adapters
+	pnpm -r --if-present run typecheck
+
+test-py: ## Python tests (packages, services, adapters, guards)
+	$(UV) run pytest
+
+test-ts: ## TypeScript tests
+	pnpm -r --if-present run test
+
+test-dart: ## Dart tests and analysis of the generated mobile client
+	cd packages/sdk/dart && $(DART) pub get && $(DART) analyze --fatal-infos && $(DART) test
+	cd packages/contracts/dist/dart && $(DART) pub get && $(DART) analyze --no-fatal-warnings
+
+test: test-py test-ts ## Python and TypeScript tests
+
+guards: ## Repository guards only (no live trading, separation, structure, brand)
+	$(UV) run pytest tests/guards -q
+
+conformance: ## Show, per service, which contract operations are built
+	$(UV) run python tools/conformance.py
+
+check: contracts-check lint typecheck test ## Everything CI runs except Dart
+
+dev-up: ## Start local PostgreSQL, Redis and Redpanda
+	docker compose -f platform/compose/docker-compose.dev.yml up -d --wait
+
+dev-down: ## Stop local infrastructure (keeps data)
+	docker compose -f platform/compose/docker-compose.dev.yml down
+
+clean: ## Remove generated code and caches
+	rm -rf packages/contracts/dist packages/contracts/python/src/aadhi_contracts/_generated packages/contracts/ts/src/generated
+	find . -name __pycache__ -type d -prune -exec rm -rf {} +
+	rm -rf .pytest_cache .mypy_cache .ruff_cache

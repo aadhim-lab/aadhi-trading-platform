@@ -1,0 +1,256 @@
+# Owner: services/control (WP-02). Sign-in, tenants, roles, accounts, audit, brand.
+# WP-02 adds the sign-in and MFA flows here.
+paths:
+  /v1/brand:
+    get:
+      operationId: getBrand
+      summary: Brand configuration (name, logo, colours, domain) for clients.
+      security: []
+      x-phase: beta
+      responses:
+        '200': { description: Brand configuration., content: { application/json: { schema: { $ref: '#/components/schemas/Brand' } } } }
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: The signed-in user, their tenant, roles and what each surface may do.
+      x-phase: beta
+      x-req: [V3-13.01]
+      responses:
+        '200': { description: Current principal., content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
+  /v1/accounts:
+    get:
+      operationId: listAccounts
+      summary: Trading accounts (paper or imported) the caller may see.
+      x-phase: beta
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Accounts., content: { application/json: { schema: { $ref: '#/components/schemas/AccountPage' } } } }
+    post:
+      operationId: createAccount
+      summary: Create a paper account or an import-only account.
+      x-phase: beta
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AccountCreate' } } } }
+      responses:
+        '201': { description: Created., content: { application/json: { schema: { $ref: '#/components/schemas/Account' } } } }
+  /v1/accounts/{account_id}:
+    get:
+      operationId: getAccount
+      summary: One account.
+      x-phase: beta
+      parameters: [{ $ref: '#/components/parameters/AccountIdPath' }]
+      responses:
+        '200': { description: Account., content: { application/json: { schema: { $ref: '#/components/schemas/Account' } } } }
+  /v1/connections:
+    post:
+      operationId: createConnection
+      summary: Start a read-only broker connection. Not available in the beta.
+      x-phase: 3
+      x-req: [V3-13.03]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ConnectionCreate' } } } }
+      responses:
+        '201': { description: Connection started., content: { application/json: { schema: { $ref: '#/components/schemas/Connection' } } } }
+  /v1/connections/{connection_id}:
+    delete:
+      operationId: revokeConnection
+      summary: Revoke a broker connection and its consent.
+      x-phase: 3
+      x-req: [V3-13.03]
+      parameters: [{ name: connection_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '204': { description: Revoked. }
+  /v1/audit/events:
+    get:
+      operationId: listAuditEvents
+      summary: Append-only audit trail for the tenant.
+      x-phase: beta
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { name: action, in: query, required: false, schema: { type: string } }
+        - { name: from, in: query, required: false, schema: { $ref: '#/components/schemas/Timestamp' } }
+        - { name: to, in: query, required: false, schema: { $ref: '#/components/schemas/Timestamp' } }
+      responses:
+        '200': { description: Audit events., content: { application/json: { schema: { $ref: '#/components/schemas/AuditEventPage' } } } }
+  /v1/admin/partner-capabilities:
+    get:
+      operationId: listPartnerCapabilities
+      summary: Partner contracts, approvals and expiry. Enterprise phase.
+      x-phase: 4
+      x-req: [V3-13.20]
+      responses:
+        '200': { description: Partner capabilities., content: { application/json: { schema: { $ref: '#/components/schemas/PartnerCapabilityList' } } } }
+  /v1/admin/unit-economics:
+    get:
+      operationId: getUnitEconomics
+      summary: Aggregated plan costs. No cross-tenant customer data. Enterprise phase.
+      x-phase: 4
+      x-req: [V3-13.20]
+      responses:
+        '200': { description: Unit economics., content: { application/json: { schema: { $ref: '#/components/schemas/UnitEconomics' } } } }
+components:
+  schemas:
+    Brand:
+      type: object
+      required: [company_name, product_name, domain, colors, logos]
+      properties:
+        company_name: { type: string }
+        product_name: { type: string }
+        short_name: { type: string }
+        domain: { type: string }
+        support_email: { type: string }
+        colors: { type: object, additionalProperties: { type: string } }
+        logos: { type: object, additionalProperties: { type: string } }
+        legal_notice: { type: string }
+    Tenant:
+      type: object
+      required: [tenant_id, name, kind, created_at]
+      properties:
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        kind: { type: string, enum: [INDIVIDUAL, ORGANIZATION] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    User:
+      type: object
+      required: [user_id, display_name, mfa_enrolled]
+      properties:
+        user_id: { $ref: '#/components/schemas/Id' }
+        display_name: { type: string }
+        email: { type: string, format: email }
+        mfa_enrolled: { type: boolean }
+    Membership:
+      type: object
+      required: [tenant_id, user_id, roles]
+      properties:
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        user_id: { $ref: '#/components/schemas/Id' }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+    SurfaceStatus:
+      type: object
+      description: Health and entitlement of one product surface, so clients show what is disabled and why.
+      required: [surface, enabled]
+      properties:
+        surface: { type: string, example: paper_trading }
+        enabled: { type: boolean }
+        reason_code: { type: string, example: LIVE_TRADING_DISABLED }
+    Me:
+      type: object
+      required: [user, tenant, membership, mode_ceiling, live_trading_enabled, surfaces]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        tenant: { $ref: '#/components/schemas/Tenant' }
+        membership: { $ref: '#/components/schemas/Membership' }
+        mode_ceiling: { $ref: '#/components/schemas/ExecutionMode' }
+        live_trading_enabled: { type: boolean, description: Always false in the beta. }
+        surfaces: { type: array, items: { $ref: '#/components/schemas/SurfaceStatus' } }
+    AccountKind:
+      type: string
+      description: PAPER accounts trade on the simulated venue. IMPORTED accounts hold read-only history from files.
+      enum: [PAPER, IMPORTED]
+    Account:
+      type: object
+      required: [account_id, tenant_id, name, kind, base_currency, mode, simulated, status, created_at]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/AccountKind' }
+        broker: { type: string, nullable: true, example: zerodha, description: Source broker for imported accounts. Not a live connection. }
+        base_currency: { $ref: '#/components/schemas/Currency' }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
+        status: { type: string, enum: [ACTIVE, SUSPENDED, CLOSED] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    AccountCreate:
+      type: object
+      required: [name, kind, base_currency]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        kind: { $ref: '#/components/schemas/AccountKind' }
+        broker: { type: string, nullable: true }
+        base_currency: { $ref: '#/components/schemas/Currency' }
+        starting_cash: { $ref: '#/components/schemas/Money' }
+    AccountPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Account' } }
+        next_cursor: { type: string, nullable: true }
+    ConnectionCreate:
+      type: object
+      required: [broker, scopes]
+      additionalProperties: false
+      properties:
+        broker: { type: string }
+        scopes: { type: array, items: { type: string, enum: [READ_HOLDINGS, READ_TRADES, READ_FUNDS] } }
+    Connection:
+      type: object
+      required: [connection_id, broker, status, scopes]
+      properties:
+        connection_id: { $ref: '#/components/schemas/Id' }
+        broker: { type: string }
+        status: { type: string, enum: [PENDING, ACTIVE, EXPIRED, REVOKED] }
+        scopes: { type: array, items: { type: string } }
+        authorize_url: { type: string, nullable: true }
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+    AuditEvent:
+      type: object
+      description: Append-only audit record (Version 3.0 section 15.1).
+      required: [audit_id, tenant_id, actor_id, actor_type, action, resource_type, occurred_at, correlation_id, record_hash]
+      properties:
+        audit_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        actor_id: { type: string }
+        actor_type: { type: string, enum: [USER, SERVICE, SYSTEM] }
+        action: { type: string, example: risk.halt.created }
+        resource_type: { type: string }
+        resource_id: { type: string, nullable: true }
+        occurred_at: { $ref: '#/components/schemas/Timestamp' }
+        correlation_id: { type: string }
+        before: { type: object, additionalProperties: true, nullable: true }
+        after: { type: object, additionalProperties: true, nullable: true }
+        previous_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        record_hash: { $ref: '#/components/schemas/Sha256' }
+    AuditEventPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+        next_cursor: { type: string, nullable: true }
+    PartnerCapability:
+      type: object
+      required: [partner, capability, status]
+      properties:
+        partner: { type: string }
+        capability: { type: string }
+        status: { type: string, enum: [NOT_STARTED, IN_REVIEW, APPROVED, EXPIRED, SUSPENDED] }
+        contract_version: { type: string, nullable: true }
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+    PartnerCapabilityList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PartnerCapability' } }
+    UnitEconomics:
+      type: object
+      required: [period, plans]
+      properties:
+        period: { type: string, example: '2027-01' }
+        plans:
+          type: array
+          items:
+            type: object
+            required: [plan, tenants, cost]
+            properties:
+              plan: { type: string }
+              tenants: { type: integer }
+              cost: { $ref: '#/components/schemas/Money' }
+x-events:
+  audit.recorded/v1:
+    description: An audit record was appended.
+    payload: AuditEvent
+    partition_key: tenant_id
+    classification: RESTRICTED
+    tenant_scoped: true

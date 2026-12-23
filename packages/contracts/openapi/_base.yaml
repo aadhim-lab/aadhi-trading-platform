@@ -1,0 +1,46 @@
+# Root of the AADHI Quant AI API contract. Owned by WP-01 (shared).
+# Per-service files in this folder are merged into this document by
+# packages/contracts/scripts/bundle.py. Do not add paths here.
+openapi: 3.0.3
+info:
+  title: AADHI Quant AI API
+  version: 1.0.0-beta.1
+  description: |
+    One backend contract for the web app, the Android and iPhone apps and the enterprise API.
+
+    Rules that hold for every operation (enforced by the bundler, see README):
+    - The tenant always comes from the access token. No request field can override it.
+    - Every mutation requires an `Idempotency-Key` header.
+    - Money, prices and quantities are exact decimal strings, never JSON numbers.
+    - Timestamps are RFC 3339 in UTC.
+    - Errors are `application/problem+json` with a stable `code` and a `trace_id`.
+    - Live trading is disabled. Every result is simulated and is marked `simulated: true`.
+  license:
+    name: Proprietary
+    url: https://quant.aadhi.io/legal
+servers:
+  - url: https://quant.aadhi.io/api
+    description: Closed beta (simulation only)
+  - url: http://localhost:8080/api
+    description: Local development
+security:
+  - bearerAuth: []
+tags:
+  - { name: control, description: 'Identity, tenants, roles, accounts, audit and brand' }
+  - { name: data, description: 'Instruments, quotes, candles and data quality' }
+  - { name: ingress, description: Read-only file imports and signed signal ingress }
+  - { name: ledger, description: 'Ledger, portfolio, positions, P&L and reports' }
+  - { name: tca, description: Transaction cost analysis }
+  - { name: passport, description: 'Trade Decision Passport, verification and export' }
+  - { name: research, description: 'Strategies, backtests, VORO opportunities and evaluations' }
+  - { name: replay, description: Decision replay. Has no order access }
+  - { name: risk, description: 'Independent risk engine, mandates, halts and kill switch' }
+  - { name: oms, description: 'Order manager, paper venue routing and bot runtime' }
+paths: {}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived access token. Claims are described by the AccessTokenClaims schema.

@@ -1,0 +1,13 @@
+# Lint rules for the bundled contract. Structural rules that matter to the platform are
+# enforced by scripts/bundle.py; this adds general OpenAPI hygiene.
+extends:
+  - recommended
+rules:
+  operation-4xx-response: error
+  operation-operationId-unique: error
+  no-unused-components: off
+  security-defined: error
+  info-license-strict: off
+  no-server-example.com: off
+  operation-summary: error
+  tag-description: error

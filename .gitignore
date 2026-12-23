@@ -1,0 +1,50 @@
+# Generated contract code: never committed, rebuilt by `make contracts` (ADR 0002)
+packages/contracts/dist/
+packages/contracts/python/src/aadhi_contracts/_generated/
+packages/contracts/ts/src/generated/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+.turbo/
+
+# Dart / Flutter
+.dart_tool/
+.packages
+build/
+pubspec.lock
+!apps/mobile/pubspec.lock
+
+# Secrets and local environment: real values never enter the repository
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+secrets/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp

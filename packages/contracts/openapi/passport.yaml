@@ -1,0 +1,202 @@
+# Owner: services/passport (WP-09). Trade Decision Passport: signer, verifier, export.
+# The signer has its own identity and cannot create an order (Version 3.0 section 27).
+paths:
+  /v1/decisions/{decision_id}/passport:
+    get:
+      operationId: getDecisionPassport
+      summary: The signed Passport for one decision, including rejected and no-trade decisions.
+      x-phase: beta
+      x-req: [V3-13.15]
+      parameters: [{ name: decision_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Passport., content: { application/json: { schema: { $ref: '#/components/schemas/DecisionPassport' } } } }
+  /v1/decisions/{decision_id}/timeline:
+    get:
+      operationId: getDecisionTimeline
+      summary: Ordered signed events from candidate to outcome, including rejected paths.
+      x-phase: beta
+      x-req: [V3-13.19]
+      parameters: [{ name: decision_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Timeline., content: { application/json: { schema: { $ref: '#/components/schemas/DecisionTimeline' } } } }
+  /v1/decisions/{decision_id}/exports:
+    post:
+      operationId: createPassportExport
+      summary: Export a Passport as a signed manifest (JSON), with PDF or CSV where rights allow.
+      x-phase: beta
+      parameters: [{ name: decision_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PassportExportRequest' } } } }
+      responses:
+        '202': { description: Export queued., content: { application/json: { schema: { $ref: '#/components/schemas/PassportExport' } } } }
+  /v1/exports/{export_id}:
+    get:
+      operationId: getPassportExport
+      summary: Export status and download link.
+      x-phase: beta
+      parameters: [{ name: export_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Export., content: { application/json: { schema: { $ref: '#/components/schemas/PassportExport' } } } }
+  /v1/passport/keys:
+    get:
+      operationId: listPassportKeys
+      summary: Public signing keys, current and retired, so anyone can verify a Passport offline.
+      security: []
+      x-phase: beta
+      responses:
+        '200': { description: Key history., content: { application/json: { schema: { $ref: '#/components/schemas/PassportKeyList' } } } }
+  /v1/passport/verify:
+    post:
+      operationId: verifyPassportManifest
+      summary: Verify a manifest's hashes, sequence and signatures. Changes nothing.
+      x-phase: beta
+      x-idempotent: false
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PassportManifest' } } } }
+      responses:
+        '200': { description: Verification result., content: { application/json: { schema: { $ref: '#/components/schemas/PassportVerification' } } } }
+components:
+  schemas:
+    DecisionCode:
+      type: string
+      description: Terminal or pending decision state (Version 3.0 section 27.2).
+      enum: [RECEIVED, VALIDATING, ELIGIBILITY_CHECKED, PROPOSED, APPROVED, REVIEW, NO_TRADE, REJECTED, EXPIRED]
+    ReasonCode:
+      type: string
+      description: Deterministic reason for a decision (Version 3.0 section 9.1). Never an invented explanation.
+      enum: [OK, NO_TRADE, EXPIRED, INELIGIBLE, COST_EXCEEDS_EDGE, LOW_CONFIDENCE, STALE_DATA, RISK_LIMIT, UNKNOWN_ORDER, HALTED, INCOMPLETE_EVIDENCE, LIVE_TRADING_DISABLED, MANUAL_OVERRIDE]
+    PassportEventType:
+      type: string
+      enum: [CANDIDATE_ADMITTED, VALIDATION_ATTESTED, ELIGIBILITY_CHECKED, PROPOSED, RISK_DECIDED, DECISION_MADE, ORDER_STATE, FILL, RECONCILED, CORRECTION]
+    PassportEvent:
+      type: object
+      description: One immutable, hash-chained, signed event. The signature covers the canonical JSON (RFC 8785) of every field except `event_hash` and `signature`.
+      required: [decision_id, tenant_id, sequence, event_type, event_time, knowledge_time, payload, payload_hash, previous_hash, event_hash, schema_version, signing_key_id, signature, simulated]
+      additionalProperties: false
+      properties:
+        decision_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        sequence: { type: integer, minimum: 0 }
+        event_type: { $ref: '#/components/schemas/PassportEventType' }
+        event_time: { $ref: '#/components/schemas/Timestamp' }
+        knowledge_time: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When the platform learned of it. Kept apart from event_time to prevent look-ahead. }
+        payload: { type: object, additionalProperties: true }
+        payload_hash: { $ref: '#/components/schemas/Sha256' }
+        previous_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Null only for sequence 0. }
+        event_hash: { $ref: '#/components/schemas/Sha256' }
+        supersedes_sequence: { type: integer, nullable: true }
+        schema_version: { type: integer, minimum: 1 }
+        signing_key_id: { type: string }
+        signature: { type: string, description: Base64url Ed25519 signature. }
+        simulated: { type: boolean }
+    DecisionPassport:
+      type: object
+      description: Read projection of a decision (Version 3.0 section 27.2). Signatures cover the events, not this projection.
+      x-carries-results: true
+      required: [decision_id, tenant_id, account_ref, candidate_hash, instrument_id, decision_time_utc, sequence, decision_code, reason_codes, reconciliation_status, previous_hash, schema_version, signing_key_id, signature, absences, mode, simulated]
+      properties:
+        decision_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        account_ref: { type: string, description: Account pseudonym. }
+        source_signal_id: { type: string, nullable: true }
+        candidate_hash: { $ref: '#/components/schemas/Sha256' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        decision_time_utc: { $ref: '#/components/schemas/Timestamp' }
+        sequence: { type: integer, minimum: 0, description: Sequence of the latest event. }
+        data_as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        snapshot_refs: { type: array, items: { type: string } }
+        feature_pipeline_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        strategy_version: { type: string, nullable: true }
+        model_version: { type: string, nullable: true }
+        original_model_output_ref: { type: string, nullable: true }
+        evaluation_protocol_id: { type: string, nullable: true }
+        validator_attestation_ref: { type: string, nullable: true }
+        cost_estimate_ref: { type: string, nullable: true }
+        uncertainty: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        policy_version: { type: string, nullable: true }
+        mandate_ref: { type: string, nullable: true }
+        risk_reservation_ref: { type: string, nullable: true }
+        decision_code: { $ref: '#/components/schemas/DecisionCode' }
+        reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        approval_refs: { type: array, items: { type: string } }
+        order_refs: { type: array, items: { type: string } }
+        fill_refs: { type: array, items: { type: string } }
+        reconciliation_status: { type: string, enum: [NOT_APPLICABLE, PENDING, RECONCILED, EXCEPTION] }
+        outcome_ref: { type: string, nullable: true }
+        previous_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        schema_version: { type: integer }
+        signing_key_id: { type: string }
+        signature: { type: string }
+        retention_class: { type: string }
+        rights_policy_id: { type: string, nullable: true }
+        absences: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Typed reason for every null field. }
+        plain_reason: { type: string, description: Plain-language reason built from the deterministic records. }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
+    DecisionTimeline:
+      type: object
+      x-carries-results: true
+      required: [decision_id, events, complete, simulated]
+      properties:
+        decision_id: { $ref: '#/components/schemas/Id' }
+        events: { type: array, items: { $ref: '#/components/schemas/PassportEvent' } }
+        complete: { type: boolean, description: False while a terminal decision or reconciliation is still pending. }
+        simulated: { type: boolean }
+    PassportManifest:
+      type: object
+      description: Portable, independently verifiable export of one decision.
+      required: [manifest_version, decision_id, events, head_hash, signing_key_id, signature, exported_at]
+      additionalProperties: false
+      properties:
+        manifest_version: { type: integer }
+        decision_id: { $ref: '#/components/schemas/Id' }
+        events: { type: array, items: { $ref: '#/components/schemas/PassportEvent' } }
+        head_hash: { $ref: '#/components/schemas/Sha256' }
+        signing_key_id: { type: string }
+        signature: { type: string }
+        exported_at: { $ref: '#/components/schemas/Timestamp' }
+    PassportExportRequest:
+      type: object
+      required: [formats]
+      additionalProperties: false
+      properties:
+        formats: { type: array, minItems: 1, items: { type: string, enum: [JSON_MANIFEST, PDF, CSV] } }
+    PassportExport:
+      type: object
+      required: [export_id, decision_id, status, created_at]
+      properties:
+        export_id: { $ref: '#/components/schemas/Id' }
+        decision_id: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: [QUEUED, READY, FAILED, EXPIRED] }
+        download_urls: { type: object, additionalProperties: { type: string } }
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    PassportKey:
+      type: object
+      required: [key_id, algorithm, public_key, valid_from, status]
+      properties:
+        key_id: { type: string }
+        algorithm: { type: string, enum: [Ed25519] }
+        public_key: { type: string, description: Base64url raw public key. }
+        valid_from: { $ref: '#/components/schemas/Timestamp' }
+        valid_to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        status: { type: string, enum: [ACTIVE, RETIRED, REVOKED] }
+    PassportKeyList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PassportKey' } }
+    PassportVerification:
+      type: object
+      required: [valid, status, checked_events]
+      properties:
+        valid: { type: boolean }
+        status: { type: string, enum: [VALID, TAMPERED, EVENT_MISSING, REORDERED, UNKNOWN_KEY, REVOKED_KEY, BAD_SIGNATURE, UNSUPPORTED_VERSION] }
+        checked_events: { type: integer }
+        first_failed_sequence: { type: integer, nullable: true }
+        detail: { type: string }
+x-events:
+  passport.event/v1:
+    description: A signed Passport event was appended. Written before any intent is released.
+    payload: PassportEvent
+    partition_key: decision_id
+    classification: RESTRICTED
+    tenant_scoped: true

@@ -1,0 +1,377 @@
+# Owner: services/research (WP-10 VORO, WP-14 strategy SDK, builder, backtester).
+# Research output is a proposal. It never reaches a venue except through risk and the order manager.
+paths:
+  /v1/strategies:
+    get:
+      operationId: listStrategies
+      summary: Strategies in the tenant.
+      x-phase: beta
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Strategies., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyPage' } } } }
+    post:
+      operationId: createStrategy
+      summary: Create a draft strategy from rules or from plain language.
+      x-phase: beta
+      x-req: [V3-13.05]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StrategyCreate' } } } }
+      responses:
+        '201': { description: Draft created., content: { application/json: { schema: { $ref: '#/components/schemas/Strategy' } } } }
+  /v1/strategies/{strategy_id}:
+    get:
+      operationId: getStrategy
+      summary: One strategy with its versions.
+      x-phase: beta
+      parameters: [{ name: strategy_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Strategy., content: { application/json: { schema: { $ref: '#/components/schemas/Strategy' } } } }
+  /v1/strategies/{strategy_id}/versions:
+    post:
+      operationId: createStrategyVersion
+      summary: Freeze the current specification as an immutable, hashed version.
+      x-phase: beta
+      x-req: [V3-13.05]
+      parameters: [{ name: strategy_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersionCreate' } } } }
+      responses:
+        '201': { description: Version created., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersion' } } } }
+  /v1/strategies/{strategy_id}/promotion:
+    post:
+      operationId: requestStrategyPromotion
+      summary: Ask for a version to be promoted. The author cannot approve their own strategy.
+      x-phase: 2
+      x-req: [V3-13.18]
+      parameters: [{ name: strategy_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PromotionRequest' } } } }
+      responses:
+        '202': { description: Promotion requested., content: { application/json: { schema: { $ref: '#/components/schemas/PromotionApproval' } } } }
+  /v1/strategies/{strategy_id}/suspend:
+    post:
+      operationId: suspendStrategy
+      summary: Suspend a strategy. Its bots stop opening new exposure.
+      x-phase: beta
+      x-req: [V3-13.18]
+      parameters: [{ name: strategy_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Suspended., content: { application/json: { schema: { $ref: '#/components/schemas/Strategy' } } } }
+  /v1/backtests:
+    post:
+      operationId: createBacktest
+      summary: Start a backtest. Same version, data and settings always give the same result.
+      x-phase: beta
+      x-req: [V3-13.06]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/BacktestRequest' } } } }
+      responses:
+        '202': { description: Backtest queued., content: { application/json: { schema: { $ref: '#/components/schemas/Backtest' } } } }
+  /v1/backtests/{backtest_id}:
+    get:
+      operationId: getBacktest
+      summary: Backtest status and result.
+      x-phase: beta
+      x-req: [V3-13.06]
+      parameters: [{ name: backtest_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Backtest., content: { application/json: { schema: { $ref: '#/components/schemas/Backtest' } } } }
+  /v1/opportunities:
+    get:
+      operationId: listOpportunities
+      summary: Candidates VORO evaluated, including those it declined.
+      x-phase: beta
+      x-req: [V3-13.16]
+      parameters:
+        - { name: account_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: decision_code, in: query, required: false, schema: { $ref: '#/components/schemas/DecisionCode' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Opportunities., content: { application/json: { schema: { $ref: '#/components/schemas/OpportunityPage' } } } }
+  /v1/opportunities/{candidate_id}/evidence:
+    get:
+      operationId: getOpportunityEvidence
+      summary: Costs, risk, confidence, validation and reasons behind one candidate.
+      x-phase: beta
+      x-req: [V3-13.16]
+      parameters: [{ name: candidate_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Evidence., content: { application/json: { schema: { $ref: '#/components/schemas/DecisionEvidence' } } } }
+  /v1/research/evaluations:
+    post:
+      operationId: createEvaluation
+      summary: Register a locked evaluation protocol before running it. Phase 2 completes sign-off.
+      x-phase: 2
+      x-req: [V3-13.17]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentProtocol' } } } }
+      responses:
+        '202': { description: Evaluation registered., content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResult' } } } }
+  /v1/research/evaluations/{evaluation_id}:
+    get:
+      operationId: getEvaluation
+      summary: Evaluation result and sign-off state.
+      x-phase: 2
+      x-req: [V3-13.17]
+      parameters: [{ name: evaluation_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Evaluation., content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResult' } } } }
+components:
+  schemas:
+    StrategyKind:
+      type: string
+      description: Strategy catalogue (Version 3.0 section 2). The beta implements GRID, DCA, MOMENTUM, TREND_FOLLOWING and REBALANCING.
+      enum: [GRID, DCA, MOMENTUM, TREND_FOLLOWING, REBALANCING, MEAN_REVERSION, BREAKOUT, INTRADAY, SWING, POSITIONAL, ARBITRAGE, STATISTICAL_ARBITRAGE, MARKET_MAKING, OPTIONS, NEWS_EVENT, FUNDING_RATE, MULTI_STRATEGY, AI_AUTONOMOUS, CUSTOM_RULES]
+    StrategyStatus:
+      type: string
+      enum: [DRAFT, VALIDATED, PAPER, SHADOW, APPROVED, SUSPENDED, RETIRED]
+    StrategyCreate:
+      type: object
+      required: [name, kind]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        kind: { $ref: '#/components/schemas/StrategyKind' }
+        description: { type: string, maxLength: 2000 }
+        natural_language: { type: string, maxLength: 4000, description: Plain-language description for AI-assisted drafting. The AI output is a typed specification that is validated before use. }
+        spec: { type: object, additionalProperties: true, description: Typed strategy specification (rules and parameters). }
+    Strategy:
+      type: object
+      required: [strategy_id, tenant_id, name, kind, status, created_by, created_at, versions]
+      properties:
+        strategy_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/StrategyKind' }
+        description: { type: string }
+        status: { $ref: '#/components/schemas/StrategyStatus' }
+        created_by: { $ref: '#/components/schemas/Id' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        draft_spec: { type: object, additionalProperties: true, nullable: true }
+        versions: { type: array, items: { $ref: '#/components/schemas/StrategyVersion' } }
+    StrategyPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Strategy' } }
+        next_cursor: { type: string, nullable: true }
+    StrategyVersionCreate:
+      type: object
+      required: [spec]
+      additionalProperties: false
+      properties:
+        spec: { type: object, additionalProperties: true }
+        change_note: { type: string, maxLength: 500 }
+    StrategyVersion:
+      type: object
+      description: Immutable. Any change to rules, parameters, model or data creates a new version that must be validated again.
+      required: [strategy_version_id, strategy_id, version, spec, spec_hash, sdk_version, created_by, created_at]
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        strategy_id: { $ref: '#/components/schemas/Id' }
+        version: { type: integer, minimum: 1 }
+        spec: { type: object, additionalProperties: true }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        sdk_version: { type: string }
+        change_note: { type: string }
+        created_by: { $ref: '#/components/schemas/Id' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    BacktestRequest:
+      type: object
+      required: [strategy_version_id, instrument_ids, from, to, initial_capital, cost_model_version, mode]
+      additionalProperties: false
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        instrument_ids: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Id' } }
+        from: { $ref: '#/components/schemas/Timestamp' }
+        to: { $ref: '#/components/schemas/Timestamp' }
+        initial_capital: { $ref: '#/components/schemas/Money' }
+        cost_model_version: { type: string }
+        mode: { type: string, enum: [SINGLE, WALK_FORWARD] }
+        walk_forward_folds: { type: integer, minimum: 2, maximum: 50, nullable: true }
+        holdout_from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: Start of the locked held-out period. Never used for tuning. }
+        seed: { type: integer, default: 0 }
+    BacktestMetrics:
+      type: object
+      description: Results after costs. Research estimates, not expected or guaranteed returns.
+      required: [net_pnl, gross_pnl, total_costs, max_drawdown_pct, trades]
+      properties:
+        net_pnl: { $ref: '#/components/schemas/Money' }
+        gross_pnl: { $ref: '#/components/schemas/Money' }
+        total_costs: { $ref: '#/components/schemas/Money' }
+        return_pct: { $ref: '#/components/schemas/DecimalString' }
+        benchmark_return_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        cash_return_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        max_drawdown_pct: { $ref: '#/components/schemas/DecimalString' }
+        sharpe: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        win_rate_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        trades: { type: integer }
+    Backtest:
+      type: object
+      x-carries-results: true
+      required: [backtest_id, status, request, created_at, simulated]
+      properties:
+        backtest_id: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELED] }
+        request: { $ref: '#/components/schemas/BacktestRequest' }
+        dataset_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        result_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Hash of the full result. Equal inputs must give an equal hash. }
+        in_sample: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true }
+        out_of_sample: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true }
+        attempts_before_this: { type: integer, description: 'Earlier backtests of this strategy, so tuning until it looks good is visible.' }
+        equity_curve_url: { type: string, nullable: true }
+        failure_reason: { type: string, nullable: true }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        simulated: { type: boolean }
+    ForecastRange:
+      type: object
+      required: [low, expected, high, horizon_seconds]
+      properties:
+        low: { $ref: '#/components/schemas/DecimalString' }
+        expected: { $ref: '#/components/schemas/DecimalString' }
+        high: { $ref: '#/components/schemas/DecimalString' }
+        horizon_seconds: { type: integer }
+    OpportunityCandidate:
+      type: object
+      description: A candidate VORO evaluated (Version 3.0 section 9.2). Holds no secrets or credentials.
+      x-carries-results: true
+      required: [candidate_id, decision_id, tenant_id, account_scope, strategy_version, instrument_ids, venue_ids, observation_time, expiry_time, policy_version, eligibility_status, decision_code, decision_reason, candidate_hash, trace_id, mode, simulated]
+      properties:
+        candidate_id: { $ref: '#/components/schemas/Id' }
+        decision_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        account_scope: { type: string }
+        strategy_version: { type: string }
+        instrument_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        venue_ids: { type: array, items: { type: string } }
+        side: { allOf: [{ $ref: '#/components/schemas/Side' }], nullable: true }
+        observation_time: { $ref: '#/components/schemas/Timestamp' }
+        expiry_time: { $ref: '#/components/schemas/Timestamp' }
+        feature_snapshot_id: { type: string, nullable: true }
+        model_version: { type: string, nullable: true }
+        assumptions_id: { type: string, nullable: true }
+        forecast_range: { allOf: [{ $ref: '#/components/schemas/ForecastRange' }], nullable: true }
+        gross_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        cost_breakdown: { allOf: [{ $ref: '#/components/schemas/CostBreakdown' }], nullable: true }
+        net_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Gross edge minus all estimated costs. }
+        conservative_net_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Net edge after the uncertainty adjustment. Compared with the strategy threshold. }
+        confidence: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        calibration_ref: { type: string, nullable: true }
+        liquidity_snapshot: { type: object, additionalProperties: true, nullable: true }
+        scenario_losses: { type: array, items: { $ref: '#/components/schemas/Money' } }
+        benchmark_ref: { type: string, nullable: true }
+        policy_version: { type: string }
+        eligibility_status: { type: string, enum: [ELIGIBLE, INELIGIBLE, UNKNOWN] }
+        validator_result: { type: string, enum: [ATTESTED, REJECTED, PENDING], nullable: true }
+        decision_code: { $ref: '#/components/schemas/DecisionCode' }
+        decision_reason: { $ref: '#/components/schemas/ReasonCode' }
+        reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        candidate_hash: { $ref: '#/components/schemas/Sha256' }
+        trace_id: { type: string }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
+    OpportunityPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/OpportunityCandidate' } }
+        next_cursor: { type: string, nullable: true }
+    ValidationAttestation:
+      type: object
+      description: The independent validator's verdict, bound to the exact candidate hash. It does not authorise risk.
+      required: [attestation_id, candidate_id, candidate_hash, validator_identity, checklist_version, result, reason_codes, attested_at, expires_at]
+      properties:
+        attestation_id: { $ref: '#/components/schemas/Id' }
+        candidate_id: { $ref: '#/components/schemas/Id' }
+        candidate_hash: { $ref: '#/components/schemas/Sha256' }
+        validator_identity: { type: string }
+        checklist_version: { type: string }
+        inputs_hash: { $ref: '#/components/schemas/Sha256' }
+        result: { type: string, enum: [ATTESTED, REJECTED] }
+        reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        attested_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+    DecisionEvidence:
+      type: object
+      x-carries-results: true
+      required: [candidate, plain_reason, simulated]
+      properties:
+        candidate: { $ref: '#/components/schemas/OpportunityCandidate' }
+        attestation: { allOf: [{ $ref: '#/components/schemas/ValidationAttestation' }], nullable: true }
+        risk_decision: { allOf: [{ $ref: '#/components/schemas/RiskDecision' }], nullable: true }
+        plain_reason: { type: string }
+        simulated: { type: boolean }
+    ExperimentProtocol:
+      type: object
+      description: Evaluation plan fixed before the run (Version 3.0 sections 8.2 and 25.1).
+      required: [strategy_version_id, baseline, primary_metric, holdout_from, holdout_to, min_days]
+      additionalProperties: false
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        baseline: { type: string, enum: [CASH, BUY_AND_HOLD, NO_TRADE] }
+        primary_metric: { type: string }
+        holdout_from: { $ref: '#/components/schemas/Timestamp' }
+        holdout_to: { $ref: '#/components/schemas/Timestamp' }
+        min_days: { type: integer, minimum: 30 }
+    ExperimentResult:
+      type: object
+      x-carries-results: true
+      required: [evaluation_id, protocol, protocol_hash, status, simulated]
+      properties:
+        evaluation_id: { $ref: '#/components/schemas/Id' }
+        protocol: { $ref: '#/components/schemas/ExperimentProtocol' }
+        protocol_hash: { $ref: '#/components/schemas/Sha256' }
+        status: { type: string, enum: [REGISTERED, RUNNING, AWAITING_SIGN_OFF, PASSED, FAILED] }
+        metrics: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true }
+        signed_off_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        simulated: { type: boolean }
+    PromotionRequest:
+      type: object
+      required: [strategy_version_id, spec_hash, target_status]
+      additionalProperties: false
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        target_status: { type: string, enum: [PAPER, SHADOW, APPROVED] }
+        evaluation_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+    PromotionApproval:
+      type: object
+      required: [promotion_id, strategy_version_id, spec_hash, target_status, status, requested_by]
+      properties:
+        promotion_id: { $ref: '#/components/schemas/Id' }
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        target_status: { type: string }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+        requested_by: { $ref: '#/components/schemas/Id' }
+        decided_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+x-events:
+  opportunity.candidate/v1:
+    description: A candidate was admitted. No automatic venue send.
+    payload: OpportunityCandidate
+    partition_key: decision_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  validation.attested/v1:
+    description: The independent validator attested or rejected a candidate.
+    payload: ValidationAttestation
+    partition_key: candidate_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  decision.abstained/v1:
+    description: VORO declined a candidate, with reason codes.
+    payload: OpportunityCandidate
+    partition_key: decision_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  signal.intent/v1:
+    description: A strategy or bot proposes an order intent. The order manager submits it to risk; nothing is sent to a venue from this event alone.
+    payload: OrderIntent
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  backtest.completed/v1:
+    description: A backtest finished.
+    payload: Backtest
+    partition_key: backtest_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true

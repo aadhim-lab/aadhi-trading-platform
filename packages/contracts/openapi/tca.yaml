@@ -1,0 +1,111 @@
+# Owner: services/tca (WP-08). Transaction cost analysis (Version 3.0 section 28.2).
+# Sign convention: a positive cost is adverse relative to the benchmark.
+paths:
+  /v1/tca/orders/{order_id}:
+    get:
+      operationId: getOrderTca
+      summary: Cost analysis for one order or imported trade group.
+      x-phase: beta
+      x-req: [V3-13.15]
+      parameters: [{ name: order_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Cost analysis., content: { application/json: { schema: { $ref: '#/components/schemas/TcaReport' } } } }
+  /v1/tca/summary:
+    get:
+      operationId: getTcaSummary
+      summary: Cost summary over a period, grouped only into comparable cohorts.
+      x-phase: beta
+      parameters:
+        - { name: account_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: from, in: query, required: false, schema: { $ref: '#/components/schemas/Timestamp' } }
+        - { name: to, in: query, required: false, schema: { $ref: '#/components/schemas/Timestamp' } }
+      responses:
+        '200': { description: Summary., content: { application/json: { schema: { $ref: '#/components/schemas/TcaSummary' } } } }
+components:
+  schemas:
+    CostBreakdown:
+      type: object
+      description: Explicit costs. Each component appears once; spread is never double-counted inside slippage.
+      required: [currency, total]
+      properties:
+        currency: { $ref: '#/components/schemas/Currency' }
+        brokerage: { $ref: '#/components/schemas/DecimalString' }
+        exchange_fees: { $ref: '#/components/schemas/DecimalString' }
+        taxes: { $ref: '#/components/schemas/DecimalString' }
+        stamp_duty: { $ref: '#/components/schemas/DecimalString' }
+        regulatory_fees: { $ref: '#/components/schemas/DecimalString' }
+        spread: { $ref: '#/components/schemas/DecimalString' }
+        slippage: { $ref: '#/components/schemas/DecimalString' }
+        funding: { $ref: '#/components/schemas/DecimalString' }
+        fx: { $ref: '#/components/schemas/DecimalString' }
+        total: { $ref: '#/components/schemas/DecimalString' }
+        fee_schedule_version: { type: string }
+    TcaStage:
+      type: string
+      description: Pre-trade forecast, execution-time observation and reconciled post-trade cost are kept separate.
+      enum: [PRE_TRADE_ESTIMATE, EXECUTION_OBSERVED, POST_TRADE_RECONCILED]
+    TcaCoverage:
+      type: string
+      description: FULL_SHORTFALL needs order intent and timestamps. Imports without them give FILL_ONLY.
+      enum: [FULL_SHORTFALL, FILL_ONLY, INSUFFICIENT_DATA]
+    TcaReport:
+      type: object
+      x-carries-results: true
+      required: [tca_id, subject_id, account_id, stage, coverage, side, intended_quantity, executed_quantity, explicit_costs, calculated_at, model_version, simulated]
+      properties:
+        tca_id: { $ref: '#/components/schemas/Id' }
+        subject_id: { type: string, description: Order ID or imported trade group. }
+        account_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        stage: { $ref: '#/components/schemas/TcaStage' }
+        coverage: { $ref: '#/components/schemas/TcaCoverage' }
+        side: { $ref: '#/components/schemas/Side' }
+        intended_quantity: { $ref: '#/components/schemas/DecimalString' }
+        executed_quantity: { $ref: '#/components/schemas/DecimalString' }
+        fill_vwap: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        reference_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        reference_kind: { type: string, enum: [ARRIVAL_MID, ARRIVAL_LAST, DECISION_PRICE, DAY_VWAP, NONE] }
+        horizon_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        arrival_slippage: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 's × q × (P − B). Filled part only.' }
+        opportunity_cost: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 's × (Q − q) × (H − B). Unfilled part only.' }
+        explicit_costs: { $ref: '#/components/schemas/CostBreakdown' }
+        implementation_shortfall: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        implementation_shortfall_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        absences: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Reason for each figure that could not be calculated. }
+        calculated_at: { $ref: '#/components/schemas/Timestamp' }
+        model_version: { type: string }
+        supersedes_tca_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        simulated: { type: boolean }
+    TcaCohort:
+      type: object
+      required: [cohort, orders, fill_rate]
+      properties:
+        cohort: { type: string, description: 'Comparable group, for example instrument class, side and size band.' }
+        orders: { type: integer }
+        fill_rate: { $ref: '#/components/schemas/DecimalString' }
+        average_shortfall_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        total_explicit_costs: { $ref: '#/components/schemas/Money' }
+    TcaSummary:
+      type: object
+      x-carries-results: true
+      required: [account_id, cohorts, denominator_policy, simulated]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        cohorts: { type: array, items: { $ref: '#/components/schemas/TcaCohort' } }
+        denominator_policy: { type: string, description: 'How orders are counted. Zero-fill orders stay in the denominator.' }
+        simulated: { type: boolean }
+x-events:
+  tca.calculated/v1:
+    description: A cost analysis was calculated.
+    payload: TcaReport
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  tca.revised/v1:
+    description: A cost analysis was superseded, for example after reconciliation.
+    payload: TcaReport
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true

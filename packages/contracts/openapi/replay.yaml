@@ -1,0 +1,59 @@
+# Owner: services/replay (WP-11). Replay workers have no order access and no venue credentials.
+paths:
+  /v1/replays:
+    post:
+      operationId: createReplay
+      summary: Replay a stored decision. Evidence replay is in the beta; counterfactual replay is Phase 2.
+      x-phase: beta
+      x-req: [V3-13.15]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ReplayRequest' } } } }
+      responses:
+        '202': { description: Replay queued., content: { application/json: { schema: { $ref: '#/components/schemas/ScenarioJob' } } } }
+  /v1/replays/{replay_id}:
+    get:
+      operationId: getReplay
+      summary: Replay status and outcome.
+      x-phase: beta
+      parameters: [{ name: replay_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Replay., content: { application/json: { schema: { $ref: '#/components/schemas/ScenarioJob' } } } }
+components:
+  schemas:
+    ReplayType:
+      type: string
+      description: EVIDENCE re-checks the original decision with the stored inputs. COUNTERFACTUAL tests an alternative using only inputs available at the time.
+      enum: [EVIDENCE, COUNTERFACTUAL]
+    ReplayRequest:
+      type: object
+      required: [decision_id, replay_type]
+      additionalProperties: false
+      properties:
+        decision_id: { $ref: '#/components/schemas/Id' }
+        replay_type: { $ref: '#/components/schemas/ReplayType' }
+        alternative_artifact_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        seed: { type: integer, default: 0 }
+    ScenarioJob:
+      type: object
+      x-carries-results: true
+      required: [replay_id, decision_id, replay_type, status, input_manifest_hash, created_at, simulated]
+      properties:
+        replay_id: { $ref: '#/components/schemas/Id' }
+        decision_id: { $ref: '#/components/schemas/Id' }
+        replay_type: { $ref: '#/components/schemas/ReplayType' }
+        status: { type: string, enum: [QUEUED, RUNNING, MATCHED, MISMATCHED, UNVERIFIABLE, FAILED] }
+        unverifiable_reason: { allOf: [{ $ref: '#/components/schemas/AbsenceReason' }], nullable: true }
+        input_manifest_hash: { $ref: '#/components/schemas/Sha256' }
+        original_decision_code: { allOf: [{ $ref: '#/components/schemas/DecisionCode' }], nullable: true }
+        replayed_decision_code: { allOf: [{ $ref: '#/components/schemas/DecisionCode' }], nullable: true }
+        seed: { type: integer }
+        hypothetical_outcome: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Counterfactual estimate. Never a realised result or a missed loss. }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        simulated: { type: boolean }
+x-events:
+  replay.completed/v1:
+    description: A replay finished. Has no exposure side effects.
+    payload: ScenarioJob
+    partition_key: decision_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true

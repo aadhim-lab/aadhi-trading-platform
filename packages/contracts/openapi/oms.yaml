@@ -1,0 +1,300 @@
+# Owner: services/oms (WP-13 order manager and paper venue routing, WP-15 and WP-16 bot runtime).
+# The only venue adapter is adapters/paper. No code path reaches a real order endpoint.
+paths:
+  /v1/orders/preview:
+    post:
+      operationId: previewOrder
+      summary: Cost and risk preview for an order. Reserves nothing and sends nothing.
+      x-phase: beta
+      x-req: [V3-13.08]
+      x-idempotent: false
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderRequest' } } } }
+      responses:
+        '200': { description: Preview., content: { application/json: { schema: { $ref: '#/components/schemas/OrderPreview' } } } }
+  /v1/orders:
+    get:
+      operationId: listOrders
+      summary: Orders, newest first.
+      x-phase: beta
+      parameters:
+        - { name: account_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: state, in: query, required: false, schema: { $ref: '#/components/schemas/OrderState' } }
+        - { name: bot_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Orders., content: { application/json: { schema: { $ref: '#/components/schemas/OrderPage' } } } }
+    post:
+      operationId: submitOrder
+      summary: Submit an order intent. Accepted intents go to risk, then to the paper venue.
+      x-phase: beta
+      x-req: [V3-13.08]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderRequest' } } } }
+      responses:
+        '202':
+          description: Intent accepted for processing. Poll the order or subscribe to the stream for its state.
+          headers: { X-Aadhi-Simulated: { $ref: '#/components/headers/X-Aadhi-Simulated' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+  /v1/orders/{order_id}:
+    get:
+      operationId: getOrder
+      summary: Order state with fills.
+      x-phase: beta
+      x-req: [V3-13.09]
+      parameters: [{ name: order_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Order., content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+  /v1/orders/{order_id}/cancel:
+    post:
+      operationId: cancelOrder
+      summary: Request cancellation. The order shows CANCEL_PENDING until the venue confirms.
+      x-phase: beta
+      x-req: [V3-13.09]
+      parameters: [{ name: order_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '202': { description: Cancel requested., content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+  /v1/orders/{order_id}/replace:
+    post:
+      operationId: replaceOrder
+      summary: Change price or quantity. Always a new risk check.
+      x-phase: beta
+      x-req: [V3-13.10]
+      parameters: [{ name: order_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderReplace' } } } }
+      responses:
+        '202': { description: Replace requested., content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+  /v1/bots:
+    get:
+      operationId: listBots
+      summary: Bots in the tenant with their live status.
+      x-phase: beta
+      parameters:
+        - { name: account_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Bots., content: { application/json: { schema: { $ref: '#/components/schemas/BotPage' } } } }
+    post:
+      operationId: createBot
+      summary: Create a bot from an immutable strategy version and a mandate. Runs on the server.
+      x-phase: beta
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/BotCreate' } } } }
+      responses:
+        '201': { description: Bot created in STOPPED state., content: { application/json: { schema: { $ref: '#/components/schemas/Bot' } } } }
+  /v1/bots/{bot_id}:
+    get:
+      operationId: getBot
+      summary: One bot with status, schedule and recent activity.
+      x-phase: beta
+      parameters: [{ name: bot_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Bot., content: { application/json: { schema: { $ref: '#/components/schemas/Bot' } } } }
+  /v1/bots/{bot_id}/{action}:
+    post:
+      operationId: controlBot
+      summary: Start, pause, resume or stop a bot. Stop cancels its resting orders.
+      x-phase: beta
+      parameters:
+        - { name: bot_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [start, pause, resume, stop] } }
+      responses:
+        '200': { description: Bot after the action., content: { application/json: { schema: { $ref: '#/components/schemas/Bot' } } } }
+components:
+  schemas:
+    OrderType:
+      type: string
+      enum: [MARKET, LIMIT, STOP, STOP_LIMIT]
+    TimeInForce:
+      type: string
+      enum: [DAY, GTC, IOC, FOK]
+    OrderState:
+      type: string
+      description: Order lifecycle (Version 3.0 section 10.1). UNKNOWN means the submission outcome is ambiguous and must be reconciled, never resent blindly.
+      enum: [CREATED, RISK_REJECTED, APPROVED, SUBMITTING, ACKNOWLEDGED, WORKING, PARTIALLY_FILLED, FILLED, CANCEL_PENDING, REPLACE_PENDING, CANCELED, REJECTED, EXPIRED, UNKNOWN]
+    IntentSource:
+      type: string
+      enum: [MANUAL, AI_ASSISTED, BOT, REBALANCE]
+    OrderRequest:
+      type: object
+      description: What a client sends. The tenant comes from the token.
+      required: [account_id, instrument_id, side, type, quantity, time_in_force, client_order_id]
+      additionalProperties: false
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        side: { $ref: '#/components/schemas/Side' }
+        type: { $ref: '#/components/schemas/OrderType' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        limit_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        stop_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        time_in_force: { $ref: '#/components/schemas/TimeInForce' }
+        client_order_id: { type: string, minLength: 8, maxLength: 64, pattern: '^[A-Za-z0-9_\-]+$', description: Unique per account. Protects against duplicate orders. }
+        decision_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: 'The VORO decision this order follows, for AI-assisted orders.' }
+    OrderIntent:
+      type: object
+      description: The exact intent that risk checks and the order manager persists (Version 3.0 section 10.1). `intent_hash` is the SHA-256 of the canonical JSON of every other field.
+      required: [intent_id, tenant_id, account_id, instrument_id, side, type, quantity, time_in_force, client_order_id, source, mode, decision_time, expires_at, intent_hash]
+      additionalProperties: false
+      properties:
+        intent_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        side: { $ref: '#/components/schemas/Side' }
+        type: { $ref: '#/components/schemas/OrderType' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        limit_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        stop_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        time_in_force: { $ref: '#/components/schemas/TimeInForce' }
+        client_order_id: { type: string }
+        source: { $ref: '#/components/schemas/IntentSource' }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        strategy_version_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        bot_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        mandate_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        decision_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        replaces_order_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        decision_time: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+        intent_hash: { $ref: '#/components/schemas/Sha256' }
+    OrderReplace:
+      type: object
+      additionalProperties: false
+      properties:
+        quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        limit_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        stop_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+    OrderPreview:
+      type: object
+      x-carries-results: true
+      required: [estimated_notional, estimated_costs, risk_checks, would_be_accepted, quote_stale, mode, simulated]
+      properties:
+        estimated_notional: { $ref: '#/components/schemas/Money' }
+        estimated_costs: { $ref: '#/components/schemas/CostBreakdown' }
+        risk_checks: { type: array, items: { $ref: '#/components/schemas/RiskCheck' } }
+        would_be_accepted: { type: boolean }
+        reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        quote_stale: { type: boolean }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
+    Fill:
+      type: object
+      description: One execution. Unique by venue, account and venue_execution_id.
+      x-carries-results: true
+      required: [fill_id, order_id, account_id, instrument_id, venue, venue_execution_id, side, quantity, price, fees, executed_at, simulated]
+      properties:
+        fill_id: { $ref: '#/components/schemas/Id' }
+        order_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        venue: { type: string, example: PAPER }
+        venue_execution_id: { type: string }
+        side: { $ref: '#/components/schemas/Side' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        price: { $ref: '#/components/schemas/Money' }
+        fees: { $ref: '#/components/schemas/CostBreakdown' }
+        liquidity: { type: string, enum: [MAKER, TAKER, UNKNOWN] }
+        executed_at: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
+    Order:
+      type: object
+      description: Unique by account and client_order_id.
+      x-carries-results: true
+      required: [order_id, account_id, intent, state, filled_quantity, remaining_quantity, venue, created_at, updated_at, state_sequence, mode, simulated]
+      properties:
+        order_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        intent: { $ref: '#/components/schemas/OrderIntent' }
+        state: { $ref: '#/components/schemas/OrderState' }
+        reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        risk_decision_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        filled_quantity: { $ref: '#/components/schemas/DecimalString' }
+        remaining_quantity: { $ref: '#/components/schemas/DecimalString' }
+        average_fill_price: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        venue: { type: string, example: PAPER }
+        venue_order_id: { type: string, nullable: true }
+        fills: { type: array, items: { $ref: '#/components/schemas/Fill' } }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+        state_sequence: { type: integer, minimum: 0, description: Increases by one on every state change. }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
+    OrderPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        next_cursor: { type: string, nullable: true }
+    BotState:
+      type: string
+      enum: [STOPPED, STARTING, RUNNING, PAUSED, HALTED, ERROR]
+    BotSchedule:
+      type: object
+      description: When the bot may act. Crypto bots may run 24x7; equity bots follow the instrument calendar.
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [CONTINUOUS, INTERVAL, CRON, MARKET_HOURS] }
+        interval_seconds: { type: integer, minimum: 1, nullable: true }
+        cron: { type: string, nullable: true }
+        timezone: { type: string, default: Asia/Kolkata }
+    BotCreate:
+      type: object
+      required: [name, account_id, strategy_version_id, mandate_id, instrument_ids, schedule]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        account_id: { $ref: '#/components/schemas/Id' }
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        mandate_id: { $ref: '#/components/schemas/Id' }
+        instrument_ids: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Id' } }
+        schedule: { $ref: '#/components/schemas/BotSchedule' }
+        parameters: { type: object, additionalProperties: true, description: Bounded parameters allowed by the strategy version. }
+    Bot:
+      type: object
+      x-carries-results: true
+      required: [bot_id, name, account_id, kind, strategy_version_id, mandate_id, instrument_ids, schedule, state, created_at, mode, simulated]
+      properties:
+        bot_id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        account_id: { $ref: '#/components/schemas/Id' }
+        kind: { $ref: '#/components/schemas/StrategyKind' }
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        mandate_id: { $ref: '#/components/schemas/Id' }
+        instrument_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        schedule: { $ref: '#/components/schemas/BotSchedule' }
+        parameters: { type: object, additionalProperties: true }
+        state: { $ref: '#/components/schemas/BotState' }
+        state_reason: { type: string, nullable: true }
+        last_heartbeat_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        last_decision_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        open_orders: { type: integer }
+        realized_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
+    BotPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Bot' } }
+        next_cursor: { type: string, nullable: true }
+x-events:
+  order.state/v1:
+    description: An order changed state.
+    payload: Order
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  trade.fill/v1:
+    description: A fill was recorded. Deduplicated by venue, account and venue_execution_id.
+    payload: Fill
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  bot.state/v1:
+    description: A bot changed state or sent a heartbeat.
+    payload: Bot
+    partition_key: bot_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true

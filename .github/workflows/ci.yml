@@ -1,0 +1,166 @@
+# What runs on every pull request and on main (docs/adr/0009-ci-pipeline.md).
+# Nothing here deploys. Deployment, image signing and mobile builds are added by WP-03 and WP-18.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.11.32"
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.28.0"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: false
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: uv sync --all-packages --frozen
+      - run: pnpm install --frozen-lockfile
+      - name: Check contract rules and lint the bundle
+        run: make contracts-check
+      - name: Generate Python, TypeScript and Dart code
+        run: make contracts
+      - name: Nothing generated is committed and the tree is clean
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+      - name: Analyze the generated Dart client
+        run: cd packages/contracts/dist/dart && dart pub get && dart analyze --no-fatal-warnings
+      - name: No breaking change to the published contract
+        if: github.event_name == 'pull_request'
+        run: tools/contract-breaking-check.sh "origin/${{ github.base_ref }}"
+
+  python:
+    name: Python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync --all-packages --frozen
+      - run: uv run python packages/contracts/scripts/generate.py python
+      - name: Lint and format
+        run: make lint
+      - name: Type check
+        run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py services adapters
+      - name: Tests and repository guards
+        run: uv run pytest --junitxml=test-results/python.xml
+      - name: Contract operations built per service
+        run: uv run python tools/conformance.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-test-results-${{ github.sha }}
+          path: test-results/
+          retention-days: 30
+
+  typescript:
+    name: TypeScript
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: uv sync --all-packages --frozen
+      - run: pnpm install --frozen-lockfile
+      - run: uv run python packages/contracts/scripts/generate.py ts
+      - run: pnpm -r --if-present run typecheck
+      - run: pnpm -r --if-present run test
+
+  dart:
+    name: Dart
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Exact-money package against the shared vectors
+        working-directory: packages/sdk/dart
+        run: |
+          dart pub get
+          dart format --line-length 100 --output none --set-exit-if-changed .
+          dart analyze --fatal-infos
+          dart test
+
+  security:
+    name: Security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secret scan of the full history
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 \
+            detect --source /repo --redact --no-banner --exit-code 1
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Python dependency audit
+        # Reports known vulnerabilities. Not blocking yet, so a new advisory in an unrelated
+        # package cannot stop seven threads at once; WP-20 makes it blocking for release.
+        continue-on-error: true
+        run: |
+          uv export --frozen --all-packages --no-emit-workspace --no-hashes -o /tmp/requirements.txt
+          uvx pip-audit==2.7.3 -r /tmp/requirements.txt --disable-pip
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - name: JavaScript dependency audit
+        continue-on-error: true
+        run: pnpm audit --audit-level high
