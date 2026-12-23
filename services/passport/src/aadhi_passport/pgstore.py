@@ -1,0 +1,287 @@
+"""The permanent Passport store: PostgreSQL, following ``migrations/0001_passport.sql``.
+
+Every statement runs in a transaction scoped to the caller's tenant with the shared helper
+(``aadhi_sdk.db``, ADR 0005), so row-level security applies to every read and write.
+
+An append locks the decision's row in ``decision_heads`` first. The event, the record of
+its idempotency key and its bus envelope are then written in that one transaction: all
+three are kept, or none is. If anything fails, including the signing itself, the
+transaction is rolled back and no signed event exists.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import psycopg
+from aadhi_sdk.db import Connection, Database
+from aadhi_sdk.errors import ApiError
+from psycopg import errors as pg_errors
+
+from aadhi_passport.store import (
+    BuildEvent,
+    Event,
+    IdempotencyMismatch,
+    StoredExport,
+    StoreUnavailable,
+)
+
+__all__ = ["PostgresPassportStore"]
+
+
+def _text(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+@contextmanager
+def _store_errors() -> Iterator[None]:
+    """Report every database fault as ``StoreUnavailable``; let everything else through."""
+    try:
+        yield
+    except psycopg.Error as exc:
+        raise StoreUnavailable(type(exc).__name__) from exc
+    except ApiError as exc:
+        # The shared helper reports a lost or exhausted connection this way.
+        if isinstance(exc.__cause__, psycopg.Error | TimeoutError):
+            raise StoreUnavailable(type(exc.__cause__).__name__) from exc
+        raise
+
+
+class PostgresPassportStore:
+    """Keeps events, exports and the outbox in the service's own PostgreSQL schema."""
+
+    def __init__(self, database: Database) -> None:
+        self._db = database
+
+    async def close(self) -> None:
+        await self._db.close()
+
+    async def ping(self) -> bool:
+        try:
+            return await self._db.ping()
+        except Exception:
+            return False
+
+    # -- events ----------------------------------------------------------------------
+
+    @staticmethod
+    async def _chain(conn: Connection, tenant_id: str, decision_id: str) -> list[Event]:
+        rows = await (
+            await conn.execute(
+                "SELECT event FROM passport.passport_events "
+                "WHERE tenant_id = %s AND decision_id = %s ORDER BY sequence",
+                [tenant_id, decision_id],
+            )
+        ).fetchall()
+        return [json.loads(row["event"]) for row in rows]
+
+    async def events(self, tenant_id: str, decision_id: str) -> list[Event]:
+        with _store_errors():
+            async with self._db.tenant(tenant_id) as conn:
+                return await self._chain(conn, tenant_id, decision_id)
+
+    async def append(
+        self,
+        tenant_id: str,
+        decision_id: str,
+        *,
+        idempotency_key: str,
+        request_hash: str,
+        build: BuildEvent,
+    ) -> Event:
+        with _store_errors():
+            async with self._db.tenant(tenant_id) as conn:
+                # Take the decision's lock. Every other writer to this decision waits here,
+                # so the chain read below is the chain this event is appended to.
+                await conn.execute(
+                    "INSERT INTO passport.decision_heads (tenant_id, decision_id, next_sequence) "
+                    "VALUES (%s, %s, 0) ON CONFLICT DO NOTHING",
+                    [tenant_id, decision_id],
+                )
+                head = await (
+                    await conn.execute(
+                        "SELECT next_sequence FROM passport.decision_heads "
+                        "WHERE tenant_id = %s AND decision_id = %s FOR UPDATE",
+                        [tenant_id, decision_id],
+                    )
+                ).fetchone()
+                seen = await (
+                    await conn.execute(
+                        "SELECT r.request_hash, e.event FROM passport.append_requests r "
+                        "JOIN passport.passport_events e USING (tenant_id, decision_id, sequence) "
+                        "WHERE r.tenant_id = %s AND r.idempotency_key = %s",
+                        [tenant_id, idempotency_key],
+                    )
+                ).fetchone()
+                if seen is not None:
+                    if seen["request_hash"] != request_hash:
+                        raise IdempotencyMismatch
+                    stored: Event = json.loads(seen["event"])
+                    return stored
+
+                chain = await self._chain(conn, tenant_id, decision_id)
+                if head is None or head["next_sequence"] != len(chain):
+                    raise StoreUnavailable("the decision's head does not match its events")
+                event, envelope = build(tuple(chain))
+                sequence = event["sequence"]
+                if sequence != len(chain):
+                    raise RuntimeError("an event must take the next sequence number")
+
+                await conn.execute(
+                    "INSERT INTO passport.passport_events (tenant_id, decision_id, sequence, "
+                    "event_type, event_time, knowledge_time, event_hash, previous_hash, "
+                    "signing_key_id, event) "
+                    "VALUES (%s, %s, %s, %s, %s::timestamptz, %s::timestamptz, %s, %s, %s, %s)",
+                    [
+                        tenant_id,
+                        decision_id,
+                        sequence,
+                        event["event_type"],
+                        event["event_time"],
+                        event["knowledge_time"],
+                        event["event_hash"],
+                        event["previous_hash"],
+                        event["signing_key_id"],
+                        _text(event),
+                    ],
+                )
+                await conn.execute(
+                    "UPDATE passport.decision_heads SET next_sequence = %s, head_hash = %s "
+                    "WHERE tenant_id = %s AND decision_id = %s",
+                    [sequence + 1, event["event_hash"], tenant_id, decision_id],
+                )
+                try:
+                    async with conn.transaction():
+                        await conn.execute(
+                            "INSERT INTO passport.append_requests "
+                            "(tenant_id, idempotency_key, request_hash, decision_id, sequence) "
+                            "VALUES (%s, %s, %s, %s, %s)",
+                            [tenant_id, idempotency_key, request_hash, decision_id, sequence],
+                        )
+                except pg_errors.UniqueViolation:
+                    # The key was used at the same moment for another decision, which is a
+                    # different request. Nothing of this one is kept.
+                    raise IdempotencyMismatch from None
+                await conn.execute(
+                    "INSERT INTO passport.outbox (tenant_id, decision_id, sequence, envelope) "
+                    "VALUES (%s, %s, %s, %s)",
+                    [tenant_id, decision_id, sequence, _text(envelope)],
+                )
+                return event
+
+    async def outbox(self, tenant_id: str) -> list[dict[str, Any]]:
+        with _store_errors():
+            async with self._db.tenant(tenant_id) as conn:
+                rows = await (
+                    await conn.execute(
+                        "SELECT envelope FROM passport.outbox "
+                        "WHERE tenant_id = %s AND published_at IS NULL ORDER BY outbox_id",
+                        [tenant_id],
+                    )
+                ).fetchall()
+                return [json.loads(row["envelope"]) for row in rows]
+
+    # -- exports ---------------------------------------------------------------------
+
+    @staticmethod
+    async def _load_export(conn: Connection, tenant_id: str, row: dict[str, Any]) -> StoredExport:
+        files = await (
+            await conn.execute(
+                "SELECT export_format, media_type, content FROM passport.export_files "
+                "WHERE tenant_id = %s AND export_id = %s",
+                [tenant_id, row["export_id"]],
+            )
+        ).fetchall()
+        return StoredExport(
+            tenant_id=tenant_id,
+            record=json.loads(row["record"]),
+            files={f["export_format"]: bytes(f["content"]) for f in files},
+            media_types={f["export_format"]: f["media_type"] for f in files},
+        )
+
+    @classmethod
+    async def _find_export(
+        cls, conn: Connection, tenant_id: str, idempotency_key: str, request_hash: str
+    ) -> StoredExport | None:
+        row = await (
+            await conn.execute(
+                "SELECT export_id, request_hash, record FROM passport.exports "
+                "WHERE tenant_id = %s AND idempotency_key = %s",
+                [tenant_id, idempotency_key],
+            )
+        ).fetchone()
+        if row is None:
+            return None
+        if row["request_hash"] != request_hash:
+            raise IdempotencyMismatch
+        return await cls._load_export(conn, tenant_id, row)
+
+    async def save_export(
+        self, export: StoredExport, *, idempotency_key: str, request_hash: str
+    ) -> StoredExport:
+        record = export.record
+        with _store_errors():
+            async with self._db.tenant(export.tenant_id) as conn:
+                try:
+                    async with conn.transaction():
+                        await conn.execute(
+                            "INSERT INTO passport.exports (tenant_id, export_id, decision_id, "
+                            "idempotency_key, request_hash, record, created_by, created_at, "
+                            "expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::timestamptz, "
+                            "%s::timestamptz)",
+                            [
+                                export.tenant_id,
+                                record["export_id"],
+                                record["decision_id"],
+                                idempotency_key,
+                                request_hash,
+                                _text(record),
+                                record["created_by"],
+                                record["created_at"],
+                                record.get("expires_at"),
+                            ],
+                        )
+                except pg_errors.UniqueViolation:
+                    # The same key was saved a moment ago: that export is the answer.
+                    existing = await self._find_export(
+                        conn, export.tenant_id, idempotency_key, request_hash
+                    )
+                    if existing is None:
+                        raise StoreUnavailable("export identifier already in use") from None
+                    return existing
+                for name, content in export.files.items():
+                    await conn.execute(
+                        "INSERT INTO passport.export_files "
+                        "(tenant_id, export_id, export_format, media_type, content) "
+                        "VALUES (%s, %s, %s, %s, %s)",
+                        [
+                            export.tenant_id,
+                            record["export_id"],
+                            name,
+                            export.media_types[name],
+                            content,
+                        ],
+                    )
+                return export
+
+    async def find_export(
+        self, tenant_id: str, *, idempotency_key: str, request_hash: str
+    ) -> StoredExport | None:
+        with _store_errors():
+            async with self._db.tenant(tenant_id) as conn:
+                return await self._find_export(conn, tenant_id, idempotency_key, request_hash)
+
+    async def get_export(self, tenant_id: str, export_id: str) -> StoredExport | None:
+        with _store_errors():
+            async with self._db.tenant(tenant_id) as conn:
+                row = await (
+                    await conn.execute(
+                        "SELECT export_id, record FROM passport.exports "
+                        "WHERE tenant_id = %s AND export_id = %s",
+                        [tenant_id, export_id],
+                    )
+                ).fetchone()
+                return None if row is None else await self._load_export(conn, tenant_id, row)

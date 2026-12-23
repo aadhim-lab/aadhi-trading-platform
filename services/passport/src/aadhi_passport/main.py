@@ -10,18 +10,34 @@ from pathlib import Path
 from typing import Any
 
 from aadhi_sdk.auth import TokenVerifier
+from aadhi_sdk.db import database_from_env
 from aadhi_sdk.service import create_service
+from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
 
 from aadhi_passport import __version__
 from aadhi_passport.api import IDEMPOTENCY_EXEMPT, build_router
 from aadhi_passport.keys import KeyRing, SigningKey, load_keys
+from aadhi_passport.pgstore import PostgresPassportStore
 from aadhi_passport.service import PassportService
 from aadhi_passport.signer import Signer
-from aadhi_passport.store import InMemoryPassportStore, PassportStore
+from aadhi_passport.store import InMemoryPassportStore, PassportStore, UnavailableStore
 
 SERVICE = "passport"
 BRAND_FILE_ENV = "AADHI_BRAND_FILE"
+_LOCAL_ENVIRONMENTS = {"development", "test"}
+
+
+def _default_store() -> PassportStore:
+    """PostgreSQL when ``AADHI_DATABASE_URL`` is set. Without it, memory is allowed in
+    development and tests only; anywhere else the service refuses to keep evidence it
+    would lose at the next restart."""
+    database = database_from_env(SERVICE)
+    if database is not None:
+        return PostgresPassportStore(database)
+    if os.environ.get("AADHI_ENV", "development") in _LOCAL_ENVIRONMENTS:
+        return InMemoryPassportStore()
+    return UnavailableStore()
 
 
 def _load_brand() -> dict[str, Any]:
@@ -43,11 +59,12 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
-    """Build the app. With no arguments it reads its key from the environment
-    (``aadhi_passport.keys``) and keeps events in memory, which suits development only."""
+    """Build the app. With no arguments it reads its signing key (``aadhi_passport.keys``),
+    its database (``AADHI_DATABASE_URL``) and the token key set (``AADHI_AUTH_JWKS_URL``)
+    from the environment."""
     if keys is None:
         signing_key, keys = load_keys()
-    passport_store = store or InMemoryPassportStore()
+    passport_store = store or _default_store()
     signer = Signer(signing_key) if signing_key is not None else None
     options: dict[str, Any] = {"clock": clock} if clock is not None else {}
     service = PassportService(passport_store, signer, keys, brand=_load_brand(), **options)
@@ -60,10 +77,13 @@ def create_app(
         version=__version__,
         routers=[build_router(service)],
         readiness_checks={"store": passport_store.ping, "signing_key": signing_key_ready},
-        token_verifier=token_verifier,
+        token_verifier=token_verifier or verifier_from_env(),
     )
     app.state.idempotency_exempt_paths = IDEMPOTENCY_EXEMPT
     app.state.passport = service
+    close = getattr(passport_store, "close", None)
+    if close is not None:
+        app.router.on_shutdown.append(close)
     return app
 
 
