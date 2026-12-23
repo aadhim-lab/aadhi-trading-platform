@@ -88,9 +88,6 @@ export function DecisionScreen({ decisionId }: { decisionId: string }) {
                 <span className="num text-xs break-all">{data.decision_id}</span>
               </Item>
             </dl>
-            <Link href={`/assistant?decision=${data.decision_id}`} className="mt-3 inline-block text-sm font-medium text-accent-text hover:underline">
-              Ask the assistant to explain it
-            </Link>
           </Card>
           <SignedRecordCard decisionId={decisionId} />
           {manual ? null : <ReplayCard decisionId={decisionId} />}

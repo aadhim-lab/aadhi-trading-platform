@@ -11,12 +11,9 @@ import { MODE, ROLE, copy } from "@/lib/copy";
 import { formatDateTime } from "@/lib/format";
 import { useIdempotencyKey } from "@/lib/api";
 import { useMe, useRevokeSession, useSessions } from "@/lib/queries";
-import { OVERSIGHT } from "@/lib/roles";
 import type { Theme } from "@/lib/theme";
-import { UsageCard } from "./usage";
 
 export function SettingsScreen({ theme }: { theme: Theme }) {
-  const roles = useMe().data?.membership.roles ?? [];
   return (
     <>
       <PageHeader title={copy.settings} />
@@ -26,7 +23,6 @@ export function SettingsScreen({ theme }: { theme: Theme }) {
           <ThemeToggle initial={theme} />
         </Card>
         <SessionsCard />
-        {roles.some((role) => OVERSIGHT.includes(role)) ? <UsageCard /> : null}
         <Card title="About">
           <p className="text-sm leading-relaxed text-fg-muted">{brand.legalNotice}</p>
         </Card>

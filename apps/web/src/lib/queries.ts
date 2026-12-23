@@ -1041,45 +1041,14 @@ export function useAlerts(status: Schemas["AlertStatus"] | "") {
   });
 }
 
-/** Prices this person asked to watch that were reached. Kept under "alerts", because the live hint for both is the same. */
-export function usePriceNotices(status: Schemas["AlertStatus"] | "") {
-  const api = useApi();
-  return useInfiniteQuery({
-    queryKey: ["alerts", "notices", status] as const,
-    initialPageParam: null as string | null,
-    getNextPageParam: (page: Schemas["PriceNoticePage"]) => page.next_cursor ?? null,
-    refetchInterval: LIVE_MS,
-    queryFn: async ({ pageParam, signal }) =>
-      unwrap(
-        await api.GET("/v1/price-notices", {
-          params: { query: { limit: 25, ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) } },
-          signal,
-        }),
-      ),
-  });
-}
-
-export function useAcknowledgeNotice() {
-  const api = useApi();
-  const queries = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ noticeId, key }: { noticeId: string; key: string }) =>
-      unwrap(await api.POST("/v1/price-notices/{notice_id}/acknowledge", { params: { path: { notice_id: noticeId }, header: { "Idempotency-Key": key } } })),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["alerts"] }),
-  });
-}
-
-/** How many open alerts and reached prices wait to be seen. Without both answers there is no number. */
+/** How many open alerts nobody has seen yet. */
 export function useAlertCount() {
   const api = useApi();
   return useQuery({
     queryKey: ["alerts", "count"] as const,
     refetchInterval: LIVE_MS,
-    queryFn: async ({ signal }) => {
-      const params = { query: { status: "OPEN" as const, limit: 1 } };
-      const [alerts, notices] = await Promise.all([api.GET("/v1/alerts", { params, signal }), api.GET("/v1/price-notices", { params, signal })]);
-      return unwrap(alerts).unacknowledged_count + unwrap(notices).unacknowledged_count;
-    },
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/alerts", { params: { query: { status: "OPEN", limit: 1 } }, signal })).unacknowledged_count,
   });
 }
 
@@ -1090,47 +1059,6 @@ export function useAcknowledgeAlert() {
     mutationFn: async ({ alertId, key }: { alertId: string; key: string }) =>
       unwrap(await api.POST("/v1/alerts/{alert_id}/acknowledge", { params: { path: { alert_id: alertId }, header: { "Idempotency-Key": key } } })),
     onSettled: () => queries.invalidateQueries({ queryKey: ["alerts"] }),
-  });
-}
-
-export function useJournalNotes(accountId: string, { orderId, tag }: { orderId: string; tag: string }) {
-  const api = useApi();
-  return useInfiniteQuery({
-    queryKey: ["journal", accountId, orderId, tag] as const,
-    initialPageParam: null as string | null,
-    getNextPageParam: (page: Schemas["JournalNotePage"]) => page.next_cursor ?? null,
-    queryFn: async ({ pageParam, signal }) =>
-      unwrap(
-        await api.GET("/v1/journal/notes", {
-          params: {
-            query: { account_id: accountId, limit: 25, ...(orderId ? { order_id: orderId } : {}), ...(tag ? { tag } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
-          },
-          signal,
-        }),
-      ),
-  });
-}
-
-export type NoteChange =
-  | { kind: "write"; body: Schemas["JournalNoteDraft"] }
-  | { kind: "change"; noteId: string; version: number; body: Schemas["JournalNoteChange"] }
-  | { kind: "remove"; noteId: string; version: number };
-
-/** Write, change or remove a note. A change names the version it was made on, so no one's edit is lost. */
-export function useSaveNote() {
-  const api = useApi();
-  const queries = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ change, key }: { change: NoteChange; key: string }): Promise<void> => {
-      if (change.kind === "write") {
-        unwrap(await api.POST("/v1/journal/notes", { params: { header: { "Idempotency-Key": key } }, body: change.body }));
-        return;
-      }
-      const params = { path: { note_id: change.noteId }, header: { "Idempotency-Key": key, "If-Match": `"${change.version}"` } };
-      if (change.kind === "change") unwrap(await api.PATCH("/v1/journal/notes/{note_id}", { params, body: change.body }));
-      else unwrap(await api.DELETE("/v1/journal/notes/{note_id}", { params }));
-    },
-    onSettled: () => queries.invalidateQueries({ queryKey: ["journal"] }),
   });
 }
 
@@ -1203,33 +1131,6 @@ export function useChangeAlert() {
   });
 }
 
-export function useAssistantAgents() {
-  const api = useApi();
-  return useQuery({
-    queryKey: ["assistant-agents"] as const,
-    staleTime: 60_000,
-    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/assistant/agents", { signal })),
-  });
-}
-
-export function useAssistantUsage() {
-  const api = useApi();
-  return useQuery({
-    queryKey: ["assistant-usage"] as const,
-    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/assistant/usage", { signal })),
-  });
-}
-
-export function useAskAssistant() {
-  const api = useApi();
-  const queries = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ body, key }: { body: Schemas["AssistantRunRequest"]; key: string }) =>
-      unwrap(await api.POST("/v1/assistant/runs", { params: { header: { "Idempotency-Key": key } }, body })),
-    onSettled: () => queries.invalidateQueries({ queryKey: ["assistant-usage"] }),
-  });
-}
-
 export function useCorporateActions(instrumentId: string) {
   const api = useApi();
   return useQuery({
@@ -1251,39 +1152,5 @@ export function useChangeCorporateAction(instrumentId: string) {
       else unwrap(await api.DELETE("/v1/markets/corporate-actions/{corporate_action_id}", { params: { path: { corporate_action_id: change.id }, header } }));
     },
     onSettled: () => queries.invalidateQueries({ queryKey: ["corporate-actions", instrumentId] }),
-  });
-}
-
-/** The newest comparison of an order with the ledger's books, which is the one that stands. Null before there is one. */
-export function useOrderReconciliation(accountId: string, orderId: string) {
-  const api = useApi();
-  return useQuery({
-    queryKey: ["order-books", accountId, orderId] as const,
-    refetchInterval: LIVE_MS,
-    queryFn: async ({ signal }) =>
-      unwrap(
-        await api.GET("/v1/accounts/{account_id}/reconciliations", {
-          params: { path: { account_id: accountId }, query: { order_id: orderId, limit: 1 } },
-          signal,
-        }),
-      ).items[0] ?? null,
-  });
-}
-
-export function useEligibility() {
-  const api = useApi();
-  return useQuery({
-    queryKey: ["eligibility"] as const,
-    staleTime: 60_000,
-    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/eligibility", { signal })),
-  });
-}
-
-/** Both days are included and counted in UTC. */
-export function useUsage(period: { from: string; to: string }) {
-  const api = useApi();
-  return useQuery({
-    queryKey: ["usage", period.from, period.to] as const,
-    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/usage", { params: { query: period }, signal })),
   });
 }

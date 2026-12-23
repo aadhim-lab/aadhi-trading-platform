@@ -30,11 +30,3 @@ export function canTrade(roles: readonly Role[]): boolean {
 export function canSetLimits(roles: readonly Role[]): boolean {
   return roles.includes("TENANT_ADMIN") || roles.includes("RISK_OFFICER");
 }
-
-/** Who may see what the assistant used this month. The assistant service enforces this. */
-export function seesAssistantUsage(roles: readonly Role[]): boolean {
-  return canSetLimits(roles) || roles.includes("COMPLIANCE_OFFICER");
-}
-
-/** Who may read the audit trail and the workspace's use. The control service enforces this. */
-export const OVERSIGHT: readonly Role[] = ["TENANT_ADMIN", "COMPLIANCE_OFFICER", "RISK_OFFICER"];

@@ -5,7 +5,7 @@ import { Bell } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { useState } from "react";
-import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
+import { Badge, SimulatedBadge } from "@/components/ui/badge";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SelectField } from "@/components/ui/field";
@@ -14,15 +14,9 @@ import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { copy } from "@/lib/copy";
 import { formatDateTime } from "@/lib/format";
-import { useAcknowledgeAlert, useAcknowledgeNotice, useAlertCount, useAlerts, usePriceNotices } from "@/lib/queries";
+import { useAcknowledgeAlert, useAlertCount, useAlerts } from "@/lib/queries";
 
 type Alert = Schemas["Alert"];
-type Notice = Schemas["PriceNotice"];
-
-const SEVERITY: Record<Alert["severity"], { text: string; tone: Tone }> = {
-  CRITICAL: { text: "Urgent", tone: "negative" },
-  WARNING: { text: "Warning", tone: "warning" },
-};
 
 /** The bell in the header. Without an answer it shows no number, never a zero. */
 export function AlertBell() {
@@ -57,7 +51,7 @@ export function AlertsScreen() {
   return (
     <>
       <PageHeader title={copy.alerts}>
-        <span>What needs a person: trading stopped, orders with an unknown outcome, refused orders and prices that were too old. Prices you asked to watch are here too.</span>
+        <span>What needs a person: trading stopped, orders with an unknown outcome, refused orders and prices that were too old.</span>
       </PageHeader>
       <Card flush>
         <div className="border-b border-line p-4">
@@ -90,73 +84,7 @@ export function AlertsScreen() {
           </div>
         ) : null}
       </Card>
-      <NoticesCard status={status} />
     </>
-  );
-}
-
-/** Reached price alerts, which only the person who set them sees. */
-function NoticesCard({ status }: { status: Alert["status"] | "" }) {
-  const notices = usePriceNotices(status);
-  const rows = notices.data?.pages.flatMap((page) => page.items) ?? [];
-  if (!notices.isError && rows.length === 0) return null;
-  return (
-    <Card title="Prices you asked to watch" className="mt-4" flush>
-      {notices.isError ? (
-        <Failure error={notices.error} onRetry={() => void notices.refetch()} what="reached prices" />
-      ) : (
-        <ul aria-label="Reached prices" className="divide-y divide-line">
-          {rows.map((notice) => (
-            <NoticeRow key={notice.notice_id} notice={notice} />
-          ))}
-        </ul>
-      )}
-      {notices.hasNextPage ? (
-        <div className="flex justify-center border-t border-line p-3">
-          <Button size="sm" busy={notices.isFetchingNextPage} onClick={() => void notices.fetchNextPage()}>
-            Show more
-          </Button>
-        </div>
-      ) : null}
-    </Card>
-  );
-}
-
-function NoticeRow({ notice }: { notice: Notice }) {
-  const acknowledge = useAcknowledgeNotice();
-  const { keyFor } = useIdempotencyKey();
-  const open = notice.status === "OPEN";
-  return (
-    <li className="space-y-2 p-4 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={open ? "accent" : "neutral"}>{open ? "Reached" : "Closed"}</Badge>
-        <h3 className="font-semibold">{notice.title}</h3>
-        {notice.simulated ? <SimulatedBadge /> : null}
-      </div>
-      <p className="break-words">{notice.detail}</p>
-      <p className="text-xs text-fg-muted">
-        <span className="num">{formatDateTime(notice.last_at)}</span>
-        {notice.occurrences > 1 ? `, ${notice.occurrences} times` : ""}
-        {notice.acknowledged_at ? ". Seen " : ""}
-        {notice.acknowledged_at ? <span className="num">{formatDateTime(notice.acknowledged_at)}</span> : null}
-      </p>
-      <FormError error={acknowledge.error} />
-      <div className="flex flex-wrap gap-2">
-        <Link href={`/markets/${notice.instrument_id}`} className={buttonClass("secondary", "sm")}>
-          See the instrument
-        </Link>
-        {open ? (
-          <Button
-            size="sm"
-            busy={acknowledge.isPending}
-            aria-label={`Mark as seen: ${notice.title}`}
-            onClick={() => acknowledge.mutate({ noticeId: notice.notice_id, key: keyFor(notice.notice_id) })}
-          >
-            Mark as seen
-          </Button>
-        ) : null}
-      </div>
-    </li>
   );
 }
 
@@ -168,7 +96,9 @@ function AlertRow({ alert }: { alert: Alert }) {
   return (
     <li className="space-y-2 p-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={open ? SEVERITY[alert.severity].tone : "neutral"}>{open ? SEVERITY[alert.severity].text : "Closed"}</Badge>
+        <Badge tone={open ? (alert.severity === "CRITICAL" ? "negative" : "warning") : "neutral"}>
+          {open ? (alert.severity === "CRITICAL" ? "Urgent" : "Warning") : "Closed"}
+        </Badge>
         <h2 className="font-semibold">{alert.title}</h2>
         {alert.simulated ? <SimulatedBadge /> : null}
       </div>

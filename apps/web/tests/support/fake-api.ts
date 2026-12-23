@@ -88,10 +88,6 @@ export interface FakeState {
   costSummaries: Record<string, S["TcaSummary"]>;
   costReports: Record<string, S["TcaReport"][]>;
   alerts: S["Alert"][];
-  notices: S["PriceNotice"][];
-  notes: S["JournalNote"][];
-  reconciliations: S["OrderReconciliation"][];
-  assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   priceAlerts: S["PriceAlert"][];
   corporateActions: S["CorporateAction"][];
@@ -294,13 +290,6 @@ export function seed(): FakeState {
     costSummaries: {},
     costReports: {},
     alerts: [],
-    notices: [],
-    notes: [],
-    reconciliations: [],
-    assistant: {
-      status: { provider: "RULES", model: "agent rules", external_calls_enabled: false, reason: "No provider key is set." },
-      run: {},
-    },
     watchlists: [],
     priceAlerts: [],
     corporateActions: [],
@@ -921,106 +910,6 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const armed: S["PriceAlert"] = { ...alert, status: "ACTIVE", triggered_at: null, triggered_price: null, expires_at: null };
         state.priceAlerts[index] = armed;
         return remember(armed, 200);
-      }
-      if (path === "/v1/eligibility" && method === "GET") {
-        const rule = (mode: S["ExecutionMode"], prices: S["PriceKind"], allowed: boolean, explanation: string, needs: string[]): S["EligibilityRule"] => ({
-          asset_class: "EQUITY", mode, prices, allowed, reason_code: allowed ? null : "NOT_CONFIRMED", explanation, legal_review: "UNCONFIRMED", needs,
-        });
-        return json({
-          version: 1,
-          legal_review: "UNCONFIRMED",
-          items: [
-            rule("PAPER", "GENERATED", true, "Simulated orders at generated prices.", ["A lawyer's confirmation."]),
-            rule("ASSISTED", "REAL", false, "Orders with real money are not possible.", ["Broker approval."]),
-            rule("AUTONOMOUS", "REAL", false, "Orders with real money are not possible.", ["Broker approval."]),
-          ],
-        } satisfies S["EligibilityMatrix"]);
-      }
-      if (path === "/v1/usage" && method === "GET") {
-        return json({
-          from: url.searchParams.get("from")!, to: url.searchParams.get("to")!,
-          days: [{ day: "2026-12-24", meter: "FILLS", quantity: 1200 }],
-          totals: [{ meter: "ORDER_CHECKS", quantity: 0 }, { meter: "FILLS", quantity: 1200 }],
-        } satisfies S["Usage"]);
-      }
-      if (path === "/v1/assistant/agents" && method === "GET") {
-        const agent = (agent_id: S["AssistantAgentId"], subject: S["AssistantSubjectKind"]): S["AssistantAgent"] => ({
-          agent_id, subject, version: "1", purpose: "", reads: [], statement_kinds: [], data_classification: "CONFIDENTIAL",
-          timeout_seconds: 20, max_input_tokens: 24000, max_output_tokens: 2000, can_change_state: false,
-        });
-        return json({
-          status: state.assistant.status,
-          items: [agent("ORCHESTRATOR", "ACCOUNT"), agent("PRODUCT_SPECIALIST", "INSTRUMENT"), agent("RISK_ASSISTANT", "ACCOUNT"), agent("SUPPORT_EXPLAINER", "DECISION")],
-        } satisfies S["AssistantAgentList"]);
-      }
-      if (path === "/v1/assistant/usage" && method === "GET") {
-        return json({ month: "2026-12", runs: 4, input_tokens: 0, output_tokens: 0, token_limit: 2000000, tokens_remaining: 2000000, external_calls_enabled: false } satisfies S["AssistantUsage"]);
-      }
-      if (path === "/v1/assistant/runs" && method === "POST") {
-        const run: S["AssistantRun"] = {
-          ...(body as S["AssistantRunRequest"]),
-          run_id: id("run"), agent_version: "1", status: "COMPLETED", statements: [], sources: [], withheld: [], absences: [],
-          injection_suspected: false, provider: "RULES", model: "agent rules", usage: { input_tokens: 0, output_tokens: 0 },
-          trace: { trace_id: "t", prompt_sha256: "a".repeat(64), latency_ms: 1 }, requested_by: IDS.user, created_at: T0,
-          notice: "Statements about records. Not advice.", simulated: true,
-          ...state.assistant.run,
-        };
-        return remember(run, 201);
-      }
-      if (match(/^\/v1\/accounts\/([^/]+)\/reconciliations$/) && method === "GET") {
-        return json({ items: state.reconciliations.filter((item) => item.order_id === url.searchParams.get("order_id")) } satisfies S["OrderReconciliationPage"]);
-      }
-      if (path === "/v1/journal/notes" && method === "GET") {
-        const query = url.searchParams;
-        const items = state.notes.filter(
-          (item) =>
-            item.account_id === query.get("account_id") &&
-            (!query.get("order_id") || item.order_id === query.get("order_id")) &&
-            (!query.get("tag") || item.tags.includes(query.get("tag")!)),
-        );
-        return json({ items } satisfies S["JournalNotePage"]);
-      }
-      if (path === "/v1/journal/notes" && method === "POST") {
-        const note: S["JournalNote"] = {
-          tags: [],
-          ...(body as S["JournalNoteDraft"]),
-          note_id: id("nte"),
-          author_id: IDS.user,
-          created_at: T0,
-          updated_at: T0,
-          version: 1,
-          simulated: true,
-        };
-        state.notes.unshift(note);
-        return remember(note, 201);
-      }
-      if ((found = match(/^\/v1\/journal\/notes\/([^/]+)$/)) && method !== "GET") {
-        const index = state.notes.findIndex((item) => item.note_id === found![1]);
-        const note = state.notes[index];
-        if (!note) return problem(404, "NOT_FOUND", "Note not found");
-        if (request.headers.get("if-match") !== `"${note.version}"`) return problem(412, "PRECONDITION_FAILED", "The note was changed meanwhile");
-        if (method === "DELETE") {
-          state.notes.splice(index, 1);
-          return remember(null, 204);
-        }
-        const changed: S["JournalNote"] = { ...note, ...(body as S["JournalNoteChange"]), version: note.version + 1 };
-        state.notes[index] = changed;
-        return remember(changed, 200);
-      }
-      if (path === "/v1/price-notices" && method === "GET") {
-        const wanted = url.searchParams.get("status");
-        return json({
-          items: state.notices.filter((item) => !wanted || item.status === wanted),
-          unacknowledged_count: state.notices.filter((item) => item.status === "OPEN").length,
-        } satisfies S["PriceNoticePage"]);
-      }
-      if ((found = match(/^\/v1\/price-notices\/([^/]+)\/acknowledge$/)) && method === "POST") {
-        const index = state.notices.findIndex((item) => item.notice_id === found![1]);
-        const notice = state.notices[index];
-        if (!notice) return problem(404, "NOT_FOUND", "Notice not found");
-        const seen: S["PriceNotice"] = { ...notice, status: "RESOLVED", acknowledged_at: T0 };
-        state.notices[index] = seen;
-        return remember(seen, 200);
       }
       if (path === "/v1/alerts" && method === "GET") {
         const wanted = url.searchParams.get("status");

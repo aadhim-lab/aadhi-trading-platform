@@ -15,7 +15,6 @@ import { ACCOUNT_KIND, ENTRY_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useLedgerEntries, usePortfolio, usePositions } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
-import { JournalCard } from "./journal";
 import { PortfolioSummary } from "./portfolio-summary";
 
 type Position = Schemas["Position"];
@@ -99,7 +98,6 @@ export function PortfolioScreen() {
       <div className="space-y-4">
         <SummaryCard accountId={account.account_id} />
         <PositionsCard accountId={account.account_id} imported={imported} />
-        <JournalCard key={account.account_id} accountId={account.account_id} />
         <LedgerCard accountId={account.account_id} />
       </div>
     </>
