@@ -11,6 +11,7 @@ export const copy = {
   accounts: "Accounts",
   risk: "Risk",
   audit: "Audit trail",
+  people: "People",
   settings: "Settings",
   paperOnly: "Paper trading only",
   liveOff: "Live trading is off",

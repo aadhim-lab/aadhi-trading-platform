@@ -71,12 +71,32 @@ export interface FakeState {
   sessions: S["Session"][];
   instruments: S["Instrument"][];
   mfaEnrolled: boolean;
+  members: S["Member"][];
+  invitations: S["Invitation"][];
+  /** True once a fresh code was confirmed; sensitive changes are refused until then. */
+  steppedUp: boolean;
 }
 
 export function seed(): FakeState {
   const money = (amount: string): S["Money"] => ({ amount, currency: "INR" });
   return {
     mfaEnrolled: true,
+    steppedUp: false,
+    members: [
+      {
+        user: { user_id: IDS.user, display_name: "Asha Rao", email: CREDENTIALS.email, mfa_enrolled: true },
+        roles: ["TENANT_ADMIN", "RISK_OFFICER"],
+        account_ids: [IDS.paper],
+        joined_at: T0,
+      },
+      {
+        user: { user_id: "usr_01jg2m4t6y8a0c2e4g6j8m0p3s", display_name: "Bala Iyer", email: "bala@example.com", mfa_enrolled: false },
+        roles: ["RESEARCHER"],
+        account_ids: [],
+        joined_at: T0,
+      },
+    ],
+    invitations: [],
     me: {
       user: { user_id: IDS.user, display_name: "Asha Rao", email: CREDENTIALS.email, mfa_enrolled: true },
       tenant: { tenant_id: IDS.tenant, name: "Rao Capital", kind: "ORGANIZATION", created_at: T0 },
@@ -384,7 +404,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
 
       // Every change needs an idempotency key; a repeat returns the first answer.
       const key = request.headers.get("idempotency-key");
-      if (method !== "GET") {
+      if (method !== "GET" && path !== "/v1/auth/step-up") {
         if (!key || key.length < 16) return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency key required");
         const seen = idempotent.get(key);
         if (seen) {
@@ -493,6 +513,56 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/audit/integrity" && method === "GET") {
         return json({ intact: true, records_checked: state.audit.length, head_hash: "f".repeat(64) } satisfies S["AuditIntegrity"]);
+      }
+      const stepUpFirst = (): Response | null =>
+        state.steppedUp ? null : problem(401, "MFA_REQUIRED", "Confirm it is you", { reason_codes: ["STEP_UP_REQUIRED"] });
+      if (path === "/v1/auth/step-up" && method === "POST") {
+        if ((body as S["StepUp"]).code !== CREDENTIALS.code) return problem(401, "UNAUTHENTICATED", "Wrong code");
+        state.steppedUp = true;
+        return json({ step_up_expires_in: 300 } satisfies S["StepUpResult"]);
+      }
+      if (path === "/v1/members" && method === "GET") return json({ items: state.members } satisfies S["MemberPage"]);
+      if (path === "/v1/invitations" && method === "GET") return json({ items: state.invitations } satisfies S["InvitationList"]);
+      if (path === "/v1/invitations" && method === "POST") {
+        const refused = stepUpFirst();
+        if (refused) return refused;
+        const input = body as S["InvitationCreate"];
+        const invitation = {
+          invitation_id: id("inv"),
+          email: input.email,
+          roles: input.roles,
+          status: "PENDING",
+          created_at: T0,
+          expires_at: T0,
+        } as S["Invitation"];
+        state.invitations.unshift(invitation);
+        return remember({ invitation, invitation_token: "one-time-token" } satisfies S["InvitationIssued"], 201);
+      }
+      if ((found = match(/^\/v1\/invitations\/([^/]+)$/)) && method === "DELETE") {
+        const invitation = state.invitations.find((item) => item.invitation_id === found![1]);
+        if (invitation) invitation.status = "REVOKED";
+        return remember(null, 204);
+      }
+      if ((found = match(/^\/v1\/members\/([^/]+)\/roles$/)) && method === "PUT") {
+        const refused = stepUpFirst();
+        if (refused) return refused;
+        const member = state.members.find((item) => item.user.user_id === found![1]);
+        if (!member) return problem(404, "NOT_FOUND", "No such member");
+        const roles = (body as S["MemberRolesReplace"]).roles;
+        if (roles.includes("RISK_OFFICER") && roles.includes("TRADER_OPERATOR")) {
+          return problem(422, "VALIDATION_FAILED", "Request is not valid", {
+            detail: "RISK_OFFICER and TRADER_OPERATOR cannot be held by the same person.",
+            reason_codes: ["SEPARATION_OF_DUTIES"],
+          });
+        }
+        member.roles = roles;
+        return remember(member, 200);
+      }
+      if ((found = match(/^\/v1\/members\/([^/]+)$/)) && method === "DELETE") {
+        const refused = stepUpFirst();
+        if (refused) return refused;
+        state.members = state.members.filter((item) => item.user.user_id !== found![1]);
+        return remember(null, 204);
       }
       if (path === "/v1/sessions" && method === "GET") return json({ items: state.sessions } satisfies S["SessionList"]);
       if ((found = match(/^\/v1\/sessions\/([^/]+)$/)) && method === "DELETE") {

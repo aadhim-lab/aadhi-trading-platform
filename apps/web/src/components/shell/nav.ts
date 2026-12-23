@@ -1,5 +1,5 @@
 import type { Schemas } from "@aadhi/contracts";
-import { House, ScrollText, Settings, ShieldAlert, Wallet, type LucideIcon } from "lucide-react";
+import { House, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { Route } from "next";
 import { copy } from "@/lib/copy";
 
@@ -21,6 +21,7 @@ export const NAV: readonly NavItem[] = [
   { href: "/", label: copy.home, icon: House },
   { href: "/accounts", label: copy.accounts, icon: Wallet },
   { href: "/risk", label: copy.risk, icon: ShieldAlert },
+  { href: "/people", label: copy.people, icon: Users, roles: ["TENANT_ADMIN"] },
   {
     href: "/audit",
     label: copy.audit,

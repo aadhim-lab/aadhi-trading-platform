@@ -198,3 +198,81 @@ export function useAuditIntegrity() {
     mutationFn: async () => unwrap(await api.GET("/v1/audit/integrity")),
   });
 }
+
+export function useMembers() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["members"] as const,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/members", { params: { query: { limit: 200 } }, signal })).items,
+  });
+}
+
+export function useInvitations() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["invitations"] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/invitations", { signal })).items,
+  });
+}
+
+export function useCreateInvitation() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["InvitationCreate"]; key: string }) =>
+      unwrap(await api.POST("/v1/invitations", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSuccess: () => queries.invalidateQueries({ queryKey: ["invitations"] }),
+  });
+}
+
+export function useRevokeInvitation() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ invitationId, key }: { invitationId: string; key: string }) => {
+      const result = await api.DELETE("/v1/invitations/{invitation_id}", {
+        params: { path: { invitation_id: invitationId }, header: { "Idempotency-Key": key } },
+      });
+      if (result.error !== undefined) unwrap(result);
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["invitations"] }),
+  });
+}
+
+export function useReplaceMemberRoles() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ userId, body, key }: { userId: string; body: Schemas["MemberRolesReplace"]; key: string }) =>
+      unwrap(
+        await api.PUT("/v1/members/{user_id}/roles", {
+          params: { path: { user_id: userId }, header: { "Idempotency-Key": key } },
+          body,
+        }),
+      ),
+    onSuccess: () => queries.invalidateQueries({ queryKey: ["members"] }),
+  });
+}
+
+export function useRemoveMember() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ userId, key }: { userId: string; key: string }) => {
+      const result = await api.DELETE("/v1/members/{user_id}", {
+        params: { path: { user_id: userId }, header: { "Idempotency-Key": key } },
+      });
+      if (result.error !== undefined) unwrap(result);
+    },
+    onSuccess: () => queries.invalidateQueries({ queryKey: ["members"] }),
+  });
+}
+
+/** Confirm a fresh authenticator code, which the server asks for before a sensitive change. */
+export function useStepUp() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async (code: string) => unwrap(await api.POST("/v1/auth/step-up", { body: { code } })),
+  });
+}
