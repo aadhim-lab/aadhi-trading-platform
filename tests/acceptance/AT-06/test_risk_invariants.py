@@ -196,7 +196,8 @@ def test_loss_limits_deny_new_exposure_once_reached(session: Session) -> None:
     assert session.decide(quantity="1")["outcome"] == "APPROVED"
     session.desk.h.portfolio.set(session.desk.account, "990000")
     assert session.failed(quantity="1") == {"max_daily_loss"}
-    assert session.decide(side="SELL", quantity="50")["outcome"] == "APPROVED"
+    # The sell is priced above the buy the account still has open, so the two cannot meet.
+    assert session.decide(side="SELL", quantity="50", limit_price="100.05")["outcome"] == "APPROVED"  # fmt: skip
     # The next day starts from the last equity seen, and the fall from the peak still counts.
     session.desk.h.clock.advance(days=1)
     session.desk.h.portfolio.set(session.desk.account, "985000")
@@ -220,7 +221,7 @@ def test_the_kill_switch_denies_new_exposure_at_once_and_still_allows_cancels(se
                          json={"scope": "ACCOUNT", "scope_id": desk.account, "reason": "stop"})  # fmt: skip
     assert halted.status_code == 201 and halted.json()["status"] == "ACTIVE"
 
-    for fields in ({}, {"side": "SELL"}, {"type": "MARKET"}):
+    for fields in ({}, {"side": "SELL", "limit_price": "100.05"}, {"type": "MARKET"}):
         assert session.failed(**fields) == {"kill_switch"}
     late = client.post(f"{RESERVE}/{waiting['reservation']['reservation_id']}/confirm",
                        headers=desk.oms | desk.h.key(), json={"intent_hash": waiting["intent_hash"]})  # fmt: skip

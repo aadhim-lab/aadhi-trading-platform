@@ -38,8 +38,9 @@ Built (WP-12): all fourteen contract operations. Decision record:
   the account's equity from the ledger.
 
 Not built yet: conversion between currencies, margin and options risk (later phase), loss
-streak and volatility triggers, market conduct checks, and the publisher that moves the
-outbox to the message bus.
+streak and volatility triggers, and conduct checks across accounts or against the wider
+market (spoofing and manipulation need the order book of a real venue). Conduct checks on
+one account's own orders (self-trades, stacked orders and churn) are built.
 
 ## Configuration
 

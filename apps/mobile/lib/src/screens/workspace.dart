@@ -10,10 +10,12 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../imports/tradebook_picker.dart';
 import 'change_password.dart';
+import 'costs.dart';
 import 'emergency_stop.dart';
 import 'import_trades.dart';
 import 'markets.dart';
 import 'new_account.dart';
+import 'opportunities.dart';
 import 'portfolio.dart';
 import 'risk.dart';
 import 'trade.dart';
@@ -105,6 +107,20 @@ class _WorkspaceState extends State<Workspace> {
             _MoreSection(
               onAccounts: () => _open(AccountsScreen(session: session, picker: widget.picker, onImported: _imported)),
               onRisk: _openRisk,
+              onOpportunities: () => _open(
+                SectionScreen(
+                  title: Strings.opportunities,
+                  session: session,
+                  child: OpportunitiesSection(session: session),
+                ),
+              ),
+              onCosts: () => _open(
+                SectionScreen(
+                  title: Strings.costs,
+                  session: session,
+                  child: CostsSection(session: session),
+                ),
+              ),
               onSettings: () => _open(
                 SectionScreen(
                   title: Strings.settings,
@@ -163,10 +179,18 @@ class SectionScreen extends StatelessWidget {
 
 /// The sections that do not fit the navigation bar, as on the web app's phone layout.
 class _MoreSection extends StatelessWidget {
-  const _MoreSection({required this.onAccounts, required this.onRisk, required this.onSettings});
+  const _MoreSection({
+    required this.onAccounts,
+    required this.onRisk,
+    required this.onOpportunities,
+    required this.onCosts,
+    required this.onSettings,
+  });
 
   final VoidCallback onAccounts;
   final VoidCallback onRisk;
+  final VoidCallback onOpportunities;
+  final VoidCallback onCosts;
   final VoidCallback onSettings;
 
   @override
@@ -175,6 +199,8 @@ class _MoreSection extends StatelessWidget {
       for (final (icon, label, open) in [
         (Icons.account_balance_wallet_outlined, Strings.accounts, onAccounts),
         (Icons.shield_outlined, Strings.risk, onRisk),
+        (Icons.lightbulb_outline, Strings.opportunities, onOpportunities),
+        (Icons.receipt_long_outlined, Strings.costs, onCosts),
         (Icons.settings_outlined, Strings.settings, onSettings),
       ])
         ListTile(leading: Icon(icon), title: Text(label), trailing: const Icon(Icons.chevron_right), onTap: open),

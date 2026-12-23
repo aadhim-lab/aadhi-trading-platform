@@ -357,6 +357,80 @@ def test_a_stream_of_orders_never_reserves_more_than_the_budget(
         assert engine.worst_case(book) <= LIMITS.max_position_notional
 
 
+# Market conduct ------------------------------------------------------------------------
+
+
+def resting(side: str, price: str | None) -> engine.RestingOrder:
+    return engine.RestingOrder(new_id("reservation"), side, None if price is None else D(price))
+
+
+@pytest.mark.req("V3-11.08")
+def test_an_order_that_would_trade_against_the_accounts_own_order_is_refused() -> None:
+    own_sell = engine.Conduct(resting=(resting("SELL", "100.00"),))
+    crossing = engine.evaluate(inputs(intent(side="BUY", limit_price="100.00"), conduct=own_sell))
+    assert not crossing.approved and failed(crossing) == {"self_trade"}
+    assert crossing.reason_codes == (models.ReasonCode.INELIGIBLE,)
+    # A buy below the account's own sell cannot meet it, and orders on one side never do.
+    assert engine.evaluate(inputs(intent(side="BUY", limit_price="99.95"), conduct=own_sell)).approved  # fmt: skip
+    assert engine.evaluate(inputs(intent(side="SELL", limit_price="100.00"), conduct=own_sell)).approved  # fmt: skip
+    # A market order reaches the far side of the quote (ask 100.05, bid 99.95).
+    market_buy = intent(side="BUY", type="MARKET")
+    assert "self_trade" in failed(engine.evaluate(inputs(market_buy, conduct=own_sell)))
+    far = engine.Conduct(resting=(resting("SELL", "100.10"),))
+    assert "self_trade" not in failed(engine.evaluate(inputs(market_buy, conduct=far)))
+    own_buy = engine.Conduct(resting=(resting("BUY", "99.95"),))
+    assert "self_trade" in failed(engine.evaluate(inputs(intent(side="SELL", type="MARKET"), conduct=own_buy)))  # fmt: skip
+    # Without a quote nobody can say what a market order reaches, so it is taken to cross.
+    assert "self_trade" in failed(engine.evaluate(inputs(market_buy, conduct=far, quote=None)))
+    # An open order without a limit rests at no price and is not matched against.
+    unpriced = engine.Conduct(resting=(resting("SELL", None),))
+    assert engine.evaluate(inputs(intent(side="BUY", limit_price="100.00"), conduct=unpriced)).approved  # fmt: skip
+
+
+@pytest.mark.req("V3-11.08")
+@settings(max_examples=200, deadline=None)
+@given(
+    side=st.sampled_from(["BUY", "SELL"]),
+    price=st.integers(min_value=1900, max_value=2100),
+    book=st.lists(
+        st.tuples(st.sampled_from(["BUY", "SELL"]), st.integers(min_value=1900, max_value=2100)),
+        max_size=8,
+    ),
+)
+def test_no_approved_limit_order_can_ever_meet_an_own_order(
+    side: str, price: int, book: list[tuple[str, int]]
+) -> None:
+    tick = D("0.05")
+    conduct = engine.Conduct(resting=tuple(resting(s, format(p * tick, "f")) for s, p in book))
+    verdict = engine.evaluate(inputs(intent(side=side, limit_price=format(price * tick, "f")), conduct=conduct))  # fmt: skip
+    meets = any(s != side and (price >= p if side == "BUY" else price <= p) for s, p in book)
+    assert ("self_trade" in failed(verdict)) is meets
+    assert not (verdict.approved and meets)
+
+
+@pytest.mark.req("V3-11.08")
+def test_stacked_orders_and_churn_in_one_instrument_are_refused() -> None:
+    tight = replace(LIMITS, max_open_orders_per_instrument=3, max_orders_per_instrument_per_day=10, max_unfilled_orders_per_hour=5)  # fmt: skip
+    layers = engine.Conduct(resting=tuple(resting("BUY", "99.00") for _ in range(3)))
+    assert failed(engine.evaluate(inputs(limits=tight, conduct=layers))) == {"open_orders_per_instrument"}  # fmt: skip
+    busy = engine.Conduct(orders_last_day=10)
+    assert failed(engine.evaluate(inputs(limits=tight, conduct=busy))) == {"orders_per_instrument_per_day"}  # fmt: skip
+    cancelling = engine.Conduct(unfilled_last_hour=5)
+    refused = engine.evaluate(inputs(limits=tight, conduct=cancelling))
+    assert failed(refused) == {"unfilled_orders_per_hour"}
+    assert refused.reason_codes == (models.ReasonCode.RISK_LIMIT,)
+    below = engine.Conduct(resting=layers.resting[:2], orders_last_day=9, unfilled_last_hour=4)
+    assert engine.evaluate(inputs(limits=tight, conduct=below)).approved
+
+
+@pytest.mark.req("V3-11.08")
+def test_conduct_limits_are_the_platforms_and_no_policy_can_loosen_them() -> None:
+    applied = effective(models.RiskLimits.model_validate(limit_wire()))
+    assert (applied.max_open_orders_per_instrument, applied.max_orders_per_instrument_per_day, applied.max_unfilled_orders_per_hour) == (50, 500, 60)  # fmt: skip
+    with pytest.raises(ValueError):
+        models.RiskLimits.model_validate(limit_wire(max_unfilled_orders_per_hour=10_000))
+
+
 @pytest.mark.req("V3-11.01")
 def test_a_float_can_never_reach_the_engine() -> None:
     with pytest.raises(ValueError):

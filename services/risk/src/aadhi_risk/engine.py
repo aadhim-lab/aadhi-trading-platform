@@ -129,6 +129,26 @@ class MandateFacts:
 
 
 @dataclass(frozen=True, slots=True)
+class RestingOrder:
+    """An order of the same account that is still open in the same instrument. ``price`` is
+    the limit it rests at; an order without a limit (a market order, or a stop that sells or
+    buys at the market once triggered) rests at no price and cannot be matched now."""
+
+    reservation_id: str
+    side: str
+    price: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class Conduct:
+    """What the account has been doing in the instrument of the intent."""
+
+    resting: Sequence[RestingOrder] = ()
+    orders_last_day: int = 0
+    unfilled_last_hour: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class Inputs:
     intent: models.OrderIntent
     now: datetime
@@ -142,6 +162,7 @@ class Inputs:
     orders_last_minute: int = 0
     unknown_orders: int = 0
     duplicate: bool = False
+    conduct: Conduct = Conduct()
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,6 +377,7 @@ def evaluate(inputs: Inputs) -> Verdict:
 
     # Market data ---------------------------------------------------------------------
     quote = inputs.quote
+    _market_conduct(run, inputs, limits)
     age_ms = None if quote is None else int((now - quote.as_of) / timedelta(milliseconds=1))
     fresh = run.add(
         "quote_fresh",
@@ -455,6 +477,44 @@ def evaluate(inputs: Inputs) -> Verdict:
 
     _mandate_scope(run, inputs)
     return _verdict(run, reserve)
+
+
+def crossing(intent: models.OrderIntent, quote: QuoteFacts | None, resting: Sequence[RestingOrder]) -> RestingOrder | None:  # fmt: skip
+    """The first open order of the account that this order could trade against: an order on
+    the other side whose limit the new order reaches. A new order reaches its own limit; a
+    market order reaches the far side of the quote, and anything when there is no quote. A
+    stop without a limit is not in the market until it is triggered, so it reaches nothing."""
+    buying = intent.side is models.Side.BUY
+    if intent.limit_price is not None:
+        reach: Decimal | None = intent.limit_price
+    elif intent.stop_price is not None:
+        return None
+    else:
+        reach = None if quote is None else (quote.ask if buying else quote.bid)
+    other = "SELL" if buying else "BUY"
+    for order in resting:
+        if order.side != other or order.price is None:
+            continue
+        if reach is None or (reach >= order.price if buying else reach <= order.price):
+            return order
+    return None
+
+
+def _market_conduct(run: _Run, inputs: Inputs, limits: Limits) -> None:
+    """An account does not trade with itself, stack orders or churn one instrument."""
+    conduct = inputs.conduct
+    own = crossing(inputs.intent, inputs.quote, conduct.resting)
+    run.add("self_trade", own is None, R.INELIGIBLE,
+            observed=own.reservation_id if own else None)  # fmt: skip
+    run.add("open_orders_per_instrument",
+            len(conduct.resting) < limits.max_open_orders_per_instrument, R.RISK_LIMIT,
+            limit=limits.max_open_orders_per_instrument, observed=len(conduct.resting))  # fmt: skip
+    run.add("orders_per_instrument_per_day",
+            conduct.orders_last_day < limits.max_orders_per_instrument_per_day, R.RISK_LIMIT,
+            limit=limits.max_orders_per_instrument_per_day, observed=conduct.orders_last_day)  # fmt: skip
+    run.add("unfilled_orders_per_hour",
+            conduct.unfilled_last_hour < limits.max_unfilled_orders_per_hour, R.RISK_LIMIT,
+            limit=limits.max_unfilled_orders_per_hour, observed=conduct.unfilled_last_hour)  # fmt: skip
 
 
 def _mandate_scope(run: _Run, inputs: Inputs) -> None:

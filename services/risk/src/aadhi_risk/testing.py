@@ -248,6 +248,7 @@ class RiskHarness:
         *,
         approval_ttl_seconds: int = 30,
         record: DecisionRecord | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self.database = database
         self.tokens = testing.TokenFactory()
@@ -265,7 +266,7 @@ class RiskHarness:
             verifier=self.tokens.verifier(),
             record=record or self.record,
             clock=self.clock,
-            settings=Settings(approval_ttl_seconds=approval_ttl_seconds),
+            settings=settings or Settings(approval_ttl_seconds=approval_ttl_seconds),
         )
         self.app: FastAPI = create_app(self.risk)
 
