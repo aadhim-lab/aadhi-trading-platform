@@ -133,6 +133,15 @@ export async function proxyApi(request: Request, path: readonly string[], upstre
     }
   }
 
+  // An access token lists the accounts its holder may use. A token issued before an account
+  // was created does not list it, so renew now: the next call can then use the new account.
+  const createdAccount = request.method === "POST" && path.length === 2 && path[1] === "accounts" && answer.status === 201;
+  if (createdAccount && refreshToken && refreshed === undefined) {
+    await renew();
+    // The account exists either way. If renewal could not be done now, the old token stays.
+    if (refreshed === "unavailable") refreshed = undefined;
+  }
+
   const out = new Headers({ "Cache-Control": "no-store" });
   for (const name of RESPONSE_HEADERS) {
     const value = answer.headers.get(name);
