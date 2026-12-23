@@ -793,3 +793,89 @@ def test_a_spreadsheet_never_runs_an_exported_cell() -> None:
     row = exports.render_csv([event]).decode().split("\r\n")[1]
     assert row.startswith("0,'=cmd(),'+1,'@x,")
     assert ",'-abc,true," in row and ",," in row
+
+
+def test_the_order_manager_admits_a_rule_bots_order_and_no_model_decision_dressed_as_one(
+    world: Any,
+) -> None:
+    """A rule bot follows fixed rules: it has no forecast or confidence for VORO to weigh.
+    The order manager may open its record. Nothing that carries a model's claims may use
+    this way in, and risk still decides the order."""
+    none = {
+        "model_version": None, "confidence": None, "gross_edge": None, "net_edge": None,
+        "feature_snapshot_id": None,
+    }  # fmt: skip
+    version = new_id("strategy_version")
+
+    def bot(**overrides: Any) -> dict[str, Any]:
+        fields = {"strategy_version": version, "policy_version": "bot-rules@1", **none}
+        return world.candidate(**{**fields, **overrides})
+
+    def refused_for_all(payload: dict[str, Any]) -> None:
+        for token in ("oms", "research", "risk", "ledger"):
+            response = world.append(
+                payload["decision_id"], "CANDIDATE_ADMITTED", payload, token=token
+            )
+            assert response.status_code == 403, (token, response.text)
+
+    # Every claim a model or a validator could make closes the door, one at a time.
+    for claim in (
+        {"model_version": "trend-model@2"},
+        {"confidence": "0.71"},
+        {"gross_edge": {"amount": "125.50", "currency": "INR"}},
+        {"net_edge": {"amount": "80.25", "currency": "INR"}},
+        {"conservative_net_edge": {"amount": "70.00", "currency": "INR"}},
+        {"source_signal_id": "sig-42"},
+        {"feature_snapshot_id": "snap-001"},
+        {"feature_pipeline_hash": "ab" * 32},
+        {"original_model_output_ref": "out-1"},
+        {"forecast_range": {"low": "995", "expected": "1030", "high": "1050", "horizon_seconds": 60}},
+        {"calibration_ref": "cal-1"},
+        {"validator_result": "ATTESTED"},
+    ):  # fmt: skip
+        refused_for_all(bot(**claim))
+    # It needs the ID of a stored strategy version, not a free name.
+    refused_for_all(bot(strategy_version="grid-bot"))
+    refused_for_all(bot(strategy_version=new_id("strategy")))
+    # An order is a person's or a bot's, not both.
+    refused_for_all(bot(strategy_version="manual-order@1"))
+    # The order manager still cannot admit an ordinary strategy candidate.
+    ordinary = world.candidate(strategy_version=version, **none)
+    assert (
+        world.append(
+            ordinary["decision_id"], "CANDIDATE_ADMITTED", ordinary, token="oms"
+        ).status_code
+        == 403
+    )
+
+    candidate = bot()
+    decision_id = candidate["decision_id"]
+    for other in ("research", "risk", "ledger", "replay"):
+        assert (
+            world.append(decision_id, "CANDIDATE_ADMITTED", candidate, token=other).status_code
+            == 403
+        )
+    world.must_append(decision_id, "CANDIDATE_ADMITTED", candidate, token="oms")
+    # The order manager cannot attest, propose, decide or approve for its own bot.
+    for event_type, payload in [
+        ("VALIDATION_ATTESTED", world.attestation(candidate)),
+        ("PROPOSED", {}),
+        ("RISK_DECIDED", world.risk()),
+        ("DECISION_MADE", {"decision_code": "APPROVED", "reason_codes": ["OK"]}),
+    ]:
+        assert world.append(decision_id, event_type, payload, token="oms").status_code == 403
+    order = {"order_id": new_id("order"), "state": "WORKING"}
+    assert world.append(decision_id, "ORDER_STATE", order, token="oms").status_code == 409
+    world.must_append(decision_id, "RISK_DECIDED", world.risk(), token="risk")
+    world.must_append(
+        decision_id,
+        "DECISION_MADE",
+        {"decision_code": "APPROVED", "reason_codes": ["OK"]},
+        token="risk",
+    )
+    world.must_append(decision_id, "ORDER_STATE", order, token="oms")
+    passport = world.client.get(
+        f"/v1/decisions/{decision_id}/passport", headers=world.headers("trader")
+    ).json()
+    assert passport["model_version"] is None and passport["validator_attestation_ref"] is None
+    assert verify_manifest(world.manifest(decision_id), world.keys)["valid"]
