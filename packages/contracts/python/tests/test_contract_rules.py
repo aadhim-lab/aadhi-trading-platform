@@ -138,12 +138,14 @@ def test_every_operation_has_an_owner_phase_and_unique_id() -> None:
 
 # Platform rules in the bundled document -----------------------------------------------------
 # Sign-in (ADR 0012). These carry no Idempotency-Key, because a stored token must never be
-# replayed, and all but the last two are public, because they are how a person gets a token.
+# replayed, and all but the ones in SIGNED_IN_ONLY are public, because they are how a person gets a
+# token. A ticket for the live connection (ADR 0027) is such a token too.
 SIGN_IN_OPERATIONS = {
     "acceptInvitation", "signIn", "startTotpEnrolment", "confirmTotpEnrolment", "verifyMfa",
     "refreshSession", "signOut", "issueServiceToken", "stepUp", "changePassword",
+    "createStreamTicket",
 }  # fmt: skip
-SIGNED_IN_ONLY = {"stepUp", "changePassword"}
+SIGNED_IN_ONLY = {"stepUp", "changePassword", "createStreamTicket"}
 
 
 def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[str, Any]]) -> None:
