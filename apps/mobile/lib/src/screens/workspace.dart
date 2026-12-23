@@ -8,9 +8,11 @@ import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../imports/tradebook_picker.dart';
+import 'emergency_stop.dart';
 import 'import_trades.dart';
 import 'markets.dart';
 import 'portfolio.dart';
+import 'risk.dart';
 
 /// The signed-in app: the simulated strip, the current section, and the navigation bar.
 ///
@@ -47,7 +49,7 @@ class _WorkspaceState extends State<Workspace> {
     });
   }
 
-  static const _titles = [Strings.home, Strings.markets, Strings.portfolio, Strings.accounts, Strings.settings];
+  static const _titles = [Strings.home, Strings.markets, Strings.portfolio, Strings.risk, Strings.accounts];
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +58,15 @@ class _WorkspaceState extends State<Workspace> {
       appBar: AppBar(
         leading: const Padding(padding: EdgeInsets.all(12), child: BrandLogo(markOnly: true)),
         title: Text(_titles[_index]),
+        actions: [
+          EmergencyStopAction(session: session),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: Strings.settings,
+            onPressed: () =>
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(session: session))),
+          ),
+        ],
         bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
       ),
       body: SafeArea(
@@ -65,8 +76,8 @@ class _WorkspaceState extends State<Workspace> {
             HomeSection(session: session),
             MarketsSection(session: session),
             PortfolioSection(key: ValueKey('portfolio-$_revision'), session: session, accountId: _portfolioAccount),
+            RiskSection(key: ValueKey('risk-$_revision'), session: session, active: _titles[_index] == Strings.risk),
             AccountsSection(key: ValueKey('accounts-$_revision'), session: session, onImport: _importTrades),
-            SettingsSection(session: session),
           ],
         ),
       ),
@@ -86,14 +97,14 @@ class _WorkspaceState extends State<Workspace> {
             label: Strings.portfolio,
           ),
           NavigationDestination(
+            icon: Icon(Icons.shield_outlined),
+            selectedIcon: Icon(Icons.shield),
+            label: Strings.risk,
+          ),
+          NavigationDestination(
             icon: Icon(Icons.account_balance_wallet_outlined),
             selectedIcon: Icon(Icons.account_balance_wallet),
             label: Strings.accounts,
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: Strings.settings,
           ),
         ],
       ),
@@ -282,6 +293,27 @@ class _AccountsSectionState extends State<AccountsSection> {
       ),
     );
   }
+}
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key, required this.session});
+
+  final SessionController session;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text(Strings.settings),
+      actions: [EmergencyStopAction(session: session)],
+      bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
+    ),
+    body: SafeArea(
+      child: ListenableBuilder(
+        listenable: session,
+        builder: (_, _) => SettingsSection(session: session),
+      ),
+    ),
+  );
 }
 
 class SettingsSection extends StatefulWidget {

@@ -8,6 +8,7 @@ import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
+import 'emergency_stop.dart';
 
 /// What an import left behind for the rest of the app to show.
 class ImportOutcome {
@@ -59,6 +60,7 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
     child: Scaffold(
       appBar: AppBar(
         title: const Text(Strings.importTrades),
+        actions: [EmergencyStopAction(session: widget.session)],
         bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
       ),
       body: SafeArea(
