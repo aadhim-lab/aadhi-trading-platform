@@ -49,6 +49,37 @@ void main() {
       if (r.method == 'POST') jsonDecode(r.body) as Map<String, dynamic>,
   ];
 
+  testWidgets('V3-11.07: the loss of the day stands next to its limit', (tester) async {
+    await open(tester);
+    await openRisk(tester);
+    expect(find.text('Within the limits'), findsOneWidget);
+    expect(find.text('\u22121200.00 INR'), findsOneWidget);
+    expect(find.text('1200.00 INR of 15000.00 INR'), findsOneWidget);
+    expect(find.text('0.24% of 10%'), findsOneWidget);
+  });
+
+  testWidgets('V3-11.07: a loss that is not known is never shown as none', (tester) async {
+    await open(
+      tester,
+      arrange: (s) => s.riskStatus = riskStatusJson(state: 'UNKNOWN', unknown: 'ACCOUNT_VALUE_UNAVAILABLE'),
+    );
+    await openRisk(tester);
+    expect(find.text('Orders that add risk are refused until the figures are known.'), findsOneWidget);
+    expect(find.text('What the account is worth cannot be read now.'), findsOneWidget);
+    expect(find.text('${Strings.notKnown} of 15000.00 INR'), findsOneWidget);
+    expect(find.text('Within the limits'), findsNothing);
+  });
+
+  testWidgets('a reached limit says that orders which add risk are refused', (tester) async {
+    await open(
+      tester,
+      arrange: (s) => s.riskStatus = riskStatusJson(state: 'REACHED', loss: '15000.00'),
+    );
+    await openRisk(tester);
+    expect(find.text('Limit reached'), findsOneWidget);
+    expect(find.text('Orders that add risk are refused.'), findsOneWidget);
+  });
+
   testWidgets('V3-13.11: the emergency stop needs a reason, stops the workspace and says what is left open', (
     tester,
   ) async {
