@@ -80,8 +80,15 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   kept and counted; `backtest.completed/v1` on finish. Prices come from the data service
   named by `AADHI_DATA_SERVICE_URL`, with the caller's token.
 
-Open: the PostgreSQL store (records are in memory until then), the message-bus sink for the
-outbox, and promotion and evaluations (Phase 2 operations). VORO's fee schedule and the
+- **Storage** (`strategy/pgstore.py`, `migrations/0003_strategy_backtest.sql`): strategies,
+  versions, backtests, curves and idempotency keys in PostgreSQL under row-level security,
+  on the same connection pool as VORO. A finished backtest and its event are written in one
+  transaction, and the outbox relay delivers the event. Without a database, memory is used
+  in development and tests; anywhere else the service is not ready and refuses the work. A
+  run cut off by a restart is closed as `FAILED` after 30 minutes, so it stops counting
+  against the tenant.
+
+Open: promotion and evaluations (Phase 2 operations). VORO's fee schedule and the
 backtest cost models are separate for now and should become one when the TCA service exists.
 
 ## Status
