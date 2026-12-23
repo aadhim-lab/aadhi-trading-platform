@@ -248,9 +248,11 @@ class PassportService:
             media_types={name: exports.MEDIA_TYPES[name] for name in served},
         )
         try:
-            await self._store.save_export(
+            saved = await self._store.save_export(
                 export, idempotency_key=idempotency_key, request_hash=request_hash
             )
+        except IdempotencyMismatch:
+            raise ApiError.idempotency_conflict() from None
         except StoreUnavailable:
             raise ApiError.dependency_unavailable("The Passport store") from None
         log.info(
@@ -265,7 +267,8 @@ class PassportService:
                 }
             },
         )
-        return record
+        # Two requests with one key can arrive together; both get the export that was kept.
+        return self._export_view(saved)
 
     async def _export(self, principal: Principal, export_id: str) -> StoredExport:
         try:
