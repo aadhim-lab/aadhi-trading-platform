@@ -437,3 +437,28 @@ def test_production_without_a_database_refuses_everything(monkeypatch: pytest.Mo
     assert client.get("/readyz").status_code == 503
     response = client.get(f"/v1/imports/{new_id('import')}", headers=auth("alice"))
     assert response.status_code == 503 and response.json()["code"] == "DEPENDENCY_UNAVAILABLE"
+
+
+def test_a_security_outside_the_seed_list_is_registered_from_the_file_and_imported(
+    world: dict[str, Any],
+) -> None:
+    """Coverage: any NSE or BSE security with a valid ISIN in the user's own file maps."""
+    rows = [
+        ROWS[0],
+        "TATAMTRDVR,IN9155A01020,2026-11-03,NSE,EQ,EQ,buy,false,50,512.40,81,91,2026-11-03T10:00:00",
+        "TATAMTRDVR,IN9155A01020,2026-11-04,NSE,EQ,EQ,sell,false,50,520.00,82,92,2026-11-04T10:00:00",
+    ]
+    job = upload(world, csv(*rows)).json()
+    assert job["status"] == "PARSED" and counts(job) == (3, 3, 0, 0, 0, 0) and job["issues"] == []
+    confirm(world, job["import_id"])
+    trades = world["trades"](TENANT_A, ACCOUNT_A1)
+    assert len(trades) == 3 and trades[1].instrument_id == trades[2].instrument_id
+    seeded = world["data_app"].state.market._master
+    assert seeded.find(trades[0].instrument_id) is not None  # RELIANCE comes from the master
+    assert seeded.find(trades[1].instrument_id) is None  # the other was registered for tenant A
+    # The same file again: the same instruments, so every row is a duplicate.
+    assert counts(upload(world, csv(*rows)).json()) == (3, 0, 3, 0, 0, 0)
+    # Another tenant importing the same security gets its own record, not tenant A's.
+    theirs = upload(world, csv(rows[1]), user="bob", account=ACCOUNT_B1).json()
+    confirm(world, theirs["import_id"], user="bob")
+    assert world["trades"](TENANT_B, ACCOUNT_B1)[0].instrument_id != trades[1].instrument_id

@@ -1,14 +1,14 @@
-"""Matching a row of an imported file to an instrument in the instrument master.
+"""Matching a row of an imported file to an instrument.
 
 The ingress service owns no instruments. It asks the data service, as the user who is
-importing: the user's own token is passed on, so the lookup can see nothing the user could
-not see directly.
+importing: the user's own token is passed on, so the lookup can see and create nothing the
+user could not.
 
-Matching rule for a Zerodha row: the instrument on the same exchange with the same symbol.
-If both the file and the instrument carry an ISIN and they differ, the row is **not**
-matched, because the symbol now names a different security. If the symbol is unknown but
-exactly one instrument on that exchange has the row's ISIN, that instrument is used (the
-company changed its symbol). Anything else goes to mapping review.
+A row that carries an ISIN is matched by exchange and ISIN. The data service returns the
+instrument from its master when it has one, and otherwise registers the security for this
+user's tenant from the row itself (a provisional record with no price). A row without an
+ISIN, such as a futures contract, is matched by exchange and symbol against the master only.
+Anything else goes to mapping review.
 """
 
 from __future__ import annotations
@@ -17,11 +17,13 @@ from typing import Protocol
 
 import httpx
 from aadhi_contracts import models
+from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
 
 __all__ = ["DataServiceResolver", "InstrumentResolver", "RowIdentity"]
 
 RowIdentity = tuple[str, str, str | None]  # (venue, symbol, isin)
+_BATCH = 500
 
 
 class InstrumentResolver(Protocol):
@@ -50,27 +52,48 @@ class DataServiceResolver:
             raise ApiError.dependency_unavailable("The instrument list")
         return models.InstrumentPage.model_validate(response.json()).items
 
+    async def _register(
+        self, batch: list[RowIdentity], authorization: str
+    ) -> list[models.InstrumentRegistrationOutcome]:
+        body = {"items": [{"venue": v, "symbol": s, "isin": i} for v, s, i in batch]}
+        try:
+            response = await self._client.post(
+                "/v1/markets/instruments",
+                json=body,
+                headers={
+                    "Authorization": authorization,
+                    # The call is idempotent by its content, so the key is derived from it.
+                    "Idempotency-Key": "register-" + sha256_hex(body)[:40],
+                },
+            )
+        except httpx.HTTPError:
+            raise ApiError.dependency_unavailable("The instrument list") from None
+        if response.status_code in (401, 403):
+            raise ApiError.unauthenticated()
+        if response.status_code != 200:
+            raise ApiError.dependency_unavailable("The instrument list")
+        return models.InstrumentRegistrationResult.model_validate(response.json()).items
+
     async def resolve(
         self, rows: set[RowIdentity], *, authorization: str
     ) -> dict[RowIdentity, str]:
         found: dict[RowIdentity, str] = {}
-        for venue, symbol, isin in sorted(rows, key=lambda r: (r[0], r[1], r[2] or "")):
+        ordered = sorted(rows, key=lambda r: (r[0], r[1], r[2] or ""))
+        with_isin = [row for row in ordered if row[2] and len(row[2]) == 12 and len(row[1]) <= 32]
+        for start in range(0, len(with_isin), _BATCH):
+            batch = with_isin[start : start + _BATCH]
+            outcomes = await self._register(batch, authorization)
+            for row, outcome in zip(batch, outcomes, strict=True):
+                if outcome.instrument is not None:
+                    found[row] = outcome.instrument.instrument_id
+        for venue, symbol, isin in ordered:
+            if isin:
+                continue  # identified by ISIN or not at all: a symbol alone may be reused
             exact = [
                 i
                 for i in await self._search(venue, symbol, authorization)
-                if i.symbol == symbol and i.venue == venue
+                if i.symbol == symbol and i.venue == venue and not i.provisional
             ]
             if exact:
-                instrument = exact[0]
-                if isin and instrument.isin and instrument.isin != isin:
-                    continue  # same symbol, different security
-                found[(venue, symbol, isin)] = instrument.instrument_id
-            elif isin:
-                by_isin = [
-                    i
-                    for i in await self._search(venue, isin, authorization)
-                    if i.isin == isin and i.venue == venue
-                ]
-                if len(by_isin) == 1:
-                    found[(venue, symbol, isin)] = by_isin[0].instrument_id
+                found[(venue, symbol, isin)] = exact[0].instrument_id
         return found
