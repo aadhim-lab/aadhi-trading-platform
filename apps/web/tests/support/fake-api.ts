@@ -87,6 +87,7 @@ export interface FakeState {
   costSummaries: Record<string, S["TcaSummary"]>;
   costReports: Record<string, S["TcaReport"][]>;
   alerts: S["Alert"][];
+  notes: S["JournalNote"][];
   reports: S["Report"][];
   /** What running a decision again answers. */
   replay: Partial<S["ScenarioJob"]>;
@@ -285,6 +286,7 @@ export function seed(): FakeState {
     costSummaries: {},
     costReports: {},
     alerts: [],
+    notes: [],
     reports: [],
     replay: {},
     strategies: [],
@@ -817,6 +819,43 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/tca/orders" && method === "GET") {
         return json({ items: state.costReports[url.searchParams.get("account_id") ?? ""] ?? [] } satisfies S["TcaReportPage"]);
+      }
+      if (path === "/v1/journal/notes" && method === "GET") {
+        const query = url.searchParams;
+        const items = state.notes.filter(
+          (item) =>
+            item.account_id === query.get("account_id") &&
+            (!query.get("order_id") || item.order_id === query.get("order_id")) &&
+            (!query.get("tag") || item.tags.includes(query.get("tag")!)),
+        );
+        return json({ items } satisfies S["JournalNotePage"]);
+      }
+      if (path === "/v1/journal/notes" && method === "POST") {
+        const note: S["JournalNote"] = {
+          tags: [],
+          ...(body as S["JournalNoteDraft"]),
+          note_id: id("nte"),
+          author_id: IDS.user,
+          created_at: T0,
+          updated_at: T0,
+          version: 1,
+          simulated: true,
+        };
+        state.notes.unshift(note);
+        return remember(note, 201);
+      }
+      if ((found = match(/^\/v1\/journal\/notes\/([^/]+)$/)) && method !== "GET") {
+        const index = state.notes.findIndex((item) => item.note_id === found![1]);
+        const note = state.notes[index];
+        if (!note) return problem(404, "NOT_FOUND", "Note not found");
+        if (request.headers.get("if-match") !== `"${note.version}"`) return problem(412, "PRECONDITION_FAILED", "The note was changed meanwhile");
+        if (method === "DELETE") {
+          state.notes.splice(index, 1);
+          return remember(null, 204);
+        }
+        const changed: S["JournalNote"] = { ...note, ...(body as S["JournalNoteChange"]), version: note.version + 1 };
+        state.notes[index] = changed;
+        return remember(changed, 200);
       }
       if (path === "/v1/alerts" && method === "GET") {
         const wanted = url.searchParams.get("status");

@@ -1031,3 +1031,44 @@ export function useAcknowledgeAlert() {
     onSettled: () => queries.invalidateQueries({ queryKey: ["alerts"] }),
   });
 }
+
+export function useJournalNotes(accountId: string, { orderId, tag }: { orderId: string; tag: string }) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["journal", accountId, orderId, tag] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["JournalNotePage"]) => page.next_cursor ?? null,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/journal/notes", {
+          params: {
+            query: { account_id: accountId, limit: 25, ...(orderId ? { order_id: orderId } : {}), ...(tag ? { tag } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+          signal,
+        }),
+      ),
+  });
+}
+
+export type NoteChange =
+  | { kind: "write"; body: Schemas["JournalNoteDraft"] }
+  | { kind: "change"; noteId: string; version: number; body: Schemas["JournalNoteChange"] }
+  | { kind: "remove"; noteId: string; version: number };
+
+/** Write, change or remove a note. A change names the version it was made on, so no one's edit is lost. */
+export function useSaveNote() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ change, key }: { change: NoteChange; key: string }): Promise<void> => {
+      if (change.kind === "write") {
+        unwrap(await api.POST("/v1/journal/notes", { params: { header: { "Idempotency-Key": key } }, body: change.body }));
+        return;
+      }
+      const params = { path: { note_id: change.noteId }, header: { "Idempotency-Key": key, "If-Match": `"${change.version}"` } };
+      if (change.kind === "change") unwrap(await api.PATCH("/v1/journal/notes/{note_id}", { params, body: change.body }));
+      else unwrap(await api.DELETE("/v1/journal/notes/{note_id}", { params }));
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["journal"] }),
+  });
+}
