@@ -179,7 +179,10 @@ void main() {
         ]),
       );
       await tap(tester, find.text('Buy RELIANCE'));
-      expect(find.textContaining('Cost breakdown: ${Strings.absence(api.AbsenceReason.NOT_YET_AVAILABLE)}'), findsOneWidget);
+      expect(
+        find.textContaining('Cost breakdown: ${Strings.absence(api.AbsenceReason.NOT_YET_AVAILABLE)}'),
+        findsOneWidget,
+      );
       expect(find.text(Strings.notWorkedOut), findsNWidgets(4));
       expect(find.textContaining('0.00'), findsOneWidget); // the threshold of 50.00 only
     });
