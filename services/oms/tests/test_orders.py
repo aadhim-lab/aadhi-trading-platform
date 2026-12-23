@@ -98,12 +98,9 @@ def test_a_limit_order_fills_in_parts_and_every_part_reaches_risk(world: World) 
 
 @pytest.mark.req("V3-10.06")
 def test_a_lost_answer_makes_the_order_unknown_and_it_is_never_sent_again(world: World) -> None:
-    from aadhi_oms.orders import worker
-
     world.h.venue.fail_next_submit = "before"
     order = world.submit(type="MARKET")
     assert order["state"] == "UNKNOWN" and order["reason_codes"] == ["UNKNOWN_ORDER"]
-    world.h.run(worker.deliver(world.h.oms, world.tenant))
     assert [r["status"] for r in world.held()] == ["LOCKED_UNKNOWN"]
     blocked = world.submit(type="MARKET")
     assert blocked["state"] == "RISK_REJECTED" and blocked["reason_codes"] == ["UNKNOWN_ORDER"]
@@ -293,3 +290,47 @@ def test_an_order_never_sent_expires_and_frees_its_reservation(world: World) -> 
     world.h.clock.advance(minutes=2)
     world.h.pump()
     assert world.get(order["order_id"])["state"] == "EXPIRED"
+
+
+@pytest.mark.req("V3-11.12", "V3-10.06")
+def test_an_outage_of_prices_or_the_venue_never_stops_halts_or_what_risk_must_know(world: World) -> None:  # fmt: skip
+    from aadhi_contracts import models
+
+    resting = world.submit(limit_price="99.00")
+    world.h.market.down = True  # the data service cannot be reached
+
+    officer = world.h.user(world.tenant, models.Role.RISK_OFFICER, account=world.account)
+    halt = world.h.risk_client.post(
+        "/v1/risk/halts", headers=officer | world.h.key(),
+        json={"scope": "ACCOUNT", "scope_id": world.account, "reason": "outage"},
+    )  # fmt: skip
+    assert halt.status_code in (200, 201), halt.text
+    world.h.pump()
+    assert world.get(resting["order_id"])["state"] == "CANCELED"  # halted although prices are gone
+    world.h.pump()
+    assert world.held() == []
+
+
+@pytest.mark.req("V3-10.06")
+def test_risk_learns_of_an_unknown_order_at_once_even_if_the_venue_stays_silent(
+    world: World,
+) -> None:
+    world.h.venue.fail_next_submit = "before"
+    lost = world.submit(type="MARKET")
+    assert lost["state"] == "UNKNOWN"
+    assert [r["status"] for r in world.held()] == ["LOCKED_UNKNOWN"]  # without waiting for a pass
+    real_query = world.h.venue.query
+
+    async def silent(account_id: str, client_order_id: str) -> None:
+        raise ConnectionError("the venue is not answering")
+
+    world.h.venue.query = silent  # type: ignore[method-assign]
+    world.h.pump()
+    assert world.get(lost["order_id"])["state"] == "UNKNOWN"
+    refused = world.submit(type="MARKET")
+    assert refused["state"] == "RISK_REJECTED" and refused["reason_codes"] == ["UNKNOWN_ORDER"]
+    world.h.venue.query = real_query  # type: ignore[method-assign]
+    world.h.pump()
+    assert world.get(lost["order_id"])["state"] == "REJECTED"
+    world.h.pump()
+    assert world.held() == []

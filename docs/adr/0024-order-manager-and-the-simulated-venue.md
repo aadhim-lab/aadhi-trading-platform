@@ -64,6 +64,13 @@ intent is released.
   learn which tenants have work. Every change is made in that tenant's own transaction
   under row-level security, as in ADR 0023 for the outbox relay.
 
+- **Every step of the worker pass stands alone.** Prices, the venue, risk or the Passport
+  being out of reach fails only the step that needs it. Follow-ups are delivered before and
+  after the other steps and halts are enforced before orders are looked after, so a halt is
+  carried out and an `UNKNOWN` order is reported to risk during an outage. A price that
+  cannot be fetched is no price: nothing fills. An order that becomes `UNKNOWN` inside a
+  request is reported to risk before the request returns.
+
 ## Consequences
 
 - A replace near a limit can be refused although it would reduce exposure, because the
