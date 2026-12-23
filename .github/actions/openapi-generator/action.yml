@@ -1,0 +1,25 @@
+# The code generator behind the Dart contract client. Its command-line package downloads a
+# jar from Maven Central on first use, and Maven Central often answers 429 (too many
+# requests) to GitHub's shared runners. This step keeps the jar in the cache and retries the
+# first download. It runs no check itself. Use it after `pnpm install`.
+name: OpenAPI generator
+description: Restore the pinned OpenAPI generator from the cache, or download it with retries
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      run: echo "version=$(node -p 'require("./openapitools.json")["generator-cli"].version')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v4
+      with:
+        path: ~/.cache/openapi-generator
+        key: openapi-generator-${{ steps.version.outputs.version }}
+      id: cache
+    - shell: bash
+      run: .github/actions/openapi-generator/fetch.sh "${{ steps.version.outputs.version }}" ~/.cache/openapi-generator
+    # Saved here, not at the end of the job, so a later failure does not lose the download.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.cache/openapi-generator
+        key: openapi-generator-${{ steps.version.outputs.version }}
