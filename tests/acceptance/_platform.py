@@ -907,6 +907,12 @@ class Workspace:
             params={"instrument_id": self.instrument, "interval": "1m",
                     "from": (until - timedelta(minutes=30)).isoformat(), "to": until.isoformat()},
         )  # fmt: skip
+        await p.call(
+            "getCandleSeries", who,
+            params={"instrument_ids": self.instrument, "interval": "1m",
+                    "from": (until - timedelta(minutes=30)).isoformat(), "to": until.isoformat()},
+        )  # fmt: skip
+        await p.call("listNews", who, params={"instrument_id": self.instrument})
         described = await p.call(
             "getMarketContext", who,
             params={"instrument_ids": self.instrument, "interval": "1m", "bars": 31},

@@ -54,6 +54,8 @@ Map<String, dynamic> metrics(String net, String returned) => {
   'cash_return_pct': '0',
   'max_drawdown_pct': '19.1900',
   'trades': 32,
+  'profit_factor': '1.4200',
+  'capacity_estimate': inr('2500000.00'),
 };
 
 Map<String, dynamic> backtestJson({
@@ -218,8 +220,8 @@ void main() {
     expect(centre('+29737.00 INR'), closeTo(centre(Strings.onTuned), 40));
     expect(find.text('\u22123.3895%'), findsOneWidget);
     expect(find.text('\u221222.3744% to 95.78%'), findsNWidgets(2));
-    // Doubled costs and winning trades were not given, in either column.
-    expect(find.text(Strings.unknownAmount), findsNWidgets(4));
+    // Doubled costs, winning trades and six of the newer measures were not given, in either column.
+    expect(find.text(Strings.unknownAmount), findsNWidgets(16));
     expect(find.text('fast period 15'), findsOneWidget);
     expect(find.text(Strings.syntheticWarning), findsOneWidget);
     expect(find.text('Version 2'), findsOneWidget);
@@ -271,6 +273,47 @@ void main() {
     await settle(tester);
     expect(server.calls(backtestPath).length, reads);
     expect(server.calls('/equity-curve').length, 1);
+  });
+
+  testWidgets('V3-08.08: completed trades are read when asked for, with the return before and after costs', (
+    tester,
+  ) async {
+    final server = await start(
+      tester,
+      prepare: (s) => s.answers['$backtestPath/trades'] = (_) => {
+        'backtest_id': backtestId,
+        'strategy_version_id': versionId,
+        'currency': 'INR',
+        'trades': [
+          for (final (net, gross, sample) in [('0.0125', '0.0150', 'OUT'), ('-0.020412345', '-0.0179', 'IN')])
+            {
+              'instrument_id': relianceId,
+              'side': 'BUY',
+              'entry_time': '2024-07-02T00:00:00Z',
+              'exit_time': '2024-07-09T00:00:00Z',
+              'entry_price': '1204.60',
+              'exit_price': '1222.10',
+              'quantity': '82',
+              'net_return': net,
+              'gross_return': gross,
+              'fold': 1,
+              'sample': sample,
+            },
+        ],
+        'trades_truncated': true,
+        'simulated': true,
+      },
+    );
+    await openTest(tester);
+    expect(server.calls('/trades'), isEmpty);
+    expect(find.text('2500000.00 INR'), findsWidgets);
+    expect(find.text(Strings.capacityNote), findsOneWidget);
+    await tester.tap(find.text(Strings.showTrades));
+    await settle(tester);
+    expect(find.text('RELIANCE: +1.25% after costs, +1.5% before'), findsOneWidget);
+    expect(find.text('RELIANCE: \u22122.0412% after costs, \u22121.79% before'), findsOneWidget);
+    expect(find.textContaining('On unseen data, step 1'), findsOneWidget);
+    expect(find.text(Strings.tradesCut), findsOneWidget);
   });
 
   testWidgets('a test that failed says why and shows no figures', (tester) async {

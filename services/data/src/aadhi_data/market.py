@@ -248,6 +248,61 @@ class MarketService:
 
     # -- candles ----------------------------------------------------------------------
 
+    async def get_candle_series(
+        self,
+        principal: Principal,
+        *,
+        instrument_ids: Sequence[str],
+        interval: models.CandleInterval,
+        start: datetime,
+        end: datetime,
+        limit: int,
+    ) -> models.CandleSeriesSet:
+        """Several instruments on one time axis. If any series is longer than ``limit``,
+        every series is cut at the same moment, so side-by-side charts stay aligned."""
+        if not instrument_ids:
+            raise ApiError.validation("Give at least one instrument.")
+        if len(instrument_ids) > MAX_SERIES:
+            raise ApiError.validation(f"At most {MAX_SERIES} instruments per request.")
+        if len(set(instrument_ids)) != len(instrument_ids):
+            raise ApiError.validation("An instrument appears twice.")
+        # Every instrument is checked before any price is read: one hidden or unsupported
+        # instrument refuses the whole request.
+        instruments = [await self._visible(principal, i) for i in instrument_ids]
+        for instrument in instruments:
+            self._capabilities.require(instrument, interval)
+        as_of = self._clock()
+        pages = await asyncio.gather(
+            *(
+                self.get_candles(
+                    principal, instrument_id=i.instrument_id, interval=interval,
+                    start=start, end=end, cursor=None, limit=limit,
+                )
+                for i in instruments
+            )
+        )  # fmt: skip
+        cuts = [_decode_time(page.next_cursor) for page in pages if page.next_cursor]
+        cut = min(cuts) if cuts else None
+        series = [
+            models.CandleSeries(
+                instrument_id=instrument.instrument_id,
+                data_source=instrument.data_source,
+                simulated=instrument.data_source is models.DataSource.SYNTHETIC,
+                items=[c for c in page.items if cut is None or c.start < cut],
+            )
+            for instrument, page in zip(instruments, pages, strict=True)
+        ]
+        return models.CandleSeriesSet.model_validate(
+            {
+                "interval": interval,
+                "from": start,
+                "to": cut or end,
+                "as_of": as_of,
+                "next_from": cut,
+                "series": series,
+            }
+        )
+
     async def get_candles(
         self,
         principal: Principal,
@@ -309,6 +364,9 @@ class MarketService:
             items=items,
             next_cursor=_encode_time(following) if following is not None else None,
         )
+
+
+MAX_SERIES = 8
 
 
 def _well_formed(candle: models.Candle) -> bool:
