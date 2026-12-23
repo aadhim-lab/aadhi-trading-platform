@@ -1,0 +1,107 @@
+// V3-13.19 (decision timeline), client side: the phone shows what the signed events say, in
+// their order, and never guesses at one it does not understand.
+import 'package:aadhi_mobile/src/app.dart';
+import 'package:aadhi_mobile/src/strings.dart';
+import 'package:aadhi_mobile/src/widgets/brand_widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/fakes.dart';
+
+void main() {
+  final brand = loadBrand();
+
+  Future<FakeServer> open(WidgetTester tester, void Function(FakeServer) arrange) async {
+    tester.view.physicalSize = const Size(900, 5000);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    final t = buildSession(signedIn: true);
+    t.server.orders = [
+      orderJson(state: 'RISK_REJECTED', reasons: ['RISK_LIMIT']),
+    ];
+    arrange(t.server);
+    await tester.pumpWidget(AadhiApp(brand: brand, session: t.session, picker: FakePicker()));
+    await tester.runAsync(t.session.restore);
+    await settle(tester);
+    await openSection(tester, Strings.trade);
+    await tester.tap(find.text('Buy 10 RELIANCE'));
+    await settle(tester);
+    await tester.tap(find.text(Strings.openDecision));
+    await settle(tester);
+    return t.server;
+  }
+
+  testWidgets('V3-13.19: a refused order shows every signed step and the check that failed', (tester) async {
+    await open(
+      tester,
+      (s) => s.timeline = timelineJson([
+        ('CANDIDATE_ADMITTED', {'side': 'BUY', 'quantity': '10', 'signal_id': null}),
+        ('PROPOSED', {'intent_id': 'int_1'}),
+        (
+          'RISK_DECIDED',
+          {
+            'outcome': 'REJECTED',
+            'checks': [
+              {'check': 'max_daily_loss', 'passed': true, 'limit': null},
+              {'check': 'max_order_notional', 'passed': false, 'limit': '20000', 'observed': null},
+            ],
+          },
+        ),
+        (
+          'DECISION_MADE',
+          {
+            'decision_code': 'REJECTED',
+            'reason_codes': ['RISK_LIMIT'],
+          },
+        ),
+        ('ORDER_STATE', {'state': 'RISK_REJECTED'}),
+      ]),
+    );
+    expect(find.byType(SimulatedBadge), findsOneWidget);
+    expect(find.text(Strings.aPersonByHand), findsOneWidget);
+    expect(find.text('RELIANCE · NSE'), findsOneWidget);
+    expect(find.text('Buy 10'), findsOneWidget);
+    expect(find.text(Strings.checksOf(1, 2)), findsOneWidget);
+    expect(find.text(Strings.checkAgainstLimit('20000', Strings.notKnown)), findsOneWidget);
+    expect(find.text('Rejected: ${Strings.reasonCodeText('RISK_LIMIT')}'), findsOneWidget);
+    expect(find.text('Rejected by risk'), findsOneWidget);
+    expect(find.text(Strings.signedAs('12345678…abcdef')), findsNWidgets(5));
+    expect(find.text(Strings.moreMayFollow), findsNothing);
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(top('Request received'), lessThan(top('Risk check done')));
+    expect(top('Risk check done'), lessThan(top('Decision made')));
+  });
+
+  testWidgets('the reason written by the server is shown as it is', (tester) async {
+    await open(tester, (s) => s.passport = passportJson(plainReason: 'The order is above your limit.'));
+    expect(find.text('The order is above your limit.'), findsOneWidget);
+  });
+
+  testWidgets('codes newer than the app are shown as sent, and facts it cannot read are left out', (tester) async {
+    await open(
+      tester,
+      (s) => s.timeline = timelineJson([
+        ('CANDIDATE_ADMITTED', {'side': 'BUY', 'quantity': 10}),
+        ('RISK_DECIDED', {'outcome': null, 'checks': 'none'}),
+        (
+          'DECISION_MADE',
+          {
+            'decision_code': 'ON_HOLD',
+            'reason_codes': ['NEW_REASON', 7],
+          },
+        ),
+        ('ORDER_STATE', <String, Object?>{}),
+      ], complete: false),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('Buy 10'), findsNothing);
+    expect(find.text('On hold: New reason'), findsOneWidget);
+    expect(find.text(Strings.moreMayFollow), findsOneWidget);
+  });
+
+  testWidgets('one part failing does not hide the other', (tester) async {
+    await open(tester, (s) => s.failing = {'/v1/decisions/$decisionId/timeline'});
+    expect(find.text(Strings.aPersonByHand), findsOneWidget);
+    expect(find.text('The server had a problem'), findsOneWidget);
+  });
+}

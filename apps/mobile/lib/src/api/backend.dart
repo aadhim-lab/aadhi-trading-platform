@@ -38,6 +38,7 @@ class ApiFailure implements Exception {
   final List<String> reasonCodes;
 
   bool get isUnauthenticated => kind == ApiFailureKind.unauthenticated;
+  bool get needsStepUp => code == 'MFA_REQUIRED';
   bool get isForbidden => code == 'FORBIDDEN';
   bool get isNotFound => code == 'NOT_FOUND';
 
@@ -70,6 +71,7 @@ class Backend {
     _ingress = api.IngressApi(_client);
     _risk = api.RiskApi(_client);
     _oms = api.OmsApi(_client);
+    _passport = api.PassportApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -80,6 +82,7 @@ class Backend {
   late final api.IngressApi _ingress;
   late final api.RiskApi _risk;
   late final api.OmsApi _oms;
+  late final api.PassportApi _passport;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -121,6 +124,32 @@ class Backend {
     });
   }
 
+  /// Sets the name and password of an invited person. They sign in next.
+  Future<api.User> acceptInvitation({required String token, required String name, required String password}) => _call(
+    () =>
+        _control.acceptInvitation(api.InvitationAccept(invitationToken: token, displayName: name, password: password)),
+  );
+
+  // Proving who is there. A 401 from these means a wrong code or password, which looks the
+  // same as an expired token. So the token is checked, and renewed when needed, just before,
+  // and the call itself is sent once: a second try would count as another wrong guess.
+
+  /// Confirms a fresh authenticator code. The server then allows sensitive changes for a few
+  /// minutes.
+  Future<void> stepUp(String code) async {
+    await me();
+    await _call(() => _control.stepUp(api.StepUp(code: code)));
+  }
+
+  /// Signs out every other session. Needs [stepUp] first.
+  Future<void> changePassword({required String current, required String next}) async {
+    await me();
+    await _call<bool>(() async {
+      await _control.changePassword(api.PasswordChange(currentPassword: current, newPassword: next));
+      return true;
+    });
+  }
+
   // Signed-in calls.
 
   Future<api.Me> me() => _signedIn(() => _control.getMe());
@@ -146,6 +175,23 @@ class Backend {
     () => _control.createAccount(
       key,
       api.AccountCreate(name: name, kind: api.AccountKind.IMPORTED, broker: 'zerodha', baseCurrency: 'INR'),
+    ),
+  );
+
+  /// Opens an account on the simulated venue, with simulated money.
+  Future<api.Account> createPaperAccount({
+    required String name,
+    required api.Money startingCash,
+    required String key,
+  }) => _signedIn(
+    () => _control.createAccount(
+      key,
+      api.AccountCreate(
+        name: name,
+        kind: api.AccountKind.PAPER,
+        baseCurrency: startingCash.currency,
+        startingCash: startingCash,
+      ),
     ),
   );
 
@@ -262,6 +308,14 @@ class Backend {
 
   Future<api.Order> replaceOrder(String orderId, api.OrderReplace change, {required String key}) =>
       _signedIn(() => _oms.replaceOrder(orderId, key, change));
+
+  // The signed record of why something was accepted or refused.
+
+  Future<api.DecisionPassport> decision(String decisionId) =>
+      _signedIn(() => _passport.getDecisionPassport(decisionId));
+
+  Future<api.DecisionTimeline> decisionTimeline(String decisionId) =>
+      _signedIn(() => _passport.getDecisionTimeline(decisionId));
 
   Future<api.Portfolio> portfolio(String accountId) => _signedIn(() => _ledger.getPortfolio(accountId));
 

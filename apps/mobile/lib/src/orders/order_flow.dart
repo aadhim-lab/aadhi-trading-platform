@@ -47,6 +47,10 @@ extension OrderProgress on api.OrderState {
 
 /// Who may place, change and cancel orders. The order manager enforces this.
 extension TradingAuthority on api.Me {
+  /// The control service enforces this.
+  bool get canOpenAccounts =>
+      membership.roles.any(const {api.Role.RETAIL_TRADER, api.Role.PORTFOLIO_MANAGER, api.Role.TENANT_ADMIN}.contains);
+
   bool get canTrade => membership.roles.any(
     const {
       api.Role.RETAIL_TRADER,

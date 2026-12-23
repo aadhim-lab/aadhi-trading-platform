@@ -35,3 +35,21 @@ expected to fail. Financial and risk invariants get property tests.
 
 A group reaches TESTED when every automated scenario has a passing test. PASS also needs
 the outside evidence in its README and an independent reviewer; no test run sets it.
+
+## All the services together
+
+The `platform` fixture (`_platform.py`) starts every merged service as its real application
+on one real PostgreSQL, with real sign-in, service tokens and event delivery. Only the
+network, the clock of the market and the simulated price feed are under the test's control.
+
+| Fixture | What it gives |
+|---|---|
+| `platform` | The running services. `call` and `ask` send a contract operation by its ID, `deliver` runs the workers and relays once, `advance` moves the market's clock, `down` cuts a service off |
+| `organisation` | A workspace with an administrator, a risk officer and a portfolio manager with a funded paper account and limits |
+| `busy` | A workspace that has used every implemented operation once, with the requests kept in `sent` |
+
+**When a service gains an operation, add it to `Workspace.exercise`.** The role, tenant,
+account, mode and token tests repeat every request made there as somebody who must be
+refused, and they fail while an implemented operation is missing. A new service is added to
+`SERVICES` and `running()`. An operation that is open to every role is named in
+`test_a_role_without_the_permission_is_refused`, so that opening one is a decision.
