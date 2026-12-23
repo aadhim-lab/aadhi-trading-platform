@@ -144,7 +144,11 @@ class FakeServer {
           'recovery_codes': ['rc-aaaa-bbbb', 'rc-cccc-dddd'],
         });
       case '/v1/auth/refresh':
-        if (body['refresh_token'] != validRefresh) return _problem(401);
+        if (body['refresh_token'] != validRefresh) {
+          // Reuse of a single-use token: the real service revokes the whole session.
+          validAccess = validRefresh = 'revoked';
+          return _problem(401);
+        }
         return _json(200, _issue());
       case '/v1/auth/sign-out':
         revoked.add(body['refresh_token'] as String);

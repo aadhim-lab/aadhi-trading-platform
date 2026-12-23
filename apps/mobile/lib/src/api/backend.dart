@@ -114,13 +114,17 @@ class Backend {
     try {
       return await _call(request);
     } on ApiFailure catch (failure) {
-      final renew = onAccessExpired;
-      if (!failure.isUnauthenticated || renew == null) rethrow;
-      // Refresh tokens are single use: every waiting call shares one renewal.
-      final renewed = await (_renewal ??= renew().whenComplete(() => _renewal = null));
-      if (!renewed) rethrow;
+      if (!failure.isUnauthenticated || !await renewAccess()) rethrow;
       return _call(request);
     }
+  }
+
+  /// The only way to renew the access token. Refresh tokens are single use, and the server
+  /// revokes the session when one is used twice, so everyone who needs a renewal shares one.
+  Future<bool> renewAccess() {
+    final renew = onAccessExpired;
+    if (renew == null) return Future.value(false);
+    return _renewal ??= renew().whenComplete(() => _renewal = null);
   }
 
   Future<T> _call<T>(Future<T?> Function() request) async {

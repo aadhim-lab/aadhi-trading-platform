@@ -52,6 +52,25 @@ void main() {
       expect(t.session.status, SessionStatus.signedIn);
     });
 
+    test(
+      'an expired token and a new account at the same moment still cause one renewal, not a revoked session',
+      () async {
+        final t = buildSession(signedIn: true);
+        await t.session.restore();
+        t.server.tokensWithoutAccount.add('access-1');
+        const account = 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r';
+        final results = await Future.wait([
+          t.session.forAccount(() => t.session.backend.portfolio(account)),
+          t.session.forAccount(() => t.session.backend.positions(account)),
+          t.session.backend.renewAccess(),
+        ]);
+        expect(results, hasLength(3));
+        expect(t.server.calls('/v1/auth/refresh'), hasLength(1));
+        expect(t.server.validAccess, 'access-2');
+        expect(t.store.session!.refresh, 'refresh-2');
+      },
+    );
+
     test('V3-04.13: when the server refuses the refresh token the session is erased', () async {
       final t = buildSession(signedIn: true);
       t.server.expireAccess();

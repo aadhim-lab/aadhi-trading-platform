@@ -110,13 +110,15 @@ class SessionController extends ChangeNotifier {
   /// Asks the server again who is signed in and what is switched on.
   Future<void> refresh() => _loadProfile(quiet: _status == SessionStatus.signedIn);
 
-  /// Gets a fresh access token. The token lists the accounts it may act on, so an account
-  /// opened after sign-in is refused by other services until the token is renewed.
-  Future<bool> renewAccess() async {
+  /// Runs a call about one account. The access token lists the accounts it may act on, so an
+  /// account opened after sign-in is refused until the token is renewed: when the server
+  /// answers "forbidden" the token is renewed once and the call repeated.
+  Future<T> forAccount<T>(Future<T> Function() call) async {
     try {
-      return await _renewAccess();
-    } on ApiFailure {
-      return false;
+      return await call();
+    } on ApiFailure catch (failure) {
+      if (!failure.isForbidden || !await _backend.renewAccess()) rethrow;
+      return call();
     }
   }
 

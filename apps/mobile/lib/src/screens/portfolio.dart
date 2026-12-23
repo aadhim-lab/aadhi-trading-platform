@@ -77,18 +77,9 @@ class _PortfolioSectionState extends State<PortfolioSection> {
     }
   }
 
-  Future<(api.Portfolio, List<api.Position>)> _read(String accountId) async {
-    Future<(api.Portfolio, List<api.Position>)> read() async =>
-        (await _backend.portfolio(accountId), (await _backend.positions(accountId)).items);
-    try {
-      return await read();
-    } on ApiFailure catch (failure) {
-      // The access token lists the accounts it may act on. An account opened after sign-in
-      // is refused until the token is renewed, so renew once and ask again.
-      if (!failure.isForbidden || !await widget.session.renewAccess()) rethrow;
-      return read();
-    }
-  }
+  Future<(api.Portfolio, List<api.Position>)> _read(String accountId) => widget.session.forAccount(
+    () async => (await _backend.portfolio(accountId), (await _backend.positions(accountId)).items),
+  );
 
   /// Positions carry an instrument ID. The symbol is looked up; a failed lookup leaves the ID.
   Future<void> _nameInstruments(List<api.Position> positions) async {
