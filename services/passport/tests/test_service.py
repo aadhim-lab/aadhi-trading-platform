@@ -498,7 +498,8 @@ def test_without_a_signing_key_the_service_refuses_to_sign(make_world: Any) -> N
     assert ready.status_code == 503 and ready.json()["checks"]["signing_key"] is False
 
 
-async def test_concurrent_writers_never_share_a_sequence_number(world: Any) -> None:
+async def test_concurrent_writers_never_share_a_sequence_number(memory_world: Any) -> None:
+    world = memory_world
     decision_id, _ = world.admitted()
     service = world.client.app.state.passport
     principal = Principal(
@@ -525,11 +526,12 @@ async def test_concurrent_writers_never_share_a_sequence_number(world: Any) -> N
 # -- the event for the bus ----------------------------------------------------------------
 
 
-async def test_each_event_is_stored_with_its_bus_envelope(world: Any) -> None:
+async def test_each_event_is_stored_with_its_bus_envelope(memory_world: Any) -> None:
+    world = memory_world
     decision_id, _ = world.admitted()
     world.must_append(decision_id, "DECISION_MADE", NO_TRADE)
     chain = await world.store.events(world.tenant, decision_id)
-    outbox = await world.store.outbox()
+    outbox = await world.store.outbox(world.tenant)
     assert len(outbox) == len(chain) == 2
     for stored, raw in zip(chain, outbox, strict=True):
         envelope, payload = parse_event(raw)

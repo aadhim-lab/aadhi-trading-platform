@@ -1,19 +1,29 @@
 """Shared pieces for the Passport tests: a stand-in token verifier, a movable clock and
-builders for the payloads other services send."""
+builders for the payloads other services send.
+
+The ``world`` fixture runs every test that uses it twice: once with the in-memory store and
+once with the real PostgreSQL store, on a throwaway server with the service's own role and
+migrations."""
 
 from __future__ import annotations
 
+import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from aadhi_contracts import models
+from aadhi_passport import cli
 from aadhi_passport.keys import KeyRing, SigningKey, generate_signing_key
 from aadhi_passport.main import create_app
-from aadhi_passport.store import InMemoryPassportStore
+from aadhi_passport.pgstore import PostgresPassportStore
+from aadhi_passport.store import InMemoryPassportStore, PassportStore
+from aadhi_sdk import testing
+from aadhi_sdk.db import Database, migrate
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 from fastapi.testclient import TestClient
@@ -62,7 +72,7 @@ class World:
 
     client: TestClient
     clock: Clock
-    store: InMemoryPassportStore
+    store: PassportStore
     signing_key: SigningKey
     keys: KeyRing
     tenant: str
@@ -218,40 +228,73 @@ class World:
 WorldFactory = Callable[..., World]
 
 
-@pytest.fixture
-def make_world() -> WorldFactory:
-    def build(
-        *,
-        store: InMemoryPassportStore | None = None,
-        signing_key: SigningKey | None = None,
-        keys: KeyRing | None = None,
-        with_signer: bool = True,
-    ) -> World:
-        clock = Clock()
-        key = signing_key or generate_signing_key(T0 - timedelta(days=1))
-        ring = keys or KeyRing([key.public_record()])
-        passport_store = store or InMemoryPassportStore()
-        tenant, other, account = new_id("tenant"), new_id("tenant"), new_id("account")
-        verifier = FakeVerifier()
-        verifier.add("svc", tenant, actor_type="SERVICE", scopes=["passport:append"])
-        verifier.add("svc-no-scope", tenant, actor_type="SERVICE", scopes=[])
-        verifier.add("svc-other", other, actor_type="SERVICE", scopes=["passport:append"])
-        verifier.add("trader", tenant, roles=["RETAIL_TRADER"], account_ids=[account])
-        verifier.add("stranger", tenant, roles=["RETAIL_TRADER"], account_ids=[new_id("account")])
-        verifier.add("compliance", tenant, roles=["COMPLIANCE_OFFICER"])
-        verifier.add("trader-other", other, roles=["TENANT_ADMIN"], account_ids=[account])
-        app = create_app(
-            store=passport_store,
-            signing_key=key if with_signer else None,
-            keys=ring,
-            token_verifier=verifier,
-            clock=clock,
+@pytest.fixture(scope="session")
+def database() -> testing.TestDatabase:
+    """A throwaway PostgreSQL database with the Passport migrations applied as svc_passport."""
+    db = testing.postgres().create_database()
+    asyncio.run(
+        migrate(
+            db.service_dsn("passport"), service="passport", directory=cli.migrations_directory()
         )
-        return World(TestClient(app), clock, passport_store, key, ring, tenant, other, account)
-
-    return build
+    )
+    return db
 
 
 @pytest.fixture
-def world(make_world: WorldFactory) -> World:
+def make_world(request: pytest.FixtureRequest) -> Iterator[WorldFactory]:
+    with ExitStack() as stack:
+
+        def build(
+            *,
+            store: PassportStore | None = None,
+            signing_key: SigningKey | None = None,
+            keys: KeyRing | None = None,
+            with_signer: bool = True,
+            postgres: bool = False,
+        ) -> World:
+            clock = Clock()
+            key = signing_key or generate_signing_key(T0 - timedelta(days=1))
+            ring = keys or KeyRing([key.public_record()])
+            passport_store = store
+            if passport_store is None and postgres:
+                db: testing.TestDatabase = request.getfixturevalue("database")
+                passport_store = PostgresPassportStore(
+                    Database(db.service_dsn("passport"), service="passport", max_size=4)
+                )
+            if passport_store is None:
+                passport_store = InMemoryPassportStore()
+            tenant, other, account = new_id("tenant"), new_id("tenant"), new_id("account")
+            verifier = FakeVerifier()
+            verifier.add("svc", tenant, actor_type="SERVICE", scopes=["passport:append"])
+            verifier.add("svc-no-scope", tenant, actor_type="SERVICE", scopes=[])
+            verifier.add("svc-other", other, actor_type="SERVICE", scopes=["passport:append"])
+            verifier.add("trader", tenant, roles=["RETAIL_TRADER"], account_ids=[account])
+            verifier.add(
+                "stranger", tenant, roles=["RETAIL_TRADER"], account_ids=[new_id("account")]
+            )
+            verifier.add("compliance", tenant, roles=["COMPLIANCE_OFFICER"])
+            verifier.add("trader-other", other, roles=["TENANT_ADMIN"], account_ids=[account])
+            app = create_app(
+                store=passport_store,
+                signing_key=key if with_signer else None,
+                keys=ring,
+                token_verifier=verifier,
+                clock=clock,
+            )
+            # Entered, so the app keeps one event loop and its database pool for the test.
+            client = stack.enter_context(TestClient(app))
+            return World(client, clock, passport_store, key, ring, tenant, other, account)
+
+        yield build
+
+
+@pytest.fixture(params=["memory", "postgres"])
+def world(request: pytest.FixtureRequest, make_world: WorldFactory) -> World:
+    """One service per store: every test that takes ``world`` proves both."""
+    return make_world(postgres=request.param == "postgres")
+
+
+@pytest.fixture
+def memory_world(make_world: WorldFactory) -> World:
+    """For tests that reach into the store from their own event loop."""
     return make_world()
