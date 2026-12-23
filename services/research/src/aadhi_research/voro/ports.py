@@ -9,13 +9,17 @@ from datetime import datetime
 from typing import Any, Protocol
 
 import httpx
+from aadhi_contracts import models
 from aadhi_sdk.ids import is_valid_id
 
 __all__ = [
     "CandidateStore",
+    "HttpMarketPort",
     "HttpPassportPort",
     "IdempotencyMismatch",
     "InMemoryCandidateStore",
+    "MarketPort",
+    "MarketUnavailable",
     "PassportPort",
     "PassportUnavailable",
     "UnconfiguredPassport",
@@ -94,6 +98,60 @@ class HttpPassportPort:
         if not signed.get("signature") or signed.get("decision_id") != decision_id:
             raise PassportUnavailable("the Passport service did not return a signed event")
         return signed
+
+
+class MarketUnavailable(Exception):
+    """The market data service could not be asked. Nothing is decided on a guess."""
+
+
+class MarketPort(Protocol):
+    async def quote(self, tenant_id: str, instrument_id: str) -> models.QuoteSnapshot | None:
+        """The current top of the book as the market data service serves it, with its
+        freshness flag. None when the service has no quote for the instrument."""
+        ...
+
+
+class HttpMarketPort:
+    """Reads ``GET /v1/markets/quotes`` with this service's own token."""
+
+    def __init__(
+        self, client: httpx.AsyncClient, token_for_tenant: Callable[[str], Awaitable[str]]
+    ) -> None:
+        self._client = client
+        self._token_for_tenant = token_for_tenant
+
+    async def quote(self, tenant_id: str, instrument_id: str) -> models.QuoteSnapshot | None:
+        try:
+            token = await self._token_for_tenant(tenant_id)
+            response = await self._client.get(
+                "/v1/markets/quotes",
+                params={"instrument_ids": instrument_id},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        except httpx.HTTPError as exc:
+            raise MarketUnavailable(type(exc).__name__) from exc
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise MarketUnavailable(f"the market data service answered {response.status_code}")
+        try:
+            quotes = models.QuoteList.model_validate(response.json()).items
+        except ValueError as exc:
+            raise MarketUnavailable("the market data service sent an unreadable answer") from exc
+        served = next((q for q in quotes if q.instrument_id == instrument_id), None)
+        if served is None:
+            return None
+        # A side the service does not show stays empty; VORO names it missing.
+        return models.QuoteSnapshot(
+            as_of=served.as_of,
+            bid=served.bid,
+            ask=served.ask,
+            bid_size=served.bid_size,
+            ask_size=served.ask_size,
+            snapshot_id=f"{served.data_source.value}:{instrument_id}:{served.sequence}",
+            stale=served.stale,
+            data_source=served.data_source.value,
+        )
 
 
 class CandidateStore(Protocol):

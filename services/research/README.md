@@ -43,6 +43,14 @@ it gets from the control service (`AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET`). 
 three is missing it refuses every submission. Only the strategy runtime's token
 (`service:research`) may submit. 
 
+With that identity VORO also reads the quote for every candidate from the market data
+service (`AADHI_DATA_SERVICE_URL`, default `http://data:8000`) and ignores any quote sent
+with the candidate. The quote it used, with the service's source and stale mark, is part of
+the recorded candidate, so replay sees the same numbers. A quote the service marks stale
+gives `STALE_DATA`; an instrument it does not serve has no quote and gives
+`INCOMPLETE_EVIDENCE`; if the service cannot be reached the submission is refused with 503
+and nothing is recorded. 
+
 With `AADHI_DATABASE_URL` set, candidates, the drafts that let a retry continue, and the
 events owed to the bus are kept in PostgreSQL (`voro/pgstore.py`, `migrations/0001_voro.sql`),
 every statement scoped to the caller's tenant. Apply the schema with
