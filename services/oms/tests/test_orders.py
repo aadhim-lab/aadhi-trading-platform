@@ -393,3 +393,12 @@ def test_an_automated_order_names_its_bot_and_mandate_and_needs_a_valid_one(worl
         assert refused.status_code in (400, 422), refused.text
     plain = world.submit(type="MARKET")
     assert plain["intent"]["source"] == "MANUAL" and plain["intent"].get("bot_id") is None
+
+    # The orders list can be narrowed to one bot, which is what the Bots screens show.
+    listed = world.h.client.get(f"/v1/orders?bot_id={bot}", headers=world.trader)
+    assert listed.status_code == 200, listed.text
+    of_bot = {item["order_id"] for item in listed.json()["items"]}
+    assert order["order_id"] in of_bot and early["order_id"] in of_bot
+    assert plain["order_id"] not in of_bot
+    none = world.h.client.get(f"/v1/orders?bot_id={new_id('bot')}", headers=world.trader)
+    assert none.status_code == 200 and none.json()["items"] == []
