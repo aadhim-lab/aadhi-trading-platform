@@ -1,0 +1,107 @@
+"""The synthetic market as a price feed, behind the same interface as any exchange adapter."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Sequence
+from datetime import datetime
+
+from aadhi_contracts import models
+from aadhi_sdk.adapters import CapabilityManifest
+
+from aadhi_data.clock import Clock, system_clock
+from aadhi_data.instruments import InstrumentMaster, SyntheticProfile
+from aadhi_data.synthetic.model import GENERATOR_VERSION, SyntheticMarket
+
+__all__ = ["SyntheticFeed"]
+
+
+class SyntheticFeed:
+    """Implements ``aadhi_sdk.adapters.MarketDataAdapter`` for venue ``SIM``."""
+
+    def __init__(
+        self,
+        master: InstrumentMaster,
+        market: SyntheticMarket | None = None,
+        *,
+        clock: Clock = system_clock,
+    ) -> None:
+        self._master = master
+        self._market = market or SyntheticMarket()
+        self._clock = clock
+        self._manifest = CapabilityManifest(
+            adapter="synthetic",
+            version=str(GENERATOR_VERSION),
+            venue="SIM",
+            kind="MARKET_DATA",
+            asset_classes=frozenset(i.asset_class for i in self._instruments()),
+            supports_streaming=True,
+            data_source=models.DataSource.SYNTHETIC,
+            simulated=True,
+            notes="Generated prices. Not a real market.",
+        )
+
+    def _instruments(self) -> list[models.Instrument]:
+        return [i for i in self._master.all() if self._master.profile(i.instrument_id) is not None]
+
+    @property
+    def manifest(self) -> CapabilityManifest:
+        return self._manifest
+
+    @property
+    def market(self) -> SyntheticMarket:
+        return self._market
+
+    async def list_instruments(self) -> Sequence[models.Instrument]:
+        return self._instruments()
+
+    def _pair(self, instrument_id: str) -> tuple[models.Instrument, SyntheticProfile]:
+        instrument = self._master.find(instrument_id)
+        profile = self._master.profile(instrument_id)
+        if instrument is None or profile is None:
+            raise KeyError(f"{instrument_id} is not a synthetic instrument")
+        return instrument, profile
+
+    async def get_quotes(self, instrument_ids: Sequence[str]) -> Sequence[models.Quote]:
+        now = self._clock()
+        quotes = []
+        for instrument_id in instrument_ids:
+            quote = self._market.quote(*self._pair(instrument_id), now=now)
+            if quote is not None:
+                quotes.append(quote)
+        return quotes
+
+    async def stream_quotes(self, instrument_ids: Sequence[str]) -> AsyncIterator[models.Quote]:
+        """One quote per instrument per second while its venue is open."""
+        sent: dict[str, int] = {}
+        while True:
+            for quote in await self.get_quotes(instrument_ids):
+                if sent.get(quote.instrument_id) != quote.sequence:
+                    sent[quote.instrument_id] = quote.sequence
+                    yield quote
+            await asyncio.sleep(1)
+
+    async def get_candles(
+        self, instrument_id: str, interval: models.CandleInterval, start: datetime, end: datetime
+    ) -> Sequence[models.Candle]:
+        candles, _ = await self.get_candles_page(instrument_id, interval, start, end, limit=5000)
+        return candles
+
+    async def get_candles_page(
+        self,
+        instrument_id: str,
+        interval: models.CandleInterval,
+        start: datetime,
+        end: datetime,
+        *,
+        limit: int,
+    ) -> tuple[list[models.Candle], datetime | None]:
+        instrument, profile = self._pair(instrument_id)
+        # Building a day of prices is pure computation: keep it off the event loop.
+        return await asyncio.to_thread(
+            self._market.candles,
+            instrument, profile, interval, start, end, now=self._clock(), limit=limit,
+        )  # fmt: skip
+
+    async def health(self) -> bool:
+        return True
