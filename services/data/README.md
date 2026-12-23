@@ -19,7 +19,7 @@ Marks quotes stale instead of hiding them. Stale or missing prices block new ord
 
 ## Status
 
-Built (WP-04 and decision record 0016): all six contract operations. WP-06: the CoinDCX price feed.
+Built (WP-04 and decision record 0016): all 16 contract operations. WP-06: the CoinDCX price feed.
 
 - **Instrument master** (`instruments.py`, `seed/instruments.json`, `calendars.py`): 69
   instruments with tick, lot, minimum quantity, currency, calendar and ISIN. Search by symbol
@@ -44,6 +44,12 @@ Built (WP-04 and decision record 0016): all six contract operations. WP-06: the 
   internal only, reference only or off. The server enforces the same table. A request for
   an asset class or interval a connector did not declare is refused with
   `UNSUPPORTED_OPERATION` before the connector is called.
+- **Watchlists** (`personal.py`, `personal_store.py`): a person's own ordered lists of
+  instruments, changed with `If-Match` versions.
+- **Price alerts**: `ABOVE` or `BELOW` a level, checked on the server every few seconds
+  against fresh quotes only, never a stale price or a closed market. An alert fires once,
+  writes `market.alert.triggered/v1` to the outbox and waits to be re-armed. It informs
+  only. See decision record 0028.
 - **Fault injection** (`synthetic/faults.py`): `FaultyFeed` for the AT-03 cases.
 
 Not built yet: the message-bus sink (events go to an in-memory sink until the platform bus
@@ -67,7 +73,8 @@ Check `stale` on every quote: a stale quote must block a new order. Check `data_
 | Variable | Meaning |
 |---|---|
 | `AADHI_DATA_COINDCX_ENABLED` | `true` switches on the CoinDCX price feed for internal testers. Off by default. |
-| `AADHI_DATABASE_URL` | PostgreSQL for registered instruments. Without it, development keeps them in memory and production refuses registration with 503 while prices keep working. |
+| `AADHI_EVENT_ROUTES` | Where the outbox relay delivers alert events (decision record 0023). Without it events wait in the outbox. |
+| `AADHI_DATABASE_URL` | PostgreSQL for registered instruments, watchlists, price alerts and the outbox. Without it, development keeps them in memory and production refuses registration with 503 while prices keep working. |
 
 ## Run
 
