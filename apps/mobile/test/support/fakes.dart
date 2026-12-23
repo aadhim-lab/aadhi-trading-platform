@@ -121,6 +121,10 @@ class FakeServer {
   List<Map<String, dynamic>> orders = [];
   Map<String, dynamic> preview = previewJson();
 
+  /// The signed record behind every order.
+  Map<String, dynamic> passport = passportJson();
+  Map<String, dynamic> timeline = timelineJson([]);
+
   /// The next order sent is refused by risk; the next request never reaches the server.
   bool riskRefuses = false;
   final dropOnce = <String>{};
@@ -329,6 +333,10 @@ class FakeServer {
         riskPolicy = {...riskPolicyJson(), 'version': version + 1, 'limits': body};
       }
       return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskPolicy!);
+    }
+    if (path.startsWith('/v1/decisions/')) {
+      if (!authorised) return _problem(401);
+      return _json(200, path.endsWith('/timeline') ? timeline : passport);
     }
     if (path.startsWith('/v1/orders')) {
       if (!authorised) return _problem(401);
@@ -571,6 +579,61 @@ Map<String, dynamic> previewJson({
   'simulated': true,
 };
 
+const decisionId = 'dec_01jg2m4t6y8a0c2e4g6j8m0p2r';
+
+Map<String, dynamic> passportJson({
+  String code = 'REJECTED',
+  List<String> reasons = const ['RISK_LIMIT'],
+  String? plainReason,
+  String? strategy = 'manual-order@1',
+}) => {
+  'decision_id': decisionId,
+  'tenant_id': 'ten_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'account_ref': 'acct-ref',
+  'candidate_hash': 'a' * 64,
+  'instrument_id': relianceId,
+  'decision_time_utc': '2026-12-23T10:15:00Z',
+  'sequence': 3,
+  'strategy_version': strategy,
+  'decision_code': code,
+  'reason_codes': reasons,
+  'reconciliation_status': 'NOT_APPLICABLE',
+  'previous_hash': 'b' * 64,
+  'schema_version': 1,
+  'signing_key_id': 'key-1',
+  'signature': 'sig',
+  'absences': <Object>[],
+  'plain_reason': plainReason,
+  'mode': 'PAPER',
+  'simulated': true,
+};
+
+/// Signed events in order, from their type and payload.
+Map<String, dynamic> timelineJson(List<(String, Map<String, Object?>)> events, {bool complete = true}) => {
+  'decision_id': decisionId,
+  'events': [
+    for (final (index, (type, payload)) in events.indexed)
+      {
+        'decision_id': decisionId,
+        'tenant_id': 'ten_01jg2m4t6y8a0c2e4g6j8m0p2r',
+        'sequence': index,
+        'event_type': type,
+        'event_time': '2026-12-23T10:15:00Z',
+        'knowledge_time': '2026-12-23T10:15:01Z',
+        'payload': payload,
+        'payload_hash': 'c' * 64,
+        'previous_hash': index == 0 ? null : 'b' * 64,
+        'event_hash': '12345678${'0' * 50}abcdef',
+        'schema_version': 1,
+        'signing_key_id': 'key-1',
+        'signature': 'sig',
+        'simulated': true,
+      },
+  ],
+  'complete': complete,
+  'simulated': true,
+};
+
 Map<String, dynamic> orderJson({
   String id = 'ord_01jg2m4t6y8a0c2e4g6j8m0p2r',
   String state = 'WORKING',
@@ -598,6 +661,7 @@ Map<String, dynamic> orderJson({
       'mode': 'PAPER',
       'decision_time': '2026-12-23T10:15:00Z',
       'expires_at': '2026-12-23T10:16:00Z',
+      'decision_id': decisionId,
       'intent_hash': 'a' * 64,
     },
     'state': state,

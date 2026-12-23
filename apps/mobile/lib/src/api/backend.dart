@@ -70,6 +70,7 @@ class Backend {
     _ingress = api.IngressApi(_client);
     _risk = api.RiskApi(_client);
     _oms = api.OmsApi(_client);
+    _passport = api.PassportApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -80,6 +81,7 @@ class Backend {
   late final api.IngressApi _ingress;
   late final api.RiskApi _risk;
   late final api.OmsApi _oms;
+  late final api.PassportApi _passport;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -279,6 +281,14 @@ class Backend {
 
   Future<api.Order> replaceOrder(String orderId, api.OrderReplace change, {required String key}) =>
       _signedIn(() => _oms.replaceOrder(orderId, key, change));
+
+  // The signed record of why something was accepted or refused.
+
+  Future<api.DecisionPassport> decision(String decisionId) =>
+      _signedIn(() => _passport.getDecisionPassport(decisionId));
+
+  Future<api.DecisionTimeline> decisionTimeline(String decisionId) =>
+      _signedIn(() => _passport.getDecisionTimeline(decisionId));
 
   Future<api.Portfolio> portfolio(String accountId) => _signedIn(() => _ledger.getPortfolio(accountId));
 

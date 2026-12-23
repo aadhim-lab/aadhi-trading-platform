@@ -24,7 +24,7 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 | `lib/src/brand/` | Reads `brand.json`; builds the light and dark themes from it |
 | `lib/src/api/backend.dart` | The one way to the backend: generated client, bearer token, contract errors |
 | `lib/src/session/` | Sign-in steps, session renewal, Keystore and Keychain storage, app lock with biometrics |
-| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Trade, Portfolio and More (Accounts, Risk, Settings), order entry, importing trades, and the emergency stop |
+| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Trade, Portfolio and More (Accounts, Risk, Settings), order entry, the decision record behind an order, importing trades, and the emergency stop |
 | `lib/src/orders/` | Placing one order: review, confirm, and finding out what happened when no answer came |
 | `lib/src/risk/` | Who may do what (to avoid offering what the risk service would refuse) and the limit fields |
 | `lib/src/imports/` | Choosing a tradebook file and sending it to be read, then confirmed |
@@ -75,4 +75,4 @@ signing outside the repository (`android/key.properties` for Android, which is i
   email and password, authenticator code or recovery code, first-time authenticator setup,
   renewal with single-use refresh tokens, and sign-out that revokes the session on the server.
 - Signed store builds, which wait for the Google and Apple developer accounts.
-- Charts, strategy and Passport sections.
+- Charts and strategy sections. Copies of a decision record and checking their signatures; the web app has them.

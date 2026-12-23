@@ -180,6 +180,25 @@ abstract final class Strings {
   static const totalQuantity = 'Total quantity';
   static const changeNotConfirmed =
       'No answer came back, so the change may or may not have been made. Go back and look at your orders before changing anything again.';
+  static const decision = 'Decision record';
+  static const openDecision = 'See the signed decision record';
+  static const why = 'Why';
+  static const whatHappened = 'What happened, in order';
+  static const moreMayFollow = 'More may follow.';
+  static const aboutDecision = 'About this decision';
+  static const decided = 'Decided';
+  static const proposedBy = 'Proposed by';
+  static const aPersonByHand = 'A person, by hand';
+  static const model = 'Model';
+  static const notRecorded = 'Not recorded';
+  static const signedNote =
+      'Every event is signed and linked to the one before it, so a later change can be detected. The web app can make a copy and check the signatures.';
+  static const accepted = 'Accepted';
+  static const refused = 'Refused';
+  static const booksAgree = 'The books agree.';
+  static const booksDiffer = 'A difference was found and needs review.';
+  static String checksOf(int passed, int all) => '$passed of $all checks passed.';
+  static String signedAs(String hash) => 'Signed, fingerprint $hash';
   static const newPaperAccount = 'New paper account';
   static const name = 'Name';
   static const currency = 'Currency';
@@ -421,6 +440,31 @@ abstract final class Strings {
     api.OrderState.REJECTED => 'Rejected',
     api.OrderState.EXPIRED => 'Expired',
     api.OrderState.UNKNOWN => 'Unknown, being reconciled',
+  };
+
+  static String decisionCode(api.DecisionCode value) => switch (value) {
+    api.DecisionCode.RECEIVED => 'Received',
+    api.DecisionCode.VALIDATING => 'Being checked',
+    api.DecisionCode.ELIGIBILITY_CHECKED => 'Eligibility checked',
+    api.DecisionCode.PROPOSED => 'Proposed',
+    api.DecisionCode.APPROVED => 'Approved',
+    api.DecisionCode.REVIEW => 'Waiting for a person',
+    api.DecisionCode.NO_TRADE => 'No trade',
+    api.DecisionCode.REJECTED => 'Rejected',
+    api.DecisionCode.EXPIRED => 'Expired',
+  };
+
+  static String recordEvent(api.PassportEventType value) => switch (value) {
+    api.PassportEventType.CANDIDATE_ADMITTED => 'Request received',
+    api.PassportEventType.VALIDATION_ATTESTED => 'Validation recorded',
+    api.PassportEventType.ELIGIBILITY_CHECKED => 'Eligibility checked',
+    api.PassportEventType.PROPOSED => 'Proposal sent to risk',
+    api.PassportEventType.RISK_DECIDED => 'Risk check done',
+    api.PassportEventType.DECISION_MADE => 'Decision made',
+    api.PassportEventType.ORDER_STATE => 'Order changed',
+    api.PassportEventType.FILL => 'Order filled',
+    api.PassportEventType.RECONCILED => 'Checked against the ledger',
+    api.PassportEventType.CORRECTION => 'Correction added',
   };
 
   static String multipleOf(String step) => 'Must be a multiple of $step.';
