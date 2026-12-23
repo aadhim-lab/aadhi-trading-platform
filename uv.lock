@@ -249,6 +249,7 @@ dependencies = [
     { name = "aadhi-contracts" },
     { name = "aadhi-sdk" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -257,6 +258,7 @@ requires-dist = [
     { name = "aadhi-contracts", editable = "packages/contracts/python" },
     { name = "aadhi-sdk", editable = "packages/sdk/python" },
     { name = "fastapi", specifier = ">=0.115,<1" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 

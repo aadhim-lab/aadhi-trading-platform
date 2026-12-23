@@ -19,6 +19,32 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StrategyCreate' } } } }
       responses:
         '201': { description: Draft created., content: { application/json: { schema: { $ref: '#/components/schemas/Strategy' } } } }
+  /v1/strategy-templates:
+    get:
+      operationId: listStrategyTemplates
+      summary: Templates for the no-code builder, each with a starting specification and its editable parameters.
+      x-phase: beta
+      x-req: [V3-08.01]
+      responses:
+        '200': { description: Templates., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyTemplateList' } } } }
+  /v1/strategies/preview:
+    post:
+      operationId: previewStrategy
+      summary: Check a specification or a plain-language description without saving it. Returns the typed specification, how it was read and every problem found.
+      x-phase: beta
+      x-req: [V3-08.01, V3-08.02]
+      x-idempotent: false
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StrategyPreviewRequest' } } } }
+      responses:
+        '200': { description: Preview., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyPreview' } } } }
+  /v1/cost-models:
+    get:
+      operationId: listCostModels
+      summary: Cost models a backtest can use, with every assumption they make.
+      x-phase: beta
+      x-req: [V3-25.02]
+      responses:
+        '200': { description: Cost models., content: { application/json: { schema: { $ref: '#/components/schemas/CostModelList' } } } }
   /v1/strategies/{strategy_id}:
     get:
       operationId: getStrategy
@@ -57,6 +83,17 @@ paths:
       responses:
         '200': { description: Suspended., content: { application/json: { schema: { $ref: '#/components/schemas/Strategy' } } } }
   /v1/backtests:
+    get:
+      operationId: listBacktests
+      summary: Backtests in the tenant, newest first. Every attempt is kept, including failed ones.
+      x-phase: beta
+      x-req: [V3-13.06]
+      parameters:
+        - { name: strategy_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Backtests., content: { application/json: { schema: { $ref: '#/components/schemas/BacktestPage' } } } }
     post:
       operationId: createBacktest
       summary: Start a backtest. Same version, data and settings always give the same result.
@@ -74,6 +111,15 @@ paths:
       parameters: [{ name: backtest_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Backtest., content: { application/json: { schema: { $ref: '#/components/schemas/Backtest' } } } }
+  /v1/backtests/{backtest_id}/equity-curve:
+    get:
+      operationId: getBacktestEquityCurve
+      summary: Equity over time for the strategy and for the buy-and-hold baseline, with every simulated fill.
+      x-phase: beta
+      x-req: [V3-13.06]
+      parameters: [{ name: backtest_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Equity curve., content: { application/json: { schema: { $ref: '#/components/schemas/BacktestEquityCurve' } } } }
   /v1/opportunities:
     get:
       operationId: listOpportunities
@@ -146,6 +192,8 @@ components:
         created_by: { $ref: '#/components/schemas/Id' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         draft_spec: { type: object, additionalProperties: true, nullable: true }
+        summary: { type: string, description: The draft read back in plain language. }
+        holdout_from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: Start of the locked held-out period. No backtest of this strategy reads data from here on. }
         versions: { type: array, items: { $ref: '#/components/schemas/StrategyVersion' } }
     StrategyPage:
       type: object
@@ -188,7 +236,8 @@ components:
         mode: { type: string, enum: [SINGLE, WALK_FORWARD] }
         walk_forward_folds: { type: integer, minimum: 2, maximum: 50, nullable: true }
         holdout_from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: Start of the locked held-out period. Never used for tuning. }
-        seed: { type: integer, default: 0 }
+        seed: { type: integer, default: 0, description: Seed of the resampling that gives the uncertainty range. }
+        interval: { allOf: [{ $ref: '#/components/schemas/CandleInterval' }], nullable: true, description: Candle size to test on. Defaults to the interval the strategy was written for. }
     BacktestMetrics:
       type: object
       description: Results after costs. Research estimates, not expected or guaranteed returns.
@@ -203,7 +252,176 @@ components:
         max_drawdown_pct: { $ref: '#/components/schemas/DecimalString' }
         sharpe: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         win_rate_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
-        trades: { type: integer }
+        trades: { type: integer, description: Simulated fills. }
+        closed_trades: { type: integer, description: Fills that closed or reduced a position. The win rate is taken over these. }
+        from: { $ref: '#/components/schemas/Timestamp' }
+        to: { $ref: '#/components/schemas/Timestamp' }
+        bars: { type: integer }
+        final_equity: { $ref: '#/components/schemas/Money' }
+        cost_breakdown: { $ref: '#/components/schemas/CostBreakdown' }
+        benchmark_max_drawdown_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        benchmark_sharpe: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        return_low_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Lower end of the 90% range of the return, from resampling the daily results.' }
+        return_high_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Upper end of the same range. }
+        stressed_net_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Net result of the same run with every cost doubled. }
+        exposure_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Share of bars with an open position. }
+    BacktestFold:
+      type: object
+      description: One walk-forward step. Parameters are chosen on the training window only and then run once on the test window that follows it.
+      required: [fold, train_from, train_to, test_from, test_to, chosen_parameters, combinations_tried, train, test]
+      properties:
+        fold: { type: integer, minimum: 1 }
+        train_from: { $ref: '#/components/schemas/Timestamp' }
+        train_to: { $ref: '#/components/schemas/Timestamp' }
+        test_from: { $ref: '#/components/schemas/Timestamp' }
+        test_to: { $ref: '#/components/schemas/Timestamp' }
+        chosen_parameters: { type: object, additionalProperties: true }
+        combinations_tried: { type: integer }
+        train: { $ref: '#/components/schemas/BacktestMetrics' }
+        test: { $ref: '#/components/schemas/BacktestMetrics' }
+    BacktestVerdict:
+      type: string
+      description: What the evidence supports. Only PASSES_RESEARCH_GATE lets a strategy move on to paper trading review, and it is not a forecast of profit.
+      enum: [PASSES_RESEARCH_GATE, NOT_ENOUGH_EVIDENCE, NOT_PROFITABLE_AFTER_COSTS, BASELINE_STRONGER, COST_FRAGILE, LIKELY_OVERFIT]
+    BacktestAssessment:
+      type: object
+      description: The research gate (Version 3.0 section 25.1, G1). Judged on out-of-sample results after costs, against holding cash and against buy and hold over the same period.
+      required: [verdict, reasons, plain_reason, judged_on, gate_version]
+      properties:
+        verdict: { $ref: '#/components/schemas/BacktestVerdict' }
+        reasons: { type: array, items: { type: string }, description: 'Every check that failed, as stable codes.' }
+        plain_reason: { type: string }
+        judged_on: { type: string, enum: [OUT_OF_SAMPLE, IN_SAMPLE_ONLY] }
+        beats_cash: { type: boolean, nullable: true }
+        beats_benchmark: { type: boolean, nullable: true }
+        gate_version: { type: string }
+    CostModel:
+      type: object
+      description: Every assumption a backtest makes about costs. Rates are fractions written as percentages of the traded value.
+      required: [version, title, currency, asset_classes, components, assumptions, model_hash]
+      properties:
+        version: { type: string }
+        title: { type: string }
+        currency: { $ref: '#/components/schemas/Currency' }
+        asset_classes: { type: array, items: { $ref: '#/components/schemas/AssetClass' } }
+        components: { type: array, items: { $ref: '#/components/schemas/CostComponent' } }
+        assumptions: { type: array, items: { type: string } }
+        source_note: { type: string }
+        checked_on: { type: string, description: Date the published rates were last checked. }
+        model_hash: { $ref: '#/components/schemas/Sha256' }
+    CostComponent:
+      type: object
+      required: [name, bucket, applies_to]
+      properties:
+        name: { type: string }
+        bucket: { type: string, enum: [BROKERAGE, EXCHANGE_FEES, TAXES, STAMP_DUTY, REGULATORY_FEES, SPREAD, SLIPPAGE] }
+        applies_to: { type: string, enum: [BUY, SELL, BOTH] }
+        rate_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        cap_per_order: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        flat_per_order: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        on_fees_only: { type: boolean, description: True for a tax charged on other fees and not on the traded value. }
+    CostModelList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CostModel' } }
+    BacktestPage:
+      type: object
+      x-carries-results: true
+      required: [items, simulated]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Backtest' } }
+        next_cursor: { type: string, nullable: true }
+        simulated: { type: boolean }
+    EquityPoint:
+      type: object
+      required: [at, equity]
+      properties:
+        at: { $ref: '#/components/schemas/Timestamp' }
+        equity: { $ref: '#/components/schemas/DecimalString' }
+        benchmark_equity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+    BacktestFill:
+      type: object
+      description: One simulated fill of a backtest. Never a real order.
+      required: [at, instrument_id, side, quantity, price, reference_price, costs, order_type, reason]
+      properties:
+        at: { $ref: '#/components/schemas/Timestamp' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        side: { $ref: '#/components/schemas/Side' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        price: { $ref: '#/components/schemas/DecimalString' }
+        reference_price: { $ref: '#/components/schemas/DecimalString', description: Price before spread and slippage. }
+        costs: { $ref: '#/components/schemas/DecimalString', description: All costs of this fill in the account currency. }
+        order_type: { type: string, enum: [MARKET, LIMIT, STOP] }
+        reason: { type: string }
+        partial: { type: boolean }
+    BacktestEquityCurve:
+      type: object
+      x-carries-results: true
+      required: [backtest_id, currency, segment, points, fills, simulated]
+      properties:
+        backtest_id: { $ref: '#/components/schemas/Id' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        segment: { type: string, enum: [OUT_OF_SAMPLE, IN_SAMPLE], description: Which part of the run the curve shows. Walk-forward runs show the out-of-sample part. }
+        points: { type: array, items: { $ref: '#/components/schemas/EquityPoint' } }
+        fills: { type: array, items: { $ref: '#/components/schemas/BacktestFill' } }
+        fills_truncated: { type: boolean }
+        simulated: { type: boolean }
+    StrategyParameter:
+      type: object
+      description: One editable value of a template, addressed by its path inside the specification.
+      required: [path, label, value_type]
+      properties:
+        path: { type: string, example: params.fast_period }
+        label: { type: string }
+        help: { type: string }
+        value_type: { type: string, enum: [INTEGER, DECIMAL, PERCENT, AMOUNT, CHOICE] }
+        minimum: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        maximum: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        choices: { type: array, items: { type: string } }
+    StrategyTemplate:
+      type: object
+      required: [template_id, kind, title, description, spec, parameters, risks]
+      properties:
+        template_id: { type: string }
+        kind: { $ref: '#/components/schemas/StrategyKind' }
+        title: { type: string }
+        description: { type: string }
+        spec: { type: object, additionalProperties: true }
+        parameters: { type: array, items: { $ref: '#/components/schemas/StrategyParameter' } }
+        risks: { type: array, items: { type: string }, description: When this kind of strategy loses money. Shown before a user starts. }
+    StrategyTemplateList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/StrategyTemplate' } }
+    StrategyPreviewRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        kind: { allOf: [{ $ref: '#/components/schemas/StrategyKind' }], nullable: true }
+        natural_language: { type: string, maxLength: 4000 }
+        spec: { type: object, additionalProperties: true }
+    StrategyIssue:
+      type: object
+      required: [path, message, code]
+      properties:
+        path: { type: string }
+        message: { type: string }
+        code: { type: string }
+    StrategyPreview:
+      type: object
+      required: [valid, issues, understood, not_understood, drafted_by]
+      properties:
+        valid: { type: boolean }
+        kind: { allOf: [{ $ref: '#/components/schemas/StrategyKind' }], nullable: true }
+        spec: { type: object, additionalProperties: true, nullable: true, description: The checked specification with every default filled in. }
+        spec_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        summary: { type: string, description: The specification read back in plain language. }
+        issues: { type: array, items: { $ref: '#/components/schemas/StrategyIssue' } }
+        understood: { type: array, items: { type: string }, description: Parts of the plain-language text that became rules. }
+        not_understood: { type: array, items: { type: string }, description: Parts that were ignored. Never silently dropped. }
+        drafted_by: { type: string, description: 'What turned the text into a specification, for example `rules-drafter@1`.' }
     Backtest:
       type: object
       x-carries-results: true
@@ -217,6 +435,16 @@ components:
         in_sample: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true }
         out_of_sample: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true }
         attempts_before_this: { type: integer, description: 'Earlier backtests of this strategy, so tuning until it looks good is visible.' }
+        strategy_id: { $ref: '#/components/schemas/Id' }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        fingerprint: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: 'Hash of everything that decides the result: specification, data, settings, cost model and engine version.' }
+        engine_version: { type: string }
+        interval: { allOf: [{ $ref: '#/components/schemas/CandleInterval' }], nullable: true }
+        data_source: { allOf: [{ $ref: '#/components/schemas/DataSource' }], nullable: true }
+        effective_to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: Where the run stopped reading data. Earlier than the requested end when a locked held-out period starts before it. }
+        cost_model: { allOf: [{ $ref: '#/components/schemas/CostModel' }], nullable: true }
+        assessment: { allOf: [{ $ref: '#/components/schemas/BacktestAssessment' }], nullable: true }
+        folds: { type: array, items: { $ref: '#/components/schemas/BacktestFold' } }
         equity_curve_url: { type: string, nullable: true }
         failure_reason: { type: string, nullable: true }
         created_at: { $ref: '#/components/schemas/Timestamp' }

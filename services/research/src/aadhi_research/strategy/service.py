@@ -1,0 +1,269 @@
+"""The strategy registry: drafts, immutable versions, status.
+
+A draft can be edited freely. A version cannot: it is the exact specification with its
+hash, and it is what a backtest, a bot or an approval refers to. Any change is a new
+version, and a new version sends the strategy back to DRAFT until it has been tested
+again (Version 3.0 section 8.1).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from aadhi_contracts import models
+from aadhi_sdk.auth import Principal
+from aadhi_sdk.canonical import sha256_hex
+from aadhi_sdk.errors import ApiError
+from aadhi_sdk.ids import new_id
+
+from aadhi_research.strategy import SDK_VERSION, templates
+from aadhi_research.strategy.access import page, require_read, require_write
+from aadhi_research.strategy.describe import summarise
+from aadhi_research.strategy.drafter import DRAFTER, Draft, DraftRefused, draft
+from aadhi_research.strategy.spec import (
+    SUPPORTED_KINDS,
+    SpecError,
+    StrategySpec,
+    parse_spec,
+    spec_hash,
+)
+from aadhi_research.strategy.store import IdempotencyMismatch, ResearchStore
+
+__all__ = ["StrategyService"]
+
+S = models.StrategyStatus
+_SUSPENDERS = frozenset({models.Role.RISK_OFFICER, models.Role.TENANT_ADMIN})
+
+
+def _invalid(error: SpecError) -> ApiError:
+    return ApiError.validation(
+        "The strategy specification is not valid.",
+        [models.FieldError(field=i.path, message=i.message, code=i.code) for i in error.issues],
+    )
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class StrategyService:
+    def __init__(self, store: ResearchStore, *, clock: Callable[[], datetime] = _utc_now) -> None:
+        self._store = store
+        self._clock = clock
+
+    # -- builder ------------------------------------------------------------------------
+
+    def templates(self, principal: Principal) -> models.StrategyTemplateList:
+        require_read(principal)
+        return templates.list_templates()
+
+    def _draft(self, text: str, kind: models.StrategyKind | None) -> Draft:
+        try:
+            return draft(text, kind)
+        except DraftRefused as refused:
+            raise ApiError.unsupported(str(refused)) from None
+
+    def preview(self, principal: Principal, body: models.StrategyPreviewRequest) -> models.StrategyPreview:  # fmt: skip
+        """Check a specification or a description. Saves nothing."""
+        require_write(principal)
+        understood: list[str] = []
+        ignored: list[str] = []
+        raw = body.spec
+        kind = body.kind
+        drafted_by = "client"
+        if raw is None:
+            if not body.natural_language:
+                raise ApiError.validation("Give a specification or a description.")
+            drafted = self._draft(body.natural_language, kind)
+            understood, ignored, raw, drafted_by = drafted.understood, drafted.not_understood, drafted.spec, DRAFTER  # fmt: skip
+            kind = drafted.kind or kind
+            if raw is None:
+                return models.StrategyPreview(
+                    valid=False, kind=kind, understood=understood, not_understood=ignored, drafted_by=drafted_by,
+                    issues=[models.StrategyIssue(path="natural_language", code="nothing_understood",
+                                                 message="Nothing in the text says when to buy. Try, for example: "
+                                                 "'Buy when the 20-day average crosses above the 50-day average, "
+                                                 "sell when it crosses below, stop loss 5%'.")],
+                )  # fmt: skip
+        try:
+            spec = parse_spec(raw, kind=kind if "kind" not in raw else None)
+        except SpecError as error:
+            return models.StrategyPreview(
+                valid=False, kind=kind, understood=understood, not_understood=ignored, drafted_by=drafted_by,
+                issues=[models.StrategyIssue(path=i.path, message=i.message, code=i.code) for i in error.issues],
+            )  # fmt: skip
+        if kind is not None and spec.kind is not kind:
+            return models.StrategyPreview(
+                valid=False, kind=kind, understood=understood, not_understood=ignored, drafted_by=drafted_by,
+                issues=[models.StrategyIssue(path="kind", code="kind_mismatch",
+                                             message=f"The specification is {spec.kind.value}, not {kind.value}.")],
+            )  # fmt: skip
+        return models.StrategyPreview(
+            valid=True, kind=spec.kind, spec=spec.to_wire(), spec_hash=spec_hash(spec),
+            summary=summarise(spec), issues=[], understood=understood, not_understood=ignored,
+            drafted_by=drafted_by,
+        )  # fmt: skip
+
+    # -- registry -----------------------------------------------------------------------
+
+    async def _replay(self, principal: Principal, key: str, request_hash: str) -> str | None:
+        try:
+            return await self._store.seen(principal.tenant_id, key, request_hash)
+        except IdempotencyMismatch:
+            raise ApiError.idempotency_conflict() from None
+
+    async def create(self, principal: Principal, body: models.StrategyCreate, key: str) -> models.Strategy:  # fmt: skip
+        require_write(principal)
+        request_hash = sha256_hex({"op": "createStrategy", "body": body.to_wire()})
+        if existing := await self._replay(principal, key, request_hash):
+            return await self.get(principal, existing)
+        if body.kind not in SUPPORTED_KINDS:
+            raise ApiError.unsupported(f"{body.kind.value} strategies are not available in this release.")  # fmt: skip
+        raw: dict[str, Any] | None = body.spec
+        if raw is None and body.natural_language:
+            drafted = self._draft(body.natural_language, body.kind)
+            if drafted.spec is None or drafted.kind is not body.kind:
+                raise ApiError.validation(
+                    "The description could not be read as a " + body.kind.value + " strategy. "
+                    "Use the preview to see what was understood."
+                )
+            raw = drafted.spec
+        if raw is None:
+            raw = templates.default_spec(body.kind)
+        if raw is None:
+            raise ApiError.validation("Give a specification or a description for this kind of strategy.")  # fmt: skip
+        try:
+            spec = parse_spec(raw, kind=body.kind)
+        except SpecError as error:
+            raise _invalid(error) from None
+        strategy = models.Strategy(
+            strategy_id=new_id("strategy"),
+            tenant_id=principal.tenant_id,
+            name=body.name.strip(),
+            kind=body.kind,
+            description=body.description,
+            status=S.DRAFT,
+            created_by=principal.subject,
+            created_at=self._clock(),
+            draft_spec=spec.to_wire(),
+            summary=summarise(spec),
+            versions=[],
+        )
+        await self._store.put_strategy(strategy)
+        await self._store.remember(principal.tenant_id, key, request_hash, strategy.strategy_id)
+        return strategy
+
+    async def get(self, principal: Principal, strategy_id: str) -> models.Strategy:
+        require_read(principal)
+        strategy = await self._store.get_strategy(principal.tenant_id, strategy_id)
+        if strategy is None:
+            raise ApiError.not_found("Strategy")
+        return strategy
+
+    async def list(self, principal: Principal, cursor: str | None, limit: int) -> models.StrategyPage:  # fmt: skip
+        require_read(principal)
+        found = await self._store.list_strategies(principal.tenant_id)
+        items, following = page(found, [s.strategy_id for s in found], cursor, limit)
+        return models.StrategyPage(items=items, next_cursor=following)
+
+    async def create_version(
+        self, principal: Principal, strategy_id: str, body: models.StrategyVersionCreate, key: str
+    ) -> models.StrategyVersion:
+        require_write(principal)
+        request_hash = sha256_hex({"op": "createStrategyVersion", "id": strategy_id, "body": body.to_wire()})  # fmt: skip
+        if existing := await self._replay(principal, key, request_hash):
+            found = await self._store.find_version(principal.tenant_id, existing)
+            if found is not None:
+                return found[1]
+        strategy = await self.get(principal, strategy_id)
+        try:
+            spec = parse_spec(body.spec, kind=strategy.kind)
+        except SpecError as error:
+            raise _invalid(error) from None
+        digest = spec_hash(spec)
+        created: list[models.StrategyVersion] = []
+
+        def add(current: models.Strategy) -> models.Strategy:
+            if current.versions and current.versions[-1].spec_hash == digest:
+                raise ApiError.conflict("Nothing changed since the latest version.")
+            version = models.StrategyVersion(
+                strategy_version_id=new_id("strategy_version"),
+                strategy_id=strategy_id,
+                version=len(current.versions) + 1,
+                spec=spec.to_wire(),
+                spec_hash=digest,
+                sdk_version=SDK_VERSION,
+                change_note=body.change_note,
+                created_by=principal.subject,
+                created_at=self._clock(),
+            )
+            created.append(version)
+            current.versions = [*current.versions, version]
+            current.draft_spec = spec.to_wire()
+            current.summary = summarise(spec)
+            if current.status is not S.SUSPENDED:
+                # A changed strategy has no evidence yet, whatever the old version had.
+                current.status = S.DRAFT
+            return current
+
+        if await self._store.change_strategy(principal.tenant_id, strategy_id, add) is None:
+            raise ApiError.not_found("Strategy")
+        await self._store.remember(principal.tenant_id, key, request_hash, created[0].strategy_version_id)  # fmt: skip
+        return created[0]
+
+    async def suspend(self, principal: Principal, strategy_id: str) -> models.Strategy:
+        strategy = await self.get(principal, strategy_id)
+        if principal.actor_type != "USER" or not (
+            principal.subject == strategy.created_by or principal.has_any_role(_SUSPENDERS)
+        ):
+            raise ApiError.forbidden("Only its author, a risk officer or an administrator can suspend a strategy.")  # fmt: skip
+
+        def stop(current: models.Strategy) -> models.Strategy:
+            current.status = S.SUSPENDED
+            return current
+
+        changed = await self._store.change_strategy(principal.tenant_id, strategy_id, stop)
+        assert changed is not None
+        return changed
+
+    # -- used by the backtester ----------------------------------------------------------
+
+    async def version(
+        self, principal: Principal, strategy_version_id: str
+    ) -> tuple[models.Strategy, models.StrategyVersion, StrategySpec]:
+        found = await self._store.find_version(principal.tenant_id, strategy_version_id)
+        if found is None:
+            raise ApiError.not_found("Strategy version")
+        strategy, version = found
+        if sha256_hex(version.spec) != version.spec_hash:
+            # The stored specification no longer matches its hash. Never run it.
+            raise ApiError.conflict("The strategy version failed its integrity check.")
+        try:
+            return strategy, version, parse_spec(version.spec)
+        except SpecError as error:
+            raise _invalid(error) from None
+
+    async def lock_holdout(self, tenant_id: str, strategy_id: str, holdout_from: datetime) -> datetime:  # fmt: skip
+        """Lock the held-out period. It can be made longer later, never shorter."""
+
+        def lock(current: models.Strategy) -> models.Strategy:
+            if current.holdout_from is None or holdout_from < current.holdout_from:
+                current.holdout_from = holdout_from
+            return current
+
+        changed = await self._store.change_strategy(tenant_id, strategy_id, lock)
+        assert changed is not None and changed.holdout_from is not None
+        return changed.holdout_from
+
+    async def mark_validated(self, tenant_id: str, strategy_id: str, strategy_version_id: str) -> None:  # fmt: skip
+        """A draft whose latest version passed the research gate becomes VALIDATED."""
+
+        def mark(current: models.Strategy) -> models.Strategy:
+            latest = current.versions[-1].strategy_version_id if current.versions else None
+            if current.status is S.DRAFT and latest == strategy_version_id:
+                current.status = S.VALIDATED
+            return current
+
+        await self._store.change_strategy(tenant_id, strategy_id, mark)

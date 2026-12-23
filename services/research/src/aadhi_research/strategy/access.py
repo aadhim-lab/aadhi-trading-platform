@@ -1,0 +1,52 @@
+"""Who may read and who may change research work (Version 3.0 section 3.1)."""
+
+from __future__ import annotations
+
+import base64
+from collections.abc import Sequence
+from typing import Final, TypeVar
+
+from aadhi_contracts import models
+from aadhi_sdk.auth import Principal
+from aadhi_sdk.errors import ApiError
+
+__all__ = ["page", "require_read", "require_write"]
+
+R = models.Role
+_WRITE: Final = frozenset(
+    {R.RESEARCHER, R.RETAIL_TRADER, R.PORTFOLIO_MANAGER, R.TRADER_OPERATOR, R.TENANT_ADMIN, R.STRATEGY_PUBLISHER}
+)  # fmt: skip
+_READ: Final = _WRITE | {R.RISK_OFFICER, R.COMPLIANCE_OFFICER}
+SERVICE_READ_SCOPE: Final = "research:read"
+
+T = TypeVar("T")
+
+
+def require_read(principal: Principal) -> None:
+    if principal.actor_type == "SERVICE":
+        if SERVICE_READ_SCOPE not in principal.scopes:
+            raise ApiError.forbidden()
+    elif not principal.has_any_role(_READ):
+        raise ApiError.forbidden()
+
+
+def require_write(principal: Principal) -> None:
+    """Only people build and test strategies; a service identity never does."""
+    if principal.actor_type != "USER" or not principal.has_any_role(_WRITE):
+        raise ApiError.forbidden()
+
+
+def page[T](items: Sequence[T], ids: Sequence[str], cursor: str | None, limit: int) -> tuple[list[T], str | None]:  # fmt: skip
+    """One page of ``items`` (already ordered), resuming after the ID inside ``cursor``."""
+    start = 0
+    if cursor:
+        try:
+            last = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+            start = ids.index(last) + 1
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError.validation("The cursor is not valid.") from None
+    chosen = list(items[start : start + limit])
+    following = None
+    if start + limit < len(items) and chosen:
+        following = base64.urlsafe_b64encode(ids[start + limit - 1].encode()).decode().rstrip("=")
+    return chosen, following
