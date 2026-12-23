@@ -365,7 +365,7 @@ services:
 
   postgres-exporter:
     <<: *hardened
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    image: prometheuscommunity/postgres-exporter:v0.21.1
     environment:
       DATA_SOURCE_URI: postgres:5432/aadhi_quant?sslmode=disable
       DATA_SOURCE_USER: aadhi_monitor
