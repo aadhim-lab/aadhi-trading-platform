@@ -707,6 +707,86 @@ abstract final class Strings {
   static String readableSummary(String text) =>
       text.replaceAllMapped(RegExp(r'\b(?:params|risk)(?:\.\w+)+'), (m) => parameterName(m[0]!));
 
+  static const replayTitle = 'Check it again';
+  static const checkAgainIntro =
+      'Runs the decision once more on the inputs recorded at the time, and compares. It places no order.';
+  static const checkDecision = 'Check this decision again';
+  static const checking = 'Checking.';
+  static const originalDecision = 'Decided then';
+  static const replayedDecision = 'Came out now';
+  static const differentValues = 'Values that differ';
+
+  static String replayStatus(api.ScenarioJobStatusEnum status) => switch (status) {
+    api.ScenarioJobStatusEnum.QUEUED || api.ScenarioJobStatusEnum.RUNNING => checking,
+    api.ScenarioJobStatusEnum.MATCHED => 'It came out the same',
+    api.ScenarioJobStatusEnum.MISMATCHED => 'It came out differently',
+    api.ScenarioJobStatusEnum.UNVERIFIABLE => 'It cannot be checked',
+    api.ScenarioJobStatusEnum.FAILED => 'The check did not finish',
+  };
+
+  static const reports = 'Reports';
+  static const reportsIntro = 'Files of your trades, gains and ledger, to keep or to give to an accountant.';
+  static const makeReport = 'Make a report';
+  static const makeTheReport = 'Make the report';
+  static const report = 'Report';
+  static const fileType = 'File type';
+  static const csvFile = 'CSV, opens in a spreadsheet';
+  static const jsonFile = 'JSON, for software';
+  static const firstDay = 'First day';
+  static const lastDay = 'Last day';
+  static const anyDay = 'Any';
+  static const clearDay = 'Clear';
+  static const daysNote = 'Leave the days empty for everything. A day runs from midnight to midnight UTC.';
+  static const daysWrong = 'The last day must not be before the first day.';
+  static const yourReports = 'Your reports';
+  static const noReports = 'No reports yet';
+  static const noReportsDetail = 'Choose what you need and make the first one.';
+  static const anotherAccount = 'Another account';
+  static const everything = 'Everything';
+  static const saveOrSend = 'Save or send';
+  static const saveNote = 'A file you save or send is no longer protected by this app.';
+  static const fileNotShared = 'The phone could not open the file for saving or sending.';
+  static const expired = 'Expired';
+
+  static String reportFor(String account) => 'For $account';
+  static String reportLines(int? count) =>
+      count == null ? 'Lines not known' : '$count ${count == 1 ? 'line' : 'lines'}';
+  static String keptUntil(DateTime time) => 'Kept until ${moment(time)}';
+
+  static String reportKind(api.ReportKind kind) => switch (kind) {
+    api.ReportKind.PNL => 'Gains and losses',
+    api.ReportKind.TRADES => 'Trades',
+    api.ReportKind.JOURNAL => 'Accounting journal',
+    api.ReportKind.LEDGER => 'Ledger',
+    api.ReportKind.TCA_SUMMARY => 'Costs',
+  };
+
+  static String reportHint(api.ReportKind kind) => switch (kind) {
+    api.ReportKind.PNL => 'Every closed quantity with what it cost, what it sold for and the gain or loss.',
+    api.ReportKind.TRADES => 'Every trade with its price, quantity and charges.',
+    api.ReportKind.LEDGER => 'Every movement of money and holdings, one line each.',
+    api.ReportKind.JOURNAL => 'The same movements grouped the way an accountant books them.',
+    api.ReportKind.TCA_SUMMARY => '',
+  };
+
+  static String reportStatus(api.ReportStatus status) => switch (status) {
+    api.ReportStatus.QUEUED => 'Waiting to start',
+    api.ReportStatus.RUNNING => 'Being made',
+    api.ReportStatus.READY => 'Ready',
+    api.ReportStatus.FAILED => 'Could not be made',
+  };
+
+  /// The end of a report is the midnight after its last day, so that day is named.
+  static String reportPeriod(DateTime? from, DateTime? to) {
+    final last = to == null ? null : day(to.subtract(const Duration(milliseconds: 1)));
+    return switch ((from, last)) {
+      (null, null) => everything,
+      (null, final last?) => 'Up to $last',
+      (final from?, null) => 'From ${day(from)}',
+      (final from?, final last?) => range(day(from), last),
+    };
+  }
+
   static String multipleOf(String step) => 'Must be a multiple of $step.';
   static String placeSimulated(api.Side side) => 'Place simulated ${Strings.side(side).toLowerCase()} order';
   static String checkAgainstLimit(String limit, String observed) => 'Limit $limit, this order $observed';
