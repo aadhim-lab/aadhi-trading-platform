@@ -18,9 +18,9 @@ import { OrderDialog, OrdersCard } from "./orders";
 
 type Account = Schemas["Account"];
 
-export function TradeScreen({ instrumentId = null }: { instrumentId?: string | null }) {
+export function TradeScreen({ instrumentId = null, orderId = null }: { instrumentId?: string | null; orderId?: string | null }) {
   const { account, isLoading, error, retry } = useAccount();
-  const [openOrder, setOpenOrder] = useState<string | null>(null);
+  const [openOrder, setOpenOrder] = useState<string | null>(orderId);
 
   if (isLoading) return <Loading rows={6} label="Loading your accounts" />;
   if (error) return <Failure error={error} onRetry={retry} what="your accounts" />;

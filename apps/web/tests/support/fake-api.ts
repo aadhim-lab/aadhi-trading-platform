@@ -86,6 +86,7 @@ export interface FakeState {
   maxOrderNotional: number;
   costSummaries: Record<string, S["TcaSummary"]>;
   costReports: Record<string, S["TcaReport"][]>;
+  alerts: S["Alert"][];
   reports: S["Report"][];
   /** What running a decision again answers. */
   replay: Partial<S["ScenarioJob"]>;
@@ -283,6 +284,7 @@ export function seed(): FakeState {
     maxOrderNotional: 100_000,
     costSummaries: {},
     costReports: {},
+    alerts: [],
     reports: [],
     replay: {},
     strategies: [],
@@ -815,6 +817,25 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/tca/orders" && method === "GET") {
         return json({ items: state.costReports[url.searchParams.get("account_id") ?? ""] ?? [] } satisfies S["TcaReportPage"]);
+      }
+      if (path === "/v1/alerts" && method === "GET") {
+        const wanted = url.searchParams.get("status");
+        const open = state.alerts.filter((item) => item.status === "OPEN");
+        return json({
+          items: state.alerts.filter((item) => !wanted || item.status === wanted),
+          open_count: open.length,
+          unacknowledged_count: open.filter((item) => !item.acknowledged_at).length,
+        } satisfies S["AlertPage"]);
+      }
+      if ((found = match(/^\/v1\/alerts\/([^/]+)\/acknowledge$/)) && method === "POST") {
+        const index = state.alerts.findIndex((item) => item.alert_id === found![1]);
+        const alert = state.alerts[index];
+        if (!alert) return problem(404, "NOT_FOUND", "Alert not found");
+        // As the service does: a halt or an unknown order stays open until the condition ends.
+        const ends = alert.kind === "RISK_REJECTED" || alert.kind === "STALE_DATA";
+        const seen: S["Alert"] = { ...alert, acknowledged_at: T0, acknowledged_by: IDS.user, ...(ends ? { status: "RESOLVED", resolved_at: T0 } : {}) };
+        state.alerts[index] = seen;
+        return remember(seen, 200);
       }
       if (path === "/v1/replays" && method === "POST") {
         const input = body as S["ReplayRequest"];

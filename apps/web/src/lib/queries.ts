@@ -993,3 +993,41 @@ export function useSetUpBot() {
     },
   });
 }
+
+export function useAlerts(status: Schemas["AlertStatus"] | "") {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["alerts", status] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["AlertPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/alerts", {
+          params: { query: { limit: 25, ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+/** How many open alerts nobody has seen yet. */
+export function useAlertCount() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["alerts", "count"] as const,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/alerts", { params: { query: { status: "OPEN", limit: 1 } }, signal })).unacknowledged_count,
+  });
+}
+
+export function useAcknowledgeAlert() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ alertId, key }: { alertId: string; key: string }) =>
+      unwrap(await api.POST("/v1/alerts/{alert_id}/acknowledge", { params: { path: { alert_id: alertId }, header: { "Idempotency-Key": key } } })),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["alerts"] }),
+  });
+}

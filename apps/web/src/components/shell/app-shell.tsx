@@ -7,6 +7,7 @@ import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { SimulatedBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { AlertBell } from "@/features/alerts";
 import { EmergencyStopButton } from "@/features/emergency-stop";
 import { ApiProvider } from "@/lib/api";
 import { brand } from "@/lib/brand";
@@ -88,6 +89,7 @@ export function Frame({ children }: { children: ReactNode }) {
           <AccountSwitcher />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <EmergencyStopButton compact />
+            <AlertBell />
             <UserMenu />
           </div>
         </header>
