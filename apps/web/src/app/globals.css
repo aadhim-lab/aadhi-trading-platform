@@ -1,0 +1,166 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "../styles/brand.css";
+
+/*
+ * Design tokens. Every colour here is derived from the brand variables that
+ * scripts/brand.mjs writes from packages/brand/brand.json, so a rebrand is one file.
+ * light-dark() picks the value for the active colour scheme.
+ */
+:root {
+  color-scheme: light dark;
+
+  --bg: light-dark(var(--brand-surface), var(--brand-surface-dark));
+  --bg-raised: light-dark(
+    var(--brand-surface),
+    color-mix(in oklab, var(--brand-surface) 5%, var(--brand-surface-dark))
+  );
+  --bg-subtle: light-dark(
+    color-mix(in oklab, var(--brand-ink) 3%, var(--brand-surface)),
+    color-mix(in oklab, var(--brand-surface) 3%, var(--brand-surface-dark))
+  );
+  --bg-muted: light-dark(
+    color-mix(in oklab, var(--brand-ink) 7%, var(--brand-surface)),
+    color-mix(in oklab, var(--brand-surface) 10%, var(--brand-surface-dark))
+  );
+  --line: light-dark(
+    color-mix(in oklab, var(--brand-ink) 13%, var(--brand-surface)),
+    color-mix(in oklab, var(--brand-surface) 15%, var(--brand-surface-dark))
+  );
+  --line-strong: light-dark(
+    color-mix(in oklab, var(--brand-ink) 45%, var(--brand-surface)),
+    color-mix(in oklab, var(--brand-surface) 45%, var(--brand-surface-dark))
+  );
+
+  --fg: light-dark(var(--brand-ink), var(--brand-surface));
+  --fg-muted: light-dark(
+    color-mix(in oklab, var(--brand-ink) 70%, var(--brand-surface)),
+    color-mix(in oklab, var(--brand-surface) 72%, var(--brand-surface-dark))
+  );
+
+  /* Filled controls use the brand colour with ink on top; text links use a darker mix. */
+  --accent: light-dark(var(--brand-primary), var(--brand-primary-on-dark));
+  --accent-hover: light-dark(
+    color-mix(in oklab, var(--brand-primary) 85%, var(--brand-ink)),
+    color-mix(in oklab, var(--brand-primary-on-dark) 85%, var(--brand-surface))
+  );
+  --on-accent: var(--brand-ink);
+  --accent-text: light-dark(
+    color-mix(in oklab, var(--brand-primary) 58%, var(--brand-ink)),
+    var(--brand-primary-on-dark)
+  );
+  --accent-soft: color-mix(in oklab, var(--accent) 14%, var(--bg));
+
+  --positive: light-dark(
+    color-mix(in oklab, var(--brand-positive) 58%, var(--brand-ink)),
+    var(--brand-primary-on-dark)
+  );
+  --positive-soft: color-mix(in oklab, var(--brand-positive) 14%, var(--bg));
+  --negative: light-dark(
+    color-mix(in oklab, var(--brand-negative) 82%, var(--brand-ink)),
+    color-mix(in oklab, var(--brand-negative) 70%, var(--brand-surface))
+  );
+  --negative-soft: color-mix(in oklab, var(--brand-negative) 13%, var(--bg));
+  --negative-solid: var(--brand-negative);
+  --warning: light-dark(
+    color-mix(in oklab, var(--brand-warning) 52%, var(--brand-ink)),
+    var(--brand-warning)
+  );
+  --warning-soft: color-mix(in oklab, var(--brand-warning) 16%, var(--bg));
+  --simulated: light-dark(
+    color-mix(in oklab, var(--brand-simulated) 82%, var(--brand-ink)),
+    color-mix(in oklab, var(--brand-simulated) 60%, var(--brand-surface))
+  );
+  --simulated-soft: color-mix(in oklab, var(--brand-simulated) 13%, var(--bg));
+
+  --shadow: 0 1px 2px color-mix(in oklab, var(--brand-ink) 8%, transparent),
+    0 8px 24px color-mix(in oklab, var(--brand-ink) 10%, transparent);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-raised: var(--bg-raised);
+  --color-subtle: var(--bg-subtle);
+  --color-muted: var(--bg-muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-positive: var(--positive);
+  --color-positive-soft: var(--positive-soft);
+  --color-negative: var(--negative);
+  --color-negative-soft: var(--negative-soft);
+  --color-negative-solid: var(--negative-solid);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-simulated: var(--simulated);
+  --color-simulated-soft: var(--simulated-soft);
+  --shadow-pop: var(--shadow);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    background: var(--bg);
+    color: var(--fg);
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    min-height: 100dvh;
+  }
+  /* One visible focus ring everywhere, for keyboard users. */
+  :focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  ::selection {
+    background: var(--accent-soft);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility num {
+  /* Figures line up in columns and never change width while updating. */
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* The logo files carry their own colours, one per colour scheme. */
+.logo-dark {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .logo-light {
+    display: none;
+  }
+  :root:not([data-theme="light"]) .logo-dark {
+    display: block;
+  }
+}
+:root[data-theme="dark"] .logo-light {
+  display: none;
+}
+:root[data-theme="dark"] .logo-dark {
+  display: block;
+}

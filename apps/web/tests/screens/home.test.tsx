@@ -1,0 +1,108 @@
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { Frame } from "@/components/shell/app-shell";
+import { HomeScreen } from "@/features/home";
+import { brand } from "@/lib/brand";
+import { createFakeApi } from "../support/fake-api";
+import { renderScreen } from "../support/render";
+
+describe("home screen (V3-03.13)", () => {
+  it("shows equity, profit and loss, exposure, open orders, bots and stop status from the API", async () => {
+    renderScreen(<HomeScreen />);
+    expect(await screen.findByText("₹10,12,345.60")).toBeInTheDocument();
+    expect(screen.getByText("₹8,12,340.25")).toBeInTheDocument();
+    expect(screen.getAllByText("₹2,00,005.35")).toHaveLength(2);
+    expect(await screen.findByText("3 open")).toBeInTheDocument();
+    expect(await screen.findByText("Nifty trend follower")).toBeInTheDocument();
+    expect(await screen.findByText("Not active")).toBeInTheDocument();
+  });
+
+  it("marks profit and loss with a sign and a spoken word, not colour alone (V3-03.15)", async () => {
+    renderScreen(<HomeScreen />);
+    const gain = await screen.findByText(/\+₹15,230\.10/);
+    expect(gain).toHaveTextContent("(gain)");
+    expect(screen.getByText(/\u2212₹2,884\.50/)).toHaveTextContent("(loss)");
+  });
+
+  it("labels simulated results as simulated (rule 7, V3-03.12)", async () => {
+    renderScreen(<HomeScreen />);
+    await screen.findByText("₹10,12,345.60");
+    const card = screen.getByRole("heading", { name: "Account value" }).closest("section")!;
+    expect(within(card).getByText(brand.simulatedLabel)).toBeInTheDocument();
+    expect(within(card).getByText(/As of/)).toBeInTheDocument();
+  });
+
+  it("makes paused bots and unknown orders plain to see (V3-04.16)", async () => {
+    renderScreen(<HomeScreen />);
+    expect(await screen.findByText("Paused")).toBeInTheDocument();
+    expect((await screen.findAllByText("Unknown, being reconciled")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Rejected")).length).toBeGreaterThan(0);
+  });
+
+  it("shows an error with the support reference and no figures when the ledger fails", async () => {
+    const api = createFakeApi();
+    api.failNext("GET", `/v1/accounts/${api.state.accounts[0]!.account_id}/portfolio`, {
+      status: 503,
+      code: "DEPENDENCY_UNAVAILABLE",
+    });
+    renderScreen(<HomeScreen />, api);
+    expect(await screen.findByText("Could not load the account value")).toBeInTheDocument();
+    expect(screen.getByText("Reference req-test-1")).toBeInTheDocument();
+    expect(screen.queryByText("₹10,12,345.60")).not.toBeInTheDocument();
+    expect(await screen.findByText("3 open")).toBeInTheDocument();
+  });
+
+  it("offers a paper account when there is none", async () => {
+    const api = createFakeApi();
+    api.state.accounts = [];
+    renderScreen(<HomeScreen />, api);
+    expect(await screen.findByRole("link", { name: "Create a paper account" })).toHaveAttribute("href", "/accounts");
+  });
+});
+
+describe("app shell (V3-03.12)", () => {
+  it("shows the simulated banner, the navigation and the emergency stop on every screen", async () => {
+    renderScreen(
+      <Frame>
+        <p>content</p>
+      </Frame>,
+    );
+    expect(screen.getByText(/Paper trading only\. Live trading is off\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Emergency stop" })).toBeInTheDocument();
+    const nav = screen.getAllByRole("navigation", { name: "Main" })[0]!;
+    expect(within(nav).getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    expect(await within(nav).findByRole("link", { name: "Audit trail" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Skip to content" })).toHaveAttribute("href", "#main");
+  });
+
+  it("hides the audit trail from roles that would be refused", async () => {
+    const api = createFakeApi();
+    api.state.me.membership.roles = ["RETAIL_TRADER"];
+    renderScreen(
+      <Frame>
+        <p>content</p>
+      </Frame>,
+      api,
+    );
+    await screen.findByText("Asha Rao");
+    expect(screen.queryByRole("link", { name: "Audit trail" })).not.toBeInTheDocument();
+  });
+
+  it("says on every screen when trading is stopped", async () => {
+    const api = createFakeApi();
+    await api.handle(
+      new Request("http://web.test/api/v1/risk/halts", {
+        method: "POST",
+        headers: { "idempotency-key": "web-0123456789abcdef" },
+        body: JSON.stringify({ scope: "TENANT", reason: "drill" }),
+      }),
+    );
+    renderScreen(
+      <Frame>
+        <p>content</p>
+      </Frame>,
+      api,
+    );
+    expect(await screen.findByText(/Trading is stopped: whole workspace/)).toBeInTheDocument();
+  });
+});
