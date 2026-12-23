@@ -40,7 +40,7 @@ class Tokens:
                 "iss": "control", "sub": new_id("user"), "aud": "aadhi", "exp": now + 300,
                 "iat": now, "jti": "j", "tenant_id": TENANT, "mfa": True, "mode_ceiling": "PAPER",
                 "roles": [] if service else ["COMPLIANCE_OFFICER"],
-                "scopes": ["passport:append"] if service else [],
+                "scopes": ["service:research", "service:risk", "service:oms", "service:ledger"] if service else [],
                 "actor_type": "SERVICE" if service else "USER",
             }
         )  # fmt: skip
