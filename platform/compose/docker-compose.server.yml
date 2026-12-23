@@ -34,6 +34,7 @@ x-service-env: &service-env
   AADHI_AUTH_JWKS_URL: http://control:8000/v1/auth/jwks
   AADHI_CONTROL_URL: http://control:8000
   AADHI_DATA_SERVICE_URL: http://data:8000
+  AADHI_PASSPORT_URL: http://passport:8000
   AADHI_DATABASE_URL_FILE: /run/secrets/database_url
   AADHI_SERVICE_SECRET_FILE: /run/secrets/service_secret
 
