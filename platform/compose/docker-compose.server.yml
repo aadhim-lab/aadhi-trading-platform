@@ -37,10 +37,13 @@ x-service-env: &service-env
   AADHI_PASSPORT_URL: http://passport:8000
   AADHI_DATA_URL: http://data:8000
   AADHI_LEDGER_URL: http://ledger:8000
-  # Which service receives which event (ADR 0023): a JSON object of topic to intake
-  # addresses on the private network, set in /etc/aadhi/server.env. Empty means events
-  # wait in each service's outbox; nothing is lost.
-  AADHI_EVENT_ROUTES: ${AADHI_EVENT_ROUTES:-}
+  # Which service receives which event (ADR 0023). Every service gets the whole table and
+  # sends only the events in its own outbox. A topic with no route waits in the outbox.
+  AADHI_EVENT_ROUTES: >-
+    {"import.trade/v1": ["http://ledger:8000/internal/v1/ledger/events"],
+    "import.applied/v1": ["http://ledger:8000/internal/v1/ledger/events"],
+    "trade.fill/v1": ["http://ledger:8000/internal/v1/ledger/events"],
+    "account.opened/v1": ["http://ledger:8000/internal/v1/ledger/events"]}
   AADHI_DATABASE_URL_FILE: /run/secrets/database_url
   AADHI_SERVICE_SECRET_FILE: /run/secrets/service_secret
 
