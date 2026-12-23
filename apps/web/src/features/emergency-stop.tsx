@@ -10,7 +10,8 @@ import { CheckboxField, SelectField, TextAreaField } from "@/components/ui/field
 import { FormError } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { copy } from "@/lib/copy";
-import { useCreateHalt } from "@/lib/queries";
+import { canSetLimits } from "@/lib/roles";
+import { useCreateHalt, useMe } from "@/lib/queries";
 
 /**
  * The emergency stop. It is in the header of every signed-in screen, on every screen size,
@@ -38,7 +39,12 @@ export function EmergencyStopButton({ compact = false }: { compact?: boolean }) 
 
 function EmergencyStopForm({ onDone }: { onDone: () => void }) {
   const { account } = useAccount();
-  const [scope, setScope] = useState<"TENANT" | "ACCOUNT">("TENANT");
+  const me = useMe();
+  // Only an administrator or risk officer may stop the whole workspace. Anyone else is offered
+  // what they can stop, so the first press works. While roles are unknown, both are offered.
+  const wholeWorkspace = !me.data || canSetLimits(me.data.membership.roles);
+  const [chosen, setChosen] = useState<"TENANT" | "ACCOUNT" | null>(null);
+  const scope = wholeWorkspace ? (chosen ?? "TENANT") : "ACCOUNT";
   const [reason, setReason] = useState("");
   const [cancelOrders, setCancelOrders] = useState(true);
   const [stopped, setStopped] = useState<Schemas["Halt"] | null>(null);
@@ -62,6 +68,10 @@ function EmergencyStopForm({ onDone }: { onDone: () => void }) {
         },
       },
     );
+  }
+
+  if (!wholeWorkspace && !account) {
+    return <p className="text-sm">There is no account to stop. Only an administrator or risk officer can stop the whole workspace.</p>;
   }
 
   if (stopped) {
@@ -103,9 +113,9 @@ function EmergencyStopForm({ onDone }: { onDone: () => void }) {
       <SelectField
         label="What to stop"
         value={scope}
-        onChange={(event) => setScope(event.target.value === "ACCOUNT" ? "ACCOUNT" : "TENANT")}
+        onChange={(event) => setChosen(event.target.value === "ACCOUNT" ? "ACCOUNT" : "TENANT")}
       >
-        <option value="TENANT">Everything in this workspace</option>
+        {wholeWorkspace ? <option value="TENANT">Everything in this workspace</option> : null}
         {account ? <option value="ACCOUNT">Only the account “{account.name}”</option> : null}
       </SelectField>
       <TextAreaField

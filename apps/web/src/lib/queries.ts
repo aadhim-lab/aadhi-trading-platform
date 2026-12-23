@@ -2,7 +2,7 @@
 
 import { unwrap, type Schemas } from "@aadhi/contracts";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApi } from "./api";
+import { isProblem, useApi } from "./api";
 
 /** How often live figures are re-read until the stream is connected. */
 const LIVE_MS = 10_000;
@@ -437,5 +437,64 @@ export function useConfirmImport() {
         }),
       ),
     onSettled: () => queries.invalidateQueries(),
+  });
+}
+
+/** The account's limits, or null when none were ever set. */
+export function useRiskPolicy(accountId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["risk-policy", accountId] as const,
+    queryFn: async ({ signal }) => {
+      try {
+        return unwrap(await api.GET("/v1/risk/policies/{account_id}", { params: { path: { account_id: accountId } }, signal }));
+      } catch (error) {
+        if (isProblem(error, "NOT_FOUND")) return null;
+        throw error;
+      }
+    },
+  });
+}
+
+export function useUpdateRiskPolicy() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    /** `version` is the version being replaced, 0 for the first. The server refuses if it moved on. */
+    mutationFn: async (change: { accountId: string; version: number; body: Schemas["RiskLimits"]; key: string }) =>
+      unwrap(
+        await api.PUT("/v1/risk/policies/{account_id}", {
+          params: {
+            path: { account_id: change.accountId },
+            header: { "Idempotency-Key": change.key, "If-Match": `"${change.version}"` },
+          },
+          body: change.body,
+        }),
+      ),
+    onSettled: (_data, _error, change) => queries.invalidateQueries({ queryKey: ["risk-policy", change.accountId] }),
+  });
+}
+
+export function useMandates(accountId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["mandates", accountId] as const,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/mandates", { params: { query: { account_id: accountId, limit: 100 } }, signal })).items,
+  });
+}
+
+export function useDecideMandate() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ mandateId, action, key }: { mandateId: string; action: "approve" | "revoke"; key: string }) => {
+      const params = { path: { mandate_id: mandateId }, header: { "Idempotency-Key": key } };
+      return action === "approve"
+        ? unwrap(await api.POST("/v1/mandates/{mandate_id}/approve", { params }))
+        : unwrap(await api.POST("/v1/mandates/{mandate_id}/revoke", { params }));
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["mandates"] }),
   });
 }
