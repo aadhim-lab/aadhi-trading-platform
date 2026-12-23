@@ -21,6 +21,7 @@ SERVICES = [
     "replay",
     "risk",
     "oms",
+    "assistant",
 ]
 ADAPTERS = ["paper", "coindcx", "zerodha"]
 

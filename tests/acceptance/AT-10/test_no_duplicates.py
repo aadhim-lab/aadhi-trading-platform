@@ -49,24 +49,35 @@ async def test_load_and_failures_never_make_a_second_order(
 
     monkeypatch.setattr(platform.venue, "submit", unreliable)
 
+    # Two clients of each organisation send only once risk is gone, and it stays gone until one
+    # of them has an answer. On a slow machine every order could otherwise be past risk by then.
+    risk_is_gone, sent_without_risk = asyncio.Event(), asyncio.Event()
+
     async def client(ws: Any, number: int) -> set[str]:
         """One order, sent three times under one key, as an app does that got no answer."""
         body = await ws.order()
         key = {"Idempotency-Key": f"load-{ws.tenant_id[-12:]}-{number:04d}"}
         made = set()
+        late = number >= ORDERS - 2
+        if late:
+            await risk_is_gone.wait()
         for pause in (0, 0, 0.05):
             await asyncio.sleep(pause)
             answer = await platform.ask("submitOrder", ws.manager, json=body, headers=key)
             assert answer.status_code in {200, 201, 202, 409, 503}, answer.text
             if answer.is_success:
                 made.add(answer.json()["order_id"])
+            if late:
+                sent_without_risk.set()
         return made
 
     async def trouble() -> None:
         while faults.total() < 15:
             await asyncio.sleep(0.005)
         platform.down.add("risk")
+        risk_is_gone.set()
         await asyncio.sleep(0.4)
+        await sent_without_risk.wait()
         platform.down.clear()
 
     results = await asyncio.gather(
