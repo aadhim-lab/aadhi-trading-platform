@@ -33,5 +33,6 @@ supersedes them and says so.
 | [0028](0028-watchlists-and-price-alerts.md) | Watchlists and price alerts |
 | [0029](0029-corporate-actions.md) | Corporate actions |
 | [0030](0030-ai-gateway-and-agents.md) | The AI gateway: agents without tools, answers that are checked, and no outside call without a key and a budget |
+| [0031](0031-news-headlines-as-links.md) | News is headlines and links from a source whose terms allow them |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.

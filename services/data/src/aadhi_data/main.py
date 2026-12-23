@@ -17,7 +17,12 @@ from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
 
 from aadhi_data import __version__
-from aadhi_data.api import build_actions_router, build_personal_router, build_router
+from aadhi_data.api import (
+    build_actions_router,
+    build_news_router,
+    build_personal_router,
+    build_router,
+)
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.corporate_actions import (
     ActionStore,
@@ -29,6 +34,7 @@ from aadhi_data.corporate_actions import (
 from aadhi_data.events import EventSink, MarketEvents, MemoryEventSink
 from aadhi_data.instruments import InstrumentMaster, load_seed
 from aadhi_data.market import MarketService
+from aadhi_data.news import GdeltNews, NewsService, NewsSource
 from aadhi_data.personal import AlertEvaluator, PersonalService
 from aadhi_data.personal_store import (
     MemoryPersonalStore,
@@ -52,6 +58,7 @@ def create_app(
     registry: Registry | None = None,
     personal_store: PersonalStore | None = None,
     action_store: ActionStore | None = None,
+    news_source: NewsSource | None = None,
     clock: Clock = system_clock,
 ) -> FastAPI:
     """Build the app.
@@ -93,6 +100,15 @@ def create_app(
     if action_store is None:
         action_store = _default_action_store(database)
     actions = CorporateActions(service, action_store, clock=clock)
+    own_news: GdeltNews | None = None
+    if (
+        news_source is None
+        and os.environ.get("AADHI_DATA_NEWS_ENABLED", "").strip().lower() == "true"
+    ):
+        # Off unless switched on: it is the one part of this service that shows text
+        # written by third parties.
+        news_source = own_news = GdeltNews(clock=clock)
+    news = NewsService(service, news_source, clock=clock)
     evaluator = AlertEvaluator(service, personal_store, clock=clock)
 
     async def feeds_ready() -> bool:
@@ -108,10 +124,13 @@ def create_app(
             build_router(service),
             build_personal_router(personal),
             build_actions_router(actions),
+            build_news_router(news),
         ],
         token_verifier=token_verifier or verifier_from_env(),
         readiness_checks={"instruments": _has(master), "feeds": feeds_ready},
     )
+    if own_news is not None:
+        app.router.on_shutdown.append(own_news.aclose)
     if exchange_feed is not None:
         app.router.on_shutdown.append(exchange_feed.aclose)
     closer = getattr(registry, "close", None)
