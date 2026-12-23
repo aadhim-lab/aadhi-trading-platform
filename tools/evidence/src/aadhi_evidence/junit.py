@@ -1,9 +1,11 @@
 """Results from the web and mobile test runners.
 
 Vitest, Playwright and Flutter all write JUnit XML. A test links itself to the tracker by
-putting the IDs in its name, in square brackets:
+putting the IDs in its name, or in the name of the block around it, in square or round
+brackets. An ID outside brackets is only text:
 
     test("[AT-02.03] [V3-03.07] a paper order placed on the web shows as simulated", ...)
+    describe("home screen (V3-03.13)", ...)
 
 A test that names a scenario is an acceptance test. IDs are checked against the tracker in
 the same way as the pytest markers.
@@ -18,7 +20,10 @@ from pathlib import Path
 from aadhi_evidence import records, tracker
 from aadhi_evidence.plugin import link_problems
 
-TAG = re.compile(r"\[(V3-\d{2}\.\d{2}|AT-\d{2}(?:\.\d{2})?)\]")
+_ID = r"(?:V3-\d{2}\.\d{2}|AT-\d{2}(?:\.\d{2})?)"
+ID = re.compile(rf"\b{_ID}\b")
+TAG = re.compile(rf"\[{_ID}\]")
+BRACKETED = re.compile(r"\[([^\[\]()]*)\]|\(([^\[\]()]*)\)")
 
 
 class JUnitError(ValueError):
@@ -38,7 +43,9 @@ def read(
     for case in root.iter("testcase"):
         name = case.get("name") or ""
         suite = case.get("classname") or case.get("file") or path.stem
-        tags = tuple(dict.fromkeys(TAG.findall(name)))
+        tags = tuple(
+            dict.fromkeys(i for part in BRACKETED.findall(name) for i in ID.findall(" ".join(part)))
+        )
         requirements = tuple(t for t in tags if t.startswith("V3-"))
         scenarios = tuple(t for t in tags if tracker.SCENARIO_ID.fullmatch(t))
         groups = tuple(

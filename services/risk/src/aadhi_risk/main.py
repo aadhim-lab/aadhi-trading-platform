@@ -8,7 +8,7 @@ from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from fastapi import FastAPI
 
-from aadhi_risk import __version__, halts, mandates, policies, reservations
+from aadhi_risk import __version__, audit, halts, mandates, policies, reservations
 from aadhi_risk.context import SERVICE, Risk
 
 __all__ = ["OUTBOX", "SERVICE", "app", "create_app", "migrations_directory"]
@@ -42,6 +42,9 @@ def create_app(risk: Risk | None = None) -> FastAPI:
     if risk is None:
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
         attach_relay(app, relay_from_env(SERVICE, state.database, table=OUTBOX))
+        if state.database is not None:
+            # Hand stored audit records to the audit trail, for as long as it takes.
+            audit.attach_deliverer(app, state)
 
     async def close_database() -> None:
         if state.database is not None:

@@ -53,6 +53,23 @@ passes the risk service, and if risk cannot answer, the answer is no.
   an hour, each per instrument. The three numbers are the platform's (`limits.py`), the
   same for every account, and no policy can loosen them.
   The owner is the account: two accounts of one workspace may belong to different clients.
+- **Liquidity** (V3-11.06) is checked for an order that adds exposure, never for one that
+  only reduces a position. The spread may be at most 2% of the mid price. An order that
+  trades at once (a market order, or a limit at or through the far side of the quote) may be
+  at most the size displayed on the side it takes, and any order at most 10% of the volume
+  traded. These are the platform's numbers too. A feed that carries no size or volume is
+  recorded on the decision as "not provided" and the order goes on, unless the platform sets
+  `require_liquidity_data`, which turns the gap into a refusal. It is off for the beta
+  because not every simulated feed carries the figures. Stale quotes and the price collar
+  were already checked; an estimate of market impact belongs to the cost model in research.
+- **The audit trail** (V3-15.02, V3-06.15). Every change a person makes in risk (limits,
+  a mandate proposed, approved or revoked, a halt and its resume) is written to
+  `audit_outbox` in the transaction of the change, with the verified caller as the actor and
+  the values before and after. A deliverer hands the rows to the control service's
+  `recordAuditEvent` afterwards, in order within a tenant, with the row's number as the
+  idempotency key, and tries again with a growing wait (2 seconds up to 5 minutes) for as
+  long as it takes. No request waits for the audit store, so an outage delays a record and
+  never a halt. A refused record is kept and tried again too: it is a fault to repair.
 
 ## Consequences
 

@@ -80,6 +80,7 @@ containers already there.
   move to separate hosts.
 - Services expose readiness, not metrics. Per-service metrics (ingest lag, signer health,
   risk rejections) of section 17 come with the services that own them.
-- The restore test's container path and the hardening script cannot run in the pipeline;
-  they are exercised on the server on the first day (first-deploy runbook, step 8).
+- The Stack workflow runs deploy, backup, restore, the next release and roll back with every
+  image on the pipeline's machine. The hardening script cannot run there; it is exercised on
+  the server on the first day.
 - Image signatures are made but not yet verified at deployment; WP-20 adds the check.

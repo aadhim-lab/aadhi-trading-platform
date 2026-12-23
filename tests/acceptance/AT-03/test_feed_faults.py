@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from aadhi_data.synthetic.faults import Fault
 
-pytestmark = [pytest.mark.at("AT-03"), pytest.mark.req("V3-07.02", "V3-07.04")]
+pytestmark = [pytest.mark.at("AT-03"), pytest.mark.req("V3-07.02", "V3-07.04", "V3-06.05")]
 
 
 class Tape:

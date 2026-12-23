@@ -1,6 +1,7 @@
 import 'package:aadhi_contracts/api.dart' as api;
 import 'package:material_ui/material_ui.dart';
 
+import '../api/foreground_timer.dart';
 import '../api/loader.dart';
 import '../orders/order_flow.dart';
 import '../session/session_controller.dart';
@@ -86,6 +87,8 @@ class _DecisionScreenState extends State<DecisionScreen> {
                   ],
                 ),
               ),
+              _ReplayCard(session: widget.session, decisionId: widget.decisionId),
+              const SizedBox(height: 16),
               Text(Strings.signedNote, style: Theme.of(context).textTheme.bodySmall),
             ],
           ),
@@ -132,6 +135,120 @@ class _DecisionScreenState extends State<DecisionScreen> {
       const SizedBox(height: 8),
       SelectableText('${Strings.reference}: ${decision.decisionId}', style: theme.textTheme.bodySmall),
       const SizedBox(height: 16),
+    ];
+  }
+}
+
+/// Runs the decision again on its recorded inputs. It verifies; it never places anything.
+class _ReplayCard extends StatefulWidget {
+  const _ReplayCard({required this.session, required this.decisionId});
+
+  final SessionController session;
+  final String decisionId;
+
+  @override
+  State<_ReplayCard> createState() => _ReplayCardState();
+}
+
+class _ReplayCardState extends State<_ReplayCard> {
+  late final _submission = Submission(widget.session);
+  api.ScenarioJob? _job;
+  Loader<api.ScenarioJob>? _progress;
+  ForegroundTimer? _timer;
+
+  @override
+  void dispose() {
+    _stopFollowing();
+    _submission.dispose();
+    super.dispose();
+  }
+
+  void _stopFollowing() {
+    _timer?.dispose();
+    _timer = null;
+    _progress?.dispose();
+    _progress = null;
+  }
+
+  static bool _running(api.ScenarioJob job) =>
+      job.status == api.ScenarioJobStatusEnum.QUEUED || job.status == api.ScenarioJobStatusEnum.RUNNING;
+
+  Future<void> _check() async {
+    final id = widget.decisionId;
+    final job = await _submission.send(id, (key) => widget.session.backend.replayDecision(id, key: key));
+    if (!mounted || job == null) return;
+    setState(() => _job = job);
+    if (_running(job)) _follow(job.replayId);
+  }
+
+  void _follow(String replayId) {
+    _stopFollowing();
+    final progress = _progress = Loader(widget.session, () => widget.session.backend.replay(replayId));
+    progress.addListener(() {
+      if (progress.loading) return;
+      setState(() => _job = progress.value?.$1 ?? _job);
+      if (!_running(_job!)) {
+        _timer?.dispose();
+        _timer = null;
+      }
+    });
+    _timer = ForegroundTimer(const Duration(seconds: 2), () {
+      if (!progress.loading) progress.load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.only(top: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: ListenableBuilder(
+          listenable: _submission,
+          builder: (context, _) {
+            final job = _job;
+            final busy = _submission.busy || (job != null && _running(job));
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(Strings.replayTitle, style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                const Text(Strings.checkAgainIntro),
+                if (job != null) ..._result(context, job),
+                if (_submission.failure ?? _progress?.failure case final failure?)
+                  FailureView(failure: failure, compact: true),
+                const SizedBox(height: 8),
+                OutlinedButton(onPressed: busy ? null : _check, child: const Text(Strings.checkDecision)),
+                if (busy) const LinearProgressIndicator(minHeight: 2),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _result(BuildContext context, api.ScenarioJob job) {
+    final original = job.originalDecisionCode;
+    final replayed = job.replayedDecisionCode;
+    return [
+      const SizedBox(height: 8),
+      Semantics(
+        liveRegion: true,
+        child: job.status == api.ScenarioJobStatusEnum.MISMATCHED
+            ? WarningNote(Strings.replayStatus(job.status))
+            : Text(Strings.replayStatus(job.status), style: const TextStyle(fontWeight: FontWeight.w600)),
+      ),
+      if (job.detail case final detail? when !_running(job)) Text(detail),
+      if (original != null && replayed != null) ...[
+        ValueRow(Strings.originalDecision, Strings.decisionCode(original)),
+        ValueRow(Strings.replayedDecision, Strings.decisionCode(replayed)),
+      ],
+      if (job.differences.isNotEmpty)
+        ValueRow(Strings.differentValues, job.differences.map(Strings.humanise).join('\n')),
+      if (job.finishedAt != null)
+        Text('${Strings.asOf} ${Strings.moment(job.finishedAt!)}', style: Theme.of(context).textTheme.bodySmall),
     ];
   }
 }

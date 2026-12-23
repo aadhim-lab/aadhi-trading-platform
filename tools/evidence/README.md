@@ -31,7 +31,8 @@ def test_concurrent_reservations_never_overspend():
     """One sentence saying what is expected. It becomes the record's expected result."""
 ```
 
-Web and mobile tests put the IDs in the test name, and their JUnit results are added with
+Web and mobile tests put the IDs in the test name, or in the name of the `describe` block
+around it, in square or round brackets, and their JUnit results are added with
 `--junit`:
 
 ```ts

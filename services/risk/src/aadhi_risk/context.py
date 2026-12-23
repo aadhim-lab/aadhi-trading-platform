@@ -8,6 +8,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
@@ -22,12 +23,17 @@ from fastapi import Depends, Request
 from psycopg.types.json import Jsonb
 
 from aadhi_risk.limits import (
+    MAX_DEPTH_PARTICIPATION_PCT,
     MAX_OPEN_ORDERS_PER_INSTRUMENT,
     MAX_ORDERS_PER_INSTRUMENT_PER_DAY,
+    MAX_SPREAD_PCT,
     MAX_UNFILLED_ORDERS_PER_HOUR,
+    MAX_VOLUME_PARTICIPATION_PCT,
 )
 from aadhi_risk.ports import (
+    AuditTrail,
     DecisionRecord,
+    HttpAuditTrail,
     HttpDecisionRecord,
     HttpMarketView,
     HttpPortfolioView,
@@ -83,6 +89,13 @@ class Settings:
     max_open_orders_per_instrument: int = MAX_OPEN_ORDERS_PER_INSTRUMENT
     max_orders_per_instrument_per_day: int = MAX_ORDERS_PER_INSTRUMENT_PER_DAY
     max_unfilled_orders_per_hour: int = MAX_UNFILLED_ORDERS_PER_HOUR
+    # Liquidity (see ``limits.py``).
+    max_spread_pct: Decimal = MAX_SPREAD_PCT
+    max_depth_participation_pct: Decimal = MAX_DEPTH_PARTICIPATION_PCT
+    max_volume_participation_pct: Decimal = MAX_VOLUME_PARTICIPATION_PCT
+    require_liquidity_data: bool = False
+    """Refuse an order that adds exposure when the feed gives no displayed size or volume.
+    Off while the beta's simulated feeds do not all carry them; the gap is still recorded."""
 
 
 class Risk:
@@ -98,6 +111,7 @@ class Risk:
         signer: HaltSigner | None,
         verifier: TokenVerifier | None,
         record: DecisionRecord | None = None,
+        audit: AuditTrail | None = None,
         clock: Clock = system_clock,
         settings: Settings | None = None,
     ) -> None:
@@ -107,6 +121,7 @@ class Risk:
         self.signer = signer
         self.verifier = verifier
         self.record = record
+        self.audit = audit
         self.clock = clock
         self.settings = settings or Settings()
 
@@ -116,6 +131,7 @@ class Risk:
         data_url = os.environ.get("AADHI_DATA_SERVICE_URL", "").strip()
         ledger_url = os.environ.get("AADHI_LEDGER_URL", "").strip()
         passport_url = os.environ.get("AADHI_PASSPORT_URL", "").strip()
+        control_url = os.environ.get("AADHI_CONTROL_URL", "").strip()
         pem = _secret("AADHI_RISK_SIGNING_KEY")
         development = os.environ.get("AADHI_ENV", "development") in {"development", "test"}
         signer = HaltSigner.from_pem(pem) if pem else None
@@ -128,6 +144,7 @@ class Risk:
             signer=signer,
             verifier=verifier_from_env(),
             record=HttpDecisionRecord(passport_url, tokens) if passport_url and tokens else None,
+            audit=HttpAuditTrail(control_url, tokens) if control_url and tokens else None,
         )
 
     @property

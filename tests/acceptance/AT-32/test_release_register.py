@@ -121,7 +121,7 @@ def test_the_committed_tracker_claims_nothing_without_a_sign_off() -> None:
 
 
 @pytest.mark.scenario("AT-32.02")
-@pytest.mark.req("V3-33.10", "V3-34.18")
+@pytest.mark.req("V3-33.10", "V3-34.18", "V3-26.01", "V3-34.17", "V3-00.05")
 @pytest.mark.parametrize("claim", [status.IN_TEST, status.TESTED, status.PASS])
 def test_a_status_above_what_the_tests_prove_is_reported(
     tracker_copy: Path, make_record: MakeRecord, claim: str
@@ -146,7 +146,7 @@ def test_a_status_above_what_the_tests_prove_is_reported(
 
 
 @pytest.mark.scenario("AT-32.02")
-@pytest.mark.req("V3-33.10", "V3-34.18")
+@pytest.mark.req("V3-33.10", "V3-34.18", "V3-20.01", "V3-26.01")
 def test_pass_needs_proof_and_a_named_independent_reviewer(
     tracker_copy: Path, make_record: MakeRecord
 ) -> None:
@@ -206,7 +206,7 @@ def test_the_computed_level_never_exceeds_the_results(outcomes: list[tuple[str, 
 
 
 @pytest.mark.scenario("AT-32.02")
-@pytest.mark.req("V3-33.10", "V3-34.18")
+@pytest.mark.req("V3-33.10", "V3-34.18", "V3-20.01", "V3-26.01")
 def test_naming_a_requirement_on_a_test_does_not_close_it(make_record: MakeRecord) -> None:
     """A requirement is TESTED only when every scenario listed as closing it is proven by a test that names it; a passing acceptance test that merely names it leaves it IN TEST."""
     closing = {s.id for s in KNOWN.closing["V3-34.18"]}

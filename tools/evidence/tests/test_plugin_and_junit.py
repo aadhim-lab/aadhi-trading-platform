@@ -157,6 +157,23 @@ def test_junit_results_with_broken_links_are_refused(tmp_path: Path, name: str) 
         junit.read(path, "vitest", tracker.load(), records.Build("0" * 40, False, "main", ""))
 
 
+def test_ids_in_the_name_of_the_block_around_a_test_count_only_inside_brackets(
+    tmp_path: Path,
+) -> None:
+    names = {
+        "sign-in (V3-04.01, V3-04.10) &gt; asks for a code": ("V3-04.01", "V3-04.10"),
+        "forwarding (V3-04.10: tokens stay out of the browser)": ("V3-04.10",),
+        "see V3-04.01 for why (later)": (),
+    }
+    path = tmp_path / "web.xml"
+    cases = "".join(f'<testcase classname="a" name="{name}"/>' for name in names)
+    path.write_text(f"<testsuite>{cases}</testsuite>", encoding="utf-8")
+    build = records.Build("0" * 40, False, "main", "")
+    found = junit.read(path, "vitest", tracker.load(), build)
+    assert [r.requirements for r in found] == list(names.values())
+    assert not any(r.acceptance for r in found)
+
+
 def test_report_command_writes_the_bundle_and_strict_mode_fails_on_problems(tmp_path: Path) -> None:
     _, found, _ = run(tmp_path, SUITE)
     source = tmp_path / "out" / "pytest.json"
