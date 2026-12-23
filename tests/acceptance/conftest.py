@@ -6,16 +6,20 @@ evidence) are enforced by the `aadhi_evidence` pytest plugin in `tools/evidence`
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import shutil
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
 from aadhi_contracts import operations
 from aadhi_evidence import records, tracker
+from aadhi_sdk import testing
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from ._platform import Platform, Workspace, migrated, running
 
 SERVICES = sorted({operation.owner for operation in operations.OPERATIONS})
 
@@ -79,3 +83,32 @@ def make_record() -> Callable[..., records.Record]:
         ).sealed()
 
     return build
+
+
+@pytest.fixture(scope="session")
+def platform_database() -> testing.TestDatabase:
+    """One database with every service's tables, shared by the tests of a run. Each test
+    works in workspaces of its own."""
+    return asyncio.run(migrated(testing.postgres().create_database()))
+
+
+@pytest.fixture
+async def platform(
+    platform_database: testing.TestDatabase, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[Platform]:
+    """All merged services running together (see ``_platform.py``)."""
+    async with running(platform_database, monkeypatch) as started:
+        yield started
+
+
+@pytest.fixture
+async def organisation(platform: Platform) -> Workspace:
+    """An organisation with an administrator, a risk officer and a portfolio manager, who
+    has a funded paper account with limits."""
+    return await (await Workspace.create(platform)).open_accounts()
+
+
+@pytest.fixture
+async def busy(platform: Platform) -> Workspace:
+    """An organisation that has used every operation the services implement."""
+    return await (await Workspace.create(platform)).exercise()
