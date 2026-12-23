@@ -137,6 +137,15 @@ def test_every_operation_has_an_owner_phase_and_unique_id() -> None:
 
 
 # Platform rules in the bundled document -----------------------------------------------------
+# Sign-in (ADR 0011). These carry no Idempotency-Key, because a stored token must never be
+# replayed, and all but the last two are public, because they are how a person gets a token.
+SIGN_IN_OPERATIONS = {
+    "acceptInvitation", "signIn", "startTotpEnrolment", "confirmTotpEnrolment", "verifyMfa",
+    "refreshSession", "signOut", "issueServiceToken", "stepUp", "changePassword",
+}  # fmt: skip
+SIGNED_IN_ONLY = {"stepUp", "changePassword"}
+
+
 def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[str, Any]]) -> None:
     doc = bundled[0]
     for path, item in doc["paths"].items():
@@ -146,14 +155,16 @@ def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[st
             assert "tenant_id" not in params, where
             assert "#/components/parameters/RequestId" in params, where
             if method in ("post", "put", "patch", "delete") and op["operationId"] not in {
-                "previewOrder", "verifyPassportManifest",
+                "previewOrder", "verifyPassportManifest", *SIGN_IN_OPERATIONS,
             }:  # fmt: skip
                 assert "#/components/parameters/IdempotencyKey" in params, where
             assert "default" in op["responses"], where
             if op.get("security") != []:
                 assert {"401", "403"} <= set(op["responses"]), where
     public = sorted(op.operation_id for op in operations.OPERATIONS if op.public)
-    assert public == ["getBrand", "listPassportKeys"], "any new public endpoint needs a decision"
+    assert public == sorted(
+        {"getBrand", "listPassportKeys", *SIGN_IN_OPERATIONS, "getJwks"} - SIGNED_IN_ONLY
+    ), "any new public endpoint needs a decision"
 
 
 def test_no_floating_point_and_no_tenant_in_request_bodies(
