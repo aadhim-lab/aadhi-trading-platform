@@ -12,6 +12,7 @@ secret is in the repository, in an image, in a command line or in an environment
 | `control_service_secret_hashes` | Control (hashes only) | Nothing usable |
 | `control_signing_key` | Control: signs sign-in tokens | Forged sign-in tokens until rotated |
 | `control_data_key` | Control: encrypts second-factor secrets | With the database, people's second factors |
+| `risk_signing_key` | Risk: signs every halt | Forged halt records until replaced |
 | `passport_keys` | Passport: signs every recorded decision | Forged records until revoked |
 | `redis_password`, `postgres_monitor_password` | Cache, database monitoring | Low |
 

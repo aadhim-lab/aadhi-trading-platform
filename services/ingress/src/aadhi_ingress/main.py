@@ -7,8 +7,9 @@ from contextlib import AbstractAsyncContextManager
 
 import httpx
 from aadhi_sdk.auth import TokenVerifier
-from aadhi_sdk.db import database_from_env
+from aadhi_sdk.db import Database, database_from_env
 from aadhi_sdk.errors import ApiError
+from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
@@ -20,6 +21,7 @@ from aadhi_ingress.service import ImportService
 from aadhi_ingress.store import ImportStore, MemoryStore, Tx
 
 SERVICE = "ingress"
+OUTBOX = OutboxTable(order_by="seq")
 
 
 class _UnavailableStore:
@@ -32,11 +34,10 @@ class _UnavailableStore:
         return False
 
 
-def _default_store() -> ImportStore:
+def _default_store(database: Database | None) -> ImportStore:
     """PostgreSQL when ``AADHI_DATABASE_URL`` is set. Without it: memory in development, and
     in production a store that refuses everything, because imports that vanish on restart
     are worse than none."""
-    database = database_from_env(SERVICE)
     if database is not None:
         from aadhi_ingress.pg import PostgresStore
 
@@ -53,7 +54,8 @@ def create_app(
     resolver: InstrumentResolver | None = None,
 ) -> FastAPI:
     """Build the app. Signal ingress (``/v1/signals``) is Phase 2 and is not served."""
-    store = store or _default_store()
+    database = database_from_env(SERVICE) if store is None else None
+    store = store or _default_store(database)
     if resolver is None:
         base_url = os.environ.get("AADHI_DATA_SERVICE_URL", "http://data:8000")
         resolver = DataServiceResolver(httpx.AsyncClient(base_url=base_url, timeout=5.0))
@@ -67,6 +69,8 @@ def create_app(
     )
     app.state.imports = service
     app.state.store = store
+    # Deliver confirmed imports to the services subscribed in AADHI_EVENT_ROUTES (ADR 0023).
+    attach_relay(app, relay_from_env(SERVICE, database, table=OUTBOX))
     closer = getattr(store, "close", None)
     if closer is not None:
         app.router.on_shutdown.append(closer)

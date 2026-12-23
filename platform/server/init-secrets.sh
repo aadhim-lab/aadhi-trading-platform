@@ -42,6 +42,8 @@ random | put redis_password "$SERVICE_UID"
 # with the data key.
 openssl genpkey -algorithm ed25519 | put control_signing_key "$SERVICE_UID"
 openssl rand -base64 32 | put control_data_key "$SERVICE_UID"
+# The risk service signs every halt (kill switch) with its own key.
+openssl genpkey -algorithm ed25519 | put risk_signing_key "$SERVICE_UID"
 
 for service in $AADHI_SERVICES; do
   # Each service signs in to the database as its own role, with its own password.

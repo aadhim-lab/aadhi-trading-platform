@@ -1,0 +1,107 @@
+# Android and iPhone app (WP-18): tests and unsigned builds. Added as its own workflow, as
+# docs/adr/0009-ci-pipeline.md foresees, so it runs only when the app or what it is built
+# from changes. Nothing here signs or publishes; store builds wait for the owner's accounts.
+# The iPhone build needs a Mac build machine, which is scarce and costs ten times a Linux one,
+# so it runs only when started by hand (Actions, Mobile, Run workflow). Owner's decision.
+name: Mobile
+
+on:
+  pull_request:
+    paths:
+      - apps/mobile/**
+      - packages/brand/**
+      - packages/sdk/dart/**
+      - packages/contracts/**
+      - .github/workflows/mobile.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/mobile/**
+      - packages/brand/**
+      - packages/sdk/dart/**
+      - packages/contracts/**
+      - .github/workflows/mobile.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.50.4"
+  UV_VERSION: "0.11.32"
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.28.0"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  android:
+    name: Tests and Android build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: uv sync --all-packages --frozen
+      - run: pnpm install --frozen-lockfile
+      - name: Generate the Dart API client from the contract
+        run: uv run python packages/contracts/scripts/generate.py dart
+      - name: Brand, format check, analysis and tests
+        run: make -C apps/mobile check
+      - name: Android debug build (placeholder identifier, not a store build)
+        run: make -C apps/mobile build-android
+      - name: Nothing generated is committed and the tree is clean
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk-${{ github.sha }}
+          path: apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dart-api-client-${{ github.sha }}
+          path: packages/contracts/dist/dart
+          retention-days: 1
+
+  ios:
+    name: iPhone build
+    needs: android
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dart-api-client-${{ github.sha }}
+          path: packages/contracts/dist/dart
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: iPhone simulator build (no signing)
+        run: make -C apps/mobile build-ios
