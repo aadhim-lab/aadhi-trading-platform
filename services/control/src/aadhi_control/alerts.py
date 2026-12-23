@@ -21,7 +21,7 @@ from aadhi_sdk.events import parse_event
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.tokens import service_scope
 
-from aadhi_control import stream, usage
+from aadhi_control import price_notices, stream, usage
 
 __all__ = ["MOMENTS", "SOURCES", "apply", "check_delivery", "model"]
 
@@ -31,7 +31,7 @@ live hints and never raise an alert."""
 
 K = models.AlertKind
 T = models.StreamTopic
-MOMENTS = frozenset({K.RISK_REJECTED, K.STALE_DATA, K.PRICE_ALERT})
+MOMENTS = frozenset({K.RISK_REJECTED, K.STALE_DATA})
 """Kinds with no event that ends them: acknowledging closes them."""
 
 _ALREADY_ALERTED = {models.ReasonCode.HALTED, models.ReasonCode.UNKNOWN_ORDER}
@@ -69,8 +69,6 @@ class Finding:
     subject_type: str
     subject_id: str
     sequence: int
-    user_id: str | None = None
-    """The only person who may see the alert. None when it is not personal."""
 
 
 @dataclass(slots=True)
@@ -137,28 +135,6 @@ def read(payload: ContractModel) -> Finding | None:
             subject_id=payload.risk_decision_id,
             sequence=0,
         )
-    if isinstance(payload, models.PriceAlert) and payload.status == "TRIGGERED":
-        price = f"{payload.price:f} {payload.currency}"
-        side = "above" if payload.condition == "ABOVE" else "below"
-        kind = "a generated price" if payload.simulated else "a real market price"
-        reached = payload.triggered_price
-        detail = f"The price was {reached:f} {payload.currency}, {kind}." if reached else kind
-        if payload.note:
-            detail += f" Your note: {payload.note}"
-        return Finding(
-            key=f"price:{payload.price_alert_id}",
-            active=True,
-            kind=K.PRICE_ALERT,
-            severity=models.AlertSeverity.INFO,
-            title=f"{payload.symbol} is {side} {price}",
-            detail=detail,
-            reason_codes=[],
-            account_id=None,
-            subject_type="INSTRUMENT",
-            subject_id=payload.instrument_id,
-            sequence=0,
-            user_id=payload.user_id,
-        )
     return None
 
 
@@ -193,6 +169,14 @@ async def apply(
         except ValueError as exc:
             raise ApiError.validation(f"{envelope.event_id} is not a valid event.") from exc
         hints += stream.hints_of(payload)
+        if isinstance(payload, models.PriceAlert):
+            if await _is_new(conn, tenant_id, envelope) and await price_notices.record(
+                conn, tenant_id, envelope.event_time, payload
+            ):
+                counts.raised += 1
+            else:
+                counts.ignored += 1
+            continue
         finding = read(payload)
         if finding is None:
             counts.ignored += 1
@@ -210,13 +194,8 @@ async def apply(
     )
 
 
-async def _moment(
-    conn: Connection,
-    tenant_id: str,
-    envelope: models.EventEnvelope,
-    finding: Finding,
-    counts: Counts,
-) -> None:
+async def _is_new(conn: Connection, tenant_id: str, envelope: models.EventEnvelope) -> bool:
+    """Remember an event that is counted, so a repeated delivery changes nothing."""
     await conn.execute("DELETE FROM alert_events_seen WHERE seen_at < now() - interval '7 days'")
     new = await (
         await conn.execute(
@@ -225,23 +204,33 @@ async def _moment(
             [tenant_id, envelope.event_id],
         )
     ).fetchone()
-    if new is None:
+    return new is not None
+
+
+async def _moment(
+    conn: Connection,
+    tenant_id: str,
+    envelope: models.EventEnvelope,
+    finding: Finding,
+    counts: Counts,
+) -> None:
+    if not await _is_new(conn, tenant_id, envelope):
         counts.ignored += 1
         return
     repeated = await (
         await conn.execute(
             """
-            UPDATE alerts SET occurrences = occurrences + 1, subject_id = %s, detail = %s,
+            UPDATE alerts SET occurrences = occurrences + 1, subject_id = %s,
                               last_at = greatest(last_at, %s)
             WHERE dedupe_key = %s AND status = 'OPEN' RETURNING 1
             """,
-            [finding.subject_id, finding.detail, envelope.event_time, finding.key],
+            [finding.subject_id, envelope.event_time, finding.key],
         )
     ).fetchone()
     if repeated is None:
         await _open(conn, tenant_id, envelope.event_time, finding)
     counts.raised += 1
-    counts.changed.append(stream.Hint(T.alerts, finding.account_id, finding.user_id))
+    counts.changed.append(stream.Hint(T.alerts, finding.account_id))
 
 
 async def _condition(
@@ -261,7 +250,7 @@ async def _condition(
     if finding.active and not is_open:
         await _open(conn, tenant_id, at, finding)
         counts.raised += 1
-        counts.changed.append(stream.Hint(T.alerts, finding.account_id, finding.user_id))
+        counts.changed.append(stream.Hint(T.alerts, finding.account_id))
         return
     if latest is None or not is_open:
         counts.ignored += 1
@@ -280,7 +269,7 @@ async def _condition(
         [at, finding.sequence, latest["alert_id"]],
     )
     counts.resolved += 1
-    counts.changed.append(stream.Hint(T.alerts, finding.account_id, finding.user_id))
+    counts.changed.append(stream.Hint(T.alerts, finding.account_id))
 
 
 async def _open(conn: Connection, tenant_id: str, at: datetime, finding: Finding) -> None:
@@ -288,8 +277,8 @@ async def _open(conn: Connection, tenant_id: str, at: datetime, finding: Finding
         """
         INSERT INTO alerts (alert_id, tenant_id, dedupe_key, kind, severity, title, detail,
                             reason_codes, account_id, subject_type, subject_id, source_sequence,
-                            first_at, last_at, user_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            first_at, last_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         [
             new_id("alert"),
@@ -306,13 +295,12 @@ async def _open(conn: Connection, tenant_id: str, at: datetime, finding: Finding
             finding.sequence,
             at,
             at,
-            finding.user_id,
         ],
     )
 
 
 def model(row: dict[str, Any]) -> models.Alert:
-    hidden = {"tenant_id", "dedupe_key", "source_sequence", "user_id"}
+    hidden = {"tenant_id", "dedupe_key", "source_sequence"}
     fields = {name: value for name, value in row.items() if name not in hidden}
     # Nothing in this build is live, so every alert is about simulated trading.
     return models.Alert.model_validate(fields | {"simulated": True})

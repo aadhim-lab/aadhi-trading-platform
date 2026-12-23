@@ -21,10 +21,9 @@ router = APIRouter()
 internal = APIRouter(dependencies=[Depends(internal_only)])
 
 # The same rule as for accounts: an overseer sees everything; anyone else sees what concerns
-# the workspace and the accounts assigned to them. A personal alert is its owner's alone.
+# the workspace and the accounts assigned to them.
 _VISIBLE = """
-    (a.user_id IS NULL OR a.user_id = %(user)s)
-    AND (%(all)s OR a.account_id IS NULL
+    (%(all)s OR a.account_id IS NULL
      OR EXISTS (SELECT 1 FROM membership_accounts ma
                 WHERE ma.account_id = a.account_id AND ma.user_id = %(user)s))
 """
@@ -122,7 +121,7 @@ async def acknowledge_alert(
             ).fetchone()
             if row is None:
                 raise RuntimeError("the alert was not updated")
-            changed = stream.Hint(models.StreamTopic.alerts, row["account_id"], row["user_id"])
+            changed = stream.Hint(models.StreamTopic.alerts, row["account_id"])
             await stream.hint(conn, caller.tenant_id, [changed])
             await audit.append(
                 conn,

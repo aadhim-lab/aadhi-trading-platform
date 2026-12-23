@@ -14,7 +14,7 @@ from fastapi import FastAPI
 
 from aadhi_control import __version__
 from aadhi_control.context import Control
-from aadhi_control.routes import accounts, alerts, auth, stream, trail, workspace
+from aadhi_control.routes import accounts, alerts, auth, price_notices, stream, trail, workspace
 from aadhi_control.settings import Settings
 from aadhi_control.stream import Hub
 
@@ -64,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             trail.internal,
             alerts.router,
             alerts.internal,
+            price_notices.router,
             stream.router,
         ],
         readiness_checks={"database": control.ready},

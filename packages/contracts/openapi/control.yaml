@@ -264,13 +264,38 @@ paths:
       summary: Record that a person has seen an alert.
       description: >-
         A halt or an order with an unknown outcome stays open until the condition itself ends.
-        A refused order and a price alert have no later end, so acknowledging one also closes it. Acknowledging an
+        A refused order has no later end, so acknowledging it also closes it. Acknowledging an
         alert again returns it unchanged.
       x-phase: beta
       x-req: [V3-06.13]
       parameters: [{ name: alert_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: The alert., content: { application/json: { schema: { $ref: '#/components/schemas/Alert' } } } }
+  /v1/price-notices:
+    get:
+      operationId: listPriceNotices
+      summary: Prices the caller asked to watch that were reached. Newest first.
+      description: >-
+        The other half of the bell: a client shows these beside `listAlerts` and adds both counts.
+        A notice belongs to the person who set the price alert, and nobody else sees it, whatever
+        their role. The live hint for both lists is the topic `alerts`.
+      x-phase: beta
+      x-req: [V3-06.13]
+      parameters:
+        - { name: status, in: query, required: false, description: 'OPEN: not seen yet.', schema: { $ref: '#/components/schemas/AlertStatus' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Notices., content: { application/json: { schema: { $ref: '#/components/schemas/PriceNoticePage' } } } }
+  /v1/price-notices/{notice_id}/acknowledge:
+    post:
+      operationId: acknowledgePriceNotice
+      summary: Record that its owner has seen a price notice, which closes it. Again returns it unchanged.
+      x-phase: beta
+      x-req: [V3-06.13]
+      parameters: [{ name: notice_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: The notice., content: { application/json: { schema: { $ref: '#/components/schemas/PriceNotice' } } } }
   /v1/stream/tickets:
     post:
       operationId: createStreamTicket
@@ -797,11 +822,10 @@ components:
         HALT: trading is stopped for the workspace, an account, a strategy or a bot.
         UNKNOWN_ORDER: the outcome of an order is not known and is being reconciled.
         RISK_REJECTED: the risk engine refused an order. STALE_DATA: it refused because the price was too old.
-        PRICE_ALERT: a price a person asked to watch was reached. Only that person sees it.
-      enum: [HALT, UNKNOWN_ORDER, RISK_REJECTED, STALE_DATA, PRICE_ALERT]
+      enum: [HALT, UNKNOWN_ORDER, RISK_REJECTED, STALE_DATA]
     AlertSeverity:
       type: string
-      enum: [INFO, WARNING, CRITICAL]
+      enum: [WARNING, CRITICAL]
     AlertStatus:
       type: string
       enum: [OPEN, RESOLVED]
@@ -818,8 +842,8 @@ components:
         detail: { type: string, description: One or two plain sentences. May quote the reason a person typed for a halt. }
         reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
         account_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: Null when the alert is about more than one account. }
-        subject_type: { type: string, enum: [HALT, ORDER, RISK_DECISION, INSTRUMENT], description: What subject_id names. }
-        subject_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'The latest halt, order or risk decision behind the alert, or the instrument of a price alert.' }
+        subject_type: { type: string, enum: [HALT, ORDER, RISK_DECISION], description: What subject_id names. }
+        subject_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'The latest halt, order or risk decision behind the alert.' }
         occurrences: { type: integer, minimum: 1, description: Repeats of the same refusal are counted here instead of raising a new alert each time. }
         first_at: { $ref: '#/components/schemas/Timestamp' }
         last_at: { $ref: '#/components/schemas/Timestamp' }
@@ -835,6 +859,29 @@ components:
         next_cursor: { type: string, nullable: true }
         open_count: { type: integer, description: 'Open alerts the caller may see, whatever the filters.' }
         unacknowledged_count: { type: integer, description: 'Open alerts nobody has acknowledged yet, for a badge.' }
+    PriceNotice:
+      type: object
+      x-carries-results: true
+      required: [notice_id, price_alert_id, instrument_id, status, title, detail, occurrences, first_at, last_at, simulated]
+      properties:
+        notice_id: { $ref: '#/components/schemas/Id' }
+        price_alert_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        status: { allOf: [{ $ref: '#/components/schemas/AlertStatus' }], description: RESOLVED once its owner has seen it. }
+        title: { type: string, example: SIMBANK is above 120.00 INR }
+        detail: { type: string, description: 'The price that was reached, whether it is generated or real, and the note the person typed.' }
+        occurrences: { type: integer, minimum: 1, description: Reached again before it was seen is counted here. }
+        first_at: { $ref: '#/components/schemas/Timestamp' }
+        last_at: { $ref: '#/components/schemas/Timestamp' }
+        acknowledged_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        simulated: { type: boolean }
+    PriceNoticePage:
+      type: object
+      required: [items, unacknowledged_count]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PriceNotice' } }
+        next_cursor: { type: string, nullable: true }
+        unacknowledged_count: { type: integer, description: 'Notices the caller has not seen, whatever the filter. For a badge.' }
     StreamTicket:
       type: object
       required: [ticket, expires_at]
