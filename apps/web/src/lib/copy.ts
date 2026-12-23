@@ -8,6 +8,7 @@ export const copy = {
   signIn: "Sign in",
   signOut: "Sign out",
   home: "Home",
+  markets: "Markets",
   accounts: "Accounts",
   risk: "Risk",
   audit: "Audit trail",
@@ -122,3 +123,23 @@ export function humanize(code: string): string {
   const text = code.replaceAll(/[._]/g, " ").toLowerCase();
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+export const ASSET_CLASS: Record<Schemas["AssetClass"], string> = {
+  EQUITY: "Share",
+  ETF: "ETF",
+  FUTURE: "Future",
+  OPTION: "Option",
+  COMMODITY: "Commodity",
+  FOREX: "Currency pair",
+  CRYPTO_SPOT: "Crypto",
+  CRYPTO_DERIVATIVE: "Crypto derivative",
+  BOND: "Bond",
+  FUND: "Fund",
+};
+
+export const DATA_SOURCE: Record<Schemas["DataSource"], string> = {
+  SYNTHETIC: "Simulated prices",
+  USER_HISTORY: "From your files",
+  EXCHANGE_PUBLIC_INTERNAL: "Exchange, internal use",
+  LICENSED: "Licensed feed",
+};

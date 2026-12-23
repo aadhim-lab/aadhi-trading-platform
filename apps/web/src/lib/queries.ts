@@ -276,3 +276,86 @@ export function useStepUp() {
     mutationFn: async (code: string) => unwrap(await api.POST("/v1/auth/step-up", { body: { code } })),
   });
 }
+
+export interface InstrumentFilter {
+  q: string;
+  assetClass: Schemas["AssetClass"] | "";
+  venue: string;
+}
+
+export function useInstruments(filter: InstrumentFilter) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["instruments", filter] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["InstrumentPage"]) => page.next_cursor ?? null,
+    staleTime: 60_000,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/markets/instruments", {
+          params: {
+            query: {
+              limit: 50,
+              ...(filter.q ? { q: filter.q } : {}),
+              ...(filter.assetClass ? { asset_class: filter.assetClass } : {}),
+              ...(filter.venue ? { venue: filter.venue } : {}),
+              ...(pageParam ? { cursor: pageParam } : {}),
+            },
+          },
+          signal,
+        }),
+      ),
+  });
+}
+
+/** Latest quotes for up to 100 instruments, re-read every few seconds. */
+export function useQuotes(instrumentIds: readonly string[]) {
+  const api = useApi();
+  const ids = [...instrumentIds].sort().slice(0, 100);
+  return useQuery({
+    queryKey: ["quotes", ids] as const,
+    enabled: ids.length > 0,
+    refetchInterval: 5_000,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/markets/quotes", {
+          params: { query: { instrument_ids: ids } },
+          // The contract takes one comma-separated value, not a repeated parameter.
+          querySerializer: { array: { style: "form", explode: false } },
+          signal,
+        }),
+      ).items,
+  });
+}
+
+const INTERVAL_SECONDS: Record<Schemas["CandleInterval"], number> = {
+  "1m": 60,
+  "5m": 300,
+  "15m": 900,
+  "1h": 3600,
+  "1d": 86_400,
+};
+/** The chart keeps a bounded number of candles, however long the page stays open. */
+export const CHART_CANDLES = 120;
+
+export function useCandles(instrumentId: string, interval: Schemas["CandleInterval"]) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["candles", instrumentId, interval] as const,
+    refetchInterval: Math.min(INTERVAL_SECONDS[interval] * 1000, 60_000),
+    queryFn: async ({ signal }) => {
+      const to = new Date();
+      // Markets close overnight and at weekends, so look back further than the candles wanted.
+      const from = new Date(to.getTime() - INTERVAL_SECONDS[interval] * 1000 * CHART_CANDLES * 4);
+      const page = unwrap(
+        await api.GET("/v1/markets/candles", {
+          params: {
+            query: { instrument_id: instrumentId, interval, from: from.toISOString(), to: to.toISOString(), limit: 500 },
+          },
+          signal,
+        }),
+      );
+      return { ...page, items: page.items.slice(-CHART_CANDLES) };
+    },
+  });
+}

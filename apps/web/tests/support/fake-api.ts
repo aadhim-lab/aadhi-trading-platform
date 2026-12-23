@@ -15,6 +15,7 @@ export const IDS = {
   imported: "acc_01jg2m4t6y8a0c2e4g6j8m0p3s",
   instrument: "ins_01jg2m4t6y8a0c2e4g6j8m0p2r",
   session: "ses_01jg2m4t6y8a0c2e4g6j8m0p2r",
+  crypto: "ins_01jg2m4t6y8a0c2e4g6j8m0p3s",
 } as const;
 
 export const CREDENTIALS = { email: "asha@example.com", password: "correct horse battery staple", code: "123456" };
@@ -70,6 +71,8 @@ export interface FakeState {
   audit: S["AuditEvent"][];
   sessions: S["Session"][];
   instruments: S["Instrument"][];
+  quotes: S["Quote"][];
+  candles: S["Candle"][];
   mfaEnrolled: boolean;
   members: S["Member"][];
   invitations: S["Invitation"][];
@@ -245,6 +248,41 @@ export function seed(): FakeState {
         status: "ACTIVE",
         data_source: "SYNTHETIC",
       } as S["Instrument"],
+      {
+        instrument_id: IDS.crypto,
+        symbol: "BTCINR",
+        name: "Bitcoin",
+        venue: "SIM",
+        asset_class: "CRYPTO_SPOT",
+        quote_currency: "INR",
+        tick_size: "1",
+        lot_size: "0.00001",
+        min_quantity: "0.00001",
+        status: "ACTIVE",
+        data_source: "SYNTHETIC",
+      } as S["Instrument"],
+    ],
+    // Only the share has a price, so screens must cope with an instrument that has none.
+    quotes: [
+      {
+        instrument_id: IDS.instrument,
+        bid: "2950.10",
+        ask: "2950.35",
+        last: "2950.20",
+        bid_size: "120",
+        ask_size: "80",
+        volume: "1234567",
+        currency: "INR",
+        as_of: new Date().toISOString(),
+        received_at: new Date().toISOString(),
+        stale: false,
+        data_source: "SYNTHETIC",
+        sequence: 42,
+      } as S["Quote"],
+    ],
+    candles: [
+      { start: "2026-12-24T09:15:00Z", open: "2940.00", high: "2952.00", low: "2938.50", close: "2950.20", volume: "5400" },
+      { start: "2026-12-24T09:30:00Z", open: "2950.20", high: "2951.00", low: "2931.05", close: "2933.40", volume: "7100" },
     ],
   };
 }
@@ -572,6 +610,31 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/markets\/instruments\/([^/]+)$/)) && method === "GET") {
         const instrument = state.instruments.find((item) => item.instrument_id === found![1]);
         return instrument ? json(instrument) : problem(404, "NOT_FOUND", "No such instrument");
+      }
+      if (path === "/v1/markets/instruments" && method === "GET") {
+        const q = (url.searchParams.get("q") ?? "").toLowerCase();
+        const assetClass = url.searchParams.get("asset_class");
+        const items = state.instruments.filter(
+          (item) =>
+            (!assetClass || item.asset_class === assetClass) &&
+            (!q || item.symbol.toLowerCase().includes(q) || (item.name ?? "").toLowerCase().includes(q)),
+        );
+        return json({ items } satisfies S["InstrumentPage"]);
+      }
+      if (path === "/v1/markets/quotes" && method === "GET") {
+        // One comma-separated value, as the contract says. A repeated parameter finds nothing.
+        const wanted = (url.searchParams.get("instrument_ids") ?? "").split(",");
+        return json({ items: state.quotes.filter((item) => wanted.includes(item.instrument_id)) } satisfies S["QuoteList"]);
+      }
+      if (path === "/v1/markets/candles" && method === "GET") {
+        const instrument = state.instruments.find((item) => item.instrument_id === url.searchParams.get("instrument_id"));
+        if (!instrument) return problem(404, "NOT_FOUND", "No such instrument");
+        return json({
+          instrument_id: instrument.instrument_id,
+          interval: url.searchParams.get("interval") as S["CandleInterval"],
+          data_source: instrument.data_source,
+          items: instrument.instrument_id === IDS.instrument ? state.candles : [],
+        } satisfies S["CandlePage"]);
       }
       return problem(404, "NOT_FOUND", `No fake for ${method} ${path}`);
     },
