@@ -12,6 +12,7 @@ import '../imports/tradebook_picker.dart';
 import '../reports/file_sharer.dart';
 import '../risk/authority.dart';
 import 'alerts.dart';
+import 'assistant.dart';
 import 'audit.dart';
 import 'bots.dart';
 import 'change_password.dart';
@@ -158,6 +159,13 @@ class _WorkspaceState extends State<Workspace> {
                   child: CostsSection(session: session),
                 ),
               ),
+              onAssistant: () => _open(
+                SectionScreen(
+                  title: Strings.assistant,
+                  session: session,
+                  child: AssistantSection(session: session),
+                ),
+              ),
               onReports: () => _open(
                 SectionScreen(
                   title: Strings.reports,
@@ -248,6 +256,7 @@ class _MoreSection extends StatelessWidget {
     required this.onBots,
     required this.onOpportunities,
     required this.onCosts,
+    required this.onAssistant,
     required this.onReports,
     required this.onPeople,
     required this.onAudit,
@@ -260,6 +269,7 @@ class _MoreSection extends StatelessWidget {
   final VoidCallback onBots;
   final VoidCallback onOpportunities;
   final VoidCallback onCosts;
+  final VoidCallback onAssistant;
   final VoidCallback onReports;
 
   /// Null for a person whose roles do not include it.
@@ -277,6 +287,7 @@ class _MoreSection extends StatelessWidget {
         (Icons.smart_toy_outlined, Strings.bots, onBots),
         (Icons.lightbulb_outline, Strings.opportunities, onOpportunities),
         (Icons.receipt_long_outlined, Strings.costs, onCosts),
+        (Icons.question_answer_outlined, Strings.assistant, onAssistant),
         (Icons.description_outlined, Strings.reports, onReports),
         (Icons.people_outline, Strings.people, onPeople),
         (Icons.history_edu_outlined, Strings.audit, onAudit),
