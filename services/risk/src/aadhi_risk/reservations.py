@@ -48,7 +48,7 @@ from aadhi_risk.context import (
     require_id,
 )
 from aadhi_risk.limits import effective
-from aadhi_risk.ports import AccountValue
+from aadhi_risk.ports import AccountValue, Unavailable
 
 router = APIRouter()
 log = logging.getLogger("aadhi.risk.decisions")
@@ -476,25 +476,43 @@ async def reserve_risk(
                 raise RuntimeError("the reservation was not stored")
             reservation = reservation_model(row)
 
-        decision = models.RiskDecision.model_validate(
-            {
-                "risk_decision_id": new_id("risk_decision"),
-                "account_id": intent.account_id,
-                "intent_id": intent.intent_id,
-                "intent_hash": intent.intent_hash,
-                "outcome": "APPROVED" if verdict.approved else "REJECTED",
-                "reason_codes": list(verdict.reason_codes),
-                "checks": _checks(verdict),
-                "reservation": reservation,
-                "policy_version": int(policy["version"]) if policy else 0,
-                "mandate_id": intent.mandate_id,
-                "kill_epoch": await halts.current_epoch(conn),
-                "decided_at": now,
-                "expires_at": expires_at if verdict.approved else None,
-                "mode": intent.mode,
-                "simulated": True,
-            }
-        )
+        def build(approved: bool, reasons: list[str], checks: list[dict[str, Any]], event_hash: str | None) -> models.RiskDecision:  # fmt: skip
+            return models.RiskDecision.model_validate(
+                {
+                    "risk_decision_id": decision_id,
+                    "account_id": intent.account_id,
+                    "intent_id": intent.intent_id,
+                    "intent_hash": intent.intent_hash,
+                    "outcome": "APPROVED" if approved else "REJECTED",
+                    "reason_codes": reasons,
+                    "checks": checks,
+                    "reservation": reservation if approved else None,
+                    "policy_version": int(policy["version"]) if policy else 0,
+                    "mandate_id": intent.mandate_id,
+                    "kill_epoch": kill_epoch,
+                    "passport_event_hash": event_hash,
+                    "decided_at": now,
+                    "expires_at": expires_at if approved else None,
+                    "mode": intent.mode,
+                    "simulated": True,
+                }
+            )
+
+        decision_id = new_id("risk_decision")
+        kill_epoch = await halts.current_epoch(conn)
+        approved, reasons, checks = verdict.approved, [str(c) for c in verdict.reason_codes], _checks(verdict)  # fmt: skip
+        # The decision goes into the signed record before anyone may act on it. An approval
+        # that cannot be signed is not an approval: its reservation is dropped and the answer
+        # is no. A rejection stands either way; it is also kept here and published.
+        event_hash = await _record(risk, tenant, intent, build(approved, reasons, checks, None), now)  # fmt: skip
+        if approved and event_hash is None:
+            if reservation is not None:
+                await conn.execute(
+                    "DELETE FROM reservations WHERE reservation_id = %s", [reservation.reservation_id]
+                )
+            approved, reasons = False, ["INCOMPLETE_EVIDENCE"]
+            checks = [*checks, {"check": "decision_recorded", "passed": False, "limit": None, "observed": None}]  # fmt: skip
+        decision = build(approved, reasons, checks, event_hash)
         await conn.execute(
             """
             INSERT INTO risk_decisions (tenant_id, risk_decision_id, account_id, intent_id,
@@ -518,6 +536,37 @@ async def reserve_risk(
                       sequence=sequence, tenant_id=tenant, event_time=now),
         )  # fmt: skip
         return await idempotency.complete(conn, tenant, key, 200, decision)
+
+
+async def _record(
+    risk: Risk, tenant: str, intent: models.OrderIntent, decision: models.RiskDecision, now: datetime
+) -> str | None:
+    """Have the Passport sign the risk decision and the final decision that follows from it.
+    Returns the hash of the final event, or None if the record could not be made."""
+    if risk.record is None or intent.decision_id is None:
+        return None
+    approved = decision.outcome.value == "APPROVED"
+    payload = decision.to_wire()
+    payload.pop("passport_event_hash", None)
+    final = {
+        "decision_code": "APPROVED" if approved else "REJECTED",
+        "reason_codes": [code.value for code in decision.reason_codes],
+        "approval_refs": [decision.risk_decision_id],
+        "decided_by": "risk",
+    }
+    stem = f"risk-{decision.risk_decision_id}"
+    try:
+        await risk.record.append(
+            tenant, decision_id=intent.decision_id, event_type="RISK_DECIDED", event_time=now,
+            payload=payload, idempotency_key=f"{stem}-risk",
+        )  # fmt: skip
+        signed = await risk.record.append(
+            tenant, decision_id=intent.decision_id, event_type="DECISION_MADE", event_time=now,
+            payload=final, idempotency_key=f"{stem}-final",
+        )  # fmt: skip
+    except Unavailable:
+        return None
+    return str(signed["event_hash"])
 
 
 # confirm, unknown, release -----------------------------------------------------------------
