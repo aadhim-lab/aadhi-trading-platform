@@ -1013,6 +1013,7 @@ class Workspace:
             await asyncio.sleep(0.05)
         assert done["status"] == "SUCCEEDED", done
         await p.call("getBacktestEquityCurve", who, backtest_id=queued["backtest_id"])
+        await p.call("getBacktestTrades", who, backtest_id=queued["backtest_id"])
         for name in ("listStrategies", "listBacktests"):
             await p.call(name, who)
         await p.call("getStrategy", who, strategy_id=strategies[0])
