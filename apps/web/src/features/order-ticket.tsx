@@ -11,7 +11,7 @@ import { FormError } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { COST_COMPONENT, ORDER_TYPE, ORDER_TYPE_HELP, SIDE, TIME_IN_FORCE, reasonText, riskCheckText } from "@/lib/copy";
-import { formatQuantity, isMultipleOf, isPositiveDecimal, plainDecimal } from "@/lib/format";
+import { formatFact, formatQuantity, isMultipleOf, isPositiveDecimal, plainDecimal } from "@/lib/format";
 import { useFindOrder, useInstrument, useInstruments, usePreviewOrder, useQuotes, useSubmitOrder } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 
@@ -388,11 +388,6 @@ export function Charges({ costs, label }: { costs: Schemas["CostBreakdown"]; lab
   );
 }
 
-function fact(value: string | null | undefined): string {
-  if (value === null || value === undefined) return "not known";
-  return /^-?\d+(\.\d+)?$/.test(value) ? formatQuantity(value) : value;
-}
-
 function ReviewOrder({
   review,
   account,
@@ -448,7 +443,7 @@ function ReviewOrder({
                 <span className="font-medium">{riskCheckText(check.check)}</span>
                 {check.limit ? (
                   <span className="num block text-xs">
-                    Limit {fact(check.limit)}, this order {fact(check.observed)}
+                    Limit {formatFact(check.limit)}, this order {formatFact(check.observed)}
                   </span>
                 ) : null}
               </li>

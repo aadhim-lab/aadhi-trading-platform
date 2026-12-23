@@ -78,8 +78,14 @@ export interface FakeState {
   imports: S["ImportJob"][];
   policies: Record<string, S["RiskPolicy"]>;
   mandates: S["Mandate"][];
+  decisions: Record<string, { passport: S["DecisionPassport"]; timeline: S["DecisionTimeline"] }>;
+  exports: S["PassportExport"][];
+  /** What a check of a signed record answers. */
+  verification: S["PassportVerification"];
   /** The largest order the stand-in accepts. Test arithmetic only. */
   maxOrderNotional: number;
+  costSummaries: Record<string, S["TcaSummary"]>;
+  costReports: Record<string, S["TcaReport"][]>;
   /** What the next uploaded file is said to contain. */
   nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues">;
   mfaEnrolled: boolean;
@@ -260,7 +266,12 @@ export function seed(): FakeState {
     },
     imports: [],
     policies: {},
+    decisions: {},
+    exports: [],
+    verification: { valid: true, status: "VALID", checked_events: 3 },
     maxOrderNotional: 100_000,
+    costSummaries: {},
+    costReports: {},
     mandates: [
       {
         mandate_id: "mdt_01jg2m4t6y8a0c2e4g6j8m0p2r",
@@ -576,7 +587,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
 
       // Every change needs an idempotency key; a repeat returns the first answer.
       const key = request.headers.get("idempotency-key");
-      if (method !== "GET" && path !== "/v1/auth/step-up") {
+      if (method !== "GET" && !["/v1/auth/step-up", "/v1/orders/preview", "/v1/passport/verify"].includes(path)) {
         if (!key || key.length < 16) return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency key required");
         const seen = idempotent.get(key);
         if (seen) {
@@ -698,6 +709,25 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         state.orders.unshift(next);
         return remember(next, 202);
       }
+      if ((found = match(/^\/v1\/decisions\/([^/]+)\/(passport|timeline)$/)) && method === "GET") {
+        const decision = state.decisions[found[1]!];
+        return decision ? json(decision[found[2] as "passport" | "timeline"]) : problem(404, "NOT_FOUND", "Decision not found");
+      }
+      if ((found = match(/^\/v1\/decisions\/([^/]+)\/exports$/)) && method === "POST") {
+        const queued: S["PassportExport"] = { export_id: id("exp"), decision_id: found[1]!, status: "QUEUED", created_at: T0 };
+        state.exports.push({ ...queued, status: "READY", expires_at: "2027-01-24T09:15:00Z", download_urls: Object.fromEntries((body as S["PassportExportRequest"]).formats.map((name) => [name, `/v1/exports/${queued.export_id}/files/${name}`])) });
+        return remember(queued, 202);
+      }
+      if ((found = match(/^\/v1\/exports\/([^/]+)$/)) && method === "GET") {
+        const ready = state.exports.find((item) => item.export_id === found![1]);
+        return ready ? json(ready) : problem(404, "NOT_FOUND", "Export not found");
+      }
+      if ((found = match(/^\/v1\/exports\/([^/]+)\/files\/JSON_MANIFEST$/)) && method === "GET") {
+        const ready = state.exports.find((item) => item.export_id === found![1])!;
+        const { events } = state.decisions[ready.decision_id]!.timeline;
+        return json({ manifest_version: 1, decision_id: ready.decision_id, events, head_hash: events.at(-1)!.event_hash, signing_key_id: "key-1", signature: "c2ln", exported_at: T0 } satisfies S["PassportManifest"]);
+      }
+      if (path === "/v1/passport/verify" && method === "POST") return json(state.verification);
       if (path === "/v1/bots" && method === "GET") {
         const account = url.searchParams.get("account_id");
         return json({ items: state.bots.filter((item) => !account || item.account_id === account) } satisfies S["BotPage"]);
@@ -718,6 +748,16 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         };
         state.policies[found[1]!] = policy;
         return remember(policy, 200);
+      }
+      if (path === "/v1/tca/summary" && method === "GET") {
+        const account = url.searchParams.get("account_id") ?? "";
+        return json(
+          state.costSummaries[account] ??
+            ({ account_id: account, cohorts: [], denominator_policy: "Every order is counted.", orders: 0, totals: [], simulated: true } satisfies S["TcaSummary"]),
+        );
+      }
+      if (path === "/v1/tca/orders" && method === "GET") {
+        return json({ items: state.costReports[url.searchParams.get("account_id") ?? ""] ?? [] } satisfies S["TcaReportPage"]);
       }
       if (path === "/v1/mandates" && method === "GET") {
         const account = url.searchParams.get("account_id");
