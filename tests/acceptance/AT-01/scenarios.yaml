@@ -36,3 +36,7 @@ scenarios:
     proves: "Row-level security denies a cross-tenant read in the database even when a query leaves out the tenant"
     evidence: automated
     due: beta
+  - id: AT-01.09
+    proves: "An organisation is run from the console: people, roles, limits and approvals are separate, and the audit trail shows who did what"
+    evidence: automated
+    due: beta

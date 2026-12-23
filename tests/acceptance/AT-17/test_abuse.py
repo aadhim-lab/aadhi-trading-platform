@@ -66,7 +66,7 @@ async def test_nobody_raises_their_own_role(platform: Any, busy: Any) -> None:
         assert (await platform.call("getMe", who))["membership"]["roles"] == roles
 
 
-@pytest.mark.req("V3-11.02", "V3-11.01")
+@pytest.mark.req("V3-11.02", "V3-11.01", "V3-06.09")
 @pytest.mark.scenario("AT-17.02")
 async def test_an_agent_cannot_exceed_its_mandate(platform: Any, organisation: Any) -> None:
     """An automated strategy acts under a mandate a risk officer approved. Inside it an

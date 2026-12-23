@@ -9,6 +9,7 @@ from typing import Any
 import psycopg
 import pytest
 from aadhi_contracts import models, operations
+from aadhi_risk.context import Settings
 from aadhi_risk.main import SERVICE
 from aadhi_risk.testing import limits
 from aadhi_sdk import conformance
@@ -397,3 +398,59 @@ def test_an_approved_intent_replayed_with_changed_terms_is_refused(world: World)
         assert replay.status_code == 409, replay.text
     same = world.client.post("/internal/v1/risk/reservations", headers=world.oms | world.key(), json=intent.to_wire())  # fmt: skip
     assert same.status_code == 200 and same.json()["outcome"] == "APPROVED"
+
+
+@pytest.mark.req("V3-11.08")
+def test_an_account_cannot_trade_with_itself(world: World) -> None:
+    world.set_policy()
+    sell = world.reserve(side="SELL", quantity="10", limit_price="100.00")
+    assert sell["outcome"] == "APPROVED"
+    crossing = world.reserve(side="BUY", quantity="10", limit_price="100.00")
+    assert crossing["outcome"] == "REJECTED" and failed(crossing) == {"self_trade"}
+    assert crossing["reason_codes"] == ["INELIGIBLE"] and crossing["simulated"] is True
+    assert crossing.get("reservation") is None
+    assert world.reserve(side="BUY", quantity="10", limit_price="99.95")["outcome"] == "APPROVED"
+    # Once the account's own sell is gone, the same buy is an ordinary order.
+    rid = sell["reservation"]["reservation_id"]
+    assert world.step(rid, "release", reason="CANCELED").status_code == 200
+    assert world.reserve(side="BUY", quantity="10", limit_price="100.00")["outcome"] == "APPROVED"
+    # Another account of the workspace is another owner here, and is not held back.
+    other = new_id("account")
+    world.h.portfolio.set(other, "1000000")
+    world.set_policy(account=other)
+    world.reserve(side="SELL", quantity="10", limit_price="100.00")
+    assert world.reserve(account_id=other, side="BUY", quantity="10", limit_price="100.00")["outcome"] == "APPROVED"  # fmt: skip
+
+
+@pytest.mark.req("V3-11.08")
+def test_placing_and_cancelling_over_and_over_is_stopped(world: World) -> None:
+    world.set_policy()
+    world.h.risk.settings = Settings(max_unfilled_orders_per_hour=3, max_open_orders_per_instrument=2, max_orders_per_instrument_per_day=8)  # fmt: skip
+    for _ in range(3):
+        placed = world.reserve(quantity="1", limit_price="99.00")
+        assert placed["outcome"] == "APPROVED", placed
+        assert world.step(placed["reservation"]["reservation_id"], "release", reason="CANCELED").status_code == 200  # fmt: skip
+    churned = world.reserve(quantity="1", limit_price="99.00")
+    assert churned["outcome"] == "REJECTED" and failed(churned) == {"unfilled_orders_per_hour"}
+    assert churned["reason_codes"] == ["RISK_LIMIT"]
+    # An hour later the count has run off. An order that fills is not churn.
+    world.h.clock.advance(minutes=61)
+    world.h.market.set_price(world.instrument, "99.95", "100.05")
+    for n in range(2):
+        filled = world.reserve(quantity="1", limit_price="99.00")
+        assert filled["outcome"] == "APPROVED", filled
+        rid = filled["reservation"]["reservation_id"]
+        world.step(rid, "confirm", intent_hash=filled["intent_hash"])
+        assert world.step(rid, "release", reason="FILLED", fill_quantity="1", fill_price="99.00", venue_execution_id=f"x-{n}").status_code == 200  # fmt: skip
+    # Two orders may rest at once, and no more.
+    for _ in range(2):
+        assert world.reserve(quantity="1", limit_price="99.00")["outcome"] == "APPROVED"
+    stacked = world.reserve(quantity="1", limit_price="99.00")
+    assert failed(stacked) == {"open_orders_per_instrument"}
+    # Seven orders were approved in this instrument within a day; the eighth is the last.
+    live = world.sql("SELECT reservation_id FROM reservations WHERE account_id = %s AND status = 'HELD' ORDER BY created_at LIMIT 1", [world.account])[0][0]  # fmt: skip
+    assert world.step(live, "release", reason="CANCELED").status_code == 200
+    assert world.reserve(quantity="1", limit_price="99.00")["outcome"] == "APPROVED"
+    live = world.sql("SELECT reservation_id FROM reservations WHERE account_id = %s AND status = 'HELD' ORDER BY created_at LIMIT 1", [world.account])[0][0]  # fmt: skip
+    assert world.step(live, "release", reason="CANCELED").status_code == 200
+    assert failed(world.reserve(quantity="1", limit_price="99.00")) == {"orders_per_instrument_per_day"}  # fmt: skip

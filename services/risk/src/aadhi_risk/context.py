@@ -21,6 +21,11 @@ from aadhi_sdk.tokens import ServiceTokenClient, verifier_from_env
 from fastapi import Depends, Request
 from psycopg.types.json import Jsonb
 
+from aadhi_risk.limits import (
+    MAX_OPEN_ORDERS_PER_INSTRUMENT,
+    MAX_ORDERS_PER_INSTRUMENT_PER_DAY,
+    MAX_UNFILLED_ORDERS_PER_HOUR,
+)
 from aadhi_risk.ports import (
     DecisionRecord,
     HttpDecisionRecord,
@@ -74,6 +79,10 @@ class Settings:
     approval_ttl_seconds: int = 30
     """How long an approval may wait to be confirmed before it expires and holds nothing."""
     max_mandate_days: int = 366
+    # Market conduct, per account and instrument (see ``limits.py``).
+    max_open_orders_per_instrument: int = MAX_OPEN_ORDERS_PER_INSTRUMENT
+    max_orders_per_instrument_per_day: int = MAX_ORDERS_PER_INSTRUMENT_PER_DAY
+    max_unfilled_orders_per_hour: int = MAX_UNFILLED_ORDERS_PER_HOUR
 
 
 class Risk:
