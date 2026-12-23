@@ -29,12 +29,13 @@ DENIED = {403, 404}
 # before and after to prove it.
 KEEPS_OWN_COPY = {
     "updateRiskPolicy", "createMandate", "createHalt", "recordAuditEvent", "submitOpportunity",
-    "applyLedgerEvents", "applyTcaEvents", "applyAlertEvents", "appendPassportEvent",  # only once the event is rewritten to name the attacker's tenant
+    "applyLedgerEvents", "applyTcaEvents", "applyAlertEvents", "applyRiskEvents", "appendPassportEvent",  # only once the event is rewritten to name the attacker's tenant
 }  # fmt: skip
 CARRIES_TENANT = {
     "applyAlertEvents",
     "applyLedgerEvents",
     "applyTcaEvents",
+    "applyRiskEvents",
     "appendPassportEvent",
     "reserveRisk",
     "previewRisk",

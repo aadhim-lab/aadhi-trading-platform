@@ -76,6 +76,15 @@ passes the risk service, and if risk cannot answer, the answer is no.
   new exposure for a loss limit, NEAR_LIMIT from 80% of either limit, and UNKNOWN with a
   reason when the ledger gives no value or the currency is not the policy's. Reading it
   writes nothing: the marks still move only when a decision is made.
+- **Trades placed elsewhere** (V3-01.12). Risk takes `import.trade/v1` from the import
+  service at `applyRiskEvents` and moves each trade into the position its limits are checked
+  on, with the same function that books a fill. A trade is applied once, by event ID and by
+  trade ID; a correction (`supersedes`) takes the earlier trade out again by booking its
+  opposite, whether it arrives before or after the trade it corrects. A trade whose
+  instrument the data service does not know cannot be valued: it is kept as PARKED, and the
+  check `external_trades_counted` refuses new exposure in that account until it is counted.
+  Parked trades are tried again on every delivery and once a minute. When the data service
+  cannot be reached at all the delivery answers 503 and the relay sends it again.
 
 ## Consequences
 
@@ -89,3 +98,6 @@ passes the risk service, and if risk cannot answer, the answer is no.
   event. Risk reports what is still open in the halt's scope as unresolved exposure.
 - The equity marks move only when a decision is made. A dedicated day-open mark from the
   ledger would be more exact and can replace them without changing the engine.
+- Taking a corrected trade out by booking its opposite restores the quantity exactly. The
+  average cost and realised result of the position can differ slightly from a book that
+  never saw the wrong trade; the ledger stays the book of record for both.

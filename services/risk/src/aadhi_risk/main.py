@@ -8,7 +8,7 @@ from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from fastapi import FastAPI
 
-from aadhi_risk import __version__, audit, halts, mandates, policies, reservations, status
+from aadhi_risk import __version__, audit, external, halts, mandates, policies, reservations, status
 from aadhi_risk.context import SERVICE, Risk
 
 __all__ = ["OUTBOX", "SERVICE", "app", "create_app", "migrations_directory"]
@@ -39,6 +39,7 @@ def create_app(risk: Risk | None = None) -> FastAPI:
             halts.router,
             reservations.router,
             status.router,
+            external.router,
         ],
         readiness_checks={"dependencies": state.ready},
         token_verifier=state.verifier,
@@ -51,6 +52,8 @@ def create_app(risk: Risk | None = None) -> FastAPI:
         if state.database is not None:
             # Hand stored audit records to the audit trail, for as long as it takes.
             audit.attach_deliverer(app, state)
+            # Imported trades that could not be valued are tried again.
+            external.attach_retry(app, state)
 
     async def close_database() -> None:
         if state.database is not None:

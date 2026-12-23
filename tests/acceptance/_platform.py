@@ -921,6 +921,15 @@ class Workspace:
         )  # fmt: skip
         again = await p.call("applyLedgerEvents", control, json=opened)
         assert again["duplicates"] == 1 and again["applied"] == 0
+        # Risk heard of the imported trades too, and counts each one once.
+        ingress = await p.service("ingress", self.tenant_id)
+        imported = next(
+            body for _, body in p.deliveries["risk"]
+            if body["events"][0]["tenant_id"] == self.tenant_id
+            and body["events"][0]["event_type"] == "import.trade/v1"
+        )  # fmt: skip
+        counted = await p.call("applyRiskEvents", ingress, json=imported)
+        assert counted["duplicates"] == 1 and counted["applied"] == 0, counted
         for account in (self.account, self.imported):
             for name in ("getPortfolio", "listPositions", "listLedgerEntries"):
                 await p.call(name, who, account_id=account)
