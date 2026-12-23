@@ -41,7 +41,12 @@ decision by risk or a person is not re-run.
 Replay reads the Passport service at `AADHI_PASSPORT_URL` with its own token from the control
 service (`AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET`); if any of the three is missing it
 answers "temporarily unavailable". `tests/test_real_run.py` runs control, Passport, VORO and
-replay together with real tokens and PostgreSQL. Open: the PostgreSQL job store.
+replay together with real tokens and PostgreSQL. 
+
+With `AADHI_DATABASE_URL` set, jobs and their events are kept in PostgreSQL (`pgstore.py`,
+`migrations/0001_replay.sql`), every statement scoped to the caller's tenant. Apply the
+schema with `uv run python -m aadhi_replay.cli migrate`. Without a database, memory is used
+in development and tests only; elsewhere replay refuses requests and reports not ready.
 
 ## Run
 

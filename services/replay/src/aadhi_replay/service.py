@@ -134,10 +134,11 @@ class ReplayService:
             tenant_id=tenant_id,
             simulated=True,
         ).to_wire()
-        await self._store.save(
+        kept = await self._store.save(
             tenant_id, idempotency_key, request_hash, {**job, "account_scope": account}, envelope
         )
-        return job
+        # Two requests with one key can arrive together; both get the job that was kept.
+        return self._public(kept)
 
     @staticmethod
     def _public(job: Job) -> Job:

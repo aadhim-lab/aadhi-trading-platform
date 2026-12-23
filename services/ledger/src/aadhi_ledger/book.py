@@ -1,0 +1,429 @@
+"""The bookkeeping rules: lots, cost basis, realized P&L and balanced postings.
+
+This module is pure arithmetic over exact decimals. It knows nothing about storage, HTTP or
+events, so every rule in it can be checked against a hand calculation.
+
+**How a position is kept.** Each instrument in an account has a queue of open lots. A lot is
+a quantity bought (long) or sold short at one price. A trade in the same direction as the
+position opens a lot. A trade in the opposite direction closes lots; whatever is left over
+opens a lot on the other side. Which lots a closing trade consumes is the cost-basis method:
+
+- ``FIFO``: the oldest lot first. Every figure is an exact product of prices and quantities.
+- ``AVERAGE``: one pooled lot. The cost taken out by a partial close is the pooled cost in
+  proportion to the quantity, rounded half-even to ``AVERAGE_COST_PLACES``; the close that
+  empties the pool takes whatever cost is left, so nothing is ever lost to rounding.
+
+**What a trade posts.** One balanced group of ledger lines per trade, in the trade's
+currency. ``position:<instrument>`` carries open quantity at cost, ``realized_pnl:<CUR>`` the
+gain or loss of closed quantity, ``fees:<component>:<CUR>`` each recorded fee, and the other
+side of every line is the trade's funding account: ``cash:<CUR>`` for an account whose cash
+the platform tracks (paper trading), ``broker:<CUR>`` for imported trades, whose cash sits
+at a broker and is not known here. Fees are an expense of the period and are never folded
+into cost basis, so gross and net P&L can both be reported.
+
+Debits always equal credits in every group. ``replay`` raises if they ever would not.
+"""
+
+from __future__ import annotations
+
+import decimal
+from collections import deque
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Final
+
+from aadhi_sdk.canonical import sha256_hex
+from aadhi_sdk.money import Rounding, divide, to_wire
+
+__all__ = [
+    "AVERAGE_COST_PLACES",
+    "FEE_COMPONENTS",
+    "Booking",
+    "Closure",
+    "CostBasis",
+    "Direction",
+    "Funding",
+    "Line",
+    "Lot",
+    "Replay",
+    "Side",
+    "Trade",
+    "effective_trades",
+    "replay",
+    "reversal",
+    "unrealized_pnl",
+]
+
+AVERAGE_COST_PLACES: Final = 12
+FEE_COMPONENTS: Final = (
+    "brokerage", "exchange_fees", "taxes", "stamp_duty", "regulatory_fees", "funding", "fx",
+)  # fmt: skip
+"""Fee components that move cash. Spread and slippage are part of the fill price already."""
+_ZERO: Final = Decimal(0)
+
+
+@contextmanager
+def exact() -> Iterator[None]:
+    """Arithmetic inside this block is exact or it fails: a result that would need rounding
+    raises instead of being rounded quietly. Explicit rounding goes through ``divide``."""
+    with decimal.localcontext() as context:
+        context.prec = 60
+        context.traps[decimal.Inexact] = True
+        context.traps[decimal.FloatOperation] = True
+        yield
+
+
+class Side(StrEnum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+class Direction(StrEnum):
+    DEBIT = "DEBIT"
+    CREDIT = "CREDIT"
+
+
+class CostBasis(StrEnum):
+    FIFO = "FIFO"
+    AVERAGE = "AVERAGE"
+
+
+class Funding(StrEnum):
+    """Where the money for a trade comes from and goes to."""
+
+    CASH = "cash"  # tracked by the platform (paper trading)
+    BROKER = "broker"  # held at a broker; imported trades
+
+
+@dataclass(frozen=True, slots=True)
+class Trade:
+    """One execution, already normalised: positive quantity, positive price, one currency."""
+
+    trade_id: str
+    instrument_id: str
+    side: Side
+    quantity: Decimal
+    price: Decimal
+    currency: str
+    multiplier: Decimal
+    executed_at: datetime
+    funding: Funding
+    ordinal: int = 0
+    """Order of the trade inside its source when times are equal (the row of a file)."""
+    fees: tuple[tuple[str, Decimal], ...] = ()
+    supersedes: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.quantity <= 0:
+            raise ValueError("a trade's quantity must be positive")
+        if self.price < 0:
+            raise ValueError("a trade's price may not be negative")
+        if self.multiplier <= 0:
+            raise ValueError("a contract multiplier must be positive")
+        if self.executed_at.tzinfo is None:
+            raise ValueError("a trade needs a time with a time zone")
+        for component, _ in self.fees:
+            if component not in FEE_COMPONENTS:
+                raise ValueError(f"{component} is not a fee that moves cash")
+
+    @property
+    def sort_key(self) -> tuple[datetime, int, str]:
+        return (self.executed_at, self.ordinal, self.trade_id)
+
+    @property
+    def value(self) -> Decimal:
+        return self.quantity * self.price * self.multiplier
+
+
+@dataclass(frozen=True, slots=True)
+class Line:
+    ledger_account: str
+    direction: Direction
+    amount: Decimal
+    currency: str
+
+
+@dataclass(frozen=True, slots=True)
+class Lot:
+    """Open quantity at one price. ``quantity`` is negative for a short lot."""
+
+    trade_id: str
+    opened_at: datetime
+    quantity: Decimal
+    cost: Decimal
+    """What the lot's quantity cost (long) or brought in (short). Never negative."""
+    unit_cost: Decimal | None = None
+    """Cost of one unit, when the whole lot was opened at one price. None for a pooled lot."""
+
+
+@dataclass(frozen=True, slots=True)
+class Closure:
+    """Quantity closed by one trade against one lot: one line of a gains and losses report."""
+
+    instrument_id: str
+    opening_trade_id: str
+    closing_trade_id: str
+    opened_at: datetime
+    closed_at: datetime
+    long: bool
+    quantity: Decimal
+    cost: Decimal
+    proceeds: Decimal
+    currency: str
+
+    @property
+    def pnl(self) -> Decimal:
+        return self.proceeds - self.cost
+
+
+@dataclass(frozen=True, slots=True)
+class Booking:
+    """What one trade posts. ``lines`` is empty for a trade that moves no money."""
+
+    trade_id: str
+    lines: tuple[Line, ...]
+    realized: Decimal
+
+    @property
+    def digest(self) -> str:
+        """Identifies the booking: the same trade booked the same way has the same digest."""
+        return sha256_hex(
+            {
+                "trade_id": self.trade_id,
+                "lines": [
+                    [line.ledger_account, line.direction.value, to_wire(line.amount), line.currency]
+                    for line in self.lines
+                ],
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Replay:
+    """The state of one instrument in one account after its trades, in order."""
+
+    bookings: tuple[Booking, ...]
+    closures: tuple[Closure, ...]
+    lots: tuple[Lot, ...]
+    realized_pnl: Decimal
+    fees: Decimal
+    quantity: Decimal = field(init=False)
+    cost_basis: Decimal = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "quantity", sum((lot.quantity for lot in self.lots), _ZERO))
+        object.__setattr__(self, "cost_basis", sum((lot.cost for lot in self.lots), _ZERO))
+
+    @property
+    def average_cost(self) -> Decimal:
+        """Cost per unit of the open quantity, per unit of the instrument (not per contract
+        value), to ``AVERAGE_COST_PLACES`` places. Zero when flat."""
+        if self.quantity == 0:
+            return _ZERO
+        return divide(self.cost_basis, abs(self.quantity), AVERAGE_COST_PLACES, Rounding.HALF_EVEN)
+
+
+def effective_trades(trades: Iterable[Trade]) -> list[Trade]:
+    """The trades that count, in booking order: a trade that another trade supersedes does
+    not count, and the correction takes its place at its own execution time."""
+    known = list(trades)
+    superseded = {trade.supersedes for trade in known if trade.supersedes}
+    return sorted((t for t in known if t.trade_id not in superseded), key=lambda t: t.sort_key)
+
+
+def _merge(lines: Sequence[Line]) -> tuple[Line, ...]:
+    """One line per account and direction, without zero lines, in a stable order."""
+    merged: dict[tuple[str, Direction, str], Decimal] = {}
+    for line in lines:
+        key = (line.ledger_account, line.direction, line.currency)
+        merged[key] = merged.get(key, _ZERO) + line.amount
+    result = [Line(account, direction, amount, currency)
+              for (account, direction, currency), amount in merged.items() if amount != 0]  # fmt: skip
+    for line in result:
+        if line.amount < 0:
+            raise AssertionError("a ledger line is never negative; its direction says the sign")
+    return tuple(result)
+
+
+def _balanced(lines: Sequence[Line]) -> bool:
+    net: dict[str, Decimal] = {}
+    for line in lines:
+        signed = line.amount if line.direction is Direction.DEBIT else -line.amount
+        net[line.currency] = net.get(line.currency, _ZERO) + signed
+    return all(value == 0 for value in net.values())
+
+
+def _take_average(pool: Lot, quantity: Decimal) -> tuple[Decimal, Lot | None]:
+    """Remove ``quantity`` (positive) from a pooled lot. Returns the cost removed and the rest."""
+    held = abs(pool.quantity)
+    if quantity == held:
+        return pool.cost, None
+    cost = divide(pool.cost * quantity, held, AVERAGE_COST_PLACES, Rounding.HALF_EVEN)
+    sign = 1 if pool.quantity > 0 else -1
+    return cost, Lot(pool.trade_id, pool.opened_at, sign * (held - quantity), pool.cost - cost)
+
+
+def replay(trades: Iterable[Trade], method: CostBasis = CostBasis.FIFO) -> Replay:
+    """Book the trades of ONE instrument in ONE account, in order.
+
+    Pass every trade ever recorded for the instrument; superseded trades are left out here.
+    The result is a pure function of the trades, so booking the same trades again gives the
+    same bookings, and a late or corrected trade shows exactly which bookings change.
+    """
+    with exact():
+        return _replay(trades, method)
+
+
+def _replay(trades: Iterable[Trade], method: CostBasis) -> Replay:
+    ordered = effective_trades(trades)
+    lots: deque[Lot] = deque()
+    bookings: list[Booking] = []
+    closures: list[Closure] = []
+    realized_total = _ZERO
+    fees_total = _ZERO
+    instrument: str | None = None
+    currency: str | None = None
+
+    for trade in ordered:
+        if instrument is None:
+            instrument, currency = trade.instrument_id, trade.currency
+        if trade.instrument_id != instrument:
+            raise ValueError("replay books one instrument at a time")
+        if trade.currency != currency:
+            raise ValueError("an instrument's trades must all be in one currency")
+
+        position = f"position:{trade.instrument_id}"
+        funding = f"{trade.funding.value}:{trade.currency}"
+        pnl_account = f"realized_pnl:{trade.currency}"
+        unit_value = trade.price * trade.multiplier
+        buying = trade.side is Side.BUY
+        remaining = trade.quantity
+        lines: list[Line] = []
+        realized = _ZERO
+
+        def post(
+            account: str,
+            direction: Direction,
+            amount: Decimal,
+            cur: str = trade.currency,
+            into: list[Line] = lines,
+        ) -> None:
+            into.append(Line(account, direction, amount, cur))
+
+        # Close lots on the other side first.
+        while remaining > 0 and lots and (lots[0].quantity > 0) != buying:
+            lot = lots[0]
+            held = abs(lot.quantity)
+            matched = min(held, remaining)
+            if method is CostBasis.AVERAGE:
+                cost, rest = _take_average(lot, matched)
+            elif matched == held:
+                cost, rest = lot.cost, None
+            else:
+                # A FIFO lot holds quantity at one price, so the cost of a part is exact.
+                assert lot.unit_cost is not None
+                cost = matched * lot.unit_cost
+                sign = 1 if lot.quantity > 0 else -1
+                rest = Lot(lot.trade_id, lot.opened_at, sign * (held - matched), lot.cost - cost, lot.unit_cost)  # fmt: skip
+            lots.popleft()
+            if rest is not None:
+                lots.appendleft(rest)
+            amount = matched * unit_value
+            long = lot.quantity > 0
+            if long:  # selling what was bought: money in, cost out
+                post(funding, Direction.DEBIT, amount)
+                post(position, Direction.CREDIT, cost)
+                gain = amount - cost
+                closed = Closure(trade.instrument_id, lot.trade_id, trade.trade_id, lot.opened_at,
+                                 trade.executed_at, True, matched, cost, amount, trade.currency)  # fmt: skip
+            else:  # buying back what was sold short: money out, the short's proceeds released
+                post(funding, Direction.CREDIT, amount)
+                post(position, Direction.DEBIT, cost)
+                gain = cost - amount
+                closed = Closure(trade.instrument_id, lot.trade_id, trade.trade_id, lot.opened_at,
+                                 trade.executed_at, False, matched, amount, cost, trade.currency)  # fmt: skip
+            if gain > 0:
+                post(pnl_account, Direction.CREDIT, gain)
+            elif gain < 0:
+                post(pnl_account, Direction.DEBIT, -gain)
+            realized += gain
+            closures.append(closed)
+            remaining -= matched
+
+        # Whatever is left opens (or adds to) a position on the trade's own side.
+        if remaining > 0:
+            amount = remaining * unit_value
+            signed = remaining if buying else -remaining
+            if buying:
+                post(position, Direction.DEBIT, amount)
+                post(funding, Direction.CREDIT, amount)
+            else:
+                post(funding, Direction.DEBIT, amount)
+                post(position, Direction.CREDIT, amount)
+            if method is CostBasis.AVERAGE and lots:
+                pool = lots.pop()
+                lots.append(Lot(pool.trade_id, pool.opened_at, pool.quantity + signed, pool.cost + amount))  # fmt: skip
+            else:
+                unit = None if method is CostBasis.AVERAGE else unit_value
+                lots.append(Lot(trade.trade_id, trade.executed_at, signed, amount, unit))
+
+        for component, fee in trade.fees:
+            if fee > 0:
+                post(f"fees:{component}:{trade.currency}", Direction.DEBIT, fee)
+                post(funding, Direction.CREDIT, fee)
+            elif fee < 0:  # a rebate
+                post(funding, Direction.DEBIT, -fee)
+                post(f"fees:{component}:{trade.currency}", Direction.CREDIT, -fee)
+            fees_total += fee
+
+        merged = _net_funding(_merge(lines), funding)
+        if not _balanced(merged):
+            raise AssertionError(f"booking of {trade.trade_id} does not balance")
+        bookings.append(Booking(trade.trade_id, merged, realized))
+        realized_total += realized
+
+    return Replay(tuple(bookings), tuple(closures), tuple(lots), realized_total, fees_total)
+
+
+def _net_funding(lines: tuple[Line, ...], funding: str) -> tuple[Line, ...]:
+    """A trade moves its funding account once, by the net amount, not once in each direction."""
+    debit = sum((ln.amount for ln in lines if ln.ledger_account == funding and ln.direction is Direction.DEBIT), _ZERO)  # fmt: skip
+    credit = sum((ln.amount for ln in lines if ln.ledger_account == funding and ln.direction is Direction.CREDIT), _ZERO)  # fmt: skip
+    if debit == 0 or credit == 0:
+        return lines
+    currency = next(ln.currency for ln in lines if ln.ledger_account == funding)
+    others = [ln for ln in lines if ln.ledger_account != funding]
+    net = debit - credit
+    if net > 0:
+        others.append(Line(funding, Direction.DEBIT, net, currency))
+    elif net < 0:
+        others.append(Line(funding, Direction.CREDIT, -net, currency))
+    return tuple(others)
+
+
+def reversal(lines: Sequence[Line]) -> tuple[Line, ...]:
+    """The lines that undo ``lines``: the same amounts in the opposite direction."""
+    flip = {Direction.DEBIT: Direction.CREDIT, Direction.CREDIT: Direction.DEBIT}
+    return tuple(
+        Line(ln.ledger_account, flip[ln.direction], ln.amount, ln.currency) for ln in lines
+    )
+
+
+def unrealized_pnl(
+    quantity: Decimal, cost_basis: Decimal, price: Decimal, multiplier: Decimal
+) -> tuple[Decimal, Decimal]:
+    """Market value and unrealized P&L of an open position at ``price``.
+
+    Market value is signed: negative for a short position. For a long position the P&L is
+    value less cost; for a short one it is the proceeds of the short less the cost to buy
+    it back.
+    """
+    with exact():
+        value = quantity * price * multiplier
+        if quantity >= 0:
+            return value, value - cost_basis
+        return value, cost_basis + value
