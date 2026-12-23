@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
@@ -45,7 +46,7 @@ from psycopg.types.json import Jsonb
 
 from aadhi_oms.orders.ports import PassportPort, Refused, RiskPort, Unavailable
 
-__all__ = ["FINAL", "MANUAL_STRATEGY", "Oms", "order_model"]
+__all__ = ["FINAL", "MANUAL_STRATEGY", "Oms", "Origin", "order_model"]
 
 log = logging.getLogger("aadhi.oms")
 R = models.Role
@@ -58,6 +59,23 @@ OVERSEERS: Final = frozenset({R.TENANT_ADMIN, R.RISK_OFFICER, R.COMPLIANCE_OFFIC
 _ZERO = Decimal(0)
 
 Row = dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class Origin:
+    """Who an automated order comes from. Given only by code inside this service (the bot
+    runtime); nothing in the public order API can set it. Risk checks the mandate."""
+
+    source: str  # "BOT" or "REBALANCE"
+    bot_id: str
+    strategy_version_id: str
+    mandate_id: str
+
+    def __post_init__(self) -> None:
+        if self.source not in ("BOT", "REBALANCE"):
+            raise ValueError("an origin is for a bot or a rebalance")
+        if not (self.bot_id and self.strategy_version_id and self.mandate_id):
+            raise ValueError("an automated order names its bot, strategy version and mandate")
 
 
 def order_model(row: Row, fills: list[Row]) -> models.Order:
@@ -213,7 +231,7 @@ class Oms:
 
     # Submit ----------------------------------------------------------------------------
 
-    def _intent(self, tenant_id: str, request: models.OrderRequest, *, source: str, replaces: str | None) -> models.OrderIntent:  # fmt: skip
+    def _intent(self, tenant_id: str, request: models.OrderRequest, *, source: str, replaces: str | None, origin: Origin | None = None) -> models.OrderIntent:  # fmt: skip
         now = self.clock()
         draft = models.OrderIntent.model_validate(
             {
@@ -228,7 +246,10 @@ class Oms:
                 "stop_price": request.stop_price,
                 "time_in_force": request.time_in_force.value,
                 "client_order_id": request.client_order_id,
-                "source": source,
+                "source": origin.source if origin else source,
+                "bot_id": origin.bot_id if origin else None,
+                "strategy_version_id": origin.strategy_version_id if origin else None,
+                "mandate_id": origin.mandate_id if origin else None,
                 "mode": "PAPER",
                 "decision_id": request.decision_id or new_id("decision"),
                 "replaces_order_id": replaces,
@@ -239,13 +260,16 @@ class Oms:
         )
         return draft.model_copy(update={"intent_hash": canonical.hash_excluding(draft, "intent_hash")})  # fmt: skip
 
-    async def create(self, tenant_id: str, request: models.OrderRequest, *, replaces: str | None = None) -> tuple[Row, bool]:  # fmt: skip
+    async def create(self, tenant_id: str, request: models.OrderRequest, *, replaces: str | None = None, origin: Origin | None = None) -> tuple[Row, bool]:  # fmt: skip
         """Store the order as CREATED. Returns it and whether it is new: the same client
         order ID with the same terms is the same order, with other terms it is refused."""
         _check_terms(request)
-        request_hash = canonical.sha256_hex(request.to_wire())
+        terms: dict[str, Any] = request.to_wire()
+        if origin is not None:
+            terms["origin"] = [origin.source, origin.bot_id, origin.strategy_version_id, origin.mandate_id]  # fmt: skip
+        request_hash = canonical.sha256_hex(terms)
         source = "AI_ASSISTED" if request.decision_id else "MANUAL"
-        intent = self._intent(tenant_id, request, source=source, replaces=replaces)
+        intent = self._intent(tenant_id, request, source=source, replaces=replaces, origin=origin)
         now = self.clock()
         async with self.db.tenant(tenant_id) as conn:
             row = await (
@@ -289,8 +313,10 @@ class Oms:
                 raise ApiError.conflict("This client order ID was already used for a different order.")  # fmt: skip
             return existing, False
 
-    async def process(self, tenant_id: str, order_id: str, *, manual: bool) -> Row:
-        """Take a CREATED order through risk, the record and the venue."""
+    async def process(self, tenant_id: str, order_id: str, *, manual: bool, candidate_strategy: str = MANUAL_STRATEGY) -> Row:  # fmt: skip
+        """Take a CREATED order through risk, the record and the venue. With ``manual`` the
+        order manager starts the record itself; ``candidate_strategy`` names what the
+        candidate stands for, and the Passport decides whether this service may record it."""
         if self.risk is None or self.passport is None or self.venue is None:
             return await self._end_unsent(tenant_id, order_id, "REJECTED", ["INCOMPLETE_EVIDENCE"], release=False)  # fmt: skip
         async with self.db.tenant(tenant_id) as conn:
@@ -304,7 +330,7 @@ class Oms:
             try:
                 await self.passport.append(
                     tenant_id, decision_id=row["decision_id"], event_type="CANDIDATE_ADMITTED",
-                    event_time=intent.decision_time, payload=_manual_candidate(intent),
+                    event_time=intent.decision_time, payload=_manual_candidate(intent, candidate_strategy),
                     key=f"oms-{order_id}-candidate",
                 )  # fmt: skip
             except (Unavailable, Refused) as exc:
@@ -644,7 +670,7 @@ def _check_terms(request: models.OrderRequest) -> None:
         raise ApiError.validation("A market order has no limit or stop price.")
 
 
-def _manual_candidate(intent: models.OrderIntent) -> dict[str, Any]:
+def _manual_candidate(intent: models.OrderIntent, strategy_version: str = MANUAL_STRATEGY) -> dict[str, Any]:  # fmt: skip
     """The record's first event for an order a person placed by hand: what was asked, and
     nothing a strategy or model would claim."""
     body: dict[str, Any] = {
@@ -652,7 +678,7 @@ def _manual_candidate(intent: models.OrderIntent) -> dict[str, Any]:
         "decision_id": intent.decision_id,
         "tenant_id": intent.tenant_id,
         "account_scope": intent.account_id,
-        "strategy_version": MANUAL_STRATEGY,
+        "strategy_version": strategy_version,
         "instrument_ids": [intent.instrument_id],
         "venue_ids": [VENUE],
         "side": intent.side.value,
