@@ -13,6 +13,7 @@ import '../reports/file_sharer.dart';
 import '../risk/authority.dart';
 import 'alerts.dart';
 import 'audit.dart';
+import 'bots.dart';
 import 'change_password.dart';
 import 'costs.dart';
 import 'emergency_stop.dart';
@@ -136,6 +137,13 @@ class _WorkspaceState extends State<Workspace> {
                   child: StrategiesSection(session: session),
                 ),
               ),
+              onBots: () => _open(
+                SectionScreen(
+                  title: Strings.bots,
+                  session: session,
+                  child: BotsSection(session: session),
+                ),
+              ),
               onOpportunities: () => _open(
                 SectionScreen(
                   title: Strings.opportunities,
@@ -237,6 +245,7 @@ class _MoreSection extends StatelessWidget {
     required this.onAccounts,
     required this.onRisk,
     required this.onStrategies,
+    required this.onBots,
     required this.onOpportunities,
     required this.onCosts,
     required this.onReports,
@@ -248,6 +257,7 @@ class _MoreSection extends StatelessWidget {
   final VoidCallback onAccounts;
   final VoidCallback onRisk;
   final VoidCallback onStrategies;
+  final VoidCallback onBots;
   final VoidCallback onOpportunities;
   final VoidCallback onCosts;
   final VoidCallback onReports;
@@ -264,6 +274,7 @@ class _MoreSection extends StatelessWidget {
         (Icons.account_balance_wallet_outlined, Strings.accounts, onAccounts),
         (Icons.shield_outlined, Strings.risk, onRisk),
         (Icons.account_tree_outlined, Strings.strategies, onStrategies),
+        (Icons.smart_toy_outlined, Strings.bots, onBots),
         (Icons.lightbulb_outline, Strings.opportunities, onOpportunities),
         (Icons.receipt_long_outlined, Strings.costs, onCosts),
         (Icons.description_outlined, Strings.reports, onReports),

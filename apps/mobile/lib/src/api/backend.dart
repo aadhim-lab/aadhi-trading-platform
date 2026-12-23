@@ -476,6 +476,19 @@ class Backend {
   Future<api.Order> replaceOrder(String orderId, api.OrderReplace change, {required String key}) =>
       _signedIn(() => _oms.replaceOrder(orderId, key, change));
 
+  // Bots. They run on the server; the app makes, watches and steers them.
+
+  Future<api.BotPage> bots(String accountId, {int limit = 50}) =>
+      _signedIn(() => _oms.listBots(accountId: accountId, limit: limit));
+
+  Future<api.Bot> bot(String botId) => _signedIn(() => _oms.getBot(botId));
+
+  /// The new bot is stopped until it is started.
+  Future<api.Bot> createBot(api.BotCreate bot, {required String key}) => _signedIn(() => _oms.createBot(key, bot));
+
+  Future<api.Bot> controlBot(String botId, String action, {required String key}) =>
+      _signedIn(() => _oms.controlBot(botId, action, key));
+
   // What strategies put forward, and what trading cost. Read only.
 
   Future<api.OpportunityPage> opportunities(String accountId, {api.DecisionCode? decision, int limit = 50}) =>
@@ -518,6 +531,10 @@ class Backend {
     Map<String, Object> spec, {
     required String key,
   }) => _signedIn(() => _research.createStrategyVersion(strategyId, key, api.StrategyVersionCreate(spec: spec)));
+
+  /// One saved version with the strategy it belongs to.
+  Future<api.StrategyVersionDetail> strategyVersion(String versionId) =>
+      _signedIn(() => _research.getStrategyVersion(versionId));
 
   Future<List<api.CostModel>> costModels() async => (await _signedIn(_research.listCostModels)).items;
 
