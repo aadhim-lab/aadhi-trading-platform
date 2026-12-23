@@ -27,7 +27,8 @@ export function PnlText({ value, className }: { value: MoneyWire; className?: st
   );
 }
 
-function useNow(everyMs: number): number {
+/** The current time, refreshed every `everyMs`. */
+export function useNow(everyMs: number): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), everyMs);

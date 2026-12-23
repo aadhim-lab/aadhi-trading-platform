@@ -9,6 +9,7 @@ export const copy = {
   signOut: "Sign out",
   home: "Home",
   markets: "Markets",
+  trade: "Trade",
   portfolio: "Portfolio",
   importTrades: "Import trades",
   more: "More",
@@ -188,3 +189,87 @@ export const MANDATE_STATUS: Record<Schemas["Mandate"]["status"], string> = {
   REVOKED: "Withdrawn",
   EXPIRED: "Expired",
 };
+
+export const COST_COMPONENT = {
+  brokerage: "Brokerage",
+  exchange_fees: "Exchange charges",
+  taxes: "Taxes",
+  stamp_duty: "Stamp duty",
+  regulatory_fees: "Regulator fees",
+  spread: "Spread",
+  slippage: "Slippage",
+  funding: "Funding",
+  fx: "Currency conversion",
+} as const satisfies Partial<Record<keyof Schemas["CostBreakdown"], string>>;
+
+export const SIDE: Record<Schemas["Side"], string> = { BUY: "Buy", SELL: "Sell" };
+
+export const ORDER_TYPE: Record<Schemas["OrderType"], string> = {
+  MARKET: "Market",
+  LIMIT: "Limit",
+  STOP: "Stop",
+  STOP_LIMIT: "Stop limit",
+};
+
+/** What each order type does, in one sentence. */
+export const ORDER_TYPE_HELP: Record<Schemas["OrderType"], string> = {
+  MARKET: "Trades at once at the prices available. The final price is not known beforehand.",
+  LIMIT: "Trades only at your price or a better one. It may not trade at all.",
+  STOP: "Waits until the last price reaches your stop price, then trades like a market order.",
+  STOP_LIMIT: "Waits until the last price reaches your stop price, then trades like a limit order.",
+};
+
+export const TIME_IN_FORCE: Record<Schemas["TimeInForce"], string> = {
+  DAY: "Today only",
+  GTC: "Until cancelled",
+  IOC: "At once, cancel the rest",
+  FOK: "All at once, or not at all",
+};
+
+const REASON: Record<Schemas["ReasonCode"], string> = {
+  OK: "OK",
+  NO_TRADE: "Not traded",
+  EXPIRED: "The order ran out of time",
+  INELIGIBLE: "The order does not meet the trading rules",
+  COST_EXCEEDS_EDGE: "The costs are higher than the expected gain",
+  LOW_CONFIDENCE: "Confidence is too low",
+  STALE_DATA: "The price is out of date",
+  RISK_LIMIT: "Over a risk limit",
+  UNKNOWN_ORDER: "The outcome of an order is not known",
+  HALTED: "Trading is stopped",
+  INCOMPLETE_EVIDENCE: "Something needed for the decision was missing",
+  LIVE_TRADING_DISABLED: "Live trading is off",
+  MANUAL_OVERRIDE: "Decided by a person",
+};
+
+export function reasonText(code: string): string {
+  return REASON[code as Schemas["ReasonCode"]] ?? humanize(code);
+}
+
+const RISK_CHECK: Record<string, string> = {
+  account_state: "Account value is known",
+  currency_supported: "Currency matches the account",
+  duplicate_order: "Not a repeat of another order",
+  instrument_active: "Instrument can be traded",
+  kill_switch: "Trading is not stopped",
+  lot_size: "Quantity fits the lot size",
+  max_concentration_pct: "Share in one instrument (%)",
+  max_daily_loss: "Loss in one day",
+  max_drawdown_pct: "Fall from the peak (%)",
+  max_gross_exposure: "Total exposure",
+  max_leverage: "Leverage",
+  max_order_notional: "Size of a single order",
+  max_position_notional: "Position in one instrument",
+  min_notional: "Smallest order value",
+  min_quantity: "Smallest quantity",
+  orders_per_minute: "Orders per minute",
+  price_collar: "Distance from the market price",
+  quote_fresh: "Price is current (milliseconds)",
+  risk_policy: "Risk limits are set",
+  tick_size: "Price fits the tick size",
+  unknown_orders: "No order with an unknown outcome",
+};
+
+export function riskCheckText(check: string): string {
+  return RISK_CHECK[check] ?? humanize(check);
+}

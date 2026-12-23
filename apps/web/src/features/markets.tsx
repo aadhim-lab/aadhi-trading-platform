@@ -5,7 +5,7 @@ import { ArrowLeft, Search } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { CandleChart } from "@/components/ui/candle-chart";
 import { Card, Stat } from "@/components/ui/card";
 import { DataList, type Column } from "@/components/ui/data-list";
@@ -207,7 +207,13 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
         {data.name ? <span>{data.name}</span> : null}
         <Badge>{ASSET_CLASS[data.asset_class]}</Badge>
         <SourceBadge source={data.data_source} />
-        {data.status === "ACTIVE" ? null : <Badge tone="warning">{data.status === "SUSPENDED" ? "Suspended" : "Delisted"}</Badge>}
+        {data.status === "ACTIVE" ? (
+          <Link href={`/trade?instrument=${data.instrument_id}`} className={buttonClass("primary", "sm")}>
+            {copy.trade}
+          </Link>
+        ) : (
+          <Badge tone="warning">{data.status === "SUSPENDED" ? "Suspended" : "Delisted"}</Badge>
+        )}
       </PageHeader>
       <div className="space-y-4">
         <Card title="Latest price" aside={quote ? <Freshness asOf={quote.as_of} staleAfterMs={15_000} /> : null}>

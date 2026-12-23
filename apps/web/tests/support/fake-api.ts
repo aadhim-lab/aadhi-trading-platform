@@ -78,6 +78,8 @@ export interface FakeState {
   imports: S["ImportJob"][];
   policies: Record<string, S["RiskPolicy"]>;
   mandates: S["Mandate"][];
+  /** The largest order the stand-in accepts. Test arithmetic only. */
+  maxOrderNotional: number;
   /** What the next uploaded file is said to contain. */
   nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues">;
   mfaEnrolled: boolean;
@@ -258,6 +260,7 @@ export function seed(): FakeState {
     },
     imports: [],
     policies: {},
+    maxOrderNotional: 100_000,
     mandates: [
       {
         mandate_id: "mdt_01jg2m4t6y8a0c2e4g6j8m0p2r",
@@ -647,7 +650,53 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/orders" && method === "GET") {
         const account = url.searchParams.get("account_id");
-        return json({ items: state.orders.filter((item) => !account || item.account_id === account) } satisfies S["OrderPage"]);
+        const wanted = url.searchParams.get("state");
+        return json({ items: state.orders.filter((item) => (!account || item.account_id === account) && (!wanted || item.state === wanted)) } satisfies S["OrderPage"]);
+      }
+      // Judged as the risk service does: one limit on the size of an order, set by the test.
+      const judge = (input: S["OrderRequest"]): S["OrderPreview"] => {
+        const price = Number(input.limit_price ?? "2950.35");
+        const notional = (price * Number(input.quantity)).toFixed(2);
+        const fits = Number(notional) <= state.maxOrderNotional;
+        return {
+          estimated_notional: { amount: notional, currency: "INR" },
+          estimated_costs: { currency: "INR", brokerage: "7.35", exchange_fees: "0.80", taxes: "0", total: "8.15", fee_schedule_version: "paper-v1" },
+          risk_checks: [
+            { check: "kill_switch", passed: true },
+            { check: "max_order_notional", passed: fits, limit: String(state.maxOrderNotional), observed: notional },
+          ],
+          would_be_accepted: fits,
+          reason_codes: [fits ? "OK" : "RISK_LIMIT"],
+          quote_stale: false,
+          mode: "PAPER",
+          simulated: true,
+        };
+      };
+      if (path === "/v1/orders/preview" && method === "POST") return json(judge(body as S["OrderRequest"]));
+      if (path === "/v1/orders" && method === "POST") {
+        const input = body as S["OrderRequest"];
+        const placed = order(judge(input).would_be_accepted ? "WORKING" : "RISK_REJECTED", input.side, input.quantity, "0");
+        placed.account_id = input.account_id;
+        Object.assign(placed.intent, input);
+        placed.remaining_quantity = input.quantity;
+        state.orders.unshift(placed);
+        return remember(placed, 202);
+      }
+      if ((found = match(/^\/v1\/orders\/([^/]+)(?:\/(cancel|replace))?$/))) {
+        const current = state.orders.find((item) => item.order_id === found![1]);
+        if (!current) return problem(404, "NOT_FOUND", "Order not found");
+        if (method === "GET") return json(current);
+        if (found[2] === "cancel") {
+          current.state = "CANCEL_PENDING";
+          return remember({ ...current }, 202);
+        }
+        const change = body as S["OrderReplace"];
+        const next = order("WORKING", current.intent.side, change.quantity ?? current.intent.quantity, "0");
+        next.intent.limit_price = change.limit_price ?? current.intent.limit_price ?? null;
+        next.remaining_quantity = next.intent.quantity;
+        current.state = "CANCELED";
+        state.orders.unshift(next);
+        return remember(next, 202);
       }
       if (path === "/v1/bots" && method === "GET") {
         const account = url.searchParams.get("account_id");
