@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds add nothing here. INTERNET is declared in the main manifest, and
+         plain-HTTP access to a local backend is switched on in build.gradle.kts for debug only. -->
+</manifest>

@@ -2,13 +2,63 @@
 
 Owner: WP-18.
 
-Flutter app for Android and iPhone. Uses the generated Dart client in `packages/contracts/dist/dart` and the exact-money package in `packages/sdk/dart`. Reads name, logo and colours from `packages/brand`.
+Flutter app for Android and iPhone, one codebase. It uses the generated Dart client in
+`packages/contracts/dist/dart` for every call and the exact-money package in
+`packages/sdk/dart`. Name, logo, colours, domain and the legal notice come from
+`packages/brand`.
 
-Foundation only: this folder is reserved so ownership is settled. WP-18 creates the app here.
+## Run it
 
-Rules that apply from the first screen:
+```
+make contracts                 # at the repository root: generates the API client
+make -C apps/mobile check      # brand, format check, analysis, tests
+make -C apps/mobile run API_BASE_URL=http://10.0.2.2:8080/api   # debug build, local backend
+```
+
+Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
+
+## What is here
+
+| Path | What |
+|---|---|
+| `lib/src/brand/` | Reads `brand.json`; builds the light and dark themes from it |
+| `lib/src/api/backend.dart` | The one way to the backend: generated client, bearer token, contract errors |
+| `lib/src/session/` | Session, Keystore and Keychain storage, app lock with biometrics |
+| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace with its sections |
+| `lib/src/strings.dart` | Every word the app shows, shared with the web app's wording |
+| `tool/sync_brand.dart` | Copies the brand into the app and makes the launcher icons |
+| `test/` | Tests; names carry the requirement or rule they prove |
+
+## Rules that apply to every screen
 
 - No business logic for money, risk or orders in the client. The server decides.
-- Every screen that shows trading results shows them as simulated.
-- Bots run on the server. Closing the app stops nothing.
-- No broker credentials ever reach the device or the browser.
+- Every screen that shows trading results shows them as simulated. The strip under the
+  app bar is on every signed-in screen; an item that carries results also gets the badge.
+- Money, prices and quantities are `aadhi_sdk` decimals built from the contract's strings.
+  Never `double`.
+- Bots run on the server. Closing the app stops nothing, and the app queues no orders offline.
+- No broker credentials ever reach the device. The only secret on the phone is the session
+  token, held in the Android Keystore or the iPhone Keychain and erased on sign-out.
+- The user, tenant, roles and what is switched on come from `GET /v1/me`. The app does not
+  read them out of the token.
+- A section is added to the navigation bar only when it shows real answers from the server.
+
+## Brand and store identifiers
+
+Nothing brand-related is committed here. `make brand` copies `brand.json` and the logos into
+`assets/brand/`, resizes the app icon for both platforms and writes the iPhone display name.
+Android reads its label and identifier from `brand.json` in `android/app/build.gradle.kts`.
+
+Until the owner confirms the final name, `app_identifiers` in `brand.json` is empty and both
+platforms build with a `com.example` placeholder, which Google Play and the App Store refuse.
+An interim build therefore cannot be published by accident. When the name is final: set the
+identifiers in `brand.json`, set `PRODUCT_BUNDLE_IDENTIFIER` in the Xcode project, and supply
+signing outside the repository (`android/key.properties` for Android, which is ignored by git).
+
+## Not done yet
+
+- Sign-in. The contract has no sign-in operation yet (WP-02 adds it). The session, storage and
+  lock around it are built; debug builds accept a pasted access token for local work, and
+  release builds have no such field.
+- Signed store builds, which wait for the Google and Apple developer accounts.
+- Trading, portfolio, strategy, Passport and risk sections, which arrive with their services.
