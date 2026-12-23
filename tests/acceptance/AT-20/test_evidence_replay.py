@@ -162,6 +162,7 @@ async def test_a_recorded_decision_replays_to_the_same_result(bench: Bench) -> N
         {"eligibility_status": "INELIGIBLE"},
         {"forecast_range": {"low": "999", "expected": "1003", "high": "1006", "horizon_seconds": 60}},
         {"asset_class": "CRYPTO_DERIVATIVE", "currency": "USDT", "funding_rate": "0.0001", "funding_interval_seconds": 28800},
+        {"venue_id": "NSE"},  # costed from the shared published fee schedule
     ]  # fmt: skip
     for overrides in cases:
         candidate = await bench.decide(**overrides)

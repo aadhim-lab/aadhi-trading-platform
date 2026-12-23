@@ -172,7 +172,7 @@ def test_a_missing_input_is_named_and_never_filled_in(
 
 
 def test_a_venue_without_a_fee_schedule_has_no_estimate() -> None:
-    assert ScheduleBook().for_venue("NSE") is None
+    assert ScheduleBook().for_venue("LSE") is None
     assert estimate_costs(order(), None).missing == ("fee_schedule",)
 
 
@@ -277,7 +277,7 @@ def test_a_short_candidate_measures_its_edge_downwards() -> None:
         ({"confidence": None}, "NO_TRADE", ["INCOMPLETE_EVIDENCE"], ["confidence"]),
         ({"forecast_range": None}, "NO_TRADE", ["INCOMPLETE_EVIDENCE"], ["forecast_range"]),
         ({"quote": None}, "NO_TRADE", ["INCOMPLETE_EVIDENCE"], ["quote"]),
-        ({"venue_id": "NSE"}, "NO_TRADE", ["INCOMPLETE_EVIDENCE"], ["fee_schedule"]),
+        ({"venue_id": "LSE"}, "NO_TRADE", ["INCOMPLETE_EVIDENCE"], ["fee_schedule"]),
         ({"eligibility_status": None}, "NO_TRADE", ["INCOMPLETE_EVIDENCE"], ["eligibility_status"]),
         ({"eligibility_status": "INELIGIBLE"}, "REJECTED", ["INELIGIBLE"], []),
         ({"expiry_time": stamp(NOW)}, "EXPIRED", ["EXPIRED"], []),
