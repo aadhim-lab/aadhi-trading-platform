@@ -416,7 +416,8 @@ def test_the_database_itself_enforces_the_tenant(
         # Tenant B cannot write a row that claims to be tenant A's, nor change or delete A's rows.
         with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
             conn.execute(
-                "INSERT INTO idempotency_keys (tenant_id, key, fingerprint, import_id) VALUES (%s, 'k', 'f', 'i')",
+                "INSERT INTO idempotency_keys (tenant_id, idempotency_key, operation, request_hash) "
+                "VALUES (%s, 'k', 'o', 'h')",
                 (TENANT_A,),
             )
         assert conn.execute("UPDATE trades SET account_id = 'x'").rowcount == 0
@@ -431,7 +432,7 @@ def test_production_without_a_database_refuses_everything(monkeypatch: pytest.Mo
     from .conftest import FakeVerifier
 
     monkeypatch.setenv("AADHI_ENV", "production")
-    monkeypatch.delenv("AADHI_INGRESS_DATABASE_URL", raising=False)
+    monkeypatch.delenv("AADHI_DATABASE_URL", raising=False)
     client = TestClient(create_app(token_verifier=FakeVerifier()))
     assert client.get("/readyz").status_code == 503
     response = client.get(f"/v1/imports/{new_id('import')}", headers=auth("alice"))

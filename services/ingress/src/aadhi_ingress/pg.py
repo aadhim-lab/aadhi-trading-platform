@@ -1,9 +1,9 @@
-"""PostgreSQL store for the ingress service.
+"""PostgreSQL store for the ingress service, on the shared ``aadhi_sdk.db.Database``.
 
-Each transaction starts by setting ``app.tenant_id`` for that transaction only. Row-level
-security on every table then limits it to that tenant's rows (see ``migrations/``). SQL here
-never filters by tenant on its own authority: it passes the tenant for inserts, and the
-database enforces it for everything.
+Every transaction is opened for one tenant; the shared helper sets ``app.tenant_id`` for
+that transaction and row-level security on every table limits it to that tenant's rows (see
+``migrations/``). SQL here never filters by tenant on its own authority: it passes the
+tenant for inserts, and the database enforces it for everything.
 """
 
 from __future__ import annotations
@@ -11,58 +11,36 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
 
-import psycopg
 from aadhi_contracts import models
+from aadhi_sdk.db import Connection, Database
 from psycopg.types.json import Jsonb
-from psycopg_pool import AsyncConnectionPool
 
 from aadhi_ingress.store import StagedRow, Tx
 
-__all__ = ["PostgresStore", "migrate"]
+__all__ = ["MIGRATIONS", "PostgresStore"]
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
 
-async def migrate(conninfo: str, folder: Path = MIGRATIONS) -> list[str]:
-    """Apply migration files that have not been applied yet, in name order."""
-    applied: list[str] = []
-    async with await psycopg.AsyncConnection.connect(conninfo) as conn:
-        await conn.execute(
-            "CREATE TABLE IF NOT EXISTS schema_migrations "
-            "(name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
-        )
-        await conn.commit()
-        for path in sorted(folder.glob("*.sql")):
-            async with conn.transaction():
-                done = await conn.execute(
-                    "SELECT 1 FROM schema_migrations WHERE name = %s", (path.name,)
-                )
-                if await done.fetchone():
-                    continue
-                await conn.execute(path.read_text("utf-8").encode())
-                await conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (path.name,))
-                applied.append(path.name)
-    return applied
-
-
 class _PgTx:
-    def __init__(self, conn: psycopg.AsyncConnection[Any], tenant_id: str) -> None:
+    def __init__(self, conn: Connection, tenant_id: str) -> None:
         self._c = conn
         self._t = tenant_id
 
     async def idempotency_get(self, key: str) -> tuple[str, str] | None:
         cur = await self._c.execute(
-            "SELECT fingerprint, import_id FROM idempotency_keys WHERE key = %s", (key,)
+            "SELECT request_hash, response_body FROM idempotency_keys WHERE idempotency_key = %s",
+            (key,),
         )
         row = await cur.fetchone()
-        return (row[0], row[1]) if row else None
+        return (row["request_hash"], row["response_body"]["import_id"]) if row else None
 
     async def idempotency_put(self, key: str, fingerprint: str, import_id: str) -> None:
         await self._c.execute(
-            "INSERT INTO idempotency_keys (tenant_id, key, fingerprint, import_id) VALUES (%s, %s, %s, %s)",
-            (self._t, key, fingerprint, import_id),
+            "INSERT INTO idempotency_keys (tenant_id, idempotency_key, operation, request_hash, "
+            "response_body) VALUES (%s, %s, 'import', %s, %s)",
+            (self._t, key, fingerprint, Jsonb({"import_id": import_id})),
         )
 
     async def insert_import(
@@ -97,7 +75,7 @@ class _PgTx:
             "SELECT job FROM imports WHERE import_id = %s FOR UPDATE", (import_id,)
         )
         row = await cur.fetchone()
-        return models.ImportJob.model_validate(row[0]) if row else None
+        return models.ImportJob.model_validate(row["job"]) if row else None
 
     async def update_import(self, job: models.ImportJob) -> None:
         await self._c.execute(
@@ -112,13 +90,13 @@ class _PgTx:
             (account_id, sha256),
         )
         row = await cur.fetchone()
-        return row[0] if row else None
+        return str(row["import_id"]) if row else None
 
     async def staged_rows(self, import_id: str) -> list[StagedRow]:
         cur = await self._c.execute(
             "SELECT payload FROM import_rows WHERE import_id = %s ORDER BY source_row", (import_id,)
         )
-        return [StagedRow.model_validate(row[0]) for row in await cur.fetchall()]
+        return [StagedRow.model_validate(row["payload"]) for row in await cur.fetchall()]
 
     async def lock_account(self, account_id: str) -> None:
         await self._c.execute(
@@ -135,7 +113,10 @@ class _PgTx:
             "WHERE account_id = %s AND business_key = ANY(%s) ORDER BY business_key, seq DESC",
             (account_id, list(keys)),
         )
-        return {row[0]: (row[1], row[2]) for row in await cur.fetchall()}
+        return {
+            row["business_key"]: (row["trade_id"], row["row_sha256"])
+            for row in await cur.fetchall()
+        }
 
     async def insert_trades(self, trades: Sequence[tuple[str, models.ImportedTrade]]) -> None:
         if not trades:
@@ -154,7 +135,7 @@ class _PgTx:
         cur = await self._c.execute(
             "SELECT trade FROM trades WHERE account_id = %s ORDER BY seq", (account_id,)
         )
-        return [models.ImportedTrade.model_validate(row[0]) for row in await cur.fetchall()]
+        return [models.ImportedTrade.model_validate(row["trade"]) for row in await cur.fetchall()]
 
     async def reserve_sequences(self, partition_key: str, count: int) -> int:
         cur = await self._c.execute(
@@ -165,7 +146,7 @@ class _PgTx:
         )
         row = await cur.fetchone()
         assert row is not None
-        return int(row[0]) - count + 1
+        return int(row["last"]) - count + 1
 
     async def add_events(self, events: Sequence[models.EventEnvelope]) -> None:
         if not events:
@@ -178,32 +159,22 @@ class _PgTx:
 
     async def list_events(self) -> list[models.EventEnvelope]:
         cur = await self._c.execute("SELECT envelope FROM outbox ORDER BY seq")
-        return [models.EventEnvelope.model_validate(row[0]) for row in await cur.fetchall()]
+        return [
+            models.EventEnvelope.model_validate(row["envelope"]) for row in await cur.fetchall()
+        ]
 
 
 class PostgresStore:
-    def __init__(self, conninfo: str, *, max_size: int = 10) -> None:
-        self._pool = AsyncConnectionPool(conninfo, min_size=1, max_size=max_size, open=False)
-
-    async def open(self) -> None:
-        await self._pool.open(wait=True, timeout=10)
+    def __init__(self, database: Database) -> None:
+        self._db = database
 
     async def close(self) -> None:
-        await self._pool.close()
+        await self._db.close()
 
     @asynccontextmanager
     async def transaction(self, tenant_id: str) -> AsyncIterator[Tx]:
-        if not tenant_id:
-            raise ValueError("a transaction needs a tenant")
-        async with self._pool.connection() as conn, conn.transaction():
-            # Third argument true: the setting lasts for this transaction only.
-            await conn.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+        async with self._db.tenant(tenant_id) as conn:
             yield _PgTx(conn, tenant_id)
 
     async def ready(self) -> bool:
-        try:
-            async with self._pool.connection(timeout=2) as conn:
-                await conn.execute("SELECT 1")
-            return True
-        except Exception:
-            return False
+        return await self._db.ping()

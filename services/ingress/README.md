@@ -40,10 +40,10 @@ instruments (re-upload the file once the instrument list has grown), F&O symbols
 
 | Variable | Meaning |
 |---|---|
-| `AADHI_INGRESS_DATABASE_URL` | PostgreSQL URL for role `svc_ingress`. Required in production. |
+| `AADHI_DATABASE_URL` | PostgreSQL URL for role `svc_ingress`. Required in production. |
 | `AADHI_DATA_SERVICE_URL` | Base URL of the data service. Default `http://data:8000`. |
 
-Apply migrations with `aadhi_ingress.pg.migrate(url)`.
+Apply migrations with `aadhi_sdk.db.migrate(url, service="ingress", directory=...)`.
 
 ## Run
 

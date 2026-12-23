@@ -7,6 +7,7 @@ from contextlib import AbstractAsyncContextManager
 
 import httpx
 from aadhi_sdk.auth import TokenVerifier
+from aadhi_sdk.db import database_from_env
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.service import create_service
 from fastapi import FastAPI
@@ -31,14 +32,14 @@ class _UnavailableStore:
 
 
 def _default_store() -> ImportStore:
-    """PostgreSQL when configured. Without it: memory in development, and in production a
-    store that refuses everything, because imports that vanish on restart are worse than
-    none."""
-    url = os.environ.get("AADHI_INGRESS_DATABASE_URL")
-    if url:
+    """PostgreSQL when ``AADHI_DATABASE_URL`` is set. Without it: memory in development, and
+    in production a store that refuses everything, because imports that vanish on restart
+    are worse than none."""
+    database = database_from_env(SERVICE)
+    if database is not None:
         from aadhi_ingress.pg import PostgresStore
 
-        return PostgresStore(url)
+        return PostgresStore(database)
     if os.environ.get("AADHI_ENV", "development") == "production":
         return _UnavailableStore()
     return MemoryStore()
@@ -65,9 +66,8 @@ def create_app(
     )
     app.state.imports = service
     app.state.store = store
-    opener, closer = getattr(store, "open", None), getattr(store, "close", None)
-    if opener is not None and closer is not None:
-        app.router.on_startup.append(opener)
+    closer = getattr(store, "close", None)
+    if closer is not None:
         app.router.on_shutdown.append(closer)
     return app
 

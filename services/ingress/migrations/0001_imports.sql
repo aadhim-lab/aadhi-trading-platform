@@ -1,4 +1,5 @@
 -- Ingress service tables (WP-05). Runs as svc_ingress in schema "ingress".
+-- The idempotency store is the shared one created by aadhi_sdk.db.migrate.
 -- Every table is tenant-owned: tenant_id on every row and row-level security that compares
 -- it with the tenant of the current transaction (shared.current_tenant_id(), ADR 0005).
 -- FORCE makes the policy apply to the table owner too, so the service itself cannot read
@@ -41,15 +42,6 @@ CREATE TABLE trades (
 );
 CREATE INDEX trades_by_key ON trades (tenant_id, account_id, business_key, seq);
 
-CREATE TABLE idempotency_keys (
-  tenant_id   text        NOT NULL,
-  key         text        NOT NULL,
-  fingerprint text        NOT NULL,
-  import_id   text        NOT NULL,
-  created_at  timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (tenant_id, key)
-);
-
 CREATE TABLE event_sequences (
   tenant_id     text   NOT NULL,
   partition_key text   NOT NULL,
@@ -72,7 +64,7 @@ DO $$
 DECLARE
   t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['imports','import_rows','trades','idempotency_keys','event_sequences','outbox']
+  FOREACH t IN ARRAY ARRAY['imports','import_rows','trades','event_sequences','outbox']
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
