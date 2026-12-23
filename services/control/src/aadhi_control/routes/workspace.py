@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import asdict
 from datetime import timedelta
 from typing import Annotated, Any
 
 from aadhi_contracts import models
-from aadhi_sdk import idempotency
+from aadhi_sdk import eligibility, idempotency
 from aadhi_sdk.db import Connection
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import ID_PATTERN, new_id
@@ -64,6 +65,17 @@ async def get_me(caller: CurrentCaller, control: ControlDep) -> models.Me:
         mode_ceiling=policy.mode_ceiling(member.roles),
         live_trading_enabled=LIVE_TRADING_ENABLED,
         surfaces=policy.surfaces(member.roles),
+    )
+
+
+@router.get("/v1/eligibility", response_model=models.EligibilityMatrix)
+async def get_eligibility(caller: CurrentCaller) -> models.EligibilityMatrix:
+    rules = eligibility.matrix()
+    confirmed = all(rule.legal_review is models.LegalReview.CONFIRMED for rule in rules)
+    return models.EligibilityMatrix(
+        version=eligibility.VERSION,
+        legal_review=models.LegalReview.CONFIRMED if confirmed else models.LegalReview.UNCONFIRMED,
+        items=[models.EligibilityRule.model_validate(asdict(rule)) for rule in rules],
     )
 
 

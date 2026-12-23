@@ -18,7 +18,7 @@ Issues the access tokens every other service trusts. If it is down nobody can si
 
 ## Status
 
-Built: every beta operation in the contract (33 of 33). Sign-in by invitation with mandatory
+Built: every beta operation in the contract (34 of 34). Sign-in by invitation with mandatory
 authenticator MFA, rotating refresh tokens, sessions, step-up, workspaces, members, roles
 with separation of duties, account assignments, paper and import-only accounts, the
 hash-chained audit trail, service tokens and audit ingestion for other services, alerts

@@ -828,7 +828,14 @@ class Workspace:
 
     async def _administer(self) -> None:
         p, admin = self.platform, self.admin
-        for name in ("getMe", "getTenant", "listMembers", "listSessions", "listAccounts"):
+        for name in (
+            "getMe",
+            "getTenant",
+            "getEligibility",
+            "listMembers",
+            "listSessions",
+            "listAccounts",
+        ):
             await p.call(name, admin)
         extra = await p.call(
             "createAccount", self.manager,

@@ -217,6 +217,17 @@ paths:
       x-req: [V3-15.02]
       responses:
         '200': { description: Result of the check., content: { application/json: { schema: { $ref: '#/components/schemas/AuditIntegrity' } } } }
+  /v1/eligibility:
+    get:
+      operationId: getEligibility
+      summary: What may be traded with each kind of market, and why not.
+      description: >-
+        The risk engine refuses by the same table. No row has been confirmed by a lawyer.
+        A client shows `needs` as open questions and never as legal advice.
+      x-phase: beta
+      x-req: [V3-06.02, V3-02.01]
+      responses:
+        '200': { description: The table., content: { application/json: { schema: { $ref: '#/components/schemas/EligibilityMatrix' } } } }
   /v1/alerts:
     get:
       operationId: listAlerts
@@ -712,6 +723,32 @@ components:
         broker: { type: string, nullable: true }
         base_currency: { $ref: '#/components/schemas/Currency' }
         starting_cash: { $ref: '#/components/schemas/Money' }
+    PriceKind:
+      type: string
+      description: 'GENERATED: the platform''s own synthetic market. REAL: prices of a real market, live or delayed.'
+      enum: [GENERATED, REAL]
+    LegalReview:
+      type: string
+      enum: [UNCONFIRMED, CONFIRMED]
+    EligibilityRule:
+      type: object
+      required: [asset_class, mode, prices, allowed, explanation, legal_review, needs]
+      properties:
+        asset_class: { $ref: '#/components/schemas/AssetClass' }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        prices: { $ref: '#/components/schemas/PriceKind' }
+        allowed: { type: boolean, description: 'Whether the platform permits it. This is not a statement about the law.' }
+        reason_code: { type: string, nullable: true, example: LIVE_TRADING_DISABLED, description: Why it is refused. Null when it is allowed. }
+        explanation: { type: string }
+        legal_review: { $ref: '#/components/schemas/LegalReview' }
+        needs: { type: array, items: { type: string }, description: What somebody must confirm or approve first. }
+    EligibilityMatrix:
+      type: object
+      required: [version, legal_review, items]
+      properties:
+        version: { type: integer }
+        legal_review: { allOf: [{ $ref: '#/components/schemas/LegalReview' }], description: CONFIRMED only when every row is. }
+        items: { type: array, items: { $ref: '#/components/schemas/EligibilityRule' } }
     AlertKind:
       type: string
       description: >-
