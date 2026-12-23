@@ -1,0 +1,39 @@
+# What AT-23 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-23
+scenarios:
+  - id: AT-23.01
+    proves: "The chart shows its data and says when data is missing or delayed"
+    evidence: automated
+    due: beta
+  - id: AT-23.02
+    proves: "The replay view runs on recorded data"
+    evidence: automated
+    due: beta
+  - id: AT-23.03
+    proves: "Market depth is shown with its availability"
+    evidence: automated
+    due: later
+  - id: AT-23.04
+    proves: "Option chain, Greeks and payoff are right against golden values"
+    evidence: automated
+    due: later
+  - id: AT-23.05
+    proves: "Corporate actions, expiry and assignment are handled through the instrument lifecycle"
+    evidence: automated
+    due: later
+  - id: AT-23.06
+    proves: "The web app passes automated accessibility checks"
+    evidence: automated
+    due: beta
+  - id: AT-23.07
+    proves: "Every trading screen shows the current mode and risk state, and marks results simulated"
+    evidence: automated
+    due: beta
+  - id: AT-23.08
+    proves: "The same on native devices"
+    evidence: external
+    due: later
+    needs: "Real Android and iPhone devices"

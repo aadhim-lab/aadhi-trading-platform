@@ -1,0 +1,30 @@
+# What AT-21 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-21
+scenarios:
+  - id: AT-21.01
+    proves: "Importing the same file twice creates no duplicate"
+    evidence: automated
+    due: beta
+  - id: AT-21.02
+    proves: "Every imported row carries its source, file hash and tenant"
+    evidence: automated
+    due: beta
+  - id: AT-21.03
+    proves: "A malformed or tampered file is refused with structured errors and nothing is half imported"
+    evidence: automated
+    due: beta
+  - id: AT-21.04
+    proves: "Signal ingress accepts only authenticated, signed signals"
+    evidence: automated
+    due: later
+  - id: AT-21.05
+    proves: "A stale or duplicate signal cannot execute"
+    evidence: automated
+    due: later
+  - id: AT-21.06
+    proves: "A signal cannot bypass mandates or risk"
+    evidence: automated
+    due: later

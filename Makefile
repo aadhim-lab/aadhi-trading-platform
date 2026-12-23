@@ -4,7 +4,7 @@ SHELL := /bin/bash
 UV := uv
 DART ?= dart
 
-.PHONY: help bootstrap contracts contracts-check lint format typecheck test test-py test-ts test-dart guards conformance check clean dev-up dev-down
+.PHONY: help bootstrap contracts contracts-check lint format typecheck test test-py test-ts test-dart guards conformance acceptance evidence tracker-sync check clean dev-up dev-down
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -30,7 +30,7 @@ format: ## Format Python
 	$(UV) run ruff format .
 
 typecheck: ## Type-check Python and TypeScript
-	$(UV) run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py services adapters
+	$(UV) run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py services adapters tools/evidence/src
 	pnpm -r --if-present run typecheck
 
 test-py: ## Python tests (packages, services, adapters, guards)
@@ -50,6 +50,16 @@ guards: ## Repository guards only (no live trading, separation, structure, brand
 
 conformance: ## Show, per service, which contract operations are built
 	$(UV) run python tools/conformance.py
+
+acceptance: ## Acceptance tests only (tests/acceptance, one folder per group)
+	$(UV) run pytest tests/acceptance -q
+
+evidence: ## Run every Python test and report what this build proves (written to .evidence/)
+	$(UV) run pytest -q --evidence-out .evidence/pytest.json
+	$(UV) run python -m aadhi_evidence report --strict
+
+tracker-sync: evidence ## Set the status and evidence columns of docs/tracker from the tests
+	$(UV) run python -m aadhi_evidence sync
 
 check: contracts-check lint typecheck test ## Everything CI runs except Dart
 

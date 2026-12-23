@@ -1,0 +1,88 @@
+# What AT-02 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-02
+scenarios:
+  - id: AT-02.01
+    proves: "Web: sign in with a second factor"
+    evidence: automated
+    due: beta
+  - id: AT-02.02
+    proves: "Web: view a chart"
+    evidence: automated
+    due: beta
+  - id: AT-02.03
+    proves: "Web: place a paper order and see it marked simulated"
+    evidence: automated
+    due: beta
+  - id: AT-02.04
+    proves: "Web: run a backtest"
+    evidence: automated
+    due: beta
+  - id: AT-02.05
+    proves: "Web: approve or decline a pending action"
+    evidence: automated
+    due: beta
+  - id: AT-02.06
+    proves: "Web: view the portfolio"
+    evidence: automated
+    due: beta
+  - id: AT-02.07
+    proves: "Web: receive an alert"
+    evidence: automated
+    due: beta
+  - id: AT-02.08
+    proves: "Web: halt trading"
+    evidence: automated
+    due: beta
+  - id: AT-02.09
+    proves: "Web: export results marked simulated"
+    evidence: automated
+    due: beta
+  - id: AT-02.10
+    proves: "Mobile app on an emulator build: sign in with a second factor"
+    evidence: automated
+    due: beta
+  - id: AT-02.11
+    proves: "Mobile app on an emulator build: view a chart"
+    evidence: automated
+    due: beta
+  - id: AT-02.12
+    proves: "Mobile app on an emulator build: place a paper order and see it marked simulated"
+    evidence: automated
+    due: beta
+  - id: AT-02.13
+    proves: "Mobile app on an emulator build: run a backtest"
+    evidence: automated
+    due: beta
+  - id: AT-02.14
+    proves: "Mobile app on an emulator build: approve or decline a pending action"
+    evidence: automated
+    due: beta
+  - id: AT-02.15
+    proves: "Mobile app on an emulator build: view the portfolio"
+    evidence: automated
+    due: beta
+  - id: AT-02.16
+    proves: "Mobile app on an emulator build: receive an alert"
+    evidence: automated
+    due: beta
+  - id: AT-02.17
+    proves: "Mobile app on an emulator build: halt trading"
+    evidence: automated
+    due: beta
+  - id: AT-02.18
+    proves: "Mobile app on an emulator build: export results marked simulated"
+    evidence: automated
+    due: beta
+  - id: AT-02.19
+    proves: "The signed Android build passes the nine journeys on real devices"
+    evidence: external
+    due: later
+    needs: "A Google Play developer account and real Android devices"
+  - id: AT-02.20
+    proves: "The signed iPhone build passes the nine journeys on real devices"
+    evidence: external
+    due: later
+    needs: "An Apple developer account and real iPhones"

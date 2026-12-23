@@ -1,0 +1,43 @@
+# What AT-09 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-09
+scenarios:
+  - id: AT-09.01
+    proves: "API security tests (OWASP API list): broken authorisation, injection, mass assignment and excessive data exposure are refused"
+    evidence: automated
+    due: beta
+  - id: AT-09.02
+    proves: "Web security tests (OWASP web list): script injection, request forgery and missing security headers"
+    evidence: automated
+    due: beta
+  - id: AT-09.03
+    proves: "Mobile security checks (OWASP mobile list): storage, transport and tamper checks"
+    evidence: automated
+    due: later
+  - id: AT-09.04
+    proves: "Authentication abuse: guessing, replayed, expired and forged tokens are refused and attempts are limited"
+    evidence: automated
+    due: beta
+  - id: AT-09.05
+    proves: "No secret appears in the repository history, the logs or an error response"
+    evidence: automated
+    due: beta
+  - id: AT-09.06
+    proves: "The dependency scan shows no known high or critical vulnerability at release"
+    evidence: automated
+    due: beta
+  - id: AT-09.07
+    proves: "User strategy code cannot escape its sandbox to the network, the file system or another tenant"
+    evidence: automated
+    due: beta
+  - id: AT-09.08
+    proves: "Tenant isolation holds under deliberately hostile requests"
+    evidence: automated
+    due: beta
+  - id: AT-09.09
+    proves: "Independent penetration test with every finding closed"
+    evidence: external
+    due: later
+    needs: "An independent penetration test"

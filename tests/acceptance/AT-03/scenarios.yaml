@@ -1,0 +1,35 @@
+# What AT-03 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-03
+scenarios:
+  - id: AT-03.01
+    proves: "A gap in a feed is detected and marked, never filled silently"
+    evidence: automated
+    due: beta
+  - id: AT-03.02
+    proves: "Out-of-order and duplicate ticks are put right, and a late tick never rewrites published data without a correction record"
+    evidence: automated
+    due: beta
+  - id: AT-03.03
+    proves: "After a disconnect the feed resumes with no duplicates and the missed interval marked"
+    evidence: automated
+    due: beta
+  - id: AT-03.04
+    proves: "A corporate action adjusts price history and positions consistently"
+    evidence: automated
+    due: beta
+  - id: AT-03.05
+    proves: "An expired instrument cannot be traded and its positions are closed out by rule"
+    evidence: automated
+    due: later
+  - id: AT-03.06
+    proves: "Stale market data blocks new orders on the affected instruments"
+    evidence: automated
+    due: beta
+  - id: AT-03.07
+    proves: "The same checks hold on a live market feed"
+    evidence: external
+    due: later
+    needs: "A market feed whose terms permit this use"

@@ -1,0 +1,35 @@
+# What AT-10 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-10
+scenarios:
+  - id: AT-10.01
+    proves: "The load test meets the stated capacity and latency targets on the beta server"
+    evidence: automated
+    due: beta
+  - id: AT-10.02
+    proves: "Loss of the database, the event bus or a venue degrades safely: no new exposure and no lost record"
+    evidence: automated
+    due: beta
+  - id: AT-10.03
+    proves: "A network partition and a failover lose no order and create no duplicate"
+    evidence: automated
+    due: later
+  - id: AT-10.04
+    proves: "A backup is restored in a drill and verified within the recovery targets"
+    evidence: automated
+    due: beta
+  - id: AT-10.05
+    proves: "Under load and injected failures there are zero duplicate orders"
+    evidence: automated
+    due: beta
+  - id: AT-10.06
+    proves: "A halt records who, when, why and what it stopped"
+    evidence: automated
+    due: beta
+  - id: AT-10.07
+    proves: "The same tests on production-grade infrastructure"
+    evidence: external
+    due: later
+    needs: "Production-grade infrastructure with a second site"

@@ -1,0 +1,35 @@
+# What AT-27 must prove, one scenario per line of evidence (Version 3.0 sections 18 and 33.2).
+# evidence: automated = a test here can prove it; external = it needs people, partners or real data.
+# due: beta = by the Day 30 beta; later = a later phase. Scenario IDs are never reused or renumbered.
+# closes: requirements this scenario is needed to close (all scenarios listing one must be proven).
+group: AT-27
+scenarios:
+  - id: AT-27.01
+    proves: "Only data from tenants that opted in is aggregated"
+    evidence: automated
+    due: later
+  - id: AT-27.02
+    proves: "Aggregates never reveal one tenant's data to another"
+    evidence: automated
+    due: later
+  - id: AT-27.03
+    proves: "No aggregate is released below the cohort minimum"
+    evidence: automated
+    due: later
+  - id: AT-27.04
+    proves: "Data is dropped from aggregates when its rights expire"
+    evidence: automated
+    due: later
+  - id: AT-27.05
+    proves: "Suppression and deletion requests are honoured"
+    evidence: automated
+    due: later
+  - id: AT-27.06
+    proves: "No raw strategy is shared"
+    evidence: automated
+    due: later
+  - id: AT-27.07
+    proves: "Privacy and legal sign-off"
+    evidence: external
+    due: later
+    needs: "Privacy and legal review"
