@@ -161,7 +161,14 @@ def _instrument_facts(instrument: models.Instrument) -> engine.InstrumentFacts:
 
 def _quote_facts(quote: models.Quote) -> engine.QuoteFacts:
     return engine.QuoteFacts(
-        bid=quote.bid, ask=quote.ask, last=quote.last, as_of=quote.as_of, stale=quote.stale
+        bid=quote.bid,
+        ask=quote.ask,
+        last=quote.last,
+        as_of=quote.as_of,
+        stale=quote.stale,
+        bid_size=quote.bid_size,
+        ask_size=quote.ask_size,
+        volume=quote.volume,
     )
 
 
@@ -361,6 +368,10 @@ async def _evaluate(
             max_open_orders_per_instrument=settings.max_open_orders_per_instrument,
             max_orders_per_instrument_per_day=settings.max_orders_per_instrument_per_day,
             max_unfilled_orders_per_hour=settings.max_unfilled_orders_per_hour,
+            max_spread_pct=settings.max_spread_pct,
+            max_depth_participation_pct=settings.max_depth_participation_pct,
+            max_volume_participation_pct=settings.max_volume_participation_pct,
+            require_liquidity_data=settings.require_liquidity_data,
         )
     mandate_row = None
     if intent.mandate_id is not None:
