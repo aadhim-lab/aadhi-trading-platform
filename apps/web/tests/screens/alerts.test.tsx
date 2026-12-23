@@ -43,12 +43,26 @@ describe("alerts (V3-06.13, V3-17.12)", () => {
     expect(list.getAllByText("Simulated")).toHaveLength(2);
   });
 
-  it("leads from a reached price alert to its instrument (V3-04.02)", async () => {
-    const api = createFakeApi();
-    api.state.alerts = [alert({ kind: "PRICE_ALERT", severity: "INFO", title: "BTCINR is above 9000000 INR", subject_type: "INSTRUMENT", subject_id: "ins_1" })];
-    renderScreen(<AlertsScreen />, api);
-    expect(await screen.findByText("For your information")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "See the instrument" })).toHaveAttribute("href", "/markets/ins_1");
+  it("lists a reached price apart, counts it on the bell and closes it when seen (V3-04.02)", async () => {
+    const user = userEvent.setup();
+    const api = withAlerts();
+    api.state.notices = [
+      { notice_id: "ntc_1", price_alert_id: "pal_1", instrument_id: "ins_1", status: "OPEN", title: "BTCINR is above 9000000 INR", detail: "The price was 9000010 INR, a generated price.", occurrences: 1, first_at: T0, last_at: T0, simulated: true },
+    ];
+    renderScreen(
+      <>
+        <AlertBell />
+        <AlertsScreen />
+      </>,
+      api,
+    );
+    const list = within(await screen.findByRole("list", { name: "Reached prices" }));
+    expect(await screen.findByRole("link", { name: "Alerts, 3 not seen yet" })).toBeInTheDocument();
+    expect(list.getByText("Simulated")).toBeInTheDocument();
+    expect(list.getByRole("link", { name: "See the instrument" })).toHaveAttribute("href", "/markets/ins_1");
+    await user.click(list.getByRole("button", { name: "Mark as seen: BTCINR is above 9000000 INR" }));
+    await waitFor(() => expect(screen.queryByText("BTCINR is above 9000000 INR")).not.toBeInTheDocument());
+    expect(await screen.findByRole("link", { name: "Alerts, 2 not seen yet" })).toBeInTheDocument();
   });
 
   it("keeps an unknown order open after it is seen, and closes a refusal", async () => {

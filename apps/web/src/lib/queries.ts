@@ -1041,14 +1041,45 @@ export function useAlerts(status: Schemas["AlertStatus"] | "") {
   });
 }
 
-/** How many open alerts nobody has seen yet. */
+/** Prices this person asked to watch that were reached. Kept under "alerts", because the live hint for both is the same. */
+export function usePriceNotices(status: Schemas["AlertStatus"] | "") {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["alerts", "notices", status] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["PriceNoticePage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/price-notices", {
+          params: { query: { limit: 25, ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useAcknowledgeNotice() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ noticeId, key }: { noticeId: string; key: string }) =>
+      unwrap(await api.POST("/v1/price-notices/{notice_id}/acknowledge", { params: { path: { notice_id: noticeId }, header: { "Idempotency-Key": key } } })),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["alerts"] }),
+  });
+}
+
+/** How many open alerts and reached prices wait to be seen. Without both answers there is no number. */
 export function useAlertCount() {
   const api = useApi();
   return useQuery({
     queryKey: ["alerts", "count"] as const,
     refetchInterval: LIVE_MS,
-    queryFn: async ({ signal }) =>
-      unwrap(await api.GET("/v1/alerts", { params: { query: { status: "OPEN", limit: 1 } }, signal })).unacknowledged_count,
+    queryFn: async ({ signal }) => {
+      const params = { query: { status: "OPEN" as const, limit: 1 } };
+      const [alerts, notices] = await Promise.all([api.GET("/v1/alerts", { params, signal }), api.GET("/v1/price-notices", { params, signal })]);
+      return unwrap(alerts).unacknowledged_count + unwrap(notices).unacknowledged_count;
+    },
   });
 }
 

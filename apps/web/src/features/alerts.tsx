@@ -14,14 +14,14 @@ import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { copy } from "@/lib/copy";
 import { formatDateTime } from "@/lib/format";
-import { useAcknowledgeAlert, useAlertCount, useAlerts } from "@/lib/queries";
+import { useAcknowledgeAlert, useAcknowledgeNotice, useAlertCount, useAlerts, usePriceNotices } from "@/lib/queries";
 
 type Alert = Schemas["Alert"];
+type Notice = Schemas["PriceNotice"];
 
 const SEVERITY: Record<Alert["severity"], { text: string; tone: Tone }> = {
   CRITICAL: { text: "Urgent", tone: "negative" },
   WARNING: { text: "Warning", tone: "warning" },
-  INFO: { text: "For your information", tone: "accent" },
 };
 
 /** The bell in the header. Without an answer it shows no number, never a zero. */
@@ -47,7 +47,6 @@ export function AlertBell() {
 /** Where to look into an alert, and what that place is called. */
 function placeOf(alert: Alert): { href: Route; label: string } {
   if (alert.subject_type === "ORDER") return { href: `/trade?order=${alert.subject_id}` as Route, label: "See the order" };
-  if (alert.subject_type === "INSTRUMENT") return { href: `/markets/${alert.subject_id}` as Route, label: "See the instrument" };
   return { href: "/risk", label: alert.subject_type === "HALT" ? "See the stop" : "See risk checks" };
 }
 
@@ -91,7 +90,73 @@ export function AlertsScreen() {
           </div>
         ) : null}
       </Card>
+      <NoticesCard status={status} />
     </>
+  );
+}
+
+/** Reached price alerts, which only the person who set them sees. */
+function NoticesCard({ status }: { status: Alert["status"] | "" }) {
+  const notices = usePriceNotices(status);
+  const rows = notices.data?.pages.flatMap((page) => page.items) ?? [];
+  if (!notices.isError && rows.length === 0) return null;
+  return (
+    <Card title="Prices you asked to watch" className="mt-4" flush>
+      {notices.isError ? (
+        <Failure error={notices.error} onRetry={() => void notices.refetch()} what="reached prices" />
+      ) : (
+        <ul aria-label="Reached prices" className="divide-y divide-line">
+          {rows.map((notice) => (
+            <NoticeRow key={notice.notice_id} notice={notice} />
+          ))}
+        </ul>
+      )}
+      {notices.hasNextPage ? (
+        <div className="flex justify-center border-t border-line p-3">
+          <Button size="sm" busy={notices.isFetchingNextPage} onClick={() => void notices.fetchNextPage()}>
+            Show more
+          </Button>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+function NoticeRow({ notice }: { notice: Notice }) {
+  const acknowledge = useAcknowledgeNotice();
+  const { keyFor } = useIdempotencyKey();
+  const open = notice.status === "OPEN";
+  return (
+    <li className="space-y-2 p-4 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone={open ? "accent" : "neutral"}>{open ? "Reached" : "Closed"}</Badge>
+        <h3 className="font-semibold">{notice.title}</h3>
+        {notice.simulated ? <SimulatedBadge /> : null}
+      </div>
+      <p className="break-words">{notice.detail}</p>
+      <p className="text-xs text-fg-muted">
+        <span className="num">{formatDateTime(notice.last_at)}</span>
+        {notice.occurrences > 1 ? `, ${notice.occurrences} times` : ""}
+        {notice.acknowledged_at ? ". Seen " : ""}
+        {notice.acknowledged_at ? <span className="num">{formatDateTime(notice.acknowledged_at)}</span> : null}
+      </p>
+      <FormError error={acknowledge.error} />
+      <div className="flex flex-wrap gap-2">
+        <Link href={`/markets/${notice.instrument_id}`} className={buttonClass("secondary", "sm")}>
+          See the instrument
+        </Link>
+        {open ? (
+          <Button
+            size="sm"
+            busy={acknowledge.isPending}
+            aria-label={`Mark as seen: ${notice.title}`}
+            onClick={() => acknowledge.mutate({ noticeId: notice.notice_id, key: keyFor(notice.notice_id) })}
+          >
+            Mark as seen
+          </Button>
+        ) : null}
+      </div>
+    </li>
   );
 }
 
