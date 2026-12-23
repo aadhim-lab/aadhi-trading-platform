@@ -32,6 +32,23 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
       responses:
         '200': { description: Ledger entries., content: { application/json: { schema: { $ref: '#/components/schemas/LedgerEntryPage' } } } }
+  /v1/accounts/{account_id}/reconciliations:
+    get:
+      operationId: listOrderReconciliations
+      summary: What the ledger found when it compared each finished order with its books, newest first.
+      description: >-
+        One result per finished order that came from a recorded decision, and a new result whenever
+        the finding changes. The newest result of an order is the one that stands. The Decision
+        Passport's `outcome_ref` is a `reconciliation_id` from this list.
+      x-phase: beta
+      x-req: [V3-27.05]
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { name: order_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Results., content: { application/json: { schema: { $ref: '#/components/schemas/OrderReconciliationPage' } } } }
   /v1/reports:
     get:
       operationId: listReports
@@ -139,7 +156,7 @@ paths:
       operationId: applyLedgerEvents
       summary: Deliver trade events to the ledger. Service callers only; the tenant comes from the token.
       description: >-
-        Accepts `import.trade/v1`, `import.applied/v1`, `trade.fill/v1` and `account.opened/v1` envelopes, each from the service that owns the topic.
+        Accepts `import.trade/v1`, `import.applied/v1`, `trade.fill/v1`, `order.state/v1` and `account.opened/v1` envelopes, each from the service that owns the topic.
         Delivery is idempotent by event ID: an event delivered twice is counted as a duplicate and
         changes nothing. An event that cannot be booked is kept, opens a reconciliation case and is
         counted as parked; it is never dropped and never guessed at.
@@ -338,6 +355,44 @@ components:
         source_event_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
         detail: { type: string }
         opened_at: { $ref: '#/components/schemas/Timestamp' }
+    OrderReconciliation:
+      type: object
+      description: >-
+        The ledger's comparison of one finished order with its own books. RECONCILED only when the
+        fills, the position and the cash all agree; otherwise EXCEPTION, and `checks` says what
+        differs. Nothing is adjusted to make them agree.
+      x-carries-results: true
+      required: [reconciliation_id, account_id, order_id, decision_id, instrument_id, status, order_state, checks, reconciled_at, simulated]
+      properties:
+        reconciliation_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        order_id: { $ref: '#/components/schemas/Id' }
+        decision_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: [RECONCILED, EXCEPTION] }
+        order_state: { type: string, description: The order's final state when it was compared. }
+        checks: { type: array, minItems: 3, maxItems: 3, items: { $ref: '#/components/schemas/ReconciliationCheck' } }
+        reconciled_at: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
+    ReconciliationCheck:
+      type: object
+      description: >-
+        One comparison. FILL: the quantity the order reports filled against the fills booked for it.
+        POSITION: the position held against the sum of the instrument's trades. CASH: the cash
+        posted for the order's fills against their value and fees.
+      required: [name, agrees, expected, found]
+      properties:
+        name: { type: string, enum: [FILL, POSITION, CASH] }
+        agrees: { type: boolean }
+        expected: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        found: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Null when the ledger has nothing to compare. }
+        detail: { type: string, nullable: true, description: 'What differs, in plain words. Null when the check agrees.' }
+    OrderReconciliationPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/OrderReconciliation' } }
+        next_cursor: { type: string, nullable: true }
     ReportRequest:
       type: object
       required: [kind, format]
@@ -425,6 +480,12 @@ x-events:
   reconcile.exception/v1:
     description: Reconciliation found a difference that needs review. Blocks new exposure on the account.
     payload: ReconciliationCase
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  reconcile.outcome/v1:
+    description: The ledger compared a finished order with its books. The ledger also records it on the order's Decision Passport.
+    payload: OrderReconciliation
     partition_key: account_id
     classification: CONFIDENTIAL
     tenant_scoped: true

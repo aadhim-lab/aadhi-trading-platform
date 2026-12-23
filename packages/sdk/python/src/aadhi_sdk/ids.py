@@ -28,7 +28,7 @@ PREFIXES: dict[str, str] = {
     "reconciliation_case": "rec", "report": "rpt", "import": "imp", "trade": "trd",
     "signal": "sig", "decision": "dec", "candidate": "cnd", "attestation": "att",
     "export": "exp", "replay": "rpy", "tca": "tca", "audit": "aud", "event": "evt",
-    "incident": "inc", "alert": "alr", "journal_note": "note",
+    "incident": "inc", "alert": "alr", "journal_note": "note", "reconciliation": "rcn",
     "session": "ses", "invitation": "inv", "service": "svc",
 }  # fmt: skip
 

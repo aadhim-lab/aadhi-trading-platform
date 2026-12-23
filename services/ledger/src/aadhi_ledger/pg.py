@@ -23,6 +23,7 @@ from aadhi_ledger.store import (
     InboxRow,
     NoteRecord,
     NoteRevision,
+    OrderRecord,
     PositionRecord,
     ReportRecord,
     TradeRecord,
@@ -418,6 +419,57 @@ class _PgTx:
             )
         ).fetchall()  # fmt: skip
         return [NoteRecord.model_validate(row["record"]) for row in rows]
+
+    async def get_order(self, order_id: str) -> OrderRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.orders WHERE order_id = %s FOR UPDATE", [order_id]
+            )
+        ).fetchone()
+        return OrderRecord.model_validate(row["record"]) if row else None
+
+    async def put_order(self, order: OrderRecord) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.orders (tenant_id, order_id, account_id, decision_id, final, "
+            "outcome, record) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (tenant_id, order_id) DO UPDATE SET final = EXCLUDED.final, "
+            "outcome = EXCLUDED.outcome, record = EXCLUDED.record",
+            [self._t, order.order_id, order.account_id, order.decision_id,
+             order.final_since is not None, order.outcome, Jsonb(order.model_dump(mode="json"))],
+        )  # fmt: skip
+
+    async def unreconciled_orders(self, account_id: str) -> list[OrderRecord]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.orders WHERE account_id = %s AND final "
+                "AND decision_id IS NOT NULL AND outcome IS DISTINCT FROM 'RECONCILED' "
+                "ORDER BY order_id",
+                [account_id],
+            )
+        ).fetchall()
+        return [OrderRecord.model_validate(row["record"]) for row in rows]
+
+    async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.order_reconciliations (tenant_id, reconciliation_id, account_id, "
+            "order_id, status, record) VALUES (%s, %s, %s, %s, %s, %s)",
+            [self._t, result.reconciliation_id, result.account_id, result.order_id,
+             result.status.value, Jsonb(result.to_wire())],
+        )  # fmt: skip
+
+    async def list_reconciliations(
+        self, account_id: str, *, order_id: str | None, before: str | None, limit: int
+    ) -> list[models.OrderReconciliation]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.order_reconciliations WHERE account_id = %s "
+                "AND (%s::text IS NULL OR order_id = %s) "
+                "AND (%s::text IS NULL OR reconciliation_id < %s) "
+                "ORDER BY reconciliation_id DESC LIMIT %s",
+                [account_id, order_id, order_id, before, before, limit],
+            )
+        ).fetchall()
+        return [models.OrderReconciliation.model_validate(row["record"]) for row in rows]
 
 
 class PostgresStore:

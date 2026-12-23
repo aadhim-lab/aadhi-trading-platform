@@ -150,6 +150,25 @@ class NoteRevision(BaseModel):
     tags: list[str]
 
 
+class OrderRecord(BaseModel):
+    """What the ledger keeps of an order, to compare it with the books once it is final."""
+
+    order_id: str
+    account_id: str
+    decision_id: str | None
+    instrument_id: str
+    side: models.Side
+    state: str
+    state_sequence: int
+    filled_quantity: DecimalStr
+    simulated: bool
+    final_since: datetime | None = None
+    """When the ledger learned of the final state; None while the order is still open."""
+    outcome: str | None = None
+    """RECONCILED or EXCEPTION as last found; None before the first comparison."""
+    outcome_digest: str | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class BookingRef:
     posting_group_id: str
@@ -245,6 +264,19 @@ class Tx(Protocol):
         """Notes of the account that are not removed, newest first. ``before`` is the ID of
         the last note of the previous page."""
 
+    async def get_order(self, order_id: str) -> OrderRecord | None: ...
+    async def put_order(self, order: OrderRecord) -> None: ...
+    async def unreconciled_orders(self, account_id: str) -> list[OrderRecord]:
+        """Final orders of the account, from a decision, not yet found RECONCILED."""
+        ...
+
+    async def add_reconciliation(self, result: models.OrderReconciliation) -> None: ...
+    async def list_reconciliations(
+        self, account_id: str, *, order_id: str | None, before: str | None, limit: int
+    ) -> list[models.OrderReconciliation]:
+        """Newest first."""
+        ...
+
 
 class LedgerStore(Protocol):
     def transaction(self, tenant_id: str) -> AbstractAsyncContextManager[Tx]: ...
@@ -267,6 +299,8 @@ class _Tenant:
     events: list[models.EventEnvelope] = field(default_factory=list)
     reports: dict[str, tuple[ReportRecord, bytes]] = field(default_factory=dict)
     notes: dict[str, NoteRecord] = field(default_factory=dict)
+    orders: dict[str, OrderRecord] = field(default_factory=dict)
+    reconciliations: list[models.OrderReconciliation] = field(default_factory=list)
     note_revisions: list[NoteRevision] = field(default_factory=list)
 
 
@@ -449,6 +483,40 @@ class _MemoryTx:
             and (before is None or r.note.note_id < before)
         ]
         return sorted(chosen, key=lambda r: r.note.note_id, reverse=True)[:limit]
+
+    async def get_order(self, order_id: str) -> OrderRecord | None:
+        return self._d.orders.get(order_id)
+
+    async def put_order(self, order: OrderRecord) -> None:
+        self._d.orders[order.order_id] = order
+
+    async def unreconciled_orders(self, account_id: str) -> list[OrderRecord]:
+        return sorted(
+            (
+                o
+                for o in self._d.orders.values()
+                if o.account_id == account_id
+                and o.final_since is not None
+                and o.decision_id is not None
+                and o.outcome != "RECONCILED"
+            ),
+            key=lambda o: o.order_id,
+        )
+
+    async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
+        self._d.reconciliations.append(result)
+
+    async def list_reconciliations(
+        self, account_id: str, *, order_id: str | None, before: str | None, limit: int
+    ) -> list[models.OrderReconciliation]:
+        chosen = [
+            r
+            for r in self._d.reconciliations
+            if r.account_id == account_id
+            and (order_id is None or r.order_id == order_id)
+            and (before is None or r.reconciliation_id < before)
+        ]
+        return sorted(chosen, key=lambda r: r.reconciliation_id, reverse=True)[:limit]
 
 
 class MemoryStore:

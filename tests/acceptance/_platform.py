@@ -54,6 +54,7 @@ from aadhi_ledger.journal import ControlAudit
 from aadhi_ledger.main import create_app as ledger_app
 from aadhi_ledger.pg import PostgresStore as BookStore
 from aadhi_ledger.ports import DataServiceMarket
+from aadhi_ledger.reconcile import PassportDelivery
 from aadhi_oms.main import OUTBOX as ORDER_OUTBOX
 from aadhi_oms.main import create_app as oms_app
 from aadhi_oms.orders import worker as order_worker
@@ -582,11 +583,23 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
         delivery = HttpDelivery(routes, tokens(service).token_for, intakes)
         return OutboxRelay(store, delivery, table=table, topics=delivery.topics)
 
+    to_passport = PassportDelivery(
+        HttpDelivery(routes, tokens("ledger").token_for, intakes),
+        tokens("ledger").token_for, client("passport"),
+    )  # fmt: skip
     p.relays = {
         "control": from_control,
         "ingress": relay("ingress", import_db, ingress_main.OUTBOX),
         "oms": relay("oms", order_db, ORDER_OUTBOX),
         "risk": relay("risk", risk_db, RISK_OUTBOX),
+        # After the order manager's, as on the server: the ledger compares an order with
+        # its books once it has the order's state and fills, and tells the Passport.
+        "ledger": OutboxRelay(
+            book.database,
+            to_passport,
+            table=OutboxTable(order_by="seq"),
+            topics=to_passport.topics,
+        ),
     }
     try:
         yield p
@@ -926,7 +939,9 @@ class Workspace:
         again = await p.call("applyLedgerEvents", control, json=opened)
         assert again["duplicates"] == 1 and again["applied"] == 0
         for account in (self.account, self.imported):
-            for name in ("getPortfolio", "listPositions", "listLedgerEntries"):
+            for name in (
+                "getPortfolio", "listPositions", "listLedgerEntries", "listOrderReconciliations",
+            ):  # fmt: skip
                 await p.call(name, who, account_id=account)
         report = await p.call(
             "createReport", who,

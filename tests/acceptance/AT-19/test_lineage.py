@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -33,19 +34,19 @@ async def test_an_order_can_be_followed_from_the_request_to_the_money(
     platform: Any, organisation: Any
 ) -> None:
     """A filled order is followed by ID through its record: candidate, risk decision with
-    its checks, policy version and reservation, approval, each order state and the fill;
-    then into the ledger and the cost analysis. The risk decision comes from the risk
+    its checks, policy version and reservation, approval, each order state, the fill and
+    the ledger's reconciliation; then into the ledger and the cost analysis. The risk decision comes from the risk
     service, before the order exists at the venue. A refused order's record ends in the
     refusal, with the limit that refused it, and no order state."""
     ws, who = organisation, organisation.manager
     order = await platform.call("submitOrder", who, json=await ws.order())
     await platform.deliver()
     intent, [fill] = order["intent"], order["fills"]
-    events = await record(platform, who, intent["decision_id"], complete=False)
-    # Not complete: a trade stays open on the record until it has been reconciled.
+    # Complete: the ledger has compared the finished order with its books and said so.
+    events = await record(platform, who, intent["decision_id"], complete=True)
     kinds = [e["event_type"] for e in events]
     assert kinds[:3] == ["CANDIDATE_ADMITTED", "RISK_DECIDED", "DECISION_MADE"]
-    assert set(kinds[3:]) == {"ORDER_STATE", "FILL"}, kinds
+    assert set(kinds[3:-1]) == {"ORDER_STATE", "FILL"} and kinds[-1] == "RECONCILED", kinds
     assert [e["sequence"] for e in events] == list(range(len(events)))
     times = [e["knowledge_time"] for e in events]
     assert times == sorted(times)
@@ -72,6 +73,21 @@ async def test_an_order_can_be_followed_from_the_request_to_the_money(
     assert summary["order_refs"] == [order["order_id"]]
     assert summary["fill_refs"] == [fill["fill_id"]]
     assert summary["risk_reservation_ref"] == risk["reservation"]["reservation_id"]
+    # The record's outcome is the ledger's own finding: fills, position and cash agree.
+    [found] = (
+        await platform.call(
+            "listOrderReconciliations", who, account_id=ws.account,
+            params={"order_id": order["order_id"]},
+        )
+    )["items"]  # fmt: skip
+    assert (found["status"], found["decision_id"]) == ("RECONCILED", intent["decision_id"])
+    assert [c["name"] for c in found["checks"]] == ["FILL", "POSITION", "CASH"]
+    assert all(c["agrees"] for c in found["checks"]) and found["simulated"] is True
+    assert Decimal(found["checks"][0]["expected"]) == Decimal(order["filled_quantity"])
+    assert events[-1]["payload"] == {"status": "RECONCILED", "outcome_ref": found["reconciliation_id"]}  # fmt: skip
+    assert (summary["reconciliation_status"], summary["outcome_ref"]) == (
+        "RECONCILED", found["reconciliation_id"],
+    )  # fmt: skip
     booked = (await platform.call("listLedgerEntries", who, account_id=ws.account))["items"]
     from_fill = [e for e in booked if e["source_id"] == fill["fill_id"]]
     assert {e["source_type"] for e in from_fill} == {"FILL", "FEE"}

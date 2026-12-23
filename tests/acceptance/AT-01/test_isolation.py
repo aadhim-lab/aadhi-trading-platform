@@ -42,6 +42,7 @@ CARRIES_TENANT = {
 RISK_ANSWERS = {"previewRisk", "reserveRisk"}
 EMPTY_FOR_SERVICES = {
     "getPortfolio", "listPositions", "listLedgerEntries", "listOrderTca", "getTcaSummary",
+    "listOrderReconciliations",
 }  # fmt: skip
 # Checks a document the caller already holds against public keys. It reads no stored data.
 STATELESS = {"verifyPassportManifest"}

@@ -64,6 +64,22 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
     ) -> models.LedgerEntryPage:
         return await service.entries(principal, account_id, cursor=cursor, limit=limit)
 
+    @router.get(
+        "/v1/accounts/{account_id}/reconciliations",
+        response_model=models.OrderReconciliationPage,
+        operation_id="listOrderReconciliations",
+    )
+    async def list_order_reconciliations(
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        order_id: Annotated[IdStr | None, Query()] = None,
+        cursor: Annotated[IdStr | None, Query()] = None,
+        limit: Limit = 50,
+    ) -> models.OrderReconciliationPage:
+        return await service.reconciliations(
+            principal, account_id, order_id=order_id, cursor=cursor, limit=limit
+        )
+
     @router.get("/v1/reports", response_model=models.ReportPage, operation_id="listReports")
     async def list_reports(
         principal: CurrentPrincipal, cursor: Cursor = None, limit: Limit = 50
