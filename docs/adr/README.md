@@ -20,5 +20,6 @@ supersedes them and says so.
 | [0012](0012-sign-in-sessions-and-service-identity.md) | Sign-in, sessions, roles, audit trail and service identity |
 | [0015](0015-market-data-sources-and-the-synthetic-market.md) | Market data sources and the synthetic market |
 | [0016](0016-instruments-registered-from-a-users-own-records.md) | Instruments registered from a user's own records |
+| [0023](0023-outbox-relay-and-direct-delivery.md) | Outbox relay and direct delivery of events for the beta |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.
