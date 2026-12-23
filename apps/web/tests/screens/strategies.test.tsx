@@ -1,0 +1,304 @@
+import type { Schemas } from "@aadhi/contracts";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { BacktestScreen } from "@/features/backtest";
+import { StrategiesScreen, StrategyScreen } from "@/features/strategies";
+import { NewStrategyScreen } from "@/features/strategy-builder";
+import { formatPercent } from "@/lib/format";
+import { parameterError, readableSummary, writePath } from "@/lib/spec";
+import { IDS, createFakeApi, type FakeApi } from "../support/fake-api";
+import { renderScreen } from "../support/render";
+
+const spec = {
+  kind: "TREND_FOLLOWING",
+  interval: "1d",
+  params: { indicators: { fast: { type: "EMA", period: 20 } }, allocation_pct: "100" },
+  risk: { stop_loss_pct: "8" },
+  tunable: { "params.indicators.fast.period": [10, 20] },
+};
+const template: Schemas["StrategyTemplate"] = {
+  template_id: "trend",
+  kind: "TREND_FOLLOWING",
+  title: "Trend following",
+  description: "Buy when a fast average crosses a slow one.",
+  spec,
+  parameters: [
+    { path: "params.indicators.fast.period", label: "Fast average, bars", value_type: "INTEGER", minimum: "2", maximum: "500" },
+    { path: "params.allocation_pct", label: "Share of the account to use", value_type: "PERCENT", minimum: "1", maximum: "100" },
+    { path: "risk.stop_loss_pct", label: "Stop loss", value_type: "PERCENT", minimum: "0.1", maximum: "50" },
+    { path: "interval", label: "Candle size", value_type: "CHOICE", choices: ["1h", "1d"] },
+  ],
+  risks: ["Loses in sideways markets."],
+};
+const rebalancing: Schemas["StrategyTemplate"] = {
+  template_id: "weights",
+  kind: "REBALANCING",
+  title: "Portfolio rebalancing",
+  description: "Hold fixed shares.",
+  spec: { kind: "REBALANCING", interval: "1d", params: { weights: { ins_00000000000000000000000000: "50" } } },
+  parameters: [{ path: "params.weights", label: "Weights", value_type: "PERCENT" }],
+  risks: ["It sells what has risen."],
+};
+const version: Schemas["StrategyVersion"] = {
+  strategy_version_id: "stv_1",
+  strategy_id: "stg_1",
+  version: 1,
+  spec,
+  spec_hash: "b".repeat(64),
+  sdk_version: "1",
+  created_by: IDS.user,
+  created_at: "2026-12-24T09:15:00Z",
+};
+const strategy: Schemas["Strategy"] = {
+  strategy_id: "stg_1",
+  tenant_id: IDS.tenant,
+  name: "Trend one",
+  kind: "TREND_FOLLOWING",
+  status: "DRAFT",
+  created_by: IDS.user,
+  created_at: "2026-12-24T09:15:00Z",
+  draft_spec: spec,
+  summary: "A test may choose values for: params.indicators.fast.period. Long only.",
+  versions: [version],
+};
+const money = (amount: string) => ({ amount, currency: "INR" });
+const costs: Schemas["CostModel"] = {
+  version: "in-equity-delivery-v1",
+  title: "Indian equity, delivery",
+  currency: "INR",
+  asset_classes: ["EQUITY"],
+  components: [],
+  assumptions: ["Orders fill at the next open."],
+  model_hash: "c".repeat(64),
+};
+const metrics = (net: string, returned: string): Schemas["BacktestMetrics"] => ({
+  net_pnl: money(net),
+  gross_pnl: money("120.10"),
+  total_costs: money("150.05"),
+  return_pct: returned,
+  return_low_pct: "-9.5000",
+  return_high_pct: "8.2500",
+  benchmark_return_pct: "3.0000",
+  max_drawdown_pct: "4.5000",
+  trades: 8,
+});
+const finished: Schemas["Backtest"] = {
+  backtest_id: "bkt_1",
+  status: "SUCCEEDED",
+  strategy_id: "stg_1",
+  attempts_before_this: 3,
+  request: {
+    strategy_version_id: "stv_1",
+    instrument_ids: [IDS.instrument],
+    from: "2024-12-24T00:00:00Z",
+    to: "2026-12-24T00:00:00Z",
+    initial_capital: money("100000"),
+    cost_model_version: costs.version,
+    mode: "WALK_FORWARD",
+    walk_forward_folds: 4,
+    seed: 0,
+  },
+  in_sample: metrics("5000.00", "5.0000"),
+  out_of_sample: metrics("-29.95", "-0.0299"),
+  assessment: {
+    verdict: "LIKELY_OVERFIT",
+    reasons: ["LIKELY_OVERFIT"],
+    plain_reason: "It did far worse on data it was not tuned on. A backtest is a research estimate in simulation, not a forecast of profit.",
+    judged_on: "OUT_OF_SAMPLE",
+    beats_cash: false,
+    beats_benchmark: false,
+    gate_version: "1",
+  },
+  data_source: "SYNTHETIC",
+  created_at: "2026-12-24T09:15:00Z",
+  simulated: true,
+};
+
+function api(change: (state: FakeApi["state"]) => void = () => undefined): FakeApi {
+  const fake = createFakeApi();
+  fake.state.templates = [template, rebalancing];
+  fake.state.costModels = [costs, { ...costs, version: "in-crypto-spot-v1", title: "Crypto spot", asset_classes: ["CRYPTO_SPOT"] }];
+  fake.state.strategies = [structuredClone(strategy)];
+  fake.state.curves.bkt_1 = {
+    backtest_id: "bkt_1",
+    currency: "INR",
+    segment: "OUT_OF_SAMPLE",
+    points: [
+      { at: "2025-05-16T03:45:00Z", equity: "100000.00", benchmark_equity: "100000.00" },
+      { at: "2025-05-17T03:45:00Z", equity: "99970.05", benchmark_equity: "103000.00" },
+    ],
+    fills: [],
+    simulated: true,
+  };
+  change(fake.state);
+  return fake;
+}
+const posts = (fake: FakeApi, path: string) => fake.requests.filter((item) => item.method === "POST" && item.path === path);
+
+describe("building a strategy (V3-08.01, V3-13.05)", () => {
+  it("shows when a template loses money before anyone starts", async () => {
+    renderScreen(<NewStrategyScreen />, api());
+    expect(await screen.findByText("Loses in sideways markets.")).toBeInTheDocument();
+  });
+
+  it("checks the rules on the server, reads them back, then saves and freezes version 1", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(<NewStrategyScreen />, api());
+    await user.click(await screen.findByRole("button", { name: "Use Trend following" }));
+    await user.type(screen.getByLabelText("Name"), "My trend");
+    const fast = screen.getByLabelText("Fast average, bars");
+    await user.clear(fast);
+    await user.type(fast, "1");
+    expect(screen.getByText("At least 2.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check the rules" })).toBeDisabled();
+    await user.type(fast, "5");
+    await user.clear(screen.getByLabelText("Stop loss (%)"));
+    expect(screen.queryByRole("button", { name: "Save strategy" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    expect(await screen.findByText("This is how the rules read")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save strategy" }));
+    await waitFor(() => expect(fake.requests.some((item) => item.method === "POST" && item.path.endsWith("/versions"))).toBe(true));
+    const sent = posts(fake, "/v1/strategies")[0]!.body as { name: string; spec: typeof spec };
+    expect(sent.name).toBe("My trend");
+    // A count is a JSON integer, a percentage stays decimal text, an emptied optional value is left out.
+    expect(sent.spec.params).toEqual({ indicators: { fast: { type: "EMA", period: 15 } }, allocation_pct: "100" });
+    expect(sent.spec.risk).toEqual({});
+  });
+
+  it("asks for a new check after any change", async () => {
+    const user = userEvent.setup();
+    renderScreen(<NewStrategyScreen />, api());
+    await user.click(await screen.findByRole("button", { name: "Use Trend following" }));
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    await screen.findByRole("button", { name: "Save strategy" });
+    await user.type(screen.getByLabelText("Fast average, bars"), "1");
+    expect(screen.queryByRole("button", { name: "Save strategy" })).not.toBeInTheDocument();
+  });
+
+  it("says which words it left out, and does not offer to save rules that were not understood", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(
+      <NewStrategyScreen />,
+      api((state) => {
+        state.preview = {
+          valid: false,
+          not_understood: ["follow the news"],
+          issues: [{ path: "natural_language", code: "nothing_understood", message: "Nothing says when to buy." }],
+        };
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Describe the rules" }));
+    await user.type(screen.getByLabelText("The rules"), "follow the news");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    const answer = within(await screen.findByRole("status"));
+    expect(answer.getByText("follow the news")).toBeInTheDocument();
+    expect(answer.getByText("Nothing says when to buy.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save strategy" })).not.toBeInTheDocument();
+    expect(posts(fake, "/v1/strategies")).toHaveLength(0);
+  });
+
+  it("never sends a template's placeholder instruments", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(<NewStrategyScreen />, api());
+    await user.click(await screen.findByRole("button", { name: "Use Portfolio rebalancing" }));
+    expect(screen.getByRole("button", { name: "Check the rules" })).toBeDisabled();
+    const list = screen.getByRole("list", { name: "Matching instruments" });
+    await user.click((await within(list).findAllByRole("button"))[0]!);
+    await user.type(screen.getByLabelText("Share (%)"), "60.5");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    await screen.findByText("This is how the rules read");
+    const sent = posts(fake, "/v1/strategies/preview")[0]!.body as { spec: { params: { weights: Record<string, string> } } };
+    expect(Object.values(sent.spec.params.weights)).toEqual(["60.5"]);
+    expect(Object.keys(sent.spec.params.weights)[0]).not.toContain("0000000000000");
+  });
+});
+
+describe("a strategy and its tests (V3-13.06)", () => {
+  it("hides building from someone who may only read", async () => {
+    renderScreen(<StrategiesScreen />, api((state) => void (state.me.membership.roles = ["RISK_OFFICER"])));
+    expect((await screen.findAllByRole("link", { name: "Trend one" })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: "New strategy" })).not.toBeInTheDocument();
+  });
+
+  it("starts a walk-forward test with exact money and a cost model that fits the instrument", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(<StrategyScreen strategyId="stg_1" />, api());
+    expect(await screen.findByText(/choose values for: fast period\. Long only/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run the test" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Instrument"), "RELIANCE");
+    await user.click(await screen.findByRole("button", { name: /RELIANCE/ }));
+    const model = await screen.findByLabelText("Costs to assume");
+    expect(within(model).getAllByRole("option")).toHaveLength(1);
+    const capital = screen.getByLabelText(/Starting money/);
+    await user.clear(capital);
+    await user.type(capital, "2,50,000.50");
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2024-01-01" } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-01-01" } });
+    await user.click(screen.getByRole("button", { name: "Run the test" }));
+    await waitFor(() => expect(posts(fake, "/v1/backtests")).toHaveLength(1));
+    expect(posts(fake, "/v1/backtests")[0]!.body).toEqual({
+      strategy_version_id: "stv_1",
+      instrument_ids: [IDS.instrument],
+      from: "2024-01-01T00:00:00Z",
+      to: "2026-01-01T00:00:00Z",
+      initial_capital: { amount: "250000.50", currency: "INR" },
+      cost_model_version: "in-equity-delivery-v1",
+      mode: "WALK_FORWARD",
+      walk_forward_folds: 4,
+      seed: 0,
+    });
+  });
+
+  it("asks before suspending", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(<StrategyScreen strategyId="stg_1" />, api());
+    await user.click(await screen.findByRole("button", { name: "Suspend" }));
+    expect(posts(fake, "/v1/strategies/stg_1/suspend")).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Suspend strategy" }));
+    expect(await screen.findByText("Suspended")).toBeInTheDocument();
+  });
+});
+
+describe("reading a backtest (V3-08.05)", () => {
+  it("leads with the verdict, puts unseen data first, and counts earlier attempts", async () => {
+    renderScreen(<BacktestScreen backtestId="bkt_1" />, api((state) => void (state.backtests = [finished])));
+    expect(await screen.findByText("Probably fitted to the past")).toBeInTheDocument();
+    expect(screen.getByText(/not a forecast of profit/)).toBeInTheDocument();
+    expect(screen.getByText(/tested 3 times before/)).toBeInTheDocument();
+    expect(screen.getAllByText("Simulated").length).toBeGreaterThan(0);
+    expect(screen.getByText(/says nothing about a real market/)).toBeInTheDocument();
+    const net = within(screen.getByRole("table", { name: "Results" })).getByRole("row", { name: /Profit or loss after costs/ });
+    const cells = within(net).getAllByRole("cell");
+    expect(cells[0]).toHaveTextContent("−₹29.95");
+    expect(cells[1]).toHaveTextContent("₹5,000.00");
+    expect(screen.getByText("−9.5% to 8.25%", { selector: "td:nth-child(2)" })).toBeInTheDocument();
+    const chart = await screen.findByRole("img", { name: /against buy and hold/ });
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(screen.getAllByText("₹1,00,000.00").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("gives the reason when a test could not finish, and shows no numbers", async () => {
+    renderScreen(
+      <BacktestScreen backtestId="bkt_1" />,
+      api((state) => {
+        state.backtests = [{ ...finished, status: "FAILED", in_sample: null, out_of_sample: null, assessment: null, failure_reason: "No prices for this period." }];
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("No prices for this period.");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+});
+
+describe("strategy values", () => {
+  it("keeps figures exact and copies rather than changes", () => {
+    expect(formatPercent("-23.8200")).toBe("−23.82%");
+    expect(formatPercent("0.0000")).toBe("0%");
+    expect(formatPercent("100")).toBe("100%");
+    expect(parameterError(template.parameters[2]!, "50.01", false)).toBe("At most 50.");
+    expect(readableSummary("Values for: params.indicators.fast.period, risk.stop_loss_pct. End.")).toBe("Values for: fast period, stop loss pct. End.");
+    const changed = writePath(spec, "params.allocation_pct", "50");
+    expect(changed).not.toBe(spec);
+    expect(spec.params.allocation_pct).toBe("100");
+  });
+});

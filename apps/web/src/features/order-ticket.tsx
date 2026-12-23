@@ -251,7 +251,7 @@ export function OrderTicket({
   );
 }
 
-function InstrumentPicker({ onPick }: { onPick: (instrumentId: string) => void }) {
+export function InstrumentPicker({ onPick }: { onPick: (instrumentId: string) => void }) {
   const [text, setText] = useState("");
   const q = useDeferredValue(text.trim());
   const found = useInstruments({ q, assetClass: "", venue: "" });

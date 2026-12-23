@@ -86,6 +86,13 @@ export interface FakeState {
   maxOrderNotional: number;
   costSummaries: Record<string, S["TcaSummary"]>;
   costReports: Record<string, S["TcaReport"][]>;
+  strategies: S["Strategy"][];
+  templates: S["StrategyTemplate"][];
+  costModels: S["CostModel"][];
+  backtests: S["Backtest"][];
+  curves: Record<string, S["BacktestEquityCurve"]>;
+  /** What the next check of rules answers; the rules sent are echoed when it says they are valid. */
+  preview: Partial<S["StrategyPreview"]>;
   /** What the next uploaded file is said to contain. */
   nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues">;
   mfaEnrolled: boolean;
@@ -272,6 +279,12 @@ export function seed(): FakeState {
     maxOrderNotional: 100_000,
     costSummaries: {},
     costReports: {},
+    strategies: [],
+    templates: [],
+    costModels: [],
+    backtests: [],
+    curves: {},
+    preview: {},
     mandates: [
       {
         mandate_id: "mdt_01jg2m4t6y8a0c2e4g6j8m0p2r",
@@ -587,7 +600,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
 
       // Every change needs an idempotency key; a repeat returns the first answer.
       const key = request.headers.get("idempotency-key");
-      if (method !== "GET" && !["/v1/auth/step-up", "/v1/orders/preview", "/v1/passport/verify"].includes(path)) {
+      if (method !== "GET" && !["/v1/auth/step-up", "/v1/orders/preview", "/v1/passport/verify", "/v1/strategies/preview"].includes(path)) {
         if (!key || key.length < 16) return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency key required");
         const seen = idempotent.get(key);
         if (seen) {
@@ -758,6 +771,85 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/tca/orders" && method === "GET") {
         return json({ items: state.costReports[url.searchParams.get("account_id") ?? ""] ?? [] } satisfies S["TcaReportPage"]);
+      }
+      if (path === "/v1/strategy-templates" && method === "GET") return json({ items: state.templates } satisfies S["StrategyTemplateList"]);
+      if (path === "/v1/cost-models" && method === "GET") return json({ items: state.costModels } satisfies S["CostModelList"]);
+      if (path === "/v1/strategies/preview" && method === "POST") {
+        const input = body as S["StrategyPreviewRequest"];
+        return json({
+          valid: true,
+          kind: input.kind ?? "TREND_FOLLOWING",
+          spec: input.spec ?? { params: {} },
+          summary: "Buy when the fast average crosses above the slow one.",
+          issues: [],
+          understood: [],
+          not_understood: [],
+          drafted_by: "client",
+          ...state.preview,
+        } satisfies S["StrategyPreview"]);
+      }
+      if (path === "/v1/strategies" && method === "GET") return json({ items: state.strategies } satisfies S["StrategyPage"]);
+      if (path === "/v1/strategies" && method === "POST") {
+        const input = body as S["StrategyCreate"];
+        const strategy: S["Strategy"] = {
+          strategy_id: id("stg"),
+          tenant_id: IDS.tenant,
+          name: input.name,
+          kind: input.kind,
+          status: "DRAFT",
+          created_by: IDS.user,
+          created_at: T0,
+          draft_spec: input.spec ?? null,
+          summary: "Buy when the fast average crosses above the slow one.",
+          versions: [],
+        };
+        state.strategies.unshift(strategy);
+        return remember(strategy, 201);
+      }
+      if ((found = match(/^\/v1\/strategies\/([^/]+)(\/versions|\/suspend)?$/))) {
+        const strategy = state.strategies.find((item) => item.strategy_id === found![1]);
+        if (!strategy) return problem(404, "NOT_FOUND", "Strategy not found");
+        if (!found[2]) return json(strategy);
+        if (found[2] === "/suspend") {
+          strategy.status = "SUSPENDED";
+          return remember({ ...strategy }, 200);
+        }
+        const version: S["StrategyVersion"] = {
+          strategy_version_id: id("stv"),
+          strategy_id: strategy.strategy_id,
+          version: strategy.versions.length + 1,
+          spec: (body as S["StrategyVersionCreate"]).spec,
+          spec_hash: "b".repeat(64),
+          sdk_version: "1",
+          created_by: IDS.user,
+          created_at: T0,
+        };
+        strategy.versions = [...strategy.versions, version];
+        strategy.draft_spec = version.spec;
+        return remember(version, 201);
+      }
+      if (path === "/v1/backtests" && method === "GET") {
+        const strategy = url.searchParams.get("strategy_id");
+        return json({ items: state.backtests.filter((item) => item.strategy_id === strategy), simulated: true } satisfies S["BacktestPage"]);
+      }
+      if (path === "/v1/backtests" && method === "POST") {
+        const input = body as S["BacktestRequest"];
+        const tested = state.strategies.find((item) => item.versions.some((v) => v.strategy_version_id === input.strategy_version_id));
+        if (!tested) return problem(404, "NOT_FOUND", "Strategy version not found");
+        const test: S["Backtest"] = {
+          backtest_id: id("bkt"),
+          status: "QUEUED",
+          request: input,
+          strategy_id: tested.strategy_id,
+          created_at: T0,
+          simulated: true,
+        };
+        state.backtests.unshift(test);
+        return remember(test, 202);
+      }
+      if ((found = match(/^\/v1\/backtests\/([^/]+)(\/equity-curve)?$/)) && method === "GET") {
+        const answer = found[2] ? state.curves[found[1]!] : state.backtests.find((item) => item.backtest_id === found![1]);
+        return answer ? json(answer) : problem(404, "NOT_FOUND", "Backtest not found");
       }
       if (path === "/v1/mandates" && method === "GET") {
         const account = url.searchParams.get("account_id");

@@ -2,6 +2,20 @@ import type { Schemas } from "@aadhi/contracts";
 
 type Role = Schemas["Role"];
 
+const BUILDERS: ReadonlySet<Role> = new Set([
+  "RESEARCHER",
+  "RETAIL_TRADER",
+  "PORTFOLIO_MANAGER",
+  "TRADER_OPERATOR",
+  "TENANT_ADMIN",
+  "STRATEGY_PUBLISHER",
+]);
+
+/** Who may build and test strategies. The research service enforces this. */
+export function canBuildStrategies(roles: readonly Role[]): boolean {
+  return roles.some((role) => BUILDERS.has(role));
+}
+
 const TRADERS: ReadonlySet<Role> = new Set(["RETAIL_TRADER", "PORTFOLIO_MANAGER", "TRADER_OPERATOR", "TENANT_ADMIN"]);
 
 /** Who may place, change and cancel orders. The order manager enforces this. */
