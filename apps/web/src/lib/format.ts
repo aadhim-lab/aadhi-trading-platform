@@ -84,3 +84,8 @@ export function formatFact(value: string | null | undefined): string {
   if (value === null || value === undefined) return "not known";
   return /^-?\d+(\.\d+)?$/.test(value) ? formatQuantity(value) : value;
 }
+
+/** "12.5%" or "−3%", from the exact text sent, without zeros that say nothing. */
+export function formatPercent(value: string): string {
+  return `${formatQuantity(value.includes(".") ? value.replace(/\.?0+$/, "") : value)}%`;
+}

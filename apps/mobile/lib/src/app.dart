@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'brand/app_theme.dart';
 import 'brand/brand.dart';
 import 'imports/tradebook_picker.dart';
+import 'orders/order_flow.dart';
 import 'screens/gate_screens.dart';
 import 'screens/sign_in_screen.dart';
 import 'screens/workspace.dart';
@@ -23,6 +24,7 @@ class AadhiApp extends StatefulWidget {
 
 class _AadhiAppState extends State<AadhiApp> {
   late final AppLifecycleListener _lifecycle;
+  late final _desk = OrderDesk(widget.session);
   bool _inForeground = true;
 
   @override
@@ -41,6 +43,7 @@ class _AadhiAppState extends State<AadhiApp> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _desk.dispose();
     super.dispose();
   }
 
@@ -65,7 +68,7 @@ class _AadhiAppState extends State<AadhiApp> {
                 SessionStatus.signedOut => SignInScreen(session: session),
                 SessionStatus.locked => LockScreen(session: session),
                 SessionStatus.unreachable => UnreachableScreen(session: session),
-                SessionStatus.signedIn => _SignedInArea(session: session, picker: widget.picker),
+                SessionStatus.signedIn => _SignedInArea(session: session, picker: widget.picker, desk: _desk),
               },
               if (signedIn && !_inForeground) const Positioned.fill(child: PrivacyCover()),
             ],
@@ -81,10 +84,11 @@ class _AadhiAppState extends State<AadhiApp> {
 /// Every screen opened from the workspace lives inside this widget. Locking, signing out and
 /// the app-switcher cover therefore remove or hide all of them, not only the one underneath.
 class _SignedInArea extends StatefulWidget {
-  const _SignedInArea({required this.session, required this.picker});
+  const _SignedInArea({required this.session, required this.picker, required this.desk});
 
   final SessionController session;
   final TradebookPicker picker;
+  final OrderDesk desk;
 
   @override
   State<_SignedInArea> createState() => _SignedInAreaState();
@@ -100,7 +104,7 @@ class _SignedInAreaState extends State<_SignedInArea> {
       key: _navigator,
       onGenerateRoute: (settings) => MaterialPageRoute<void>(
         settings: settings,
-        builder: (_) => Workspace(session: widget.session, picker: widget.picker),
+        builder: (_) => Workspace(session: widget.session, picker: widget.picker, desk: widget.desk),
       ),
     ),
   );

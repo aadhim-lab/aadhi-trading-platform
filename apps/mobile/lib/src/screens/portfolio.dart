@@ -13,12 +13,16 @@ import '../widgets/failure_view.dart';
 /// The phone adds nothing up. When the ledger cannot value the account (imported history
 /// without a licensed price), no equity, market value or unrealised figure is shown at all.
 class PortfolioSection extends StatefulWidget {
-  const PortfolioSection({super.key, required this.session, this.accountId});
+  const PortfolioSection({super.key, required this.session, this.accountId, this.active = true});
 
   final SessionController session;
 
   /// The account to open first; the first account when null.
   final String? accountId;
+
+  /// True while this is the section on screen. It is read again each time it is opened,
+  /// because an order may have filled since.
+  final bool active;
 
   @override
   State<PortfolioSection> createState() => _PortfolioSectionState();
@@ -40,6 +44,12 @@ class _PortfolioSectionState extends State<PortfolioSection> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didUpdateWidget(PortfolioSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _load();
   }
 
   Future<void> _load({String? accountId}) async {

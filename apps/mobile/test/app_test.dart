@@ -108,14 +108,18 @@ void main() {
     final t = buildSession(signedIn: true);
     await pumpApp(tester, t.session);
     final strip = find.text('${brand.simulatedLabel} · ${Strings.paperOnly}');
-    for (final section in [Strings.home, Strings.markets, Strings.portfolio, Strings.risk, Strings.accounts]) {
-      await press(tester, find.widgetWithText(NavigationDestination, section));
+    for (final section in [Strings.home, Strings.markets, Strings.trade, Strings.portfolio, Strings.more]) {
+      await openSection(tester, section);
       expect(strip, findsOneWidget, reason: section);
       expect(find.byTooltip(Strings.emergencyStop), findsOneWidget, reason: section);
     }
-    await press(tester, find.byTooltip(Strings.settings));
-    expect(strip, findsOneWidget);
-    expect(find.byTooltip(Strings.emergencyStop), findsOneWidget);
+    for (final section in [Strings.accounts, Strings.risk, Strings.settings]) {
+      await openSection(tester, section);
+      expect(strip, findsOneWidget, reason: section);
+      expect(find.byTooltip(Strings.emergencyStop), findsOneWidget, reason: section);
+      await tester.pageBack();
+      await settle(tester);
+    }
   });
 
   testWidgets('home shows what the server says: who, live trading off, and what is available', (tester) async {
@@ -132,7 +136,7 @@ void main() {
   testWidgets('rule 7: a simulated account carries the simulated badge', (tester) async {
     final t = buildSession(signedIn: true);
     await pumpApp(tester, t.session);
-    await press(tester, find.widgetWithText(NavigationDestination, Strings.accounts));
+    await openSection(tester, Strings.accounts);
     expect(find.text('Practice account'), findsOneWidget);
     expect(find.text('Paper account · INR · Paper · Active'), findsOneWidget);
     expect(find.byType(SimulatedBadge), findsOneWidget);
@@ -161,8 +165,7 @@ void main() {
   testWidgets('sign out revokes the session on the server and erases it from the phone', (tester) async {
     final t = buildSession(signedIn: true);
     await pumpApp(tester, t.session);
-    await tester.tap(find.byTooltip(Strings.settings));
-    await tester.pumpAndSettle();
+    await openSection(tester, Strings.settings);
     await tester.scrollUntilVisible(find.text(Strings.signOut), 200);
     await press(tester, find.text(Strings.signOut));
     expect(signInButton, findsOneWidget);
