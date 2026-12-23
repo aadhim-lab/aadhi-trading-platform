@@ -54,7 +54,7 @@ class Tokens:
             {
                 "iss": "control", "sub": new_id("user"), "aud": "aadhi", "exp": now + 300, "iat": now,
                 "jti": "j", "tenant_id": TENANT, "mfa": True, "mode_ceiling": "PAPER", "roles": [],
-                "scopes": ["passport:append"], "actor_type": "SERVICE",
+                "scopes": ["service:research"], "actor_type": "SERVICE",
             }
         )  # fmt: skip
 
@@ -109,7 +109,7 @@ class Bench:
 
     async def decide(self, **overrides: Any) -> dict[str, Any]:
         record = await self.voro.submit(
-            principal("voro:submit"), self.submission(**overrides), self.key()
+            principal("service:research"), self.submission(**overrides), self.key()
         )
         return record["candidate"]  # type: ignore[no-any-return]
 
