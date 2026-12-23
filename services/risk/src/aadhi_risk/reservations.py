@@ -285,7 +285,9 @@ async def _stored(conn: Connection, intent: models.OrderIntent) -> dict[str, Any
     ).fetchone()
     if row is None:
         return None
-    if row["intent_hash"] != intent.intent_hash:
+    # The stored answer belongs to exactly the terms that were decided. The hash is worked
+    # out from what was sent now, so changed terms under the old hash are refused too.
+    if row["intent_hash"] != intent.intent_hash or engine.intent_hash(intent) != intent.intent_hash:
         raise ApiError.conflict("This intent was already decided with different terms.")
     decision: dict[str, Any] = row["decision"]
     return decision
