@@ -36,3 +36,7 @@ scenarios:
     evidence: external
     due: later
     needs: "A release board of named people"
+  - id: AT-32.08
+    proves: "The repository stands on its own: every service has its contract, code, migrations and tests, and the backlog keeps every original identifier"
+    evidence: automated
+    due: beta
