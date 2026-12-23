@@ -157,7 +157,7 @@ components:
         simulated: { type: boolean }
     TcaCohort:
       type: object
-      required: [cohort, orders]
+      required: [cohort, orders, fill_rate]
       properties:
         cohort: { type: string, description: 'Comparable group, for example instrument class, side and size band.' }
         orders: { type: integer }
