@@ -1,0 +1,363 @@
+"""The risk rules on their own: every check, and the invariants they must keep."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from aadhi_contracts import models
+from aadhi_risk import engine
+from aadhi_risk.limits import Limits, effective, validate
+from aadhi_risk.testing import limits as limit_wire
+from aadhi_risk.testing import make_intent
+from aadhi_sdk.errors import ApiError
+from aadhi_sdk.ids import new_id
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+NOW = datetime(2026, 12, 23, 6, 0, tzinfo=UTC)  # a Wednesday, 11:30 in India
+TENANT, ACCOUNT, INSTRUMENT = new_id("tenant"), new_id("account"), new_id("instrument")
+D = Decimal
+
+LIMITS = Limits(
+    currency="INR",
+    max_order_notional=D("100000"),
+    max_position_notional=D("200000"),
+    max_gross_exposure=D("500000"),
+    max_concentration_pct=D("50"),
+    max_daily_loss=D("20000"),
+    max_drawdown_pct=D("20"),
+    max_leverage=D("1"),
+    max_orders_per_minute=60,
+    max_quote_age_ms=5000,
+    price_collar_pct=D("5"),
+)
+INSTRUMENT_FACTS = engine.InstrumentFacts(
+    instrument_id=INSTRUMENT, active=True, quote_currency="INR", tick_size=D("0.05"),
+    lot_size=D("1"), min_quantity=D("1"), min_notional=None, multiplier=D("1"),
+)  # fmt: skip
+QUOTE = engine.QuoteFacts(bid=D("99.95"), ask=D("100.05"), last=D("100"), as_of=NOW, stale=False)
+ACCOUNT_FACTS = engine.AccountFacts(
+    currency="INR", equity=D("1000000"), day_start_equity=D("1000000"), peak_equity=D("1000000")
+)
+
+
+def intent(**fields: Any) -> models.OrderIntent:
+    base = {"tenant_id": TENANT, "account_id": ACCOUNT, "instrument_id": INSTRUMENT, "now": NOW}
+    return make_intent(**(base | fields))
+
+
+def inputs(order: models.OrderIntent | None = None, **changes: Any) -> engine.Inputs:
+    base = engine.Inputs(
+        intent=order or intent(), now=NOW, limits=LIMITS, instrument=INSTRUMENT_FACTS,
+        quote=QUOTE, account=ACCOUNT_FACTS,
+    )  # fmt: skip
+    return replace(base, **changes)
+
+
+def failed(verdict: engine.Verdict) -> set[str]:
+    return {check.name for check in verdict.checks if not check.passed}
+
+
+@pytest.mark.req("V3-11.01")
+def test_a_clean_order_is_approved_and_reserves_its_notional() -> None:
+    verdict = engine.evaluate(inputs())
+    assert verdict.approved and verdict.reason_codes == (models.ReasonCode.OK,)
+    assert failed(verdict) == set()
+    assert verdict.reserve is not None and verdict.reserve.notional == D("1000.00")
+
+
+@pytest.mark.req("V3-11.01")
+def test_the_same_inputs_always_give_the_same_verdict() -> None:
+    case = inputs(intent(quantity="7", limit_price="101.35"))
+    assert engine.evaluate(case) == engine.evaluate(case)
+
+
+@pytest.mark.req("V3-11.03")
+@pytest.mark.parametrize(
+    ("fields", "check"),
+    [
+        ({"quantity": "1.5"}, "lot_size"),
+        ({"quantity": "0"}, "order_terms"),
+        ({"limit_price": "100.02"}, "tick_size"),
+        ({"limit_price": "106.00"}, "price_collar"),
+        ({"side": "SELL", "limit_price": "94.00"}, "price_collar"),
+        ({"type": "LIMIT", "limit_price": None}, "order_terms"),
+        ({"type": "MARKET", "stop_price": "100.00"}, "order_terms"),
+        ({"type": "STOP", "limit_price": None, "stop_price": None}, "order_terms"),
+        ({"mode": "AUTONOMOUS"}, "simulated_mode"),
+        ({"expires_at": NOW - timedelta(seconds=1)}, "intent_not_expired"),
+        ({"decision_time": NOW + timedelta(minutes=1)}, "intent_not_expired"),
+    ],
+)
+def test_order_integrity_checks(fields: dict[str, Any], check: str) -> None:
+    verdict = engine.evaluate(inputs(intent(**fields)))
+    assert not verdict.approved and check in failed(verdict)
+    assert verdict.reserve is None
+
+
+@pytest.mark.req("V3-11.03")
+def test_minimum_quantity_and_notional() -> None:
+    small = replace(INSTRUMENT_FACTS, min_quantity=D("20"), min_notional=D("5000"))
+    assert failed(engine.evaluate(inputs(instrument=small))) == {"min_quantity", "min_notional"}
+
+
+@pytest.mark.req("V3-11.03")
+def test_a_changed_intent_no_longer_matches_its_hash() -> None:
+    tampered = intent().model_copy(update={"quantity": D("11")})
+    assert "intent_hash" in failed(engine.evaluate(inputs(tampered)))
+
+
+@pytest.mark.req("V3-11.03")
+def test_duplicate_and_too_many_orders_are_refused() -> None:
+    assert "duplicate_order" in failed(engine.evaluate(inputs(duplicate=True)))
+    assert "orders_per_minute" in failed(engine.evaluate(inputs(orders_last_minute=60)))
+
+
+@pytest.mark.req("V3-11.09")
+@pytest.mark.parametrize(
+    "quote",
+    [
+        None,
+        replace(QUOTE, stale=True),
+        replace(QUOTE, as_of=NOW - timedelta(seconds=6)),
+        replace(QUOTE, as_of=NOW + timedelta(seconds=30)),
+    ],
+)
+def test_missing_stale_or_old_prices_refuse_the_order(quote: engine.QuoteFacts | None) -> None:
+    verdict = engine.evaluate(inputs(quote=quote))
+    assert "quote_fresh" in failed(verdict)
+    assert models.ReasonCode.STALE_DATA in verdict.reason_codes
+
+
+@pytest.mark.req("V3-11.01")
+@pytest.mark.parametrize("missing", ["limits", "instrument", "account"])
+def test_a_missing_fact_is_a_refusal_never_an_assumption(missing: str) -> None:
+    verdict = engine.evaluate(inputs(**{missing: None}))
+    assert not verdict.approved and verdict.reserve is None
+
+
+@pytest.mark.req("V3-11.02")
+def test_inactive_instrument_and_foreign_currency_are_ineligible() -> None:
+    suspended = replace(INSTRUMENT_FACTS, active=False)
+    assert "instrument_active" in failed(engine.evaluate(inputs(instrument=suspended)))
+    dollars = replace(INSTRUMENT_FACTS, quote_currency="USD")
+    assert "currency_supported" in failed(engine.evaluate(inputs(instrument=dollars)))
+
+
+@pytest.mark.req("V3-11.04")
+def test_exposure_limits() -> None:
+    big = intent(quantity="1001")  # 100,100 notional
+    assert "max_order_notional" in failed(engine.evaluate(inputs(big)))
+    held = {INSTRUMENT: engine.Exposure(position=D("150000"), pending_buys=D("49500"))}
+    assert "max_position_notional" in failed(engine.evaluate(inputs(exposures=held)))
+    other = {new_id("instrument"): engine.Exposure(position=D("-499500"))}
+    assert "max_gross_exposure" in failed(engine.evaluate(inputs(exposures=other)))
+
+
+@pytest.mark.req("V3-11.04")
+def test_concentration_and_leverage_are_measured_against_equity() -> None:
+    poor = replace(ACCOUNT_FACTS, equity=D("1500"), day_start_equity=D("1500"), peak_equity=D("1500"))  # fmt: skip
+    assert "max_concentration_pct" in failed(engine.evaluate(inputs(account=poor)))
+    broke = replace(poor, equity=D("900"), day_start_equity=D("900"), peak_equity=D("900"))
+    assert {"max_concentration_pct", "max_leverage"} <= failed(engine.evaluate(inputs(account=broke)))  # fmt: skip
+    nothing = replace(poor, equity=D("0"))
+    assert "max_leverage" in failed(engine.evaluate(inputs(account=nothing)))
+
+
+@pytest.mark.req("V3-11.07")
+def test_loss_and_drawdown_block_new_exposure_but_not_a_reduction() -> None:
+    lost_today = replace(ACCOUNT_FACTS, equity=D("980000"))
+    assert "max_daily_loss" in failed(engine.evaluate(inputs(account=lost_today)))
+    off_the_peak = replace(ACCOUNT_FACTS, equity=D("800000"), day_start_equity=D("800000"))
+    assert "max_drawdown_pct" in failed(engine.evaluate(inputs(account=off_the_peak)))
+    # Selling part of a long position adds no exposure: the account is never trapped.
+    long_position = {INSTRUMENT: engine.Exposure(position=D("50000"))}
+    closing = intent(side="SELL", quantity="100")
+    verdict = engine.evaluate(inputs(closing, account=lost_today, exposures=long_position))
+    assert verdict.approved
+
+
+@pytest.mark.req("V3-11.10")
+@pytest.mark.parametrize(
+    ("scope", "scope_id", "halted"),
+    [
+        ("PLATFORM", None, True),
+        ("TENANT", None, True),
+        ("ACCOUNT", ACCOUNT, True),
+        ("ACCOUNT", new_id("account"), False),
+        ("BOT", new_id("bot"), False),
+    ],
+)
+def test_a_halt_refuses_every_order_in_its_scope(scope: str, scope_id: str | None, halted: bool) -> None:  # fmt: skip
+    halts = [engine.HaltFacts(new_id("halt"), scope, scope_id, 7)]
+    # Even an order that only reduces a position is refused: a halt stops everything new.
+    long_position = {INSTRUMENT: engine.Exposure(position=D("50000"))}
+    verdict = engine.evaluate(inputs(intent(side="SELL"), halts=halts, exposures=long_position))
+    assert ("kill_switch" in failed(verdict)) is halted
+    assert (models.ReasonCode.HALTED in verdict.reason_codes) is halted
+
+
+@pytest.mark.req("V3-11.09")
+def test_an_unknown_order_blocks_new_exposure() -> None:
+    verdict = engine.evaluate(inputs(unknown_orders=1))
+    assert "unknown_orders" in failed(verdict)
+    assert models.ReasonCode.UNKNOWN_ORDER in verdict.reason_codes
+
+
+# Mandates ------------------------------------------------------------------------------
+
+STRATEGY = new_id("strategy_version")
+MANDATE = engine.MandateFacts(
+    mandate_id=new_id("mandate"), account_id=ACCOUNT, status="APPROVED",
+    expires_at=NOW + timedelta(days=30), mode="PAPER",
+    strategy_version_ids=frozenset({STRATEGY}), instrument_ids=frozenset({INSTRUMENT}),
+    venue_ids=frozenset(), currency="INR", max_capital=D("50000"), max_loss=D("5000"),
+    max_leverage=None, time_windows=(), realized_pnl=D("0"),
+)  # fmt: skip
+
+
+def bot_intent(**fields: Any) -> models.OrderIntent:
+    base = {"source": "BOT", "bot_id": new_id("bot"), "strategy_version_id": STRATEGY,
+            "mandate_id": MANDATE.mandate_id}  # fmt: skip
+    return intent(**(base | fields))
+
+
+@pytest.mark.req("V3-11.02")
+def test_an_automated_order_needs_an_approved_mandate_that_covers_it() -> None:
+    assert engine.evaluate(inputs(bot_intent(), mandate=MANDATE)).approved
+    assert "mandate_approved" in failed(engine.evaluate(inputs(bot_intent(mandate_id=None))))
+    assert "mandate_approved" in failed(engine.evaluate(inputs(bot_intent())))
+    cases = {
+        "mandate_approved": replace(MANDATE, status="REVOKED"),
+        "mandate_not_expired": replace(MANDATE, expires_at=NOW),
+        "mandate_scope": replace(MANDATE, instrument_ids=frozenset({new_id("instrument")})),
+        "mandate_time_window": replace(MANDATE, time_windows=("Sat-Sun 09:15-15:30 Asia/Kolkata",)),
+        "mandate_max_loss": replace(MANDATE, realized_pnl=D("-5000")),
+        "mandate_max_capital": replace(MANDATE, max_capital=D("999")),
+        "mandate_max_leverage": replace(MANDATE, max_leverage=D("0.0001")),
+    }
+    for check, mandate in cases.items():
+        assert check in failed(engine.evaluate(inputs(bot_intent(), mandate=mandate))), check
+    for change in ({"strategy_version_id": new_id("strategy_version")}, {"account_id": new_id("account")}):  # fmt: skip
+        assert "mandate_scope" in failed(engine.evaluate(inputs(bot_intent(**change), mandate=MANDATE)))  # fmt: skip
+    inside = replace(MANDATE, time_windows=("Mon-Fri 09:15-15:30 Asia/Kolkata",))
+    assert engine.evaluate(inputs(bot_intent(), mandate=inside)).approved
+
+
+@pytest.mark.req("V3-11.02")
+@pytest.mark.parametrize(
+    "text", ["Mon-Fri 09:15-15:30 Mars/Olympus", "Fri-Mon 09:00-10:00 UTC", "Mon 10:00-09:00 UTC",
+             "Mon-Fri 9-5 UTC", "Funday 09:00-10:00 UTC", "Mon 25:00-26:00 UTC"],
+)  # fmt: skip
+def test_a_time_window_that_cannot_be_read_is_refused(text: str) -> None:
+    with pytest.raises(ValueError):
+        engine.parse_time_window(text)
+
+
+# Limits --------------------------------------------------------------------------------
+
+
+@pytest.mark.req("V3-11.01")
+def test_missing_limits_take_the_platform_default_and_ceilings_cannot_be_exceeded() -> None:
+    sparse = models.RiskLimits.model_validate(
+        limit_wire(max_concentration_pct=None, max_orders_per_minute=None)
+    )
+    applied = effective(sparse)
+    assert applied.max_concentration_pct == D("25") and applied.max_orders_per_minute == 60
+    assert applied.max_quote_age_ms == 5000 and applied.price_collar_pct == D("5")
+    for change in (
+        {"max_leverage": "50"}, {"max_drawdown_pct": "90"}, {"price_collar_pct": "0"},
+        {"max_quote_age_ms": 3_600_000}, {"max_order_notional": "-1"},
+        {"max_order_notional": "300000"}, {"max_position_notional": "600000"},
+    ):  # fmt: skip
+        with pytest.raises(ApiError):
+            validate(models.RiskLimits.model_validate(limit_wire(**change)))
+    mixed = limit_wire()
+    mixed["max_daily_loss"]["currency"] = "USD"
+    with pytest.raises(ApiError):
+        validate(models.RiskLimits.model_validate(mixed))
+
+
+# Properties ----------------------------------------------------------------------------
+
+amounts = st.decimals(min_value=0, max_value=600000, places=2)
+quantities = st.integers(min_value=1, max_value=5000)
+prices = st.integers(min_value=1900, max_value=2100).map(lambda ticks: D(ticks) * D("0.05"))
+
+
+@pytest.mark.req("V3-11.04", "V3-11.11")
+@settings(max_examples=300, deadline=None)
+@given(
+    side=st.sampled_from(["BUY", "SELL"]),
+    quantity=quantities,
+    price=prices,
+    position=st.decimals(min_value=-600000, max_value=600000, places=2),
+    pending_buys=amounts,
+    pending_sells=amounts,
+    elsewhere=amounts,
+    equity=st.decimals(min_value=0, max_value=2000000, places=2),
+)
+def test_an_approval_never_takes_exposure_past_a_limit(
+    side: str, quantity: int, price: Decimal, position: Decimal, pending_buys: Decimal,
+    pending_sells: Decimal, elsewhere: Decimal, equity: Decimal,
+) -> None:  # fmt: skip
+    """Whatever the account already holds, an approved order either adds no exposure or
+    leaves the position, the gross exposure, the concentration and the leverage within
+    their limits. The amount held back is never less than price times quantity."""
+    before = engine.Exposure(position, pending_buys, pending_sells)
+    exposures = {INSTRUMENT: before, new_id("instrument"): engine.Exposure(position=elsewhere)}
+    account = engine.AccountFacts("INR", equity, equity, equity)
+    order = intent(side=side, quantity=str(quantity), limit_price=format(price, "f"))
+    verdict = engine.evaluate(inputs(order, exposures=exposures, account=account))
+    if not verdict.approved:
+        assert verdict.reserve is None and verdict.reason_codes
+        return
+    assert verdict.reserve is not None
+    notional = verdict.reserve.notional
+    assert notional >= price * quantity
+    assert notional <= LIMITS.max_order_notional
+    after = engine.Exposure(
+        position,
+        pending_buys + (notional if side == "BUY" else 0),
+        pending_sells + (notional if side == "SELL" else 0),
+    )
+    if engine.worst_case(after) > engine.worst_case(before):
+        gross = engine.worst_case(after) + elsewhere
+        assert engine.worst_case(after) <= LIMITS.max_position_notional
+        assert gross <= LIMITS.max_gross_exposure
+        assert equity > 0 and gross <= LIMITS.max_leverage * equity
+        assert engine.worst_case(after) * 100 <= LIMITS.max_concentration_pct * equity
+
+
+@pytest.mark.req("V3-11.11")
+@settings(max_examples=100, deadline=None)
+@given(
+    orders=st.lists(st.tuples(st.sampled_from(["BUY", "SELL"]), quantities, prices), max_size=40)
+)
+def test_a_stream_of_orders_never_reserves_more_than_the_budget(
+    orders: list[tuple[str, int, Decimal]],
+) -> None:
+    """Feeding each approval back in as a pending order, the worst case of the book never
+    passes the position limit, however many orders arrive and in whatever order."""
+    book = engine.Exposure()
+    for side, quantity, price in orders:
+        order = intent(side=side, quantity=str(quantity), limit_price=format(price, "f"))
+        verdict = engine.evaluate(inputs(order, exposures={INSTRUMENT: book}))
+        if verdict.approved and verdict.reserve is not None:
+            held = verdict.reserve.notional
+            book = engine.Exposure(
+                book.position,
+                book.pending_buys + (held if side == "BUY" else 0),
+                book.pending_sells + (held if side == "SELL" else 0),
+            )
+        assert engine.worst_case(book) <= LIMITS.max_position_notional
+
+
+@pytest.mark.req("V3-11.01")
+def test_a_float_can_never_reach_the_engine() -> None:
+    with pytest.raises(ValueError):
+        intent(quantity=10.5)
