@@ -74,6 +74,7 @@ from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import HttpMarketPort, HttpPassportPort
 from aadhi_research.voro.service import VoroService
 from aadhi_risk.context import Risk
+from aadhi_risk.main import OUTBOX as RISK_OUTBOX
 from aadhi_risk.main import create_app as risk_app
 from aadhi_risk.ports import HttpDecisionRecord, HttpMarketView, HttpPortfolioView
 from aadhi_risk.signing import HaltSigner
@@ -587,6 +588,7 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
         "control": from_control,
         "ingress": relay("ingress", import_db, ingress_main.OUTBOX),
         "oms": relay("oms", order_db, ORDER_OUTBOX),
+        "risk": relay("risk", risk_db, RISK_OUTBOX),
         # Cost analysis tells VORO's cost learning what each fill cost.
         "tca": relay("tca", costs.database, OutboxTable(order_by="seq")),
     }
@@ -816,6 +818,7 @@ class Workspace:
             await self._decide()
             await self._trade()
             await self._control_risk()
+            await self._see_alerts()
         finally:
             p.record = None
         await p.deliver()
@@ -1135,6 +1138,25 @@ class Workspace:
         )  # fmt: skip
         still = await self.halt(who)
         self.twins[lifted["halt_id"]] = still["halt_id"]
+
+    async def _see_alerts(self) -> None:
+        """The halts of the step before reached the alert list through the real relay."""
+        p, who = self.platform, self.manager
+        await p.deliver()
+        found = (await p.call("listAlerts", who))["items"]
+        halts = {a["status"]: a["alert_id"] for a in found if a["kind"] == "HALT"}
+        assert set(halts) == {"OPEN", "RESOLVED"}, found
+        self._own(*(a["alert_id"] for a in found))
+        self.twins[halts["RESOLVED"]] = halts["OPEN"]
+        await p.call("acknowledgeAlert", who, alert_id=halts["RESOLVED"])
+        risk = await p.service("risk", self.tenant_id)
+        heard = next(
+            body for _, body in p.deliveries["control"]
+            if body["events"][0]["tenant_id"] == self.tenant_id
+            and body["events"][0]["event_type"] == "risk.halt/v1"
+        )  # fmt: skip
+        again = await p.call("applyAlertEvents", risk, json=heard)
+        assert again["ignored"] == 1, again
 
     async def halt(self, who: Caller) -> dict[str, Any]:
         halt: dict[str, Any] = await self.platform.call(
