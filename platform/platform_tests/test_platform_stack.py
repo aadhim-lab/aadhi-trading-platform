@@ -213,6 +213,32 @@ def test_every_alert_says_what_it_means_and_what_to_do() -> None:
         assert metric in scripts, metric
 
 
+# Settings a service reads that the stack leaves out on purpose, and why that is right.
+LEFT_OUT = {
+    "AADHI_AUTH_ISSUER": "the default is the same in every service",
+    "AADHI_CONTROL_RETIRED_KEYS": "only while a signing key is being rotated (runbook)",
+    "AADHI_DATA_COINDCX_ENABLED": "off until the owner has settled the data terms",
+    "AADHI_DATA_SYNTHETIC_SEED": "the default market is the intended one",
+    "AADHI_LEDGER_COST_BASIS": "FIFO is the intended default",
+    "AADHI_LEDGER_DATABASE_URL": "older name; AADHI_DATABASE_URL is set",
+    "AADHI_TCA_DATABASE_URL": "older name; AADHI_DATABASE_URL is set",
+}
+
+
+def test_every_setting_a_service_reads_is_set_or_left_out_on_purpose() -> None:
+    """A service with a missing address starts and then refuses everything, so a setting
+    nobody put in the stack is found here and not on the server."""
+    recipe = (PLATFORM / "docker" / "service.Dockerfile").read_text()
+    in_image = set(re.findall(r"\b(AADHI_[A-Z0-9_]+)=", recipe))
+    for service in SERVICES:
+        given = set(CONTAINERS[service]["environment"]) | in_image
+        given |= {name.removesuffix("_FILE") for name in given}
+        read = set()
+        for file in (REPO / "services" / service / "src").rglob("*.py"):
+            read |= set(re.findall(r"""["'](AADHI_[A-Z0-9_]+)["']""", file.read_text()))
+        assert read - given <= set(LEFT_OUT), f"{service} reads settings the stack does not set"
+
+
 def test_scripts_parse_stop_on_errors_and_are_executable() -> None:
     assert len(SCRIPTS) >= 9
     for script in SCRIPTS:
