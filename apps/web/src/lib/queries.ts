@@ -198,3 +198,244 @@ export function useAuditIntegrity() {
     mutationFn: async () => unwrap(await api.GET("/v1/audit/integrity")),
   });
 }
+
+export function useMembers() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["members"] as const,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/members", { params: { query: { limit: 200 } }, signal })).items,
+  });
+}
+
+export function useInvitations() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["invitations"] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/invitations", { signal })).items,
+  });
+}
+
+export function useCreateInvitation() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["InvitationCreate"]; key: string }) =>
+      unwrap(await api.POST("/v1/invitations", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSuccess: () => queries.invalidateQueries({ queryKey: ["invitations"] }),
+  });
+}
+
+export function useRevokeInvitation() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ invitationId, key }: { invitationId: string; key: string }) => {
+      const result = await api.DELETE("/v1/invitations/{invitation_id}", {
+        params: { path: { invitation_id: invitationId }, header: { "Idempotency-Key": key } },
+      });
+      if (result.error !== undefined) unwrap(result);
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["invitations"] }),
+  });
+}
+
+export function useReplaceMemberRoles() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ userId, body, key }: { userId: string; body: Schemas["MemberRolesReplace"]; key: string }) =>
+      unwrap(
+        await api.PUT("/v1/members/{user_id}/roles", {
+          params: { path: { user_id: userId }, header: { "Idempotency-Key": key } },
+          body,
+        }),
+      ),
+    onSuccess: () => queries.invalidateQueries({ queryKey: ["members"] }),
+  });
+}
+
+export function useRemoveMember() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ userId, key }: { userId: string; key: string }) => {
+      const result = await api.DELETE("/v1/members/{user_id}", {
+        params: { path: { user_id: userId }, header: { "Idempotency-Key": key } },
+      });
+      if (result.error !== undefined) unwrap(result);
+    },
+    onSuccess: () => queries.invalidateQueries({ queryKey: ["members"] }),
+  });
+}
+
+/** Confirm a fresh authenticator code, which the server asks for before a sensitive change. */
+export function useStepUp() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async (code: string) => unwrap(await api.POST("/v1/auth/step-up", { body: { code } })),
+  });
+}
+
+export interface InstrumentFilter {
+  q: string;
+  assetClass: Schemas["AssetClass"] | "";
+  venue: string;
+}
+
+export function useInstruments(filter: InstrumentFilter) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["instruments", filter] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["InstrumentPage"]) => page.next_cursor ?? null,
+    staleTime: 60_000,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/markets/instruments", {
+          params: {
+            query: {
+              limit: 50,
+              ...(filter.q ? { q: filter.q } : {}),
+              ...(filter.assetClass ? { asset_class: filter.assetClass } : {}),
+              ...(filter.venue ? { venue: filter.venue } : {}),
+              ...(pageParam ? { cursor: pageParam } : {}),
+            },
+          },
+          signal,
+        }),
+      ),
+  });
+}
+
+/** Latest quotes for up to 100 instruments, re-read every few seconds. */
+export function useQuotes(instrumentIds: readonly string[]) {
+  const api = useApi();
+  const ids = [...instrumentIds].sort().slice(0, 100);
+  return useQuery({
+    queryKey: ["quotes", ids] as const,
+    enabled: ids.length > 0,
+    refetchInterval: 5_000,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/markets/quotes", {
+          params: { query: { instrument_ids: ids } },
+          // The contract takes one comma-separated value, not a repeated parameter.
+          querySerializer: { array: { style: "form", explode: false } },
+          signal,
+        }),
+      ).items,
+  });
+}
+
+const INTERVAL_SECONDS: Record<Schemas["CandleInterval"], number> = {
+  "1m": 60,
+  "5m": 300,
+  "15m": 900,
+  "1h": 3600,
+  "1d": 86_400,
+};
+/** The chart keeps a bounded number of candles, however long the page stays open. */
+export const CHART_CANDLES = 120;
+
+export function useCandles(instrumentId: string, interval: Schemas["CandleInterval"]) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["candles", instrumentId, interval] as const,
+    refetchInterval: Math.min(INTERVAL_SECONDS[interval] * 1000, 60_000),
+    queryFn: async ({ signal }) => {
+      const to = new Date();
+      // Markets close overnight and at weekends, so look back further than the candles wanted.
+      const from = new Date(to.getTime() - INTERVAL_SECONDS[interval] * 1000 * CHART_CANDLES * 4);
+      const page = unwrap(
+        await api.GET("/v1/markets/candles", {
+          params: {
+            query: { instrument_id: instrumentId, interval, from: from.toISOString(), to: to.toISOString(), limit: 500 },
+          },
+          signal,
+        }),
+      );
+      return { ...page, items: page.items.slice(-CHART_CANDLES) };
+    },
+  });
+}
+
+export function usePositions(accountId: string | null) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["positions", accountId ?? ""] as const,
+    enabled: accountId !== null,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["PositionPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/positions", {
+          params: { path: { account_id: accountId! }, query: { limit: 100, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useLedgerEntries(accountId: string | null) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["ledger", accountId ?? ""] as const,
+    enabled: accountId !== null,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["LedgerEntryPage"]) => page.next_cursor ?? null,
+    // Entries are booked a moment after an import or a fill, so keep reading.
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/ledger", {
+          params: { path: { account_id: accountId! }, query: { limit: 50, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export interface ImportUpload {
+  accountId: string;
+  source: Schemas["ImportSource"];
+  file: File;
+  key: string;
+}
+
+/** Send a file for preview. Nothing is added to the account until the import is confirmed. */
+export function useCreateImport() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ accountId, source, file, key }: ImportUpload) =>
+      unwrap(
+        await api.POST("/v1/imports", {
+          params: { header: { "Idempotency-Key": key } },
+          // The generated type describes the file as text; it is sent as the file itself.
+          body: { account_id: accountId, source, file: file as unknown as string },
+          bodySerializer(body) {
+            const form = new FormData();
+            form.set("account_id", body.account_id);
+            form.set("source", body.source);
+            form.set("file", body.file as unknown as Blob, file.name);
+            return form;
+          },
+        }),
+      ),
+  });
+}
+
+export function useConfirmImport() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ importId, key }: { importId: string; key: string }) =>
+      unwrap(
+        await api.POST("/v1/imports/{import_id}/confirm", {
+          params: { path: { import_id: importId }, header: { "Idempotency-Key": key } },
+        }),
+      ),
+    onSettled: () => queries.invalidateQueries(),
+  });
+}

@@ -17,6 +17,11 @@ const SIZE: Record<Size, string> = {
   lg: "min-h-12 px-5 text-base",
 };
 
+/** The same look for a link that acts as a button. */
+export function buttonClass(variant: Variant = "secondary", size: Size = "md"): string {
+  return cn("inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap transition-colors", VARIANT[variant], SIZE[size]);
+}
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
