@@ -426,6 +426,46 @@ def test_a_parked_event_is_booked_when_it_is_delivered_again_and_can_be(world: W
     assert world.apply(event)["duplicates"] == 1
 
 
+@pytest.mark.req("V3-12.02")
+def test_a_parked_event_is_tried_again_with_the_next_delivery_for_its_account(world: World) -> None:
+    """The relay delivers each event once. A parked event is therefore tried again whenever
+    anything else arrives for its account; while it still cannot be booked, nothing more is
+    recorded about it."""
+    listed_later = new_id("instrument")
+    held = world.imported(listed_later, "BUY", "3", "10")
+    assert world.apply(held)["parked"] == 1
+    assert world.apply(world.imported(TCS, "BUY", "1", "3900")) == {
+        "received": 1, "applied": 1, "duplicates": 0, "parked": 0, "posting_groups": 1,
+    }  # fmt: skip
+    exceptions = [e for e in world.outbox() if e.event_type == "reconcile.exception/v1"]
+    assert len(exceptions) == 1, "still parked: no second case"
+    assert world.portfolio()["reconciliation_status"] == "EXCEPTION"
+
+    world.market.instruments[listed_later] = world.market.instruments[RELIANCE]
+    assert world.apply(world.imported(TCS, "BUY", "1", "3900")) == {
+        "received": 1, "applied": 2, "duplicates": 0, "parked": 0, "posting_groups": 2,
+    }  # fmt: skip
+    assert world.portfolio()["reconciliation_status"] == "NOT_APPLICABLE"
+    assert sorted(p["quantity"] for p in world.positions()) == ["2", "3"]
+    assert world.apply(held)["duplicates"] == 1
+
+
+def test_the_database_address_is_read_from_a_secret_file(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """The server passes secrets as files named by ``<NAME>_FILE``."""
+    from aadhi_ledger import main
+
+    for name in ("AADHI_DATABASE_URL", "AADHI_LEDGER_DATABASE_URL", "AADHI_DATABASE_URL_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    assert main.secret("AADHI_DATABASE_URL") is None
+    monkeypatch.setenv("AADHI_ENV", "production")
+    assert type(main._default_store()).__name__ == "_UnavailableStore"
+    file = tmp_path / "database_url"
+    file.write_text("postgresql://svc_ledger:pw@db/aadhi\n")
+    monkeypatch.setenv("AADHI_DATABASE_URL_FILE", str(file))
+    assert main.secret("AADHI_DATABASE_URL") == "postgresql://svc_ledger:pw@db/aadhi"
+    assert type(main._default_store()).__name__ == "PostgresStore"
+
+
 # -- who may deliver and who may read -------------------------------------------------------
 
 

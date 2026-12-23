@@ -91,6 +91,17 @@ class _PgTx:
                 ],
             )  # fmt: skip
 
+    async def parked(self, account_ids: Sequence[str]) -> list[InboxRow]:
+        rows = await (
+            await self._c.execute(
+                "SELECT event_id, event_type, account_id, status, reason, envelope, received_at "
+                "FROM ledger.inbox WHERE status = 'PARKED' AND account_id = ANY(%s) "
+                "ORDER BY received_at, event_id",
+                [list(account_ids)],
+            )
+        ).fetchall()
+        return [InboxRow.model_validate(dict(row)) for row in rows]
+
     async def known_trades(
         self, account_id: str, trade_ids: Sequence[str], natural_keys: Sequence[str]
     ) -> tuple[dict[str, str], set[str]]:

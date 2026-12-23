@@ -103,6 +103,9 @@ class _Incoming:
     trade: TradeRecord | None = None
     park: str | None = None
     opened: models.AccountOpened | None = None
+    retry: bool = False
+    """Parked earlier and tried again now. If it still cannot be booked nothing new is
+    recorded: its case is already open."""
 
 
 class LedgerService:
@@ -163,6 +166,19 @@ class LedgerService:
             payloads.append(payload)
             incoming.append(_Incoming(envelope, str(getattr(payload, "account_id", ""))))
 
+        # Events parked earlier are tried again with every delivery for their account: the
+        # relay delivers an event once, so nothing else would bring them back.
+        delivered = {item.envelope.event_id for item in incoming}
+        async with self._store.transaction(principal.tenant_id) as tx:
+            parked_rows = await tx.parked(sorted({item.account_id for item in incoming}))
+        for position, row in enumerate(r for r in parked_rows if r.event_id not in delivered):
+            try:
+                envelope, payload = parse_event(row.envelope)
+            except (ValueError, ValidationError):
+                continue
+            payloads.insert(position, payload)
+            incoming.insert(position, _Incoming(envelope, row.account_id, retry=True))
+
         wanted = {
             p.instrument_id for p in payloads if isinstance(p, models.ImportedTrade | models.Fill)
         }
@@ -189,7 +205,7 @@ class LedgerService:
                 )
                 applied, duplicates, parked, groups_written = applied + a, duplicates + d, parked + p, groups_written + g  # fmt: skip
         return models.LedgerEventResult(
-            received=len(incoming), applied=applied, duplicates=duplicates, parked=parked,
+            received=len(batch.events), applied=applied, duplicates=duplicates, parked=parked,
             posting_groups=groups_written,
         )  # fmt: skip
 
@@ -298,6 +314,8 @@ class LedgerService:
                         item.park = f"It corrects trade {trade.supersedes}, which the ledger has not received."  # fmt: skip
                     elif old != trade.instrument_id:
                         item.park = f"It corrects trade {trade.supersedes}, which is in a different instrument."  # fmt: skip
+            if item.park is not None and item.retry:
+                continue
             if item.park is not None:
                 parked += 1
                 remember(item, "PARKED", item.park)

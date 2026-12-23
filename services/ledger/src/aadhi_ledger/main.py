@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from contextlib import AbstractAsyncContextManager
+from pathlib import Path
 
 import httpx
 from aadhi_sdk.auth import TokenVerifier
@@ -21,6 +22,15 @@ from aadhi_ledger.store import LedgerStore, MemoryStore, Tx
 SERVICE = "ledger"
 
 
+def secret(name: str) -> str | None:
+    """A setting that may be secret: the content of the file named by ``<name>_FILE`` (how
+    the server passes secrets), otherwise the environment variable. Never defaulted."""
+    file = os.environ.get(f"{name}_FILE", "").strip()
+    if file:
+        return Path(file).read_text(encoding="utf-8").strip() or None
+    return os.environ.get(name, "").strip() or None
+
+
 class _UnavailableStore:
     """No database is configured. Every request is refused and the service is not ready."""
 
@@ -35,7 +45,7 @@ def _default_store() -> LedgerStore:
     """PostgreSQL when configured. Without it: memory in development, and in production a
     store that refuses everything, because a ledger that forgets on restart is worse than
     none."""
-    url = os.environ.get("AADHI_LEDGER_DATABASE_URL")
+    url = secret("AADHI_DATABASE_URL") or secret("AADHI_LEDGER_DATABASE_URL")
     if url:
         from aadhi_ledger.pg import PostgresStore
 

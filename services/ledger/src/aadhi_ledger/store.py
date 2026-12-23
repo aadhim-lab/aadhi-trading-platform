@@ -150,6 +150,9 @@ class Tx(Protocol):
     async def inbox_add(self, rows: Sequence[InboxRow]) -> None:
         """Record what happened to each event. Replaces the row of a parked event."""
 
+    async def parked(self, account_ids: Sequence[str]) -> list[InboxRow]:
+        """Events of these accounts that are still parked, oldest first."""
+
     async def known_trades(
         self, account_id: str, trade_ids: Sequence[str], natural_keys: Sequence[str]
     ) -> tuple[dict[str, str], set[str]]:
@@ -247,6 +250,13 @@ class _MemoryTx:
     async def inbox_add(self, rows: Sequence[InboxRow]) -> None:
         for row in rows:
             self._d.inbox[row.event_id] = row
+
+    async def parked(self, account_ids: Sequence[str]) -> list[InboxRow]:
+        return [
+            row
+            for row in self._d.inbox.values()
+            if row.status == "PARKED" and row.account_id in account_ids
+        ]
 
     async def known_trades(
         self, account_id: str, trade_ids: Sequence[str], natural_keys: Sequence[str]

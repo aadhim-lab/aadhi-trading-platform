@@ -42,7 +42,7 @@ PDF reports, publishing the outbox to the bus.
 
 | Variable | Meaning |
 |---|---|
-| `AADHI_LEDGER_DATABASE_URL` | PostgreSQL URL for role `svc_ledger`. Required in production. |
+| `AADHI_DATABASE_URL` | PostgreSQL URL for role `svc_ledger`. Required in production. A secret: on the server it is the file named by `AADHI_DATABASE_URL_FILE`. `AADHI_LEDGER_DATABASE_URL` is still accepted. |
 | `AADHI_DATA_SERVICE_URL` | Base URL of the data service. Default `http://data:8000`. |
 | `AADHI_LEDGER_COST_BASIS` | `FIFO` (default) or `AVERAGE`, for accounts the ledger has not seen yet. |
 | `AADHI_AUTH_JWKS_URL`, `AADHI_AUTH_ISSUER` | Where to get the control service's public keys. Without them every request is answered 401. |
