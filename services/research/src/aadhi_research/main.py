@@ -7,6 +7,7 @@ import os
 import httpx
 from aadhi_sdk.auth import TokenVerifier
 from aadhi_sdk.db import database_from_env
+from aadhi_sdk.outbox import attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from aadhi_sdk.tokens import ServiceTokenClient, verifier_from_env
 from fastapi import FastAPI
@@ -88,6 +89,9 @@ def create_app(
     app.state.voro = voro_service
     if client is not None:
         app.router.on_shutdown.append(client.aclose)
+    if isinstance(store, PostgresCandidateStore):
+        # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
+        attach_relay(app, relay_from_env(SERVICE, store.database))
     close = getattr(store, "close", None)
     if close is not None:
         app.router.on_shutdown.append(close)

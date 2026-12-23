@@ -7,10 +7,11 @@ import os
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from aadhi_sdk.auth import TokenVerifier
 from aadhi_sdk.db import database_from_env
+from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
@@ -25,6 +26,7 @@ from aadhi_passport.store import InMemoryPassportStore, PassportStore, Unavailab
 
 SERVICE = "passport"
 BRAND_FILE_ENV = "AADHI_BRAND_FILE"
+OUTBOX: Final = OutboxTable(id_column="outbox_id", order_by="outbox_id")
 _LOCAL_ENVIRONMENTS = {"development", "test"}
 
 
@@ -81,6 +83,9 @@ def create_app(
     )
     app.state.idempotency_exempt_paths = IDEMPOTENCY_EXEMPT
     app.state.passport = service
+    if store is None and isinstance(passport_store, PostgresPassportStore):
+        # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
+        attach_relay(app, relay_from_env(SERVICE, passport_store.database, table=OUTBOX))
     close = getattr(passport_store, "close", None)
     if close is not None:
         app.router.on_shutdown.append(close)
