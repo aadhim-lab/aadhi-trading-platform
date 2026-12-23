@@ -1,6 +1,8 @@
 # Android and iPhone app (WP-18): tests and unsigned builds. Added as its own workflow, as
 # docs/adr/0009-ci-pipeline.md foresees, so it runs only when the app or what it is built
 # from changes. Nothing here signs or publishes; store builds wait for the owner's accounts.
+# The iPhone build needs a Mac build machine, which is scarce and costs ten times a Linux one,
+# so it runs only when started by hand (Actions, Mobile, Run workflow). Owner's decision.
 name: Mobile
 
 on:
@@ -19,6 +21,7 @@ on:
       - packages/sdk/dart/**
       - packages/contracts/**
       - .github/workflows/mobile.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -86,6 +89,7 @@ jobs:
   ios:
     name: iPhone build
     needs: android
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
