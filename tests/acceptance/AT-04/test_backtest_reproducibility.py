@@ -117,7 +117,7 @@ def test_the_same_artifact_data_and_settings_give_the_same_result_bit_for_bit() 
 
 
 @pytest.mark.scenario("AT-04.02")
-@pytest.mark.req("V3-13.06", "V3-01.04")
+@pytest.mark.req("V3-13.06", "V3-01.04", "V3-07.05")
 def test_any_change_to_artifact_data_or_settings_changes_the_fingerprint() -> None:
     """One change at a time: the rules, the prices, the period, the capital, the seed, the
     cost model, the mode. Each gives a fingerprint seen for no other run."""
@@ -146,7 +146,7 @@ def test_any_change_to_artifact_data_or_settings_changes_the_fingerprint() -> No
 
 
 @pytest.mark.scenario("AT-04.03")
-@pytest.mark.req("V3-08.05", "V3-13.06")
+@pytest.mark.req("V3-08.05", "V3-13.06", "V3-07.05")
 def test_what_happens_later_never_changes_what_the_strategy_did_earlier() -> None:
     """Look-ahead check on the running service: the same strategy tested to an earlier and
     to a later date trades identically up to the earlier date. If a decision could see a

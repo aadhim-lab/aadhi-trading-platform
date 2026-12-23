@@ -763,6 +763,19 @@ def test_a_report_expires_and_unavailable_kinds_say_so(world: World) -> None:
     assert no_account.status_code == 422
 
 
+@pytest.mark.req("V3-12.06")
+@pytest.mark.parametrize(("kind", "simulated"), [("PAPER", True), ("IMPORTED", False)])
+def test_a_report_without_trades_is_labelled_by_its_account(
+    world: World, kind: str, simulated: bool
+) -> None:
+    """The opening balance of a paper account is simulated, before its first trade too."""
+    open_account(world, cash="1000" if kind == "PAPER" else None, kind=kind)
+    report = make_report(world, "LEDGER", fmt="JSON")
+    assert report["simulated"] is simulated
+    content = world.client.get(report["download_url"], headers=world.user()).json()
+    assert content["simulated"] is simulated
+
+
 @pytest.mark.req("V3-04.05")
 def test_csv_cells_cannot_run_as_spreadsheet_formulas() -> None:
     from aadhi_ledger import reports
