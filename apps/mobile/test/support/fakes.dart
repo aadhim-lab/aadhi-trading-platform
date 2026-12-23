@@ -113,6 +113,7 @@ class FakeServer {
   List<Map<String, dynamic>> quotes = [quoteJson()];
   Map<String, List<Map<String, dynamic>>> candles = {};
   List<Map<String, dynamic>> alerts = [];
+  List<Map<String, dynamic>> priceNotices = [];
   Map<String, dynamic> portfolio = portfolioJson();
   List<Map<String, dynamic>> positions = [positionJson()];
 
@@ -322,6 +323,17 @@ class FakeServer {
             for (final quote in quotes)
               if (ids.contains(quote['instrument_id'])) quote,
           ],
+        });
+      case '/v1/price-notices':
+        if (!authorised) return _problem(401);
+        final unseen = [
+          for (final n in priceNotices)
+            if (n['status'] == 'OPEN') n,
+        ];
+        return _json(200, {
+          'items': request.url.queryParameters['status'] == 'OPEN' ? unseen : priceNotices,
+          'next_cursor': null,
+          'unacknowledged_count': unseen.length,
         });
       case '/v1/alerts':
         if (!authorised) return _problem(401);

@@ -17,6 +17,7 @@ import 'audit.dart';
 import 'bots.dart';
 import 'change_password.dart';
 import 'costs.dart';
+import 'eligibility.dart';
 import 'emergency_stop.dart';
 import 'import_trades.dart';
 import 'markets.dart';
@@ -28,6 +29,7 @@ import 'reports.dart';
 import 'risk.dart';
 import 'strategies.dart';
 import 'trade.dart';
+import 'usage.dart';
 
 /// The signed-in app: the simulated strip, the current section, and the navigation bar.
 ///
@@ -191,6 +193,22 @@ class _WorkspaceState extends State<Workspace> {
                       ),
                     )
                   : null,
+              onUsage: (session.me?.readsAudit ?? false)
+                  ? () => _open(
+                      SectionScreen(
+                        title: Strings.usage,
+                        session: session,
+                        child: UsageSection(session: session),
+                      ),
+                    )
+                  : null,
+              onEligibility: () => _open(
+                SectionScreen(
+                  title: Strings.eligibility,
+                  session: session,
+                  child: EligibilitySection(session: session),
+                ),
+              ),
               onSettings: () => _open(
                 SectionScreen(
                   title: Strings.settings,
@@ -260,6 +278,8 @@ class _MoreSection extends StatelessWidget {
     required this.onReports,
     required this.onPeople,
     required this.onAudit,
+    required this.onUsage,
+    required this.onEligibility,
     required this.onSettings,
   });
 
@@ -275,6 +295,8 @@ class _MoreSection extends StatelessWidget {
   /// Null for a person whose roles do not include it.
   final VoidCallback? onPeople;
   final VoidCallback? onAudit;
+  final VoidCallback? onUsage;
+  final VoidCallback onEligibility;
   final VoidCallback onSettings;
 
   @override
@@ -291,6 +313,8 @@ class _MoreSection extends StatelessWidget {
         (Icons.description_outlined, Strings.reports, onReports),
         (Icons.people_outline, Strings.people, onPeople),
         (Icons.history_edu_outlined, Strings.audit, onAudit),
+        (Icons.bar_chart, Strings.usage, onUsage),
+        (Icons.rule, Strings.eligibility, onEligibility),
         (Icons.settings_outlined, Strings.settings, onSettings),
       ])
         if (open != null)

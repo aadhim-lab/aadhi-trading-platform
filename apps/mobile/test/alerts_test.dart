@@ -122,6 +122,54 @@ void main() {
     expect(find.text(Strings.alertOver), findsOneWidget);
   });
 
+  testWidgets('V3-06.13: a reached price counts on the bell and is closed once seen', (tester) async {
+    final server = await open(tester, [alertJson('2r')]);
+    final notice = {
+      'notice_id': 'pno_1',
+      'price_alert_id': 'pal_1',
+      'instrument_id': 'ins_1',
+      'status': 'OPEN',
+      'title': 'RELIANCE is above 100.00 INR',
+      'detail': 'It reached 100.05 INR, a generated price.',
+      'occurrences': 1,
+      'first_at': '2026-12-23T10:00:00Z',
+      'last_at': '2026-12-23T10:00:00Z',
+      'acknowledged_at': null,
+      'simulated': true,
+    };
+    server.priceNotices = [notice];
+    server.answers['POST /v1/price-notices/pno_1/acknowledge'] = (_) {
+      final seen = {...notice, 'status': 'RESOLVED', 'acknowledged_at': '2026-12-23T10:45:00Z'};
+      server.priceNotices = [seen];
+      return seen;
+    };
+    await tester.pump(const Duration(seconds: 30));
+    await settle(tester);
+    // One halt and one price.
+    await tap(tester, find.byTooltip(Strings.alertsUnseen(2)));
+    expect(find.text('RELIANCE is above 100.00 INR'), findsOneWidget);
+    expect(find.text('It reached 100.05 INR, a generated price.'), findsOneWidget);
+    await tap(tester, find.text(Strings.markSeen).last);
+    expect(server.calls('/acknowledge').single.headers['idempotency-key'], isNotEmpty);
+    expect(find.text('RELIANCE is above 100.00 INR'), findsNothing);
+    expect(find.text(Strings.noNewPriceReached), findsOneWidget);
+    expect(find.text('Trading is halted'), findsOneWidget);
+    await tap(tester, find.text(Strings.alertsAll));
+    expect(find.text('RELIANCE is above 100.00 INR'), findsOneWidget);
+    await tap(tester, find.text(Strings.seePriceAlerts));
+    expect(find.text(Strings.priceAlertsIntro), findsOneWidget);
+  });
+
+  testWidgets('reached prices that cannot be read do not hide a halt', (tester) async {
+    final server = await open(tester, [alertJson('2r')]);
+    server.failing = {'/v1/price-notices'};
+    await tester.pump(const Duration(seconds: 30));
+    await settle(tester);
+    await tap(tester, find.byTooltip(Strings.alertsUnknown));
+    expect(find.text('Trading is halted'), findsOneWidget);
+    expect(find.text(Strings.noNewPriceReached), findsNothing);
+  });
+
   testWidgets('an alert of a kind this build does not know is shown plainly and hides no other', (tester) async {
     await open(tester, [
       alertJson('2r'),
