@@ -44,8 +44,11 @@ SOURCES: Final = {
     "risk.halt/v1": "risk",
     "market.alert.triggered/v1": "data",
     "market.alert.expired/v1": "data",
+    "backtest.completed/v1": "research",
+    "import.applied/v1": "ingress",
 }
-"""Events that change something an app shows, and the service that publishes each."""
+"""Every event this service takes, and the service that publishes each. The last two are only
+counted (see ``usage``)."""
 
 CLOSE_ENDED: Final = 4401
 CLOSE_TOO_MANY: Final = 4429

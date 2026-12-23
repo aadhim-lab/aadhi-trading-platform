@@ -21,7 +21,7 @@ from aadhi_sdk.events import parse_event
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.tokens import service_scope
 
-from aadhi_control import stream
+from aadhi_control import stream, usage
 
 __all__ = ["MOMENTS", "SOURCES", "apply", "check_delivery", "model"]
 
@@ -200,6 +200,7 @@ async def apply(
             await _moment(conn, tenant_id, envelope, finding, counts)
         else:
             await _condition(conn, tenant_id, envelope.event_time, finding, counts)
+    await usage.count(conn, tenant_id, events)
     await stream.hint(conn, tenant_id, hints + counts.changed)
     return models.AlertEventResult(
         received=len(events),

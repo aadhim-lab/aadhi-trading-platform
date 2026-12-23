@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Annotated, Any
 
 from aadhi_contracts import models
@@ -30,6 +30,7 @@ router = APIRouter()
 ADMINS = frozenset({models.Role.TENANT_ADMIN})
 MAX_ACCOUNTS_PER_MEMBER = 100
 MAX_PENDING_INVITATIONS = 200
+MAX_USAGE_PERIOD = timedelta(days=92)
 
 
 def encode_cursor(value: str) -> str:
@@ -76,6 +77,37 @@ async def get_eligibility(caller: CurrentCaller) -> models.EligibilityMatrix:
         version=eligibility.VERSION,
         legal_review=models.LegalReview.CONFIRMED if confirmed else models.LegalReview.UNCONFIRMED,
         items=[models.EligibilityRule.model_validate(asdict(rule)) for rule in rules],
+    )
+
+
+@router.get("/v1/usage", response_model=models.Usage, response_model_by_alias=True)
+async def get_usage(
+    caller: CurrentCaller,
+    control: ControlDep,
+    first: Annotated[date, Query(alias="from")],
+    last: Annotated[date, Query(alias="to")],
+) -> models.Usage:
+    require_any_role(caller, policy.AUDIT_READERS)
+    if not timedelta(0) <= last - first <= MAX_USAGE_PERIOD:
+        raise ApiError.validation("Choose a period of at most 92 days, with from before to.")
+    async with control.db.tenant(caller.tenant_id) as conn:
+        rows = await (
+            await conn.execute(
+                "SELECT day, meter, quantity FROM usage_daily WHERE day BETWEEN %s AND %s "
+                "ORDER BY day, meter",
+                [first, last],
+            )
+        ).fetchall()
+    totals = {meter.value: 0 for meter in models.UsageMeter}
+    for row in rows:
+        totals[row["meter"]] += row["quantity"]
+    return models.Usage.model_validate(
+        {
+            "from": first,
+            "to": last,
+            "days": rows,
+            "totals": [{"meter": m, "quantity": q} for m, q in totals.items()],
+        }
     )
 
 

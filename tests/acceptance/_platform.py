@@ -1199,6 +1199,17 @@ class Workspace:
             if body["events"][0]["tenant_id"] == self.tenant_id
         } >= {"order.state/v1", "trade.fill/v1", "ledger.posted/v1", "risk.decision/v1", "risk.halt/v1"}  # fmt: skip
         await p.call("createStreamTicket", who)
+        today = datetime.now(UTC).date()
+        used = await p.call(
+            "getUsage",
+            self.admin,
+            params={"from": str(today - timedelta(days=1)), "to": str(today + timedelta(days=1))},
+        )
+        assert {t["meter"] for t in used["totals"] if t["quantity"]} >= {
+            "ORDER_CHECKS",
+            "FILLS",
+            "IMPORTS",
+        }, used
         found = (await p.call("listAlerts", who))["items"]
         halts = {a["status"]: a["alert_id"] for a in found if a["kind"] == "HALT"}
         assert set(halts) == {"OPEN", "RESOLVED"}, found

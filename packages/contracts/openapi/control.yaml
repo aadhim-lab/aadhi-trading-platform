@@ -217,6 +217,20 @@ paths:
       x-req: [V3-15.02]
       responses:
         '200': { description: Result of the check., content: { application/json: { schema: { $ref: '#/components/schemas/AuditIntegrity' } } } }
+  /v1/usage:
+    get:
+      operationId: getUsage
+      summary: How much the workspace used, per day. Administrators and oversight roles.
+      description: >-
+        Counts, not money: there are no plans or prices yet. Days are UTC. A day or meter with nothing
+        counted is left out.
+      x-phase: beta
+      x-req: [V3-06.21]
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, description: 'Included. At most 92 days after from.', schema: { type: string, format: date } }
+      responses:
+        '200': { description: Usage., content: { application/json: { schema: { $ref: '#/components/schemas/Usage' } } } }
   /v1/eligibility:
     get:
       operationId: getEligibility
@@ -272,10 +286,11 @@ paths:
   /internal/v1/alerts/events:
     post:
       operationId: applyAlertEvents
-      summary: Deliver events that can raise or end an alert, or that open apps should hear of. Service callers only; the tenant comes from the token.
+      summary: Deliver events that can raise or end an alert, that open apps should hear of, or that count as usage. Service callers only; the tenant comes from the token.
       description: >-
         Accepts `risk.decision/v1`, `risk.halt/v1`, `order.state/v1`, `trade.fill/v1`, `bot.state/v1`,
-        `ledger.posted/v1`, `market.alert.triggered/v1` and `market.alert.expired/v1` envelopes, each from the service that owns the topic. Delivery is
+        `ledger.posted/v1`, `market.alert.triggered/v1`, `market.alert.expired/v1`,
+        `backtest.completed/v1` and `import.applied/v1` envelopes, each from the service that owns the topic. Delivery is
         idempotent by event ID.
       x-internal: true
       x-phase: beta
@@ -723,6 +738,33 @@ components:
         broker: { type: string, nullable: true }
         base_currency: { $ref: '#/components/schemas/Currency' }
         starting_cash: { $ref: '#/components/schemas/Money' }
+    UsageMeter:
+      type: string
+      description: >-
+        ORDER_CHECKS: orders the risk engine decided on, refused ones included. FILLS: simulated fills.
+        BACKTESTS: finished backtests. IMPORTS: files of trade history that were booked.
+      enum: [ORDER_CHECKS, FILLS, BACKTESTS, IMPORTS]
+    UsageDay:
+      type: object
+      required: [day, meter, quantity]
+      properties:
+        day: { type: string, format: date }
+        meter: { $ref: '#/components/schemas/UsageMeter' }
+        quantity: { type: integer, format: int64, minimum: 1 }
+    UsageTotal:
+      type: object
+      required: [meter, quantity]
+      properties:
+        meter: { $ref: '#/components/schemas/UsageMeter' }
+        quantity: { type: integer, format: int64, minimum: 0 }
+    Usage:
+      type: object
+      required: [from, to, days, totals]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days: { type: array, items: { $ref: '#/components/schemas/UsageDay' } }
+        totals: { type: array, description: One row for every meter., items: { $ref: '#/components/schemas/UsageTotal' } }
     PriceKind:
       type: string
       description: 'GENERATED: the platform''s own synthetic market. REAL: prices of a real market, live or delayed.'

@@ -42,7 +42,8 @@ x-service-env: &service-env
   # sends only the events in its own outbox. A topic with no route waits in the outbox.
   AADHI_EVENT_ROUTES: >-
     {"import.trade/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events"],
-    "import.applied/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events"],
+    "import.applied/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events", "http://control:8000/internal/v1/alerts/events"],
+    "backtest.completed/v1": ["http://control:8000/internal/v1/alerts/events"],
     "trade.fill/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://tca:8000/internal/v1/tca/events", "http://control:8000/internal/v1/alerts/events"],
     "market.alert.triggered/v1": ["http://control:8000/internal/v1/alerts/events"],
     "market.alert.expired/v1": ["http://control:8000/internal/v1/alerts/events"],
