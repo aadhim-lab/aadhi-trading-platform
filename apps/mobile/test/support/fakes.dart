@@ -32,7 +32,11 @@ Future<void> openSection(WidgetTester tester, String section) async {
   if (tab.evaluate().isEmpty) {
     await tester.tap(find.widgetWithText(NavigationDestination, Strings.more));
     await settle(tester);
-    await tester.tap(find.widgetWithText(ListTile, section));
+    // The list under More is longer than a small screen.
+    final entry = find.widgetWithText(ListTile, section);
+    final list = find.ancestor(of: find.byType(ListTile), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(entry, 100, scrollable: list);
+    await tester.tap(entry);
   } else {
     await tester.tap(tab);
   }
@@ -104,6 +108,7 @@ class FakeServer {
   List<Map<String, dynamic>> instruments = [instrumentJson()];
   List<Map<String, dynamic>> quotes = [quoteJson()];
   Map<String, List<Map<String, dynamic>>> candles = {};
+  List<Map<String, dynamic>> alerts = [];
   Map<String, dynamic> portfolio = portfolioJson();
   List<Map<String, dynamic>> positions = [positionJson()];
 
@@ -312,6 +317,18 @@ class FakeServer {
             for (final quote in quotes)
               if (ids.contains(quote['instrument_id'])) quote,
           ],
+        });
+      case '/v1/alerts':
+        if (!authorised) return _problem(401);
+        final open = [
+          for (final a in alerts)
+            if (a['status'] == 'OPEN') a,
+        ];
+        return _json(200, {
+          'items': request.url.queryParameters['status'] == 'OPEN' ? open : alerts,
+          'next_cursor': null,
+          'open_count': open.length,
+          'unacknowledged_count': open.where((a) => a['acknowledged_at'] == null).length,
         });
       case '/v1/markets/candles':
         if (!authorised) return _problem(401);

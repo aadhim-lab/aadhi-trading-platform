@@ -362,6 +362,15 @@ class Backend {
   Future<api.Instrument> knownInstrument(String instrumentId) async =>
       _known[instrumentId] ??= await instrument(instrumentId);
 
+  // What needs a person's attention.
+
+  Future<api.AlertPage> alerts({api.AlertStatus? status, int limit = 50}) =>
+      _signedIn(() => _control.listAlerts(status: status, limit: limit));
+
+  /// Records that a person has seen it. A halt or an unknown order stays open until it ends.
+  Future<api.Alert> acknowledgeAlert(String alertId, {required String key}) =>
+      _signedIn(() => _control.acknowledgeAlert(alertId, key));
+
   // Orders, on the simulated venue only.
 
   /// What an order would cost and whether risk would take it. Reserves and sends nothing.
