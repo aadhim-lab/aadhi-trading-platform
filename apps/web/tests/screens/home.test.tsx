@@ -1,4 +1,5 @@
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { Frame } from "@/components/shell/app-shell";
 import { HomeScreen } from "@/features/home";
@@ -86,6 +87,22 @@ describe("app shell (V3-03.12)", () => {
     );
     await screen.findByText("Asha Rao");
     expect(screen.queryByRole("link", { name: "Audit trail" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the phone tab bar to four sections and puts the rest behind More", async () => {
+    const user = userEvent.setup();
+    renderScreen(
+      <Frame>
+        <p>content</p>
+      </Frame>,
+    );
+    await screen.findByText("Asha Rao");
+    const tabs = screen.getAllByRole("navigation", { name: "Main" })[1]!;
+    await within(tabs).findByRole("button", { name: "More" });
+    expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Home", "Markets", "Portfolio", "Accounts"]);
+    await user.click(within(tabs).getByRole("button", { name: "More" }));
+    const sheet = screen.getByRole("dialog", { name: "More" });
+    expect(within(sheet).getAllByRole("link").map((link) => link.textContent)).toEqual(["Risk", "People", "Audit trail", "Settings"]);
   });
 
   it("says on every screen when trading is stopped", async () => {

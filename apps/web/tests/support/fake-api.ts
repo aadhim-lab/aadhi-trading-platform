@@ -15,6 +15,7 @@ export const IDS = {
   imported: "acc_01jg2m4t6y8a0c2e4g6j8m0p3s",
   instrument: "ins_01jg2m4t6y8a0c2e4g6j8m0p2r",
   session: "ses_01jg2m4t6y8a0c2e4g6j8m0p2r",
+  crypto: "ins_01jg2m4t6y8a0c2e4g6j8m0p3s",
 } as const;
 
 export const CREDENTIALS = { email: "asha@example.com", password: "correct horse battery staple", code: "123456" };
@@ -70,13 +71,40 @@ export interface FakeState {
   audit: S["AuditEvent"][];
   sessions: S["Session"][];
   instruments: S["Instrument"][];
+  quotes: S["Quote"][];
+  candles: S["Candle"][];
+  positions: Record<string, S["Position"][]>;
+  ledger: Record<string, S["LedgerEntry"][]>;
+  imports: S["ImportJob"][];
+  /** What the next uploaded file is said to contain. */
+  nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues">;
   mfaEnrolled: boolean;
+  members: S["Member"][];
+  invitations: S["Invitation"][];
+  /** True once a fresh code was confirmed; sensitive changes are refused until then. */
+  steppedUp: boolean;
 }
 
 export function seed(): FakeState {
   const money = (amount: string): S["Money"] => ({ amount, currency: "INR" });
   return {
     mfaEnrolled: true,
+    steppedUp: false,
+    members: [
+      {
+        user: { user_id: IDS.user, display_name: "Asha Rao", email: CREDENTIALS.email, mfa_enrolled: true },
+        roles: ["TENANT_ADMIN", "RISK_OFFICER"],
+        account_ids: [IDS.paper],
+        joined_at: T0,
+      },
+      {
+        user: { user_id: "usr_01jg2m4t6y8a0c2e4g6j8m0p3s", display_name: "Bala Iyer", email: "bala@example.com", mfa_enrolled: false },
+        roles: ["RESEARCHER"],
+        account_ids: [],
+        joined_at: T0,
+      },
+    ],
+    invitations: [],
     me: {
       user: { user_id: IDS.user, display_name: "Asha Rao", email: CREDENTIALS.email, mfa_enrolled: true },
       tenant: { tenant_id: IDS.tenant, name: "Rao Capital", kind: "ORGANIZATION", created_at: T0 },
@@ -129,6 +157,108 @@ export function seed(): FakeState {
         mode: "PAPER",
         simulated: true,
       },
+      // Imported trades with no licensed price: the ledger gives cost and realised figures only.
+      [IDS.imported]: {
+        account_id: IDS.imported,
+        base_currency: "INR",
+        cash: [],
+        cash_tracked: false,
+        equity: money("0"),
+        gross_exposure: money("0"),
+        net_exposure: money("0"),
+        realized_pnl: money("-1250.75"),
+        unrealized_pnl: money("0"),
+        fees_paid: money("0"),
+        positions_cost: money("96020.00"),
+        positions_value: null,
+        open_positions: 1,
+        valuation_complete: false,
+        cost_basis_method: "FIFO",
+        source_confidence: "USER_IMPORTED",
+        absences: [
+          { field: "equity", reason: "NOT_LICENSED" },
+          { field: `market_value:${IDS.instrument}`, reason: "NOT_LICENSED" },
+        ],
+        reconciliation_status: "NOT_APPLICABLE",
+        as_of: new Date().toISOString(),
+        mode: "RESEARCH",
+        simulated: false,
+      },
+    },
+    positions: {
+      [IDS.paper]: [
+        {
+          account_id: IDS.paper,
+          instrument_id: IDS.instrument,
+          quantity: "68",
+          average_cost: money("2941.25"),
+          cost_basis: money("200005.00"),
+          market_price: money("2950.20"),
+          market_value: money("200613.60"),
+          unrealized_pnl: money("608.60"),
+          realized_pnl: money("15230.10"),
+          price_stale: false,
+          as_of: T0,
+          simulated: true,
+        },
+      ],
+      [IDS.imported]: [
+        {
+          account_id: IDS.imported,
+          instrument_id: IDS.instrument,
+          quantity: "40",
+          average_cost: money("2400.50"),
+          cost_basis: money("96020.00"),
+          market_price: null,
+          market_value: null,
+          unrealized_pnl: null,
+          realized_pnl: money("-1250.75"),
+          price_stale: false,
+          notes: ["SOLD_MORE_THAN_BOUGHT"],
+          absences: [{ field: "market_price", reason: "NOT_LICENSED" }],
+          source_confidence: "USER_IMPORTED",
+          as_of: T0,
+          simulated: false,
+        },
+      ],
+    },
+    ledger: {
+      [IDS.imported]: [
+        {
+          entry_id: id("ent"),
+          posting_group_id: "pgr_01jg2m4t6y8a0c2e4g6j8m0p2r",
+          account_id: IDS.imported,
+          ledger_account: "position:INR",
+          direction: "DEBIT",
+          amount: money("96020.00"),
+          instrument_id: IDS.instrument,
+          posted_at: T0,
+          effective_at: "2026-11-03T04:15:00Z",
+          source_type: "IMPORTED_TRADE",
+          source_id: "trd_1",
+          simulated: false,
+        },
+        {
+          entry_id: id("ent"),
+          posting_group_id: "pgr_01jg2m4t6y8a0c2e4g6j8m0p2r",
+          account_id: IDS.imported,
+          ledger_account: "external:INR",
+          direction: "CREDIT",
+          amount: money("96020.00"),
+          instrument_id: IDS.instrument,
+          posted_at: T0,
+          effective_at: "2026-11-03T04:15:00Z",
+          source_type: "IMPORTED_TRADE",
+          source_id: "trd_1",
+          simulated: false,
+        },
+      ],
+    },
+    imports: [],
+    nextImport: {
+      status: "NEEDS_MAPPING",
+      counts: { rows_total: 12, rows_new: 8, rows_amended: 1, rows_duplicate: 2, rows_unmapped: 1, rows_invalid: 0 },
+      issues: [{ row: 7, kind: "UNMAPPED_INSTRUMENT", message: "NSE:NEWCO is not in the instrument list yet." }],
     },
     orders: [order("WORKING", "BUY", "25", "0"), order("PARTIALLY_FILLED", "SELL", "10", "4"), order("FILLED", "BUY", "5", "5"), order("UNKNOWN", "BUY", "1", "0")],
     bots: [
@@ -225,6 +355,41 @@ export function seed(): FakeState {
         status: "ACTIVE",
         data_source: "SYNTHETIC",
       } as S["Instrument"],
+      {
+        instrument_id: IDS.crypto,
+        symbol: "BTCINR",
+        name: "Bitcoin",
+        venue: "SIM",
+        asset_class: "CRYPTO_SPOT",
+        quote_currency: "INR",
+        tick_size: "1",
+        lot_size: "0.00001",
+        min_quantity: "0.00001",
+        status: "ACTIVE",
+        data_source: "SYNTHETIC",
+      } as S["Instrument"],
+    ],
+    // Only the share has a price, so screens must cope with an instrument that has none.
+    quotes: [
+      {
+        instrument_id: IDS.instrument,
+        bid: "2950.10",
+        ask: "2950.35",
+        last: "2950.20",
+        bid_size: "120",
+        ask_size: "80",
+        volume: "1234567",
+        currency: "INR",
+        as_of: new Date().toISOString(),
+        received_at: new Date().toISOString(),
+        stale: false,
+        data_source: "SYNTHETIC",
+        sequence: 42,
+      } as S["Quote"],
+    ],
+    candles: [
+      { start: "2026-12-24T09:15:00Z", open: "2940.00", high: "2952.00", low: "2938.50", close: "2950.20", volume: "5400" },
+      { start: "2026-12-24T09:30:00Z", open: "2950.20", high: "2951.00", low: "2931.05", close: "2933.40", volume: "7100" },
     ],
   };
 }
@@ -289,8 +454,10 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       const url = new URL(request.url);
       const path = url.pathname.startsWith(basePath) ? url.pathname.slice(basePath.length) : url.pathname;
       const method = request.method;
-      const text = method === "GET" || method === "HEAD" ? "" : await request.text();
-      const body: unknown = text ? JSON.parse(text) : undefined;
+      const multipart = (request.headers.get("content-type") ?? "").startsWith("multipart/form-data");
+      const form = multipart ? await request.formData() : null;
+      const text = multipart || method === "GET" || method === "HEAD" ? "" : await request.text();
+      const body: unknown = form ?? (text ? JSON.parse(text) : undefined);
       requests.push({ method, path, query: url.searchParams, headers: request.headers, body });
 
       const failure = failures.findIndex((item) => item.method === method && item.path === path);
@@ -384,7 +551,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
 
       // Every change needs an idempotency key; a repeat returns the first answer.
       const key = request.headers.get("idempotency-key");
-      if (method !== "GET") {
+      if (method !== "GET" && path !== "/v1/auth/step-up") {
         if (!key || key.length < 16) return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency key required");
         const seen = idempotent.get(key);
         if (seen) {
@@ -403,6 +570,22 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if (path === "/v1/accounts" && method === "GET") return json({ items: state.accounts } satisfies S["AccountPage"]);
       if (path === "/v1/accounts" && method === "POST") {
         const input = body as S["AccountCreate"];
+        if (input.kind === "IMPORTED") {
+          const account: S["Account"] = {
+            account_id: id("acc"),
+            tenant_id: IDS.tenant,
+            name: input.name,
+            kind: "IMPORTED",
+            broker: input.broker ?? null,
+            base_currency: input.base_currency,
+            mode: "RESEARCH",
+            simulated: false,
+            status: "ACTIVE",
+            created_at: new Date().toISOString(),
+          };
+          state.accounts.push(account);
+          return remember(account, 201);
+        }
         if (typeof input.starting_cash?.amount !== "string") {
           return problem(422, "VALIDATION_FAILED", "Invalid", { errors: [{ field: "starting_cash.amount", message: "must be a decimal string" }] });
         }
@@ -494,6 +677,56 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if (path === "/v1/audit/integrity" && method === "GET") {
         return json({ intact: true, records_checked: state.audit.length, head_hash: "f".repeat(64) } satisfies S["AuditIntegrity"]);
       }
+      const stepUpFirst = (): Response | null =>
+        state.steppedUp ? null : problem(401, "MFA_REQUIRED", "Confirm it is you", { reason_codes: ["STEP_UP_REQUIRED"] });
+      if (path === "/v1/auth/step-up" && method === "POST") {
+        if ((body as S["StepUp"]).code !== CREDENTIALS.code) return problem(401, "UNAUTHENTICATED", "Wrong code");
+        state.steppedUp = true;
+        return json({ step_up_expires_in: 300 } satisfies S["StepUpResult"]);
+      }
+      if (path === "/v1/members" && method === "GET") return json({ items: state.members } satisfies S["MemberPage"]);
+      if (path === "/v1/invitations" && method === "GET") return json({ items: state.invitations } satisfies S["InvitationList"]);
+      if (path === "/v1/invitations" && method === "POST") {
+        const refused = stepUpFirst();
+        if (refused) return refused;
+        const input = body as S["InvitationCreate"];
+        const invitation = {
+          invitation_id: id("inv"),
+          email: input.email,
+          roles: input.roles,
+          status: "PENDING",
+          created_at: T0,
+          expires_at: T0,
+        } as S["Invitation"];
+        state.invitations.unshift(invitation);
+        return remember({ invitation, invitation_token: "one-time-token" } satisfies S["InvitationIssued"], 201);
+      }
+      if ((found = match(/^\/v1\/invitations\/([^/]+)$/)) && method === "DELETE") {
+        const invitation = state.invitations.find((item) => item.invitation_id === found![1]);
+        if (invitation) invitation.status = "REVOKED";
+        return remember(null, 204);
+      }
+      if ((found = match(/^\/v1\/members\/([^/]+)\/roles$/)) && method === "PUT") {
+        const refused = stepUpFirst();
+        if (refused) return refused;
+        const member = state.members.find((item) => item.user.user_id === found![1]);
+        if (!member) return problem(404, "NOT_FOUND", "No such member");
+        const roles = (body as S["MemberRolesReplace"]).roles;
+        if (roles.includes("RISK_OFFICER") && roles.includes("TRADER_OPERATOR")) {
+          return problem(422, "VALIDATION_FAILED", "Request is not valid", {
+            detail: "RISK_OFFICER and TRADER_OPERATOR cannot be held by the same person.",
+            reason_codes: ["SEPARATION_OF_DUTIES"],
+          });
+        }
+        member.roles = roles;
+        return remember(member, 200);
+      }
+      if ((found = match(/^\/v1\/members\/([^/]+)$/)) && method === "DELETE") {
+        const refused = stepUpFirst();
+        if (refused) return refused;
+        state.members = state.members.filter((item) => item.user.user_id !== found![1]);
+        return remember(null, 204);
+      }
       if (path === "/v1/sessions" && method === "GET") return json({ items: state.sessions } satisfies S["SessionList"]);
       if ((found = match(/^\/v1\/sessions\/([^/]+)$/)) && method === "DELETE") {
         state.sessions = state.sessions.filter((item) => item.session_id !== found![1]);
@@ -502,6 +735,65 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/markets\/instruments\/([^/]+)$/)) && method === "GET") {
         const instrument = state.instruments.find((item) => item.instrument_id === found![1]);
         return instrument ? json(instrument) : problem(404, "NOT_FOUND", "No such instrument");
+      }
+      if ((found = match(/^\/v1\/accounts\/([^/]+)\/positions$/)) && method === "GET") {
+        return json({ items: state.positions[found[1]!] ?? [] } satisfies S["PositionPage"]);
+      }
+      if ((found = match(/^\/v1\/accounts\/([^/]+)\/ledger$/)) && method === "GET") {
+        return json({ items: state.ledger[found[1]!] ?? [] } satisfies S["LedgerEntryPage"]);
+      }
+      if (path === "/v1/imports" && method === "POST") {
+        const file = form?.get("file");
+        const account = state.accounts.find((item) => item.account_id === form?.get("account_id"));
+        if (!account) return problem(403, "FORBIDDEN", "You do not have access to this account.");
+        if (!(file instanceof Blob)) {
+          return problem(422, "VALIDATION_FAILED", "Invalid", { errors: [{ field: "file", message: "must be a file" }] });
+        }
+        const job: S["ImportJob"] = {
+          import_id: id("imp"),
+          account_id: account.account_id,
+          source: form!.get("source") as S["ImportSource"],
+          source_sha256: "ab".repeat(32),
+          source_confidence: "USER_IMPORTED",
+          created_at: new Date().toISOString(),
+          applied_at: null,
+          ...state.nextImport,
+        };
+        state.imports.push(job);
+        return remember(job, 201);
+      }
+      if ((found = match(/^\/v1\/imports\/([^/]+)\/confirm$/)) && method === "POST") {
+        const index = state.imports.findIndex((item) => item.import_id === found![1]);
+        const job = state.imports[index];
+        if (!job) return problem(404, "NOT_FOUND", "No such import");
+        if (job.status === "REJECTED") return problem(409, "CONFLICT", "This file was rejected and cannot be confirmed.");
+        state.imports[index] = { ...job, status: "APPLIED", applied_at: new Date().toISOString() };
+        return remember(state.imports[index], 200);
+      }
+      if (path === "/v1/markets/instruments" && method === "GET") {
+        const q = (url.searchParams.get("q") ?? "").toLowerCase();
+        const assetClass = url.searchParams.get("asset_class");
+        const items = state.instruments.filter(
+          (item) =>
+            (!assetClass || item.asset_class === assetClass) &&
+            (!q || item.symbol.toLowerCase().includes(q) || (item.name ?? "").toLowerCase().includes(q)),
+        );
+        return json({ items } satisfies S["InstrumentPage"]);
+      }
+      if (path === "/v1/markets/quotes" && method === "GET") {
+        // One comma-separated value, as the contract says. A repeated parameter finds nothing.
+        const wanted = (url.searchParams.get("instrument_ids") ?? "").split(",");
+        return json({ items: state.quotes.filter((item) => wanted.includes(item.instrument_id)) } satisfies S["QuoteList"]);
+      }
+      if (path === "/v1/markets/candles" && method === "GET") {
+        const instrument = state.instruments.find((item) => item.instrument_id === url.searchParams.get("instrument_id"));
+        if (!instrument) return problem(404, "NOT_FOUND", "No such instrument");
+        return json({
+          instrument_id: instrument.instrument_id,
+          interval: url.searchParams.get("interval") as S["CandleInterval"],
+          data_source: instrument.data_source,
+          items: instrument.instrument_id === IDS.instrument ? state.candles : [],
+        } satisfies S["CandlePage"]);
       }
       return problem(404, "NOT_FOUND", `No fake for ${method} ${path}`);
     },

@@ -108,6 +108,22 @@ describe("API forwarding (V3-04.10: secure sessions, tokens never in the browser
     expect(await response.text()).not.toMatch(/access-|refresh-/);
   });
 
+  it("renews the session after an account is created, so the new token covers the new account", async () => {
+    const { api, access, refresh } = signedIn();
+    const response = await call(api, "v1/accounts", {
+      method: "POST",
+      cookies: { [ACCESS_COOKIE]: access, [REFRESH_COOKIE]: refresh },
+      headers: { "content-type": "application/json", "idempotency-key": "web-0123456789abcdef" },
+      body: JSON.stringify({ name: "History", kind: "IMPORTED", base_currency: "INR", broker: "zerodha" }),
+    });
+    expect(response.status).toBe(201);
+    expect(api.refreshCalls).toBe(1);
+    const cookies = response.headers.getSetCookie();
+    expect(cookies.some((value) => value.startsWith(`${ACCESS_COOKIE}=access-`))).toBe(true);
+    expect(cookies.some((value) => value.startsWith(`${REFRESH_COOKIE}=refresh-`))).toBe(true);
+    expect(((await response.json()) as { name: string }).name).toBe("History");
+  });
+
   it("shares one renewal between calls made at the same time, so the session is not revoked", async () => {
     const { api, refresh } = signedIn();
     const responses = await Promise.all(
