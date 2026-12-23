@@ -784,6 +784,8 @@ class Bots:
                 {
                     "client_order_id": f"bot-{stem}-{int(bar_at.timestamp())}-{len(orders)}",
                     "decision_id": new_id("decision"),
+                    "candidate_id": new_id("candidate"),
+                    "decided_at": self.clock().isoformat(),
                     "instrument_id": request.instrument_id,
                     "side": request.side,
                     "type": kind,
@@ -799,11 +801,13 @@ class Bots:
             )  # fmt: skip
         return {"cancel": cancels, "orders": orders, "notes": notes}
 
-    def _candidate(self, row: Row, planned: dict[str, Any], now: datetime) -> dict[str, Any]:
+    def _candidate(self, row: Row, planned: dict[str, Any]) -> dict[str, Any]:
         """The first event of the order's record: what the rules asked for, and no claim a
-        model or a forecast would make."""
+        model or a forecast would make. Built from the stored plan alone, so a pass that is
+        finished later records exactly the same candidate."""
+        now = datetime.fromisoformat(planned["decided_at"])
         body: dict[str, Any] = {
-            "candidate_id": new_id("candidate"),
+            "candidate_id": planned["candidate_id"],
             "decision_id": planned["decision_id"],
             "tenant_id": row["tenant_id"],
             "account_scope": row["account_id"],
@@ -845,11 +849,10 @@ class Bots:
                 continue
             if self.oms.passport is None:
                 raise Unavailable("the Passport")
-            now = self.clock()
             try:
                 await self.oms.passport.append(
                     tenant, decision_id=planned["decision_id"], event_type="CANDIDATE_ADMITTED",
-                    event_time=now, payload=self._candidate(row, planned, now),
+                    event_time=datetime.fromisoformat(planned["decided_at"]), payload=self._candidate(row, planned),
                     key=f"{planned['client_order_id']}-candidate",
                 )  # fmt: skip
             except Refused as refused:
