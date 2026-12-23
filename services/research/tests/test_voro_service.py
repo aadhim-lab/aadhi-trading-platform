@@ -462,3 +462,70 @@ def test_an_nse_candidate_is_costed_at_the_published_rates_and_says_so(world: Wo
     assert paper["candidate"]["assumptions_id"] == "paper-assumed@1"
     assert paper["cost_basis"].startswith("Assumed")
     assert paper["candidate"]["cost_breakdown"].get("depository") is None
+
+
+@pytest.mark.req("V3-06.18", "V3-09.16")
+def test_a_signal_submitted_twice_is_one_candidate_and_one_decision(world: World) -> None:
+    first = world.submit(world.submission(source_signal_id="sig-7"))
+    assert first.status_code == 201, first.text
+    evidence = first.json()
+    assert evidence["duplicate"] is False
+    candidate = evidence["candidate"]
+    events = world.timeline(candidate["decision_id"])
+    calls = world.passport_calls
+
+    # The same signal again: a new request, a later moment, another venue and price.
+    world.clock.now += timedelta(seconds=20)
+    again = world.submit(
+        world.submission(
+            source_signal_id="sig-7",
+            instrument_id=candidate["instrument_ids"][0],
+            venue_id="NSE",
+            quote={"as_of": stamp(world.clock.now), "bid": "1001", "ask": "1002", "bid_size": "10", "ask_size": "10"},
+        )
+    )  # fmt: skip
+    assert again.status_code == 201, again.text
+    repeat = again.json()
+    assert repeat["duplicate"] is True
+    assert repeat["candidate"] == candidate, "the stable candidate of the first submission"
+    assert world.passport_calls == calls, "nothing new was sent to the Passport"
+    assert world.timeline(candidate["decision_id"]) == events
+    listed = world.get("/v1/opportunities").json()["items"]
+    assert [item["candidate_id"] for item in listed] == [candidate["candidate_id"]]
+
+    # What is not the same signal is evaluated on its own.
+    for change in (
+        {"source_signal_id": "sig-8"},
+        {"side": "SELL", "forecast_range": {"low": "950", "expected": "970", "high": "1005", "horizon_seconds": 3600}},
+        {"strategy_version": "momentum@4"},
+        {"account_id": new_id("account")},
+    ):  # fmt: skip
+        body = world.submission(
+            **{"source_signal_id": "sig-7", "instrument_id": candidate["instrument_ids"][0], **change}
+        )  # fmt: skip
+        other = world.submit(body).json()
+        assert other["duplicate"] is False, change
+        assert other["candidate"]["candidate_id"] != candidate["candidate_id"], change
+    # Two submissions without a signal ID are never taken for each other.
+    unnamed = [world.submit(world.submission()).json() for _ in range(2)]
+    assert unnamed[0]["candidate"]["candidate_id"] != unnamed[1]["candidate"]["candidate_id"]
+    assert not unnamed[0]["duplicate"] and not unnamed[1]["duplicate"]
+
+
+@pytest.mark.req("V3-06.18", "V3-09.16", "V3-09.23")
+def test_a_repeat_finishes_a_first_submission_that_stopped_midway(world: World) -> None:
+    body = world.submission(source_signal_id="sig-9")
+    world.passport_down = True
+    assert world.submit(body).status_code == 503
+    world.passport_down = False
+
+    # The strategy sends the signal again under a new request key.
+    finished = world.submit(body)
+    assert finished.status_code == 201, finished.text
+    evidence = finished.json()
+    assert evidence["duplicate"] is True
+    events = world.timeline(evidence["candidate"]["decision_id"])
+    assert [e["event_type"] for e in events] == [
+        "CANDIDATE_ADMITTED", "ELIGIBILITY_CHECKED", "VALIDATION_ATTESTED", "PROPOSED",
+    ]  # fmt: skip
+    assert len(world.get("/v1/opportunities").json()["items"]) == 1

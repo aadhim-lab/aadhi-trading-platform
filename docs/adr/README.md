@@ -30,3 +30,4 @@ supersedes them and says so.
 | [0026](0026-ai-gateway-and-agents.md) | The AI gateway: agents without tools, answers that are checked, and no outside call without a key and a budget |
 
 Template: copy the shape of any record. Status is `Accepted`, `Superseded by NNNN` or `Proposed`.
+| [0026](0026-alerts-from-events-in-the-control-service.md) | Alerts are made from events, in the control service |

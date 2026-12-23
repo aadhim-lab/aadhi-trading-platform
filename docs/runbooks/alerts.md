@@ -46,7 +46,10 @@ More than 5% of requests fail with a server error. Find the service in the edge 
 The rate limit refuses more than five requests a second. Either someone is guessing
 passwords (the edge log shows one address on `/v1/auth` or `/session`) or a client is in a
 loop. Accounts are also protected individually: five wrong attempts lock an account for a
-growing time. Block a persistent address with `ufw deny from <address>`.
+growing time. Block a persistent address with
+`sudo iptables -I DOCKER-USER -s <address> -j DROP` (until the next restart) or in your
+provider's firewall. `ufw` alone does not block it, because Docker publishes the site's ports
+past `ufw`.
 
 ## DiskAlmostFull
 

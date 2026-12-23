@@ -14,7 +14,7 @@ from fastapi import FastAPI
 
 from aadhi_control import __version__
 from aadhi_control.context import Control
-from aadhi_control.routes import accounts, auth, trail, workspace
+from aadhi_control.routes import accounts, alerts, auth, trail, workspace
 from aadhi_control.settings import Settings
 
 SERVICE = "control"
@@ -55,7 +55,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = create_service(
         SERVICE,
         version=__version__,
-        routers=[auth.router, workspace.router, accounts.router, trail.router, trail.internal],
+        routers=[
+            auth.router,
+            workspace.router,
+            accounts.router,
+            trail.router,
+            trail.internal,
+            alerts.router,
+            alerts.internal,
+        ],
         readiness_checks={"database": control.ready},
         token_verifier=control.verifier,
         configure_logging=settings is None,

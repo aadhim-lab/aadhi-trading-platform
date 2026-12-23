@@ -4,12 +4,24 @@ import '../strings.dart';
 
 /// A day to choose, held as its midnight UTC. Null means no day.
 class DayRow extends StatelessWidget {
-  const DayRow(this.label, this.value, this.onChanged, {super.key, this.clearable = false});
+  const DayRow(
+    this.label,
+    this.value,
+    this.onChanged, {
+    super.key,
+    this.clearable = false,
+    this.firstDay,
+    this.lastDay,
+  });
 
   final String label;
   final DateTime? value;
   final ValueChanged<DateTime?>? onChanged;
   final bool clearable;
+
+  /// Without them any day up to today can be chosen.
+  final DateTime? firstDay;
+  final DateTime? lastDay;
 
   static DateTime today() {
     final now = DateTime.now().toUtc();
@@ -20,8 +32,8 @@ class DayRow extends StatelessWidget {
     final picked = await showDatePicker(
       context: context,
       initialDate: value ?? today(),
-      firstDate: DateTime.utc(2000),
-      lastDate: today(),
+      firstDate: firstDay ?? DateTime.utc(2000),
+      lastDate: lastDay ?? today(),
     );
     if (context.mounted && picked != null) {
       onChanged?.call(DateTime.utc(picked.year, picked.month, picked.day));

@@ -103,6 +103,7 @@ class FakeServer {
   List<Map<String, dynamic>> accounts = [accountJson()];
   List<Map<String, dynamic>> instruments = [instrumentJson()];
   List<Map<String, dynamic>> quotes = [quoteJson()];
+  Map<String, List<Map<String, dynamic>>> candles = {};
   Map<String, dynamic> portfolio = portfolioJson();
   List<Map<String, dynamic>> positions = [positionJson()];
 
@@ -312,6 +313,16 @@ class FakeServer {
               if (ids.contains(quote['instrument_id'])) quote,
           ],
         });
+      case '/v1/markets/candles':
+        if (!authorised) return _problem(401);
+        final interval = request.url.queryParameters['interval']!;
+        return _json(200, {
+          'instrument_id': request.url.queryParameters['instrument_id'],
+          'interval': interval,
+          'data_source': 'SYNTHETIC',
+          'items': candles[interval] ?? const <Object>[],
+          'next_cursor': null,
+        });
     }
     if (path.startsWith('/v1/accounts/') && (path.endsWith('/portfolio') || path.endsWith('/positions'))) {
       if (!authorised) return _problem(401);
@@ -347,6 +358,12 @@ class FakeServer {
         return _json(200, halts.first);
       }
       if (path == '/v1/risk/events') return _json(200, {'items': decisions, 'next_cursor': null});
+      if (path == '/v1/mandates' && posted) {
+        final proposer = (me['user'] as Map)['user_id'] as String;
+        final made = {...mandateJson(proposedBy: proposer), 'terms': body};
+        mandates = [made, ...mandates];
+        return _json(201, made);
+      }
       if (path == '/v1/mandates') return _json(200, {'items': mandates, 'next_cursor': null});
       if (path.startsWith('/v1/mandates/')) {
         final status = path.endsWith('/approve') ? 'APPROVED' : 'REVOKED';
