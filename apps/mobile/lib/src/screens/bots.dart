@@ -49,16 +49,23 @@ class _AccountBotsState extends State<_AccountBots> {
     () => widget.session.forAccount(() => widget.session.backend.bots(widget.account.accountId, limit: _limit)),
   );
   late final ForegroundTimer _timer;
+  late final VoidCallback _stopListening;
 
   @override
   void initState() {
     super.initState();
     _bots.load();
-    _timer = ForegroundTimer(const Duration(seconds: 30), _bots.load);
+    _timer = ForegroundTimer(const Duration(seconds: 30), _bots.load, live: widget.session.live);
+    _stopListening = widget.session.live.listen(
+      {api.StreamTopic.bots},
+      accountId: widget.account.accountId,
+      _bots.load,
+    );
   }
 
   @override
   void dispose() {
+    _stopListening();
     _timer.dispose();
     _bots.dispose();
     super.dispose();
@@ -201,16 +208,19 @@ class _BotScreenState extends State<BotScreen> {
   );
   late final _control = Submission(widget.session);
   late final ForegroundTimer _timer;
+  late final VoidCallback _stopListening;
 
   @override
   void initState() {
     super.initState();
     _bot.load();
-    _timer = ForegroundTimer(const Duration(seconds: 15), _bot.load);
+    _timer = ForegroundTimer(const Duration(seconds: 15), _bot.load, live: widget.session.live);
+    _stopListening = widget.session.live.listen({api.StreamTopic.bots}, _bot.load);
   }
 
   @override
   void dispose() {
+    _stopListening();
     _timer.dispose();
     _control.dispose();
     _bot.dispose();

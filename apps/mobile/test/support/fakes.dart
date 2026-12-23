@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:aadhi_mobile/src/api/backend.dart';
+import 'package:aadhi_mobile/src/api/live_feed.dart';
 import 'package:aadhi_mobile/src/brand/brand.dart';
 import 'package:aadhi_mobile/src/imports/tradebook_picker.dart';
 import 'package:aadhi_mobile/src/reports/file_sharer.dart';
@@ -504,6 +505,7 @@ const testBaseUrl = 'https://api.test';
   bool signedIn = false,
   bool appLock = false,
   DateTime Function()? clock,
+  LiveConnector? live,
 }) {
   final server = FakeServer();
   final store = MemorySessionStore(
@@ -516,6 +518,7 @@ const testBaseUrl = 'https://api.test';
     deviceAuth: auth,
     backend: Backend(baseUrl: testBaseUrl, httpClient: server.client),
     clock: clock,
+    liveConnector: live,
   );
   return (session: session, server: server, store: store, auth: auth);
 }
