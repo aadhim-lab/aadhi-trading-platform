@@ -1,0 +1,404 @@
+# The beta server: everything on one machine (docs/adr/0016-beta-server.md).
+#
+# Nothing here is started by hand. platform/server/deploy.sh checks out a commit, fills the
+# few variables below from packages/brand/brand.json and /etc/aadhi/server.env, runs the
+# database migrations and then brings this file up. Images are addressed by commit, never
+# by "latest". The 30-day beta trades in simulation only.
+#
+# What is reachable:
+#   internet  -> edge :80, :443 only
+#   edge      -> web and the services, on the private "backend" network
+#   backend   -> no route to the internet at all ("internal: true"). Only the data service
+#                is also on "egress", because it fetches market data.
+#   monitoring and the database are never published; Prometheus is on 127.0.0.1 for an
+#   SSH tunnel.
+#
+# Secrets are files under /etc/aadhi/secrets (made by platform/server/init-secrets.sh, never
+# in git). Each container gets only its own.
+name: aadhi-quant
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+  pids_limit: 256
+  logging: &logging
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+x-service-env: &service-env
+  AADHI_ENV: production
+  AADHI_LOG_LEVEL: ${AADHI_LOG_LEVEL:-INFO}
+  AADHI_AUTH_JWKS_URL: http://control:8000/v1/auth/jwks
+  AADHI_CONTROL_URL: http://control:8000
+  AADHI_DATABASE_URL_FILE: /run/secrets/database_url
+  AADHI_SERVICE_SECRET_FILE: /run/secrets/service_secret
+
+services:
+  edge:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/edge:${AADHI_RELEASE:?}
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      AADHI_SITE_ADDRESS: ${AADHI_DOMAIN:?}
+      AADHI_API_ADDRESS: api.${AADHI_DOMAIN:?}
+      AADHI_ACME_EMAIL: ${AADHI_ACME_EMAIL:?}
+      AADHI_RATE_PER_MINUTE: ${AADHI_RATE_PER_MINUTE:-1200}
+      AADHI_RATE_SIGN_IN_PER_MINUTE: ${AADHI_RATE_SIGN_IN_PER_MINUTE:-30}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - edge-data:/data
+      - edge-config:/config
+    networks:
+      public: {}
+      backend: { aliases: [gateway] }
+    mem_limit: 256m
+    depends_on:
+      web: { condition: service_started }
+
+  web:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/web:${AADHI_RELEASE:?}
+    environment:
+      AADHI_API_URL: http://gateway:8080/api
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /app/apps/web/.next/cache:size=128m,uid=10001,gid=10001
+    networks: [backend]
+    mem_limit: 512m
+
+  control:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/control:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+      AADHI_CONTROL_SIGNING_KEY_FILE: /run/secrets/control_signing_key
+      AADHI_CONTROL_DATA_KEY_FILE: /run/secrets/control_data_key
+      AADHI_CONTROL_SERVICE_SECRET_HASHES_FILE: /run/secrets/control_service_secret_hashes
+    secrets:
+      - { source: database_url_control, target: database_url }
+      - control_signing_key
+      - control_data_key
+      - control_service_secret_hashes
+    networks: [backend]
+    mem_limit: 768m
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  data:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/data:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+    secrets:
+      - { source: database_url_data, target: database_url }
+      - { source: service_secret_data, target: service_secret }
+    networks: [backend, egress]
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
+  ingress:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/ingress:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+    secrets:
+      - { source: database_url_ingress, target: database_url }
+      - { source: service_secret_ingress, target: service_secret }
+    networks: [backend]
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
+  ledger:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/ledger:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+    secrets:
+      - { source: database_url_ledger, target: database_url }
+      - { source: service_secret_ledger, target: service_secret }
+    networks: [backend]
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
+  oms:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/oms:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+    secrets:
+      - { source: database_url_oms, target: database_url }
+      - { source: service_secret_oms, target: service_secret }
+    networks: [backend]
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
+  passport:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/passport:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+      AADHI_PASSPORT_KEY_FILE: /run/secrets/passport_keys
+    secrets:
+      - { source: database_url_passport, target: database_url }
+      - { source: service_secret_passport, target: service_secret }
+      - passport_keys
+    networks: [backend]
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
+  replay:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/replay:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+    secrets:
+      - { source: database_url_replay, target: database_url }
+      - { source: service_secret_replay, target: service_secret }
+    networks: [backend]
+    mem_limit: 768m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
+  research:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/research:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+    secrets:
+      - { source: database_url_research, target: database_url }
+      - { source: service_secret_research, target: service_secret }
+    networks: [backend]
+    mem_limit: 768m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
+  risk:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/risk:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+    secrets:
+      - { source: database_url_risk, target: database_url }
+      - { source: service_secret_risk, target: service_secret }
+    networks: [backend]
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
+  tca:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/tca:${AADHI_RELEASE:?}
+    environment:
+      <<: *service-env
+    secrets:
+      - { source: database_url_tca, target: database_url }
+      - { source: service_secret_tca, target: service_secret }
+    networks: [backend]
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+      control: { condition: service_healthy }
+
+  postgres:
+    image: timescale/timescaledb:2.17.2-pg16
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - log_connections=on
+      - -c
+      - log_min_duration_statement=1000
+      - -c
+      - shared_buffers=${AADHI_PG_SHARED_BUFFERS:-1GB}
+    environment:
+      POSTGRES_USER: aadhi_admin
+      POSTGRES_DB: aadhi_quant
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --data-checksums
+    secrets: [postgres_admin_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    shm_size: 256m
+    mem_limit: ${AADHI_PG_MEMORY:-3g}
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aadhi_admin -d aadhi_quant"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    <<: *hardened
+    image: redis:7.4.1-alpine
+    # The password is read from its file at start, so it is in no command line or image.
+    command: ["sh", "-c", "exec redis-server --save '' --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass \"$$(cat /run/secrets/redis_password)\""]
+    user: "10001:10001"
+    secrets: [redis_password]
+    networks: [backend]
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$(cat /run/secrets/redis_password)\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redpanda:
+    image: redpandadata/redpanda:v24.2.13
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda:9092
+      - --schema-registry-addr=internal://0.0.0.0:8081
+    volumes:
+      - redpanda:/var/lib/redpanda/data
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # Monitoring (platform/monitoring). Prometheus asks every service whether it is ready and
+  # watches the server and the database; Alertmanager sends what fails to the owner.
+  prometheus:
+    <<: *hardened
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.listen-address=0.0.0.0:9090
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      # The public addresses to probe; written by deploy.sh from the brand file.
+      - /var/lib/aadhi/prometheus-targets:/etc/prometheus/targets:ro
+      - prometheus:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [backend, monitoring]
+    mem_limit: 512m
+
+  alertmanager:
+    <<: *hardened
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/aadhi/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      # Written on the server from platform/monitoring/alertmanager.example.yml, because it
+      # holds the address and the credential that alerts are sent with.
+      - /etc/aadhi/alertmanager:/etc/aadhi/alertmanager:ro
+      - alertmanager:/alertmanager
+    networks: [monitoring, egress]
+    mem_limit: 128m
+
+  blackbox:
+    <<: *hardened
+    image: prom/blackbox-exporter:v0.30.0
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes:
+      - ../monitoring/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    networks: [backend, monitoring, egress]
+    mem_limit: 128m
+
+  node-exporter:
+    <<: *hardened
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/host/var/lib/aadhi/metrics
+    volumes:
+      - /:/host:ro,rslave
+    pid: host
+    networks: [monitoring]
+    mem_limit: 128m
+
+  postgres-exporter:
+    <<: *hardened
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres:5432/aadhi_quant?sslmode=disable
+      DATA_SOURCE_USER: aadhi_monitor
+      DATA_SOURCE_PASS_FILE: /run/secrets/postgres_monitor_password
+    secrets: [postgres_monitor_password]
+    networks: [backend, monitoring]
+    mem_limit: 128m
+    depends_on:
+      postgres: { condition: service_healthy }
+
+networks:
+  public: {}
+  egress: {}
+  backend: { internal: true }
+  monitoring: { internal: true }
+
+volumes:
+  pgdata:
+  redpanda:
+  edge-data:
+  edge-config:
+  prometheus:
+  alertmanager:
+
+secrets:
+  postgres_admin_password: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/postgres_admin_password" }
+  postgres_monitor_password: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/postgres_monitor_password" }
+  redis_password: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/redis_password" }
+  control_signing_key: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/control_signing_key" }
+  control_data_key: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/control_data_key" }
+  control_service_secret_hashes: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/control_service_secret_hashes" }
+  passport_keys: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/passport_keys" }
+  database_url_control: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_control" }
+  database_url_data: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_data" }
+  database_url_ingress: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_ingress" }
+  database_url_ledger: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_ledger" }
+  database_url_oms: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_oms" }
+  database_url_passport: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_passport" }
+  database_url_replay: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_replay" }
+  database_url_research: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_research" }
+  database_url_risk: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_risk" }
+  database_url_tca: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/database_url_tca" }
+  service_secret_data: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_data" }
+  service_secret_ingress: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_ingress" }
+  service_secret_ledger: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_ledger" }
+  service_secret_oms: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_oms" }
+  service_secret_passport: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_passport" }
+  service_secret_replay: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_replay" }
+  service_secret_research: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_research" }
+  service_secret_risk: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_risk" }
+  service_secret_tca: { file: "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/service_secret_tca" }

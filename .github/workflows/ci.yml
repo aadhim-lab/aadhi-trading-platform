@@ -78,6 +78,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
       - run: uv sync --all-packages --frozen
+      - uses: ./.github/actions/platform-tools
       - run: uv run python packages/contracts/scripts/generate.py python
       - name: Lint and format
         run: make lint
@@ -109,6 +110,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
       - run: uv sync --all-packages --frozen
+      - uses: ./.github/actions/platform-tools
       - run: uv run python packages/contracts/scripts/generate.py python
       - name: Type check the evidence tool
         run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py tools/evidence/src
@@ -168,6 +170,62 @@ jobs:
           dart format --line-length 100 --output none --set-exit-if-changed .
           dart analyze --fatal-infos
           dart test
+
+  platform:
+    name: Platform
+    # The server setup (platform/, ADR 0016): scripts are linted, the stack and monitoring
+    # files are checked by the tools that will read them, and the edge and web images are
+    # built. Nothing is pushed or deployed from a pull request.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: uv sync --all-packages --frozen
+      - run: pnpm install --frozen-lockfile
+      - run: uv run python packages/contracts/scripts/generate.py python
+      - run: uv run python packages/contracts/scripts/generate.py ts
+      - run: make edge-routes
+      - name: Lint the server scripts
+        run: shellcheck -x -P . platform/server/*.sh platform/backup/*.sh
+      - name: The stack file is valid
+        working-directory: platform/compose
+        env:
+          AADHI_REGISTRY: ghcr.io/example
+          AADHI_RELEASE: ${{ github.sha }}
+          AADHI_DOMAIN: example.com
+          AADHI_ACME_EMAIL: ops@example.com
+        run: docker compose -f docker-compose.server.yml config --quiet
+      - name: The monitoring and alert files are valid
+        run: |
+          mkdir -p /tmp/targets && echo '[]' > /tmp/targets/public.yml
+          docker run --rm --entrypoint promtool -v "$PWD/platform/monitoring:/etc/prometheus:ro" -v /tmp/targets:/etc/prometheus/targets:ro \
+            prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint amtool -v "$PWD/platform/monitoring:/cfg:ro" \
+            prom/alertmanager:v0.35.1 check-config /cfg/alertmanager.example.yml
+      - name: Build the edge image (validates the proxy configuration inside it)
+        run: docker build -f platform/docker/edge.Dockerfile --build-arg COMMIT=${{ github.sha }} -t aadhi/edge:ci .
+      - name: Build one service image and run its migrations entry point
+        run: |
+          docker build -f platform/docker/service.Dockerfile --build-arg SERVICE=control --build-arg COMMIT=${{ github.sha }} -t aadhi/control:ci .
+          docker run --rm aadhi/control:ci sh -c 'test -s "$AADHI_BRAND_FILE" && ls "$AADHI_MIGRATIONS_DIR"/0001_*.sql && test "$(id -u)" = 10001'
+      - name: Build the web image and start it
+        run: |
+          docker build -f platform/docker/web.Dockerfile --build-arg COMMIT=${{ github.sha }} -t aadhi/web:ci .
+          docker run -d --name web --read-only --tmpfs /tmp --tmpfs /app/apps/web/.next/cache:uid=10001 -p 127.0.0.1:3000:3000 aadhi/web:ci
+          for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:3000/sign-in && exit 0; sleep 1; done
+          docker logs web; exit 1
 
   security:
     name: Security

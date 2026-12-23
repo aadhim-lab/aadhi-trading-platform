@@ -66,7 +66,7 @@ ignore_errors = true
 addopts = "-ra --strict-markers --import-mode=importlib"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["packages", "services", "adapters", "tests", "tools"]
+testpaths = ["packages", "services", "adapters", "tests", "tools", "platform"]
 markers = [
   "req(*ids): Version 3.0 requirement IDs this test is evidence for (docs/tracker/requirements.csv)",
   "at(*ids): acceptance-test groups this test is evidence for (AT-01 to AT-32)",

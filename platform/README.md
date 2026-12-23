@@ -2,14 +2,43 @@
 
 Owner: WP-03 (server setup, deployment, backups, monitoring) and WP-20 (release).
 
-What WP-00 put here, so every thread has the same local setup:
+Everything needed to run the beta on one server of its own (decision record
+[0016](../docs/adr/0016-beta-server.md)). **Nothing in this folder deploys by itself**: a
+person runs the scripts on the new server, following
+[docs/runbooks/first-deploy.md](../docs/runbooks/first-deploy.md). The beta trades in
+simulation only, and no file here can change that.
 
 | Path | Purpose |
 |---|---|
 | `compose/docker-compose.dev.yml` | Local PostgreSQL with TimescaleDB, Redis and Redpanda. `make dev-up` |
+| `compose/docker-compose.server.yml` | The beta server: edge, web, ten services, database, cache, event bus, monitoring |
 | `postgres/init/` | One schema and one role per service, plus the tenant helper used by row-level security |
-| `docker/service.Dockerfile` | One image recipe for all Python services, parameterised by service name |
+| `docker/service.Dockerfile` | One image recipe for all Python services (brand file and migrations inside) |
+| `docker/web.Dockerfile`, `docker/edge.Dockerfile` | The web app and the edge proxy |
+| `edge/` | The edge proxy configuration and the generator of its routing table (`make edge-routes`) |
+| `server/` | `bootstrap.sh` (prepare a new server), `init-secrets.sh`, `deploy.sh`, `rollback.sh`, `status.sh`, `operator.sh` |
+| `backup/` | `backup.sh`, `restore-test.sh` and their timers |
+| `monitoring/` | What is watched, the alerts and where they are sent |
+| `tests/` | Runs the edge proxy and the backup scripts for real; checks the stack, alerts and scripts |
 
-Nothing in this folder deploys anything. The beta server does not exist yet. WP-03 adds the
-server compose file, the encrypted secret store, backups, monitoring and the deploy and
-rollback steps of the pipeline.
+## How a request gets in
+
+```
+internet ── 443 ──> edge ──┬─ <domain>/...            ──> web ──(adds the token)──> gateway:8080/api
+                           └─ api.<domain>/v1/...     ──> the service that owns the path
+```
+
+The routing table is generated from the API contract, so the edge can only route what the
+contract declares for the beta. `/internal` paths, later-phase paths and anything unknown
+get 404 at the edge. The domain comes from `packages/brand/brand.json`.
+
+## Running the tests
+
+```
+make edge-routes
+uv run pytest platform
+```
+
+The edge tests need a Caddy binary with the rate-limit module (`AADHI_CADDY=/path/to/caddy`,
+built as in `docker/edge.Dockerfile`); the backup tests need `age` and the PostgreSQL
+tools. Without them those tests are skipped on a developer machine and fail in the pipeline.

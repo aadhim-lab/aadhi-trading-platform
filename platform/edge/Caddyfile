@@ -1,0 +1,123 @@
+# Edge proxy of the beta server: the only thing that listens on the internet.
+#
+#   https://<domain>/               the web app. The browser's API calls go to /api on this
+#                                   same address; the web server adds the token and forwards
+#                                   them through the private gateway below.
+#   https://api.<domain>/v1/...     the API for the mobile apps and enterprise clients,
+#                                   routed to the owning service
+#   :8080 (private network only)    the same API routes under /api for the web server
+#
+# routes.caddy is generated from the API contract (generate_routes.py). Not routed, by
+# default: /internal paths, paths of later phases and anything that is in no contract.
+# Addresses and the contact address come from the environment, which the deploy script
+# fills from packages/brand/brand.json. Nothing here names a domain.
+{
+	email {$AADHI_ACME_EMAIL}
+	admin off
+	metrics
+	order rate_limit before handle
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+		max_header_size 32KB
+	}
+}
+
+(upstream_defaults) {
+	# Who the client is comes from the connection. Nothing in front of this proxy is
+	# trusted, so the forwarding headers a client sends are replaced, never passed on.
+	header_up X-Real-Ip {remote_host}
+	header_up -X-Tenant-Id
+	transport http {
+		dial_timeout 3s
+		response_header_timeout 30s
+	}
+}
+
+(problem) {
+	header Content-Type application/problem+json
+	header Cache-Control no-store
+	respond `{"type":"about:blank","title":"{args[1]}","status":{args[0]},"code":"{args[2]}","trace_id":"{http.request.uuid}","request_id":"{http.request.uuid}"}` {args[0]}
+}
+
+(api_routes) {
+	import routes.caddy
+	handle {
+		import problem 404 "Not found" NOT_FOUND
+	}
+}
+
+(public_site) {
+	encode zstd gzip
+	request_body {
+		max_size 10MB
+	}
+	log
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+		-Via
+	}
+	# Every address has a budget for all requests, and a much smaller one for sign-in. The
+	# services also limit sign-in per account; this stops one address trying many accounts.
+	rate_limit {
+		zone {args[1]}_everything {
+			key {remote_host}
+			events {$AADHI_RATE_PER_MINUTE:1200}
+			window 1m
+		}
+	}
+	rate_limit {args[0]} {
+		zone {args[1]}_sign_in {
+			key {remote_host}
+			events {$AADHI_RATE_SIGN_IN_PER_MINUTE:30}
+			window 1m
+		}
+	}
+	handle_errors 429 {
+		import problem 429 "Too many requests" RATE_LIMITED
+	}
+	handle_errors 413 {
+		import problem 413 "Request too large" VALIDATION_FAILED
+	}
+	handle_errors {
+		import problem 503 "Temporarily unavailable" DEPENDENCY_UNAVAILABLE
+	}
+}
+
+# Private gateway for the web server, and the health check of this container.
+{$AADHI_GATEWAY_LISTEN::8080} {
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle /metrics {
+		metrics
+	}
+	handle_path /api/* {
+		import api_routes
+	}
+	handle {
+		import problem 404 "Not found" NOT_FOUND
+	}
+}
+
+# The web app.
+{$AADHI_SITE_ADDRESS} {
+	import public_site /session/* web
+	reverse_proxy {$AADHI_UPSTREAM_WEB:web:3000} {
+		import upstream_defaults
+	}
+}
+
+# The API for apps and enterprise clients.
+{$AADHI_API_ADDRESS} {
+	import public_site /v1/auth/* api
+	import api_routes
+}
