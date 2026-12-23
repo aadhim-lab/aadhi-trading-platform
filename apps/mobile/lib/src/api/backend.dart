@@ -19,6 +19,7 @@ class ApiFailure implements Exception {
     this.detail,
     this.traceId,
     this.fields = const [],
+    this.reasonCodes = const [],
   });
 
   final ApiFailureKind kind;
@@ -32,6 +33,9 @@ class ApiFailure implements Exception {
 
   /// What was wrong with each field, as the server put it.
   final List<({String field, String message})> fields;
+
+  /// Why it was refused, as the contract's reason codes.
+  final List<String> reasonCodes;
 
   bool get isUnauthenticated => kind == ApiFailureKind.unauthenticated;
   bool get isForbidden => code == 'FORBIDDEN';
@@ -65,6 +69,7 @@ class Backend {
     _ledger = api.LedgerApi(_client);
     _ingress = api.IngressApi(_client);
     _risk = api.RiskApi(_client);
+    _oms = api.OmsApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -74,6 +79,7 @@ class Backend {
   late final api.LedgerApi _ledger;
   late final api.IngressApi _ingress;
   late final api.RiskApi _risk;
+  late final api.OmsApi _oms;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -230,6 +236,33 @@ class Backend {
   /// Latest quotes. The server marks a stale quote; it never hides one.
   Future<api.QuoteList> quotes(List<String> instrumentIds) => _signedIn(() => _data.getQuotes(instrumentIds));
 
+  final Map<String, api.Instrument> _known = {};
+
+  /// An instrument's fixed facts (symbol, currency, tick and lot size), read once.
+  Future<api.Instrument> knownInstrument(String instrumentId) async =>
+      _known[instrumentId] ??= await instrument(instrumentId);
+
+  // Orders, on the simulated venue only.
+
+  /// What an order would cost and whether risk would take it. Reserves and sends nothing.
+  Future<api.OrderPreview> previewOrder(api.OrderRequest request) => _signedIn(() => _oms.previewOrder(request));
+
+  /// The client order ID is also the idempotency key, so sending the same order again can
+  /// only ever find the first one.
+  Future<api.Order> submitOrder(api.OrderRequest request) =>
+      _signedIn(() => _oms.submitOrder(request.clientOrderId, request));
+
+  Future<api.OrderPage> orders(String accountId, {api.OrderState? state, int limit = 25}) =>
+      _signedIn(() => _oms.listOrders(accountId: accountId, state: state, limit: limit));
+
+  Future<api.Order> order(String orderId) => _signedIn(() => _oms.getOrder(orderId));
+
+  Future<api.Order> cancelOrder(String orderId, {required String key}) =>
+      _signedIn(() => _oms.cancelOrder(orderId, key));
+
+  Future<api.Order> replaceOrder(String orderId, api.OrderReplace change, {required String key}) =>
+      _signedIn(() => _oms.replaceOrder(orderId, key, change));
+
   Future<api.Portfolio> portfolio(String accountId) => _signedIn(() => _ledger.getPortfolio(accountId));
 
   Future<api.PositionPage> positions(String accountId, {String? cursor}) =>
@@ -314,6 +347,7 @@ class Backend {
       title: text('title'),
       detail: text('detail'),
       traceId: text('trace_id'),
+      reasonCodes: [if (problem?['reason_codes'] case final List<dynamic> codes) ...codes.whereType<String>()],
       fields: [
         if (problem?['errors'] case final List<dynamic> errors)
           for (final error in errors)

@@ -103,6 +103,88 @@ abstract final class Strings {
   static const averageCost = 'Avg';
   static const noLicensedPrice = 'No licensed price';
   static const noPriceYet = 'No price yet';
+  static const trade = 'Trade';
+  static const more = 'More';
+  static const newOrder = 'New order';
+  static const reviewTitle = 'Review your order';
+  static const reviewOrder = 'Review order';
+  static const nothingSentYet = 'Nothing is sent until you confirm on the next step.';
+  static const instrument = 'Instrument';
+  static const change = 'Change';
+  static const sideLabel = 'Side';
+  static const quantityLabel = 'Quantity';
+  static const orderTypeLabel = 'Order type';
+  static const stopPrice = 'Stop price';
+  static const limitPrice = 'Limit price';
+  static const validFor = 'Valid for';
+  static const refreshPrice = 'Read the price again';
+  static const noPriceSoRefused = 'No price yet, so orders are refused.';
+  static const estimate = 'Estimate';
+  static const orderValue = 'Order value';
+  static const orderValueIsHighest = 'The order value is the highest the risk check allows for.';
+  static const chargesNote =
+      'Charges use the simulated venue’s own rates, not your broker’s. The gap between buying and selling prices is paid in the price itself.';
+  static const chargesTotal = 'Charges in total';
+  static const brokerage = 'Brokerage';
+  static const exchangeCharges = 'Exchange charges';
+  static const taxes = 'Taxes';
+  static const stampDuty = 'Stamp duty';
+  static const regulatorFees = 'Regulator fees';
+  static const depositoryCharges = 'Depository charges';
+  static const spread = 'Spread';
+  static const slippage = 'Slippage';
+  static const funding = 'Funding';
+  static const currencyConversion = 'Currency conversion';
+  static const riskCheckTitle = 'Risk check';
+  static const wouldBeAccepted = 'Would be accepted';
+  static const wouldBeRefused = 'Would be refused';
+  static const notKnown = 'not known';
+  static const priceOutOfDate = 'The price is out of date.';
+  static const estimateOld = 'This estimate is more than 30 seconds old. Check it again before you place the order.';
+  static const checkAgain = 'Check again';
+  static const back = 'Back';
+  static const orderNotConfirmed = 'Order not confirmed';
+  static const noAnswer =
+      'No answer came back for this order. It may or may not have been placed. Do not enter it again. Check it first.';
+  static const checkOrder = 'Check this order';
+  static const noRecord =
+      'The order manager has no record of it. You can send it again: it carries the same order ID, so it can only be placed once.';
+  static const sendAgain = 'Send it again';
+  static const orders = 'Orders';
+  static const order = 'Order';
+  static const show = 'Show';
+  static const allOrders = 'All orders';
+  static const noOrders = 'No orders yet';
+  static const noOrdersInState = 'No orders with this status';
+  static const everyOrderAppears = 'Every order appears here, including the ones that were refused.';
+  static const filled = 'Filled';
+  static const stillOpen = 'Still open';
+  static const averagePrice = 'Average price';
+  static const noneYet = 'None yet';
+  static const fills = 'Fills';
+  static const placed = 'Placed';
+  static const lastChanged = 'Last changed';
+  static const orderUnknown =
+      'The venue did not confirm this order. It is being checked with the venue and is never sent a second time. No order that adds exposure is accepted until this is settled.';
+  static const orderCancelling = 'Cancelling. The order can still fill until the venue confirms.';
+  static const orderChanging = 'The change is being made.';
+  static const cancelOrder = 'Cancel order';
+  static const cancelOrderQuestion =
+      'Ask the venue to cancel what is still open? Anything that has already filled stays filled.';
+  static const keepOrder = 'Keep the order';
+  static const cancelThisOrder = 'Cancel this order';
+  static const cancelNotConfirmed = 'The cancel is not confirmed. The status above is what the order manager says now.';
+  static const changeOrder = 'Change order';
+  static const changeOrderIntro =
+      'The old order is cancelled and a new one takes its place, after a new risk check. If the new terms would be refused, the order stays as it is.';
+  static const totalQuantity = 'Total quantity';
+  static const changeNotConfirmed =
+      'No answer came back, so the change may or may not have been made. Go back and look at your orders before changing anything again.';
+  static const noPaperAccount = 'You have no paper account yet';
+  static const noPaperAccountDetail =
+      'Orders are placed from a paper account, on a simulated venue with simulated money.';
+  static const roleCannotTrade = 'Your role can see orders but not place them.';
+  static const openRisk = 'Open the Risk screen';
   static const risk = 'Risk';
   static const riskIntro =
       'Every order is checked by an independent risk service. If it cannot answer, the answer is no.';
@@ -288,6 +370,66 @@ abstract final class Strings {
     api.MandateStatusEnum.EXPIRED => 'Expired',
   };
 
+  static String side(api.Side side) => switch (side) {
+    api.Side.BUY => 'Buy',
+    api.Side.SELL => 'Sell',
+  };
+
+  static String orderType(api.OrderType type) => switch (type) {
+    api.OrderType.MARKET => 'Market',
+    api.OrderType.LIMIT => 'Limit',
+    api.OrderType.STOP => 'Stop',
+    api.OrderType.STOP_LIMIT => 'Stop limit',
+  };
+
+  /// What each order type does, in one sentence.
+  static String orderTypeHelp(api.OrderType type) => switch (type) {
+    api.OrderType.MARKET => 'Trades at once at the prices available. The final price is not known beforehand.',
+    api.OrderType.LIMIT => 'Trades only at your price or a better one. It may not trade at all.',
+    api.OrderType.STOP => 'Waits until the last price reaches your stop price, then trades like a market order.',
+    api.OrderType.STOP_LIMIT => 'Waits until the last price reaches your stop price, then trades like a limit order.',
+  };
+
+  static String timeInForce(api.TimeInForce choice) => switch (choice) {
+    api.TimeInForce.DAY => 'Today only',
+    api.TimeInForce.GTC => 'Until cancelled',
+    api.TimeInForce.IOC => 'At once, cancel the rest',
+    api.TimeInForce.FOK => 'All at once, or not at all',
+  };
+
+  static String orderState(api.OrderState state) => switch (state) {
+    api.OrderState.CREATED => 'Created',
+    api.OrderState.RISK_REJECTED => 'Rejected by risk',
+    api.OrderState.APPROVED => 'Approved',
+    api.OrderState.SUBMITTING => 'Submitting',
+    api.OrderState.ACKNOWLEDGED => 'Acknowledged',
+    api.OrderState.WORKING => 'Working',
+    api.OrderState.PARTIALLY_FILLED => 'Partly filled',
+    api.OrderState.FILLED => 'Filled',
+    api.OrderState.CANCEL_PENDING => 'Cancel pending',
+    api.OrderState.REPLACE_PENDING => 'Change pending',
+    api.OrderState.CANCELED => 'Cancelled',
+    api.OrderState.REJECTED => 'Rejected',
+    api.OrderState.EXPIRED => 'Expired',
+    api.OrderState.UNKNOWN => 'Unknown, being reconciled',
+  };
+
+  static String multipleOf(String step) => 'Must be a multiple of $step.';
+  static String placeSimulated(api.Side side) => 'Place simulated ${Strings.side(side).toLowerCase()} order';
+  static String checkAgainstLimit(String limit, String observed) => 'Limit $limit, this order $observed';
+  static String checksPassed(int count) =>
+      '$count ${count == 1 ? 'check' : 'checks'} passed. Risk checks the order again when you place it.';
+  static String filledOf(String filled, String quantity) => '$filled of $quantity filled';
+  static String fillAt(String quantity, String price) => '$quantity at $price';
+  static String includesFilled(String filled) => 'Includes the $filled already filled.';
+  static String tradingStopped(String reason) => 'Trading is stopped, so new orders are refused. Reason given: $reason';
+
+  /// A code from an error answer, which may be newer than this app.
+  static String reasonCodeText(String code) {
+    final known = api.ReasonCode.fromJson(code);
+    return known == null ? humanise(code) : reasonCode(known);
+  }
+
   static String reasonCode(api.ReasonCode code) => switch (code) {
     api.ReasonCode.OK => 'OK',
     api.ReasonCode.NO_TRADE => 'Not traded',
@@ -358,7 +500,11 @@ abstract final class Strings {
     return currency == null ? wire : '$wire $currency';
   }
 
-  static String money(api.Money? money) => money == null ? noPrice : amount(money.amount, money.currency);
+  /// The exact amount. Only zeros after the second decimal are left out: an average price
+  /// arrives as `100.050000`.
+  static String money(api.Money? money) => money == null
+      ? noPrice
+      : amount(money.amount.replaceFirstMapped(RegExp(r'(\.\d\d\d*?)0+$'), (m) => m[1]!), money.currency);
 
   /// Profit or loss always carries its sign, so it never depends on colour: `+120.50 INR`,
   /// `−80.00 INR`. Zero has no sign. Returns the text and -1, 0 or 1 for the direction.

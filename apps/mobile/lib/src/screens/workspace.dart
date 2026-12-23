@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/backend.dart';
 import '../brand/app_theme.dart';
+import '../orders/order_flow.dart';
 import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
@@ -13,60 +14,71 @@ import 'import_trades.dart';
 import 'markets.dart';
 import 'portfolio.dart';
 import 'risk.dart';
+import 'trade.dart';
 
 /// The signed-in app: the simulated strip, the current section, and the navigation bar.
 ///
 /// Sections are added here as each backend service lands. A section is only listed once it
 /// shows real answers from the server.
 class Workspace extends StatefulWidget {
-  const Workspace({super.key, required this.session, required this.picker});
+  const Workspace({super.key, required this.session, required this.picker, required this.desk});
 
   final SessionController session;
   final TradebookPicker picker;
+  final OrderDesk desk;
 
   @override
   State<Workspace> createState() => _WorkspaceState();
 }
 
 class _WorkspaceState extends State<Workspace> {
+  static const _titles = [Strings.home, Strings.markets, Strings.trade, Strings.portfolio, Strings.more];
+
+  final _tradeSection = GlobalKey<TradeSectionState>();
   int _index = 0;
 
-  /// Raised when an import changed the accounts, so the sections that list them start afresh.
+  /// Raised when an import changed the accounts, so the portfolio starts afresh.
   int _revision = 0;
   String? _portfolioAccount;
 
-  Future<void> _importTrades() async {
-    final result = await Navigator.of(context).push(
-      MaterialPageRoute<ImportOutcome>(
-        builder: (_) => ImportTradesScreen(session: widget.session, picker: widget.picker),
-      ),
-    );
-    if (!mounted || result == null) return;
+  void _go(String section) => setState(() => _index = _titles.indexOf(section));
+
+  void _open(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+
+  void _openRisk() => _open(
+    SectionScreen(
+      title: Strings.risk,
+      session: widget.session,
+      child: RiskSection(session: widget.session),
+    ),
+  );
+
+  Future<void> _tradeInstrument(api.Instrument instrument) async {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    _go(Strings.trade);
+    await _tradeSection.currentState?.newOrder(instrument.instrumentId);
+  }
+
+  void _imported(ImportOutcome result) {
     setState(() {
       _revision++;
       _portfolioAccount = result.accountId;
-      if (result.openPortfolio) _index = _titles.indexOf(Strings.portfolio);
     });
+    if (result.openPortfolio) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      _go(Strings.portfolio);
+    }
   }
-
-  static const _titles = [Strings.home, Strings.markets, Strings.portfolio, Strings.risk, Strings.accounts];
 
   @override
   Widget build(BuildContext context) {
     final session = widget.session;
+    final section = _titles[_index];
     return Scaffold(
       appBar: AppBar(
         leading: const Padding(padding: EdgeInsets.all(12), child: BrandLogo(markOnly: true)),
-        title: Text(_titles[_index]),
-        actions: [
-          EmergencyStopAction(session: session),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: Strings.settings,
-            onPressed: () =>
-                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(session: session))),
-          ),
-        ],
+        title: Text(section),
+        actions: [EmergencyStopAction(session: session)],
         bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
       ),
       body: SafeArea(
@@ -74,10 +86,34 @@ class _WorkspaceState extends State<Workspace> {
           index: _index,
           children: [
             HomeSection(session: session),
-            MarketsSection(session: session),
-            PortfolioSection(key: ValueKey('portfolio-$_revision'), session: session, accountId: _portfolioAccount),
-            RiskSection(key: ValueKey('risk-$_revision'), session: session, active: _titles[_index] == Strings.risk),
-            AccountsSection(key: ValueKey('accounts-$_revision'), session: session, onImport: _importTrades),
+            MarketsSection(session: session, onTrade: _tradeInstrument),
+            TradeSection(
+              key: _tradeSection,
+              session: session,
+              desk: widget.desk,
+              active: section == Strings.trade,
+              onOpenRisk: _openRisk,
+            ),
+            PortfolioSection(
+              key: ValueKey('portfolio-$_revision'),
+              session: session,
+              accountId: _portfolioAccount,
+              active: section == Strings.portfolio,
+            ),
+            _MoreSection(
+              onAccounts: () => _open(AccountsScreen(session: session, picker: widget.picker, onImported: _imported)),
+              onRisk: _openRisk,
+              onSettings: () => _open(
+                SectionScreen(
+                  title: Strings.settings,
+                  session: session,
+                  child: ListenableBuilder(
+                    listenable: session,
+                    builder: (_, _) => SettingsSection(session: session),
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -91,25 +127,91 @@ class _WorkspaceState extends State<Workspace> {
             selectedIcon: Icon(Icons.candlestick_chart),
             label: Strings.markets,
           ),
+          NavigationDestination(icon: Icon(Icons.swap_horiz), label: Strings.trade),
           NavigationDestination(
             icon: Icon(Icons.pie_chart_outline),
             selectedIcon: Icon(Icons.pie_chart),
             label: Strings.portfolio,
           ),
-          NavigationDestination(
-            icon: Icon(Icons.shield_outlined),
-            selectedIcon: Icon(Icons.shield),
-            label: Strings.risk,
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet),
-            label: Strings.accounts,
-          ),
+          NavigationDestination(icon: Icon(Icons.more_horiz), label: Strings.more),
         ],
       ),
     );
   }
+}
+
+/// A section opened on top of the workspace, with the strip and the emergency stop.
+class SectionScreen extends StatelessWidget {
+  const SectionScreen({super.key, required this.title, required this.session, required this.child});
+
+  final String title;
+  final SessionController session;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(title),
+      actions: [EmergencyStopAction(session: session)],
+      bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
+    ),
+    body: SafeArea(child: child),
+  );
+}
+
+/// The sections that do not fit the navigation bar, as on the web app's phone layout.
+class _MoreSection extends StatelessWidget {
+  const _MoreSection({required this.onAccounts, required this.onRisk, required this.onSettings});
+
+  final VoidCallback onAccounts;
+  final VoidCallback onRisk;
+  final VoidCallback onSettings;
+
+  @override
+  Widget build(BuildContext context) => ListView(
+    children: [
+      for (final (icon, label, open) in [
+        (Icons.account_balance_wallet_outlined, Strings.accounts, onAccounts),
+        (Icons.shield_outlined, Strings.risk, onRisk),
+        (Icons.settings_outlined, Strings.settings, onSettings),
+      ])
+        ListTile(leading: Icon(icon), title: Text(label), trailing: const Icon(Icons.chevron_right), onTap: open),
+    ],
+  );
+}
+
+/// The accounts, and importing trades into one of them.
+class AccountsScreen extends StatefulWidget {
+  const AccountsScreen({super.key, required this.session, required this.picker, required this.onImported});
+
+  final SessionController session;
+  final TradebookPicker picker;
+  final ValueChanged<ImportOutcome> onImported;
+
+  @override
+  State<AccountsScreen> createState() => _AccountsScreenState();
+}
+
+class _AccountsScreenState extends State<AccountsScreen> {
+  int _revision = 0;
+
+  Future<void> _importTrades() async {
+    final result = await Navigator.of(context).push(
+      MaterialPageRoute<ImportOutcome>(
+        builder: (_) => ImportTradesScreen(session: widget.session, picker: widget.picker),
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() => _revision++);
+    widget.onImported(result);
+  }
+
+  @override
+  Widget build(BuildContext context) => SectionScreen(
+    title: Strings.accounts,
+    session: widget.session,
+    child: AccountsSection(key: ValueKey(_revision), session: widget.session, onImport: _importTrades),
+  );
 }
 
 class _SectionTitle extends StatelessWidget {
@@ -293,27 +395,6 @@ class _AccountsSectionState extends State<AccountsSection> {
       ),
     );
   }
-}
-
-class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key, required this.session});
-
-  final SessionController session;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text(Strings.settings),
-      actions: [EmergencyStopAction(session: session)],
-      bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
-    ),
-    body: SafeArea(
-      child: ListenableBuilder(
-        listenable: session,
-        builder: (_, _) => SettingsSection(session: session),
-      ),
-    ),
-  );
 }
 
 class SettingsSection extends StatefulWidget {

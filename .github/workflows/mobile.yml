@@ -67,6 +67,7 @@ jobs:
           cache: true
       - run: uv sync --all-packages --frozen
       - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/openapi-generator
       - name: Generate the Dart API client from the contract
         run: uv run python packages/contracts/scripts/generate.py dart
       - name: Brand, format check, analysis and tests

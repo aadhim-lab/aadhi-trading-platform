@@ -7,6 +7,7 @@ import 'package:aadhi_mobile/src/brand/brand.dart';
 import 'package:aadhi_mobile/src/imports/tradebook_picker.dart';
 import 'package:aadhi_mobile/src/session/session_controller.dart';
 import 'package:aadhi_mobile/src/session/stores.dart';
+import 'package:aadhi_mobile/src/strings.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
@@ -22,6 +23,19 @@ Future<void> settle(WidgetTester tester) async {
     if (find.byWidgetPredicate((w) => w is ProgressIndicator).evaluate().isEmpty) break;
   }
   await tester.pumpAndSettle();
+}
+
+/// Opens a section from the navigation bar, or from More when it is listed there.
+Future<void> openSection(WidgetTester tester, String section) async {
+  final tab = find.widgetWithText(NavigationDestination, section);
+  if (tab.evaluate().isEmpty) {
+    await tester.tap(find.widgetWithText(NavigationDestination, Strings.more));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(ListTile, section));
+  } else {
+    await tester.tap(tab);
+  }
+  await settle(tester);
 }
 
 /// The real brand file, so the tests fail if the app and packages/brand ever disagree.
@@ -103,6 +117,14 @@ class FakeServer {
   List<Map<String, dynamic>> decisions = [];
   final _haltByKey = <String, Map<String, dynamic>>{};
 
+  /// The order manager: orders newest first, one per client order ID.
+  List<Map<String, dynamic>> orders = [];
+  Map<String, dynamic> preview = previewJson();
+
+  /// The next order sent is refused by risk; the next request never reaches the server.
+  bool riskRefuses = false;
+  final dropOnce = <String>{};
+
   /// Paths that answer 503.
   Set<String> failing = {};
 
@@ -151,6 +173,7 @@ class FakeServer {
     requests.add(request);
     if (offline) throw http.ClientException('no route to host');
     final path = request.url.path.replaceFirst('/api', '');
+    if (dropOnce.remove('${request.method} $path')) throw http.ClientException('no route to host');
     if (failing.contains(path)) return _problem(503, code: 'DEPENDENCY_UNAVAILABLE');
     final isJson = request.headers['content-type']?.startsWith('application/json') ?? false;
     final body = isJson && request.body.isNotEmpty
@@ -303,6 +326,54 @@ class FakeServer {
         riskPolicy = {...riskPolicyJson(), 'version': version + 1, 'limits': body};
       }
       return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskPolicy!);
+    }
+    if (path.startsWith('/v1/orders')) {
+      if (!authorised) return _problem(401);
+      if (path == '/v1/orders/preview') return _json(200, preview);
+      if (path == '/v1/orders' && request.method == 'POST') {
+        if (key != body['client_order_id']) return _problem(422, code: 'VALIDATION_FAILED');
+        var order = orders.where((o) => (o['intent'] as Map)['client_order_id'] == key).firstOrNull;
+        if (order == null) {
+          order = orderJson(
+            id: 'ord_01jg2m4t6y8a0c2e4g6j8m0p${orders.length + 10}',
+            state: riskRefuses ? 'RISK_REJECTED' : 'WORKING',
+            reasons: riskRefuses ? ['RISK_LIMIT'] : [],
+            terms: body,
+          );
+          orders = [order, ...orders];
+        }
+        if (loseAnswerOnce.remove(path)) throw http.ClientException('connection closed');
+        return _json(202, order);
+      }
+      if (path == '/v1/orders') {
+        final state = request.url.queryParameters['state'];
+        final limit = int.parse(request.url.queryParameters['limit']!);
+        final all = [
+          for (final o in orders)
+            if (state == null || o['state'] == state) o,
+        ];
+        return _json(200, {'items': all.take(limit).toList(), 'next_cursor': all.length > limit ? 'more' : null});
+      }
+      final id = path.split('/')[3];
+      final order = orders.where((o) => o['order_id'] == id).firstOrNull;
+      if (order == null) return _problem(404, code: 'NOT_FOUND');
+      if (path.endsWith('/cancel')) {
+        order['state'] = 'CANCEL_PENDING';
+      } else if (path.endsWith('/replace')) {
+        final next = orderJson(
+          id: 'ord_01jg2m4t6y8a0c2e4g6j8m0p${orders.length + 10}',
+          state: 'WORKING',
+          terms: {
+            ...order['intent'] as Map<String, dynamic>,
+            for (final MapEntry(:key, :value) in body.entries) key: ?value,
+          },
+        );
+        order['state'] = 'CANCELED';
+        orders = [next, ...orders];
+        if (loseAnswerOnce.remove('replace')) throw http.ClientException('connection closed');
+        return _json(202, next);
+      }
+      return _json(path.endsWith('/cancel') ? 202 : 200, order);
     }
     if (path.startsWith('/v1/imports/') && path.endsWith('/confirm')) {
       return authorised ? _json(200, confirmedJob) : _problem(401);
@@ -468,6 +539,94 @@ Map<String, dynamic> riskDecisionJson() => {
   'mode': 'PAPER',
   'simulated': true,
 };
+
+Map<String, dynamic> _costs() => {
+  'currency': 'INR',
+  'brokerage': '3.69',
+  'exchange_fees': '0.73',
+  'taxes': '0.00',
+  'total': '4.42',
+};
+
+Map<String, dynamic> previewJson({
+  bool accepted = true,
+  List<Map<String, dynamic>> failed = const [],
+  List<String> reasons = const [],
+  bool stale = false,
+}) => {
+  'estimated_notional': _inr('24500.00'),
+  'estimated_costs': _costs(),
+  'risk_checks': [
+    ...failed,
+    {'check': 'max_leverage', 'passed': true},
+    {'check': 'max_daily_loss', 'passed': true},
+  ],
+  'would_be_accepted': accepted,
+  'reason_codes': reasons,
+  'quote_stale': stale,
+  'mode': 'PAPER',
+  'simulated': true,
+};
+
+Map<String, dynamic> orderJson({
+  String id = 'ord_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  String state = 'WORKING',
+  List<String> reasons = const [],
+  Map<String, dynamic>? terms,
+  String filled = '0',
+}) {
+  final quantity = terms?['quantity'] as String? ?? '10';
+  return {
+    'order_id': id,
+    'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+    'intent': {
+      'intent_id': 'int_01jg2m4t6y8a0c2e4g6j8m0p2r',
+      'tenant_id': 'ten_01jg2m4t6y8a0c2e4g6j8m0p2r',
+      'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+      'instrument_id': terms?['instrument_id'] ?? relianceId,
+      'side': terms?['side'] ?? 'BUY',
+      'type': terms?['type'] ?? 'LIMIT',
+      'quantity': quantity,
+      'limit_price': terms == null ? '2450.00' : terms['limit_price'],
+      'stop_price': terms?['stop_price'],
+      'time_in_force': terms?['time_in_force'] ?? 'DAY',
+      'client_order_id': terms?['client_order_id'] ?? 'earlier-order-1',
+      'source': 'MANUAL',
+      'mode': 'PAPER',
+      'decision_time': '2026-12-23T10:15:00Z',
+      'expires_at': '2026-12-23T10:16:00Z',
+      'intent_hash': 'a' * 64,
+    },
+    'state': state,
+    'reason_codes': reasons,
+    'filled_quantity': filled,
+    'remaining_quantity': '${int.parse(quantity) - int.parse(filled)}',
+    'average_fill_price': filled == '0' ? null : _inr('2449.95'),
+    'venue': 'PAPER',
+    'fills': [
+      if (filled != '0')
+        {
+          'fill_id': 'fil_01jg2m4t6y8a0c2e4g6j8m0p2r',
+          'order_id': id,
+          'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+          'instrument_id': relianceId,
+          'venue': 'PAPER',
+          'venue_execution_id': 'x-1',
+          'side': 'BUY',
+          'quantity': filled,
+          'price': _inr('2449.95'),
+          'fees': _costs(),
+          'executed_at': '2026-12-23T10:15:02Z',
+          'simulated': true,
+        },
+    ],
+    'created_at': '2026-12-23T10:15:00Z',
+    'updated_at': '2026-12-23T10:15:02Z',
+    'state_sequence': 3,
+    'mode': 'PAPER',
+    'simulated': true,
+  };
+}
 
 const importedAccountId = 'acc_01jg2m4t6y8a0c2e4g6j8m0p2s';
 

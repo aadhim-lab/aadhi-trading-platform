@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/backend.dart';
 import '../brand/app_theme.dart';
+import '../orders/order_flow.dart';
 import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
@@ -15,9 +16,10 @@ import 'emergency_stop.dart';
 ///
 /// Every price names where it came from, and a stale price is marked, never hidden.
 class MarketsSection extends StatefulWidget {
-  const MarketsSection({super.key, required this.session});
+  const MarketsSection({super.key, required this.session, required this.onTrade});
 
   final SessionController session;
+  final ValueChanged<api.Instrument> onTrade;
 
   @override
   State<MarketsSection> createState() => _MarketsSectionState();
@@ -129,7 +131,11 @@ class _MarketsSectionState extends State<MarketsSection> {
                       quote: _quotes[instrument.instrumentId],
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => InstrumentScreen(session: widget.session, instrument: instrument),
+                          builder: (_) => InstrumentScreen(
+                            session: widget.session,
+                            instrument: instrument,
+                            onTrade: widget.onTrade,
+                          ),
                         ),
                       ),
                     ),
@@ -210,10 +216,11 @@ class PriceSourceLabel extends StatelessWidget {
 
 /// One instrument: its latest quote and the rules an order for it must follow.
 class InstrumentScreen extends StatefulWidget {
-  const InstrumentScreen({super.key, required this.session, required this.instrument});
+  const InstrumentScreen({super.key, required this.session, required this.instrument, required this.onTrade});
 
   final SessionController session;
   final api.Instrument instrument;
+  final ValueChanged<api.Instrument> onTrade;
 
   @override
   State<InstrumentScreen> createState() => _InstrumentScreenState();
@@ -287,6 +294,10 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
                 [?instrument.name, instrument.venue, Strings.assetClass(instrument.assetClass)].join(' · '),
                 style: theme.textTheme.bodyMedium,
               ),
+              if (instrument.status == api.InstrumentStatusEnum.ACTIVE && (widget.session.me?.canTrade ?? false)) ...[
+                const SizedBox(height: 12),
+                FilledButton(onPressed: () => widget.onTrade(instrument), child: const Text(Strings.trade)),
+              ],
               const SizedBox(height: 12),
               if (_loading) const LinearProgressIndicator(minHeight: 2),
               if (_failure != null) FailureView(failure: _failure!, onRetry: _load, compact: true),
