@@ -52,6 +52,7 @@ MAX_BARS: Final = 150_000
 MAX_WORK: Final = 1_500_000
 MAX_POINTS: Final = 2_000
 MAX_FILLS: Final = 5_000
+MAX_TRADES: Final = 5_000
 _SECONDS: Final = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 _ACTIVE: Final = ("QUEUED", "RUNNING")
 # The work ceilings keep a run to minutes. A run still unfinished after this long was cut off,
@@ -227,7 +228,10 @@ class BacktestService:
             backtest.assessment = outcome.assessment
             backtest.result_hash = outcome.result_hash(print_)
             backtest.equity_curve_url = f"/v1/backtests/{backtest_id}/equity-curve"
-            curve = {"segment": outcome.segment, "points": outcome.points, "fills": outcome.fills}
+            curve = {
+                "segment": outcome.segment, "points": outcome.points, "fills": outcome.fills,
+                "trades": outcome.trades,
+            }  # fmt: skip
         backtest.finished_at = self._clock()
         self._sequence += 1
         event = new_event("backtest.completed/v1", backtest, producer=SERVICE, correlation_id=backtest_id,
@@ -345,5 +349,53 @@ class BacktestService:
             points=points,
             fills=fills[:MAX_FILLS],
             fills_truncated=len(fills) > MAX_FILLS,
+            simulated=True,
+        )
+
+    async def trades(self, principal: Principal, backtest_id: str) -> models.BacktestTrades:
+        backtest = await self.get(principal, backtest_id)
+        found = await self._trades_of(principal.tenant_id, backtest)
+        if found is None:
+            raise ApiError.conflict("The backtest has no result yet.")
+        if len(found.trades) > MAX_TRADES:
+            found.trades, found.trades_truncated = found.trades[:MAX_TRADES], True
+        return found
+
+    async def trade_evidence(
+        self, tenant_id: str, strategy_version_id: str
+    ) -> models.BacktestTrades | None:
+        """Every trade of the newest walk-forward run of ``strategy_version_id`` that passed
+        the research gate, or None when no run has. For code inside this service that needs
+        tested evidence; a caller cannot supply or alter any of it."""
+        found = await self._store.find_version(tenant_id, strategy_version_id)
+        if found is None:
+            return None
+        for backtest in await self._store.list_backtests(tenant_id, found[0].strategy_id):
+            if (
+                backtest.request.strategy_version_id == strategy_version_id
+                and backtest.status.value == "SUCCEEDED"
+                and backtest.out_of_sample is not None
+                and backtest.assessment is not None
+                and backtest.assessment.verdict is models.BacktestVerdict.PASSES_RESEARCH_GATE
+            ):
+                return await self._trades_of(tenant_id, backtest)
+        return None
+
+    async def _trades_of(self, tenant: str, backtest: models.Backtest) -> models.BacktestTrades | None:  # fmt: skip
+        curve = await self._store.get_curve(tenant, backtest.backtest_id)
+        if curve is None:
+            return None
+        assessment = backtest.assessment
+        return models.BacktestTrades(
+            backtest_id=backtest.backtest_id,
+            strategy_version_id=backtest.request.strategy_version_id,
+            currency=backtest.request.initial_capital.currency,
+            interval=backtest.interval,
+            dataset_hash=backtest.dataset_hash,
+            gate_version=assessment.gate_version if assessment else None,
+            verdict=assessment.verdict if assessment else None,
+            # A run stored before trades were kept has none.
+            trades=list(curve.get("trades", [])),
+            trades_truncated=False,
             simulated=True,
         )
