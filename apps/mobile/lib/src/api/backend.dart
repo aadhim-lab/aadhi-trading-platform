@@ -296,6 +296,16 @@ class Backend {
     }
   }
 
+  /// Today's loss and the fall from the peak against the limits, or null when none were ever set.
+  Future<api.RiskStatus?> riskStatus(String accountId) async {
+    try {
+      return await _signedIn(() => _risk.getRiskStatus(accountId));
+    } on ApiFailure catch (failure) {
+      if (failure.isNotFound) return null;
+      rethrow;
+    }
+  }
+
   /// [version] is the version being replaced, 0 for the first. The server refuses the change
   /// when someone else has changed the limits since.
   Future<api.RiskPolicy> updateRiskPolicy(
@@ -361,6 +371,89 @@ class Backend {
   /// An instrument's fixed facts (symbol, currency, tick and lot size), read once.
   Future<api.Instrument> knownInstrument(String instrumentId) async =>
       _known[instrumentId] ??= await instrument(instrumentId);
+
+  // The person's own lists of instruments and price alerts.
+
+  Future<List<api.Watchlist>> watchlists() async => (await _signedIn(_data.listWatchlists)).items;
+
+  Future<api.Watchlist> watchlist(String watchlistId) => _signedIn(() => _data.getWatchlist(watchlistId));
+
+  Future<api.Watchlist> createWatchlist(String name, List<String> instrumentIds, {required String key}) =>
+      _signedIn(() => _data.createWatchlist(key, api.WatchlistInput(name: name, instrumentIds: instrumentIds)));
+
+  /// Refused when the list changed since [list] was read, instead of losing that change.
+  Future<api.Watchlist> replaceWatchlist(
+    api.Watchlist list, {
+    required String name,
+    required List<String> instrumentIds,
+    required String key,
+  }) => _signedIn(
+    () => _data.replaceWatchlist(
+      list.watchlistId,
+      '"${list.version}"',
+      key,
+      api.WatchlistInput(name: name, instrumentIds: instrumentIds),
+    ),
+  );
+
+  Future<bool> deleteWatchlist(String watchlistId, {required String key}) =>
+      _delete(() => _data.deleteWatchlist(watchlistId, key));
+
+  Future<api.PriceAlertPage> priceAlerts({int limit = 50}) => _signedIn(() => _data.listPriceAlerts(limit: limit));
+
+  /// It informs only, and never places an order.
+  Future<api.PriceAlert> createPriceAlert(api.PriceAlertInput alert, {required String key}) =>
+      _signedIn(() => _data.createPriceAlert(key, alert));
+
+  Future<api.PriceAlert> rearmPriceAlert(String priceAlertId, {required String key}) =>
+      _signedIn(() => _data.rearmPriceAlert(priceAlertId, key));
+
+  Future<bool> deletePriceAlert(String priceAlertId, {required String key}) =>
+      _delete(() => _data.deletePriceAlert(priceAlertId, key));
+
+  /// Something already gone is deleted: an earlier try whose answer was lost did it.
+  Future<bool> _delete(Future<void> Function() request) => _signedIn(() async {
+    try {
+      await request();
+    } on api.ApiException catch (error) {
+      if (error.code != HttpStatus.notFound) rethrow;
+    }
+    return true;
+  });
+
+  // What needs a person's attention.
+
+  /// An alert of a kind this build does not know must not hide the others, a halt least of
+  /// all. It is shown in the server's own words, as a warning.
+  Future<api.AlertPage> alerts({api.AlertStatus? status, int limit = 50}) => _signedIn(() async {
+    final response = await _control.listAlertsWithHttpInfo(status: status, limit: limit);
+    final text = utf8.decode(response.bodyBytes);
+    if (response.statusCode != HttpStatus.ok) throw api.ApiException(response.statusCode, text);
+    final page = jsonDecode(text);
+    if (page case {'items': final List<Object?> items}) {
+      String known(Object? value, List<Object> values, Object otherwise) =>
+          '${values.any((v) => '$v' == value) ? value : otherwise}';
+      for (final item in items.whereType<Map<String, dynamic>>()) {
+        item['kind'] = known(item['kind'], api.AlertKind.values, api.AlertKind.RISK_REJECTED);
+        item['severity'] = known(item['severity'], api.AlertSeverity.values, api.AlertSeverity.WARNING);
+        item['subject_type'] = known(
+          item['subject_type'],
+          api.AlertSubjectTypeEnum.values,
+          api.AlertSubjectTypeEnum.RISK_DECISION,
+        );
+      }
+    }
+    return api.AlertPage.fromJson(page);
+  });
+
+  /// Records that a person has seen it. A halt or an unknown order stays open until it ends.
+  Future<bool> acknowledgeAlert(String alertId, {required String key}) => _signedIn(() async {
+    final response = await _control.acknowledgeAlertWithHttpInfo(alertId, key);
+    if (response.statusCode != HttpStatus.ok) {
+      throw api.ApiException(response.statusCode, utf8.decode(response.bodyBytes));
+    }
+    return true;
+  });
 
   // Orders, on the simulated venue only.
 

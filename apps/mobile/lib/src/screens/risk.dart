@@ -215,6 +215,7 @@ class _AccountRiskState extends State<_AccountRisk> {
       Loader(widget.session, () => widget.session.forAccount(() => read(widget.account.accountId)));
 
   late final _policy = _loader(widget.session.backend.riskPolicy);
+  late final _status = _loader(widget.session.backend.riskStatus);
   late final _mandates = _loader(widget.session.backend.mandates);
   late final _decisions = _loader(widget.session.backend.riskDecisions);
 
@@ -227,17 +228,18 @@ class _AccountRiskState extends State<_AccountRisk> {
   @override
   void dispose() {
     _policy.dispose();
+    _status.dispose();
     _mandates.dispose();
     _decisions.dispose();
     super.dispose();
   }
 
-  Future<void> refresh() => Future.wait([_policy.load(), _mandates.load(), _decisions.load()]);
+  Future<void> refresh() => Future.wait([_status.load(), _policy.load(), _mandates.load(), _decisions.load()]);
 
   Future<void> _open(Widget screen, Loader<Object?> changed) async {
     await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => screen));
     // Read again even when nothing was sent: a refusal often means someone else changed it.
-    if (mounted) await changed.load();
+    if (mounted) await Future.wait([changed.load(), if (changed == _policy) _status.load()]);
   }
 
   /// A person who may approve it themselves goes straight on to review it.
@@ -260,6 +262,12 @@ class _AccountRiskState extends State<_AccountRisk> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        LoaderCard<api.RiskStatus?>(
+          title: Strings.todayAgainstLimits(account.name),
+          simulated: account.simulated,
+          loader: _status,
+          builder: _today,
+        ),
         LoaderCard<api.RiskPolicy?>(title: Strings.limitsFor(account.name), loader: _policy, builder: _limits),
         LoaderCard<List<api.Mandate>>(
           title: Strings.botPermissionsFor(account.name),
@@ -285,6 +293,47 @@ class _AccountRiskState extends State<_AccountRisk> {
               ? const _Empty(Strings.noDecisions)
               : Column(children: [for (final d in decisions) _decision(context, d)]),
         ),
+      ],
+    );
+  }
+
+  /// The same figures the risk check refuses orders by. One that is not known is said to be so.
+  Widget _today(BuildContext context, api.RiskStatus? status) {
+    if (status == null) return const Text(Strings.noLimits);
+    final colors = SemanticColors.of(context);
+    final small = Theme.of(context).textTheme.bodySmall;
+    final fall = status.drawdownPct;
+    final known = status.unknownReason == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: StatusChip(
+            Strings.riskState(status.state),
+            color: switch (status.state) {
+              api.RiskStatusStateEnum.OK => colors.positive,
+              api.RiskStatusStateEnum.REACHED => colors.negative,
+              _ => colors.warning,
+            },
+          ),
+        ),
+        if (status.state != api.RiskStatusStateEnum.OK) Text(Strings.riskStateDetail(status.state)),
+        if (status.unknownReason case final reason?) Text(Strings.riskUnknown(reason)),
+        ValueRow(Strings.dayResult, known ? Strings.signedMoney(status.dayPnl).$1 : Strings.notKnown),
+        ValueRow(
+          Strings.dayLoss,
+          Strings.ofLimit(
+            status.dailyLoss == null ? Strings.notKnown : Strings.money(status.dailyLoss),
+            Strings.money(status.maxDailyLoss),
+          ),
+        ),
+        ValueRow(
+          Strings.fallFromPeak,
+          Strings.ofLimit(fall == null ? Strings.notKnown : '$fall%', '${status.maxDrawdownPct}%'),
+        ),
+        const SizedBox(height: 4),
+        Text(Strings.riskDaySince(status.dayStart, status.timeZone), style: small),
       ],
     );
   }

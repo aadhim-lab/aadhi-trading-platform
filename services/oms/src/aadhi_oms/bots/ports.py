@@ -1,0 +1,87 @@
+"""What the bot runtime reads from other services: the strategy version it runs (research)
+and instruments and candles (data). Every call carries the order manager's own token for
+the bot's tenant. ``Unavailable`` means no answer; the runtime then decides nothing."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Protocol
+
+from aadhi_contracts import models
+from aadhi_contracts.base import ContractModel
+
+from aadhi_oms.orders.ports import Refused, Unavailable, _Client
+
+__all__ = ["HttpPrices", "HttpStrategies", "PricePort", "StrategyPort"]
+
+_PAGE = 500
+_MAX_PAGES = 20
+
+
+class StrategyPort(Protocol):
+    async def version(self, tenant_id: str, strategy_version_id: str) -> models.StrategyVersionDetail | None:  # fmt: skip
+        """The version, or None when the tenant has no such version."""
+        ...
+
+
+class PricePort(Protocol):
+    async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None: ...
+
+    async def candles(
+        self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime
+    ) -> list[models.Candle]:
+        """Candles with ``start <= candle.start < end``."""
+        ...
+
+
+class HttpStrategies(_Client):
+    """Research service: ``GET /v1/strategy-versions/{id}``."""
+
+    async def version(self, tenant_id: str, strategy_version_id: str) -> models.StrategyVersionDetail | None:  # fmt: skip
+        try:
+            body = await self._call(tenant_id, "GET", f"/v1/strategy-versions/{strategy_version_id}")  # fmt: skip
+        except Refused as refused:
+            if refused.status == 404:
+                return None
+            raise Unavailable(f"strategy version: {refused.status}") from refused
+        return _parse(models.StrategyVersionDetail, body)
+
+
+class HttpPrices(_Client):
+    """Data service: instruments and candles."""
+
+    async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
+        try:
+            body = await self._call(tenant_id, "GET", f"/v1/markets/instruments/{instrument_id}")
+        except Refused as refused:
+            if refused.status == 404:
+                return None
+            raise Unavailable(f"instrument: {refused.status}") from refused
+        return _parse(models.Instrument, body)
+
+    async def candles(
+        self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime
+    ) -> list[models.Candle]:
+        params = {
+            "instrument_id": instrument_id, "interval": interval,
+            "from": start.isoformat(), "to": end.isoformat(), "limit": str(_PAGE),
+        }  # fmt: skip
+        found: list[models.Candle] = []
+        for _ in range(_MAX_PAGES):
+            try:
+                body = await self._call(tenant_id, "GET", "/v1/markets/candles", params=params)
+            except Refused as refused:
+                raise Unavailable(f"candles: {refused.status}") from refused
+            page = _parse(models.CandlePage, body)
+            found.extend(page.items)
+            if not page.next_cursor:
+                return found
+            params["cursor"] = page.next_cursor
+        raise Unavailable("candles: too many pages")
+
+
+def _parse[T: ContractModel](model: type[T], data: Any) -> T:
+    try:
+        return model.model_validate(data)
+    except ValueError as exc:
+        raise Unavailable(f"{model.__name__}: unreadable answer") from exc
