@@ -1,0 +1,13 @@
+[Unit]
+Description=Prove that the newest backup can be restored
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/aadhi/server.env
+ExecStart=/opt/aadhi/repo/platform/backup/restore-test.sh
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true
+ProtectHome=true

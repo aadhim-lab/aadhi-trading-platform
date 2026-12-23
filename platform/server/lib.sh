@@ -1,0 +1,44 @@
+# Shared by the server scripts. Sourced, never run.
+# shellcheck shell=bash
+
+AADHI_ETC="${AADHI_ETC:-/etc/aadhi}"
+AADHI_SECRETS_DIR="${AADHI_SECRETS_DIR:-$AADHI_ETC/secrets}"
+AADHI_STATE="${AADHI_STATE:-/var/lib/aadhi}"
+AADHI_REPO="${AADHI_REPO:-/opt/aadhi/repo}"
+# shellcheck disable=SC2034
+AADHI_SERVICES="control data ingress ledger oms passport replay research risk tca"
+export AADHI_SECRETS_DIR
+
+say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+die() { say "ERROR: $*" >&2; exit 1; }
+
+need_root() { [ "$(id -u)" -eq 0 ] || die "run this as root"; }
+
+# The settings of this server that are not secret: the image registry and the contact
+# address for certificates. Written once by the operator (docs/runbooks/first-deploy.md).
+load_server_env() {
+  [ -f "$AADHI_ETC/server.env" ] || die "$AADHI_ETC/server.env is missing (see docs/runbooks/first-deploy.md)"
+  set -a
+  # shellcheck disable=SC1091
+  . "$AADHI_ETC/server.env"
+  set +a
+  : "${AADHI_REGISTRY:?set AADHI_REGISTRY in $AADHI_ETC/server.env}"
+  : "${AADHI_ACME_EMAIL:?set AADHI_ACME_EMAIL in $AADHI_ETC/server.env}"
+}
+
+# The domain has one source: the brand file of the commit being deployed.
+brand_domain() {
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["domain"])' \
+    "$AADHI_REPO/packages/brand/brand.json"
+}
+
+compose() {
+  docker compose --project-directory "$AADHI_REPO/platform/compose" \
+    -f "$AADHI_REPO/platform/compose/docker-compose.server.yml" "$@"
+}
+
+# Run SQL as the database administrator, from standard input, inside the database
+# container. Nothing secret appears on a command line.
+admin_sql() {
+  compose exec -T postgres psql -v ON_ERROR_STOP=1 -q -U aadhi_admin -d aadhi_quant
+}

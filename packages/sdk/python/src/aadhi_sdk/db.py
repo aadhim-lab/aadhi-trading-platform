@@ -19,6 +19,7 @@ import asyncio
 import hashlib
 import os
 import re
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -28,10 +29,11 @@ import psycopg
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from aadhi_sdk.config import secret
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import ID_PATTERN
 
-__all__ = ["Connection", "Database", "database_from_env", "migrate"]
+__all__ = ["Connection", "Database", "database_from_env", "migrate", "migrations_directory"]
 
 Connection = psycopg.AsyncConnection[DictRow]
 
@@ -175,8 +177,9 @@ async def set_tenant(conn: psycopg.AsyncConnection[Any], tenant_id: str) -> None
 
 
 def database_from_env(service: str) -> Database | None:
-    """Database configured from ``AADHI_DATABASE_URL``; None when it is not set."""
-    dsn = os.environ.get("AADHI_DATABASE_URL", "").strip()
+    """Database configured from ``AADHI_DATABASE_URL`` (or the file named by
+    ``AADHI_DATABASE_URL_FILE``); None when it is not set."""
+    dsn = secret("AADHI_DATABASE_URL")
     return Database(dsn, service=service) if dsn else None
 
 
@@ -225,3 +228,42 @@ async def migrate(dsn: str, *, service: str, directory: Path) -> list[str]:
         await conn.execute("SELECT pg_advisory_unlock(hashtext(%s))", [f"migrate:{service}"])
         await conn.commit()
     return applied_now
+
+
+def migrations_directory(service: str) -> Path | None:
+    """Where the service's migrations are: ``AADHI_MIGRATIONS_DIR`` in a container, else
+    ``services/<service>/migrations`` in the repository."""
+    configured = os.environ.get("AADHI_MIGRATIONS_DIR", "").strip()
+    if configured:
+        return Path(configured)
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / "services" / service / "migrations"
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m aadhi_sdk.db migrate <service>``: what a deployment runs before it starts
+    a service. Exits non-zero on any problem, so the service does not start on a half-made
+    schema."""
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 2 or args[0] != "migrate" or not _SERVICE.match(args[1]):
+        sys.stderr.write("usage: python -m aadhi_sdk.db migrate <service>\n")
+        return 2
+    service = args[1]
+    dsn = secret("AADHI_DATABASE_URL")
+    if not dsn:
+        sys.stderr.write("AADHI_DATABASE_URL is not set\n")
+        return 2
+    directory = migrations_directory(service)
+    if directory is None or not directory.is_dir():
+        sys.stderr.write(f"no migrations folder for {service}\n")
+        return 2
+    applied = asyncio.run(migrate(dsn, service=service, directory=directory))
+    sys.stdout.write(f"{service}: applied {', '.join(applied) or 'nothing new'}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
