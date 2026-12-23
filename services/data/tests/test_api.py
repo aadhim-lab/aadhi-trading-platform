@@ -19,29 +19,11 @@ from fastapi.testclient import TestClient
 pytestmark = [pytest.mark.req("V3-13.02", "V3-07.04"), pytest.mark.at("AT-01", "AT-03", "AT-05")]
 
 
-def internal_instrument() -> models.Instrument:
-    return models.Instrument.model_validate(
-        {
-            "instrument_id": new_id("instrument"),
-            "symbol": "BTCINR",
-            "venue": "COINDCX",
-            "asset_class": "CRYPTO_SPOT",
-            "base_currency": "BTC",
-            "quote_currency": "INR",
-            "tick_size": "1",
-            "lot_size": "0.00001",
-            "calendar": "24x7",
-            "status": "ACTIVE",
-            "data_source": "EXCHANGE_PUBLIC_INTERNAL",
-        }
-    )
-
-
 @pytest.fixture
 def world(clock: Any, verifier: Any) -> dict[str, Any]:
     master = load_seed()
-    internal = internal_instrument()
-    master.add(internal)
+    internal = master.by_symbol("COINDCX", "BTCINR")
+    assert internal is not None
     feed = FaultyFeed(SyntheticFeed(master, clock=clock))
     app = create_app(
         token_verifier=verifier, master=master, clock=clock,
@@ -126,7 +108,8 @@ def test_exchange_prices_are_hidden_from_everyone_but_our_testers(
         assert hidden.json()["title"] == missing.json()["title"]  # indistinguishable
         assert client.get(url, headers=tester).status_code == 200
     listed = client.get("/v1/markets/instruments?venue=COINDCX", headers=tester).json()
-    assert [i["instrument_id"] for i in listed["items"]] == [internal]
+    assert internal in [i["instrument_id"] for i in listed["items"]] and len(listed["items"]) == 6
+    assert {i["data_source"] for i in listed["items"]} == {"EXCHANGE_PUBLIC_INTERNAL"}
 
 
 def test_quotes_carry_a_freshness_flag_and_their_source(
