@@ -46,3 +46,11 @@ scenarios:
     evidence: external
     due: later
     needs: "An independent security review"
+  - id: AT-17.11
+    proves: "A bot runs on the server without anyone signed in, stays in its mandate, and each of its orders can be followed to the ledger"
+    evidence: automated
+    due: beta
+  - id: AT-17.12
+    proves: "A halt, a lost service, a restart or a revoked mandate never makes a bot order more, and only a person starts it again"
+    evidence: automated
+    due: beta

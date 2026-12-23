@@ -33,6 +33,7 @@ def _curve_text(curve: dict[str, Any]) -> str:
             "segment": curve["segment"],
             "points": [point.model_dump(mode="json", by_alias=True) for point in curve["points"]],
             "fills": [fill.model_dump(mode="json", by_alias=True) for fill in curve["fills"]],
+            "trades": [t.model_dump(mode="json", by_alias=True) for t in curve.get("trades", [])],
         }
     )
 
@@ -212,6 +213,7 @@ class PostgresResearchStore:
             "segment": stored["segment"],
             "points": [models.EquityPoint.model_validate(point) for point in stored["points"]],
             "fills": [models.BacktestFill.model_validate(fill) for fill in stored["fills"]],
+            "trades": [models.BacktestTrade.model_validate(t) for t in stored.get("trades", [])],
         }
 
     async def list_backtests(
