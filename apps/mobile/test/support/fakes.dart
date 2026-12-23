@@ -37,6 +37,9 @@ Future<void> openSection(WidgetTester tester, String section) async {
     final entry = find.widgetWithText(ListTile, section);
     final list = find.ancestor(of: find.byType(ListTile), matching: find.byType(Scrollable)).first;
     await tester.scrollUntilVisible(entry, 100, scrollable: list);
+    // The last entry may be only half in sight, where a tap would miss it.
+    await tester.ensureVisible(entry);
+    await tester.pump();
     await tester.tap(entry);
   } else {
     await tester.tap(tab);

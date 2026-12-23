@@ -76,6 +76,7 @@ class Backend {
     _research = api.ResearchApi(_client);
     _tca = api.TcaApi(_client);
     _replay = api.ReplayApi(_client);
+    _assistant = api.AssistantApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -90,6 +91,7 @@ class Backend {
   late final api.ResearchApi _research;
   late final api.TcaApi _tca;
   late final api.ReplayApi _replay;
+  late final api.AssistantApi _assistant;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -580,6 +582,18 @@ class Backend {
   );
 
   Future<api.ScenarioJob> replay(String replayId) => _signedIn(() => _replay.getReplay(replayId));
+
+  // The assistant: statements about records, each with its sources. It changes nothing.
+
+  /// Reading the records and writing the answer can take half a minute.
+  static const assistantTimeout = Duration(minutes: 1);
+
+  Future<api.AssistantAgentList> assistantAgents() => _signedIn(_assistant.listAssistantAgents);
+
+  Future<api.AssistantRun> askAssistant(api.AssistantRunRequest request, {required String key}) =>
+      _signedIn(() => _assistant.createAssistantRun(key, request), limit: assistantTimeout);
+
+  Future<api.AssistantUsage> assistantUsage() => _signedIn(_assistant.getAssistantUsage);
 
   // Reports: files of trades, gains and the ledger.
 
