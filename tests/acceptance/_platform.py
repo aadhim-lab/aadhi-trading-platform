@@ -590,6 +590,7 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
         "ingress": relay("ingress", import_db, ingress_main.OUTBOX),
         "oms": relay("oms", order_db, ORDER_OUTBOX),
         "risk": relay("risk", risk_db, RISK_OUTBOX),
+        "ledger": relay("ledger", book.database, OutboxTable(order_by="seq")),
     }
     try:
         yield p
@@ -1186,6 +1187,12 @@ class Workspace:
         """The halts of the step before reached the alert list through the real relay."""
         p, who = self.platform, self.manager
         await p.deliver()
+        # What an open app is told about: every result this workspace produced so far.
+        assert {
+            body["events"][0]["event_type"] for _, body in p.deliveries["control"]
+            if body["events"][0]["tenant_id"] == self.tenant_id
+        } >= {"order.state/v1", "trade.fill/v1", "ledger.posted/v1", "risk.decision/v1", "risk.halt/v1"}  # fmt: skip
+        await p.call("createStreamTicket", who)
         found = (await p.call("listAlerts", who))["items"]
         halts = {a["status"]: a["alert_id"] for a in found if a["kind"] == "HALT"}
         assert set(halts) == {"OPEN", "RESOLVED"}, found

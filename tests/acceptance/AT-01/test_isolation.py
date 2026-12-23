@@ -74,7 +74,7 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
     # About oneself, or about nothing anyone in the workspace may not know. Lists are
     # filtered to what the person may see: here they must come back without the accounts.
     everyone = {
-        "getMe", "getTenant", "listSessions", "changePassword",
+        "getMe", "getTenant", "createStreamTicket", "listSessions", "changePassword",
         "listAccounts", "listConnectors", "listInstruments", "getInstrument", "getQuotes", "getCandles",
         "registerInstruments", "listReports",
         # Watchlists and price alerts belong to the person. Someone else's answers 404.
