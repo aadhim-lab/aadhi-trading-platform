@@ -15,6 +15,7 @@ permission tests send those same requests again as somebody else.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import itertools
@@ -194,6 +195,7 @@ class Platform:
         """What was sent to each service's event intake: the bearer token used, and the body."""
         self.record: list[Sent] | None = None
         self.down: set[str] = set()
+        self._delivering = asyncio.Lock()
         self.assistant_requests: list[tuple[str, str, str]] = []
         """Services nobody can reach at the moment."""
 
@@ -348,7 +350,12 @@ class Platform:
 
     async def deliver(self) -> int:
         """One pass of the order manager's worker and of every relay, as the running
-        services make continuously."""
+        services make continuously. A relay skips the events another pass holds, so a pass
+        waits for the one under way: whatever was stored before the call is delivered after."""
+        async with self._delivering:
+            return await self._deliver()
+
+    async def _deliver(self) -> int:
         await self.work()
         published = 0
         for name, relay in self.relays.items():
