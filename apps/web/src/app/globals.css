@@ -122,6 +122,8 @@
   }
   body {
     min-height: 100dvh;
+    /* Keeps the page clear of a phone's status bar and camera. Zero on every other screen. */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   }
   /* One visible focus ring everywhere, for keyboard users. */
   :focus-visible {
@@ -164,4 +166,17 @@
 }
 :root[data-theme="dark"] .logo-dark {
   display: block;
+}
+
+/*
+ * An iPhone zooms the page when a field with text below 16px is touched. Screens that are
+ * touched keep 16px at every width, also when the phone is held sideways. This stands outside
+ * the layers so that it wins over the size a field sets for itself.
+ */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 1rem;
+  }
 }
