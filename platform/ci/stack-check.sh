@@ -55,7 +55,7 @@ mkdir -p "$ORIGIN"
 git -c safe.directory='*' -C "$SOURCE" archive HEAD | tar -x -C "$ORIGIN"
 sed -i -E "s/(\"domain\": *\")[^\"]*\"/\1$DOMAIN\"/" "$ORIGIN/packages/brand/brand.json"
 grep -q "\"$DOMAIN\"" "$ORIGIN/packages/brand/brand.json" || die "could not set the domain"
-# On some of the pipeline's machines a program of GitHub's own listens on 127.0.0.2:443, so
+# On some of the pipeline's machines a program of GitHub's own listens on port 443 of a loopback address, so
 # nothing can take port 443 on every address. This copy listens on 127.0.0.1 alone.
 server_file="$ORIGIN/platform/compose/docker-compose.server.yml"
 sed -i -E 's/^( *- ")(80:80"|443:443"|443:443\/udp")$/\1127.0.0.1:\2/' "$server_file"
