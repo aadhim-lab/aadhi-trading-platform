@@ -30,6 +30,7 @@ import {
 } from "@/lib/queries";
 import { canBuildStrategies, canSetLimits, canTrade } from "@/lib/roles";
 import { readWeights, readableSummary, type Spec } from "@/lib/spec";
+import { EvaluationsCard } from "./evaluations";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
 import { BackToStrategies, SpecForm } from "./strategy-builder";
@@ -161,6 +162,11 @@ export function StrategyScreen({ strategyId }: { strategyId: string }) {
             title="The rules"
             aside={
               <>
+                {data.versions.length > 1 ? (
+                  <Link href={`/strategies/${data.strategy_id}/compare`} className={buttonClass("secondary", "sm")}>
+                    Compare versions
+                  </Link>
+                ) : null}
                 {mayBuild ? (
                   <Button size="sm" onClick={() => setOpen("change")}>
                     Change
@@ -187,6 +193,7 @@ export function StrategyScreen({ strategyId }: { strategyId: string }) {
             ) : null}
           </Card>
           <BacktestsCard strategy={data} />
+          <EvaluationsCard strategy={data} mayPlan={mayBuild} />
         </div>
         {mayBuild ? (
           <Card title="Test on past prices">
@@ -339,8 +346,8 @@ function BacktestsCard({ strategy }: { strategy: Strategy }) {
 }
 
 /** Midnight UTC at the start of a day, as the date fields give it. */
-const dayStart = (day: string) => `${day}T00:00:00Z`;
-function daysAgo(days: number): string {
+export const dayStart = (day: string) => `${day}T00:00:00Z`;
+export function daysAgo(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 }
 
