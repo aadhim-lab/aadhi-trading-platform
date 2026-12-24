@@ -49,6 +49,7 @@ __all__ = [
     "compare",
     "digest",
     "expected_cash",
+    "expected_margined_cash",
     "expected_position",
     "finding",
 ]
@@ -84,6 +85,9 @@ class Evidence:
     """Quantity of the position record; None when the ledger has none for the instrument."""
     cash_posted: Decimal | None
     """Net cash posted for ``fills`` (money in is positive); None when a fill has no posting."""
+    cash_expected: Decimal | None = None
+    """Set for a future (``expected_margined_cash``): what every trade and settlement of the
+    instrument should have moved in all. ``cash_posted`` is then the instrument's total."""
 
 
 def expected_position(trades: Sequence[book.Trade], actions: Sequence[book.Action]) -> Decimal:
@@ -96,7 +100,9 @@ def expected_position(trades: Sequence[book.Trade], actions: Sequence[book.Actio
         nonlocal total
         while pending and (until is None or pending[0].effective_at <= until):
             action = pending.pop(0)
-            if action.type is not book.ActionType.DIVIDEND and total != 0:
+            if action.type is book.ActionType.SETTLEMENT:
+                total = _ZERO  # the contract ended: whatever was open was closed
+            elif action.type in (book.ActionType.SPLIT, book.ActionType.BONUS) and total != 0:
                 whole, _ = book.scaled(abs(total), action)
                 total = whole if total > 0 else -whole
 
@@ -115,6 +121,20 @@ def expected_cash(fills: Sequence[TradeRecord]) -> Decimal:
         total += value if fill.side is models.Side.SELL else -value
         total -= sum((amount for _, amount in fill.fees), _ZERO)
     return total
+
+
+def expected_margined_cash(
+    trades: Sequence[TradeRecord], carried: Decimal, settlement_charges: Decimal = _ZERO
+) -> Decimal:
+    """What every trade of a future in force should have moved, in all.
+
+    A future's value is never paid; only differences in its price are. So over the whole
+    instrument the cash moved is the value sold less the value bought, plus what the open
+    position is carried at (``carried``: positive for a bought position, negative for a
+    sold one, zero once the contract is closed or settled), less the fees. The daily
+    settlements, the closing differences and the final settlement together must come to
+    exactly this, whichever days were settled and in whatever order trades arrived."""
+    return expected_cash(trades) + carried - settlement_charges
 
 
 def _check(name: str, expected: Decimal, found: Decimal | None, detail: str) -> dict[str, Any]:
@@ -172,12 +192,18 @@ def compare(
         if found_position is not None
         else "The ledger has trades in the instrument but no position.",
     )  # fmt: skip
-    cash = _check(
-        "CASH", expected_cash(evidence.fills), evidence.cash_posted,
-        "The cash posted for the order's fills is not their value and fees."
-        if evidence.cash_posted is not None
-        else "A fill of this order has no posting.",
-    )  # fmt: skip
+    if evidence.cash_expected is not None:
+        cash = _check(
+            "CASH", evidence.cash_expected, evidence.cash_posted,
+            "The cash posted for this future is not the differences in its price and its fees.",
+        )  # fmt: skip
+    else:
+        cash = _check(
+            "CASH", expected_cash(evidence.fills), evidence.cash_posted,
+            "The cash posted for the order's fills is not their value and fees."
+            if evidence.cash_posted is not None
+            else "A fill of this order has no posting.",
+        )  # fmt: skip
     return [fill, position, cash]
 
 
