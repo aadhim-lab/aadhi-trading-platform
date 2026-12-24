@@ -95,4 +95,4 @@ jobs:
           gh release create "android-build-${{ github.run_number }}" --draft --target "$GITHUB_SHA" \
             --title "Unsigned Android build ${{ github.run_number }}" \
             --notes "Not signed, so no phone installs it. See apps/mobile/README.md." \
-            unsigned.apk start-check/screen.png start-check/screen.xml
+            unsigned.apk start-check/screen.xml
