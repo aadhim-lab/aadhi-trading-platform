@@ -440,8 +440,8 @@ abstract final class Strings {
   static const alertsUnknown = 'Alerts could not be read';
   static String alertsUnseen(int count) => count == 0 ? alerts : 'Alerts, $count not seen yet';
   static const alertsIntro =
-      'Halts, orders whose outcome is not known, and refused orders. A halt or an unknown order stays open until it '
-      'ends, even after someone has seen it.';
+      'Halts, orders whose outcome is not known, refused orders, and prices you asked to watch. A halt or an unknown '
+      'order stays open until it ends, even after someone has seen it.';
   static const alertsOpen = 'Open';
   static const alertsAll = 'All';
   static const noOpenAlerts = 'Nothing needs attention';
@@ -449,6 +449,10 @@ abstract final class Strings {
   static const critical = 'Critical';
   static const warning = 'Warning';
   static const alertOver = 'Over';
+  static const seePriceAlerts = 'See your price alerts';
+  static const pricesReached = 'Prices reached';
+  static const noNewPriceReached = 'No new price reached.';
+  static const noPriceReached = 'None of the prices you watch was reached yet.';
   static const markSeen = 'Mark as seen';
   static const seeRisk = 'See risk';
   static String alertRepeated(int times, DateTime first, DateTime last) =>
@@ -1408,6 +1412,38 @@ abstract final class Strings {
         api.AssistantWithheldReason.UNKNOWN_AGENT => 'named a helper that does not exist',
         api.AssistantWithheldReason.TOO_MANY => 'more than one answer may hold',
       }}.';
+
+  // What may be traded, and how much was used.
+
+  static const eligibility = 'What may be traded';
+  static const eligibilityIntro =
+      'What this platform permits for each kind of market. Orders are refused by the same table.';
+  static const notLegalAdvice =
+      'No lawyer has confirmed this table. It says what the platform permits, not what the law allows, and it is '
+      'not legal advice.';
+  static const permitted = 'Permitted here';
+  static const legallyUnconfirmed = 'Not legally confirmed';
+  static const needsConfirming = 'Still to be confirmed or approved:';
+  static String permittedWays(int allowed, int all) =>
+      allowed == 0 ? 'Not permitted here' : 'Permitted here in $allowed of $all ways';
+  static String tableVersion(int version) => 'Version $version of the table';
+  static String priceKind(api.PriceKind kind) => switch (kind) {
+    api.PriceKind.GENERATED => 'generated prices',
+    api.PriceKind.REAL => 'real prices',
+  };
+
+  static const usage = 'Usage';
+  static const usageIntro =
+      'How much this workspace used. These are counts, not charges: there are no plans or prices.';
+  static const nothingCounted = 'Nothing was counted in this period.';
+  static String lastDays(int days) => 'Last $days days';
+  static String usagePeriod(DateTime from, DateTime to) => '${day(from)} to ${day(to)}, days in UTC';
+  static String usageMeter(api.UsageMeter meter) => switch (meter) {
+    api.UsageMeter.ORDER_CHECKS => 'Orders checked by risk',
+    api.UsageMeter.FILLS => 'Simulated fills',
+    api.UsageMeter.BACKTESTS => 'Finished tests on past prices',
+    api.UsageMeter.IMPORTS => 'Trade files booked',
+  };
 
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {

@@ -37,7 +37,7 @@ from aadhi_research.strategy.spec import (
     with_parameters,
 )
 
-__all__ = ["MIN_BARS_PER_WINDOW", "BacktestError", "Inputs", "Outcome", "dataset_hash", "execute", "planned_work"]  # fmt: skip
+__all__ = ["MIN_BARS_PER_WINDOW", "BacktestError", "Inputs", "Outcome", "dataset_hash", "evaluate", "execute", "planned_work"]  # fmt: skip
 
 MIN_BARS_PER_WINDOW = 20
 STRESS_FACTOR = Decimal(2)
@@ -303,6 +303,31 @@ def execute(inputs: Inputs) -> Outcome:
             for trade in round_trips(test, fold=record.fold, sample="OUT")
         ],
     )  # fmt: skip
+
+
+def evaluate(
+    inputs: Inputs, trade_from: datetime, *, buy_and_hold: bool
+) -> tuple[models.BacktestMetrics, RunResult]:
+    """One run of the specification exactly as frozen, trading from ``trade_from`` only.
+
+    Bars before ``trade_from`` warm the indicators up and are never traded. Nothing is
+    tuned: this is the single look at held-out data that a locked evaluation allows.
+    """
+    runner = _Runner(inputs)
+    try:
+        build_strategy(inputs.spec, runner.ids)
+    except ValueError as error:
+        raise BacktestError(str(error).capitalize() + ".") from None
+    if not any(at >= trade_from for at in runner.timeline):
+        raise BacktestError("There is no price history in the held-out period.")
+    kwargs: dict[str, Any] = {"cash": inputs.initial_capital, "trade_from": trade_from, "end": inputs.end}  # fmt: skip
+    main = runner.strategy_run({}, inputs.cost, **kwargs)
+    figures = runner.metrics(
+        [main], initial=inputs.initial_capital, start=trade_from, end=inputs.end,
+        stressed=[runner.strategy_run({}, runner.stress_cost, **kwargs)],
+        baseline=runner.baseline_run(**kwargs) if buy_and_hold else None,
+    )  # fmt: skip
+    return figures, main
 
 
 def fingerprint(

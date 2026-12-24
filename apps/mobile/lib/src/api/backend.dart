@@ -220,6 +220,12 @@ class Backend {
   Future<api.AuditEventPage> auditEvents({String? action, int limit = 50}) =>
       _signedIn(() => _control.listAuditEvents(action: action, limit: limit));
 
+  /// Counts per day, both days included. For administrators and oversight roles.
+  Future<api.Usage> usage(DateTime from, DateTime to) => _signedIn(() => _control.getUsage(from, to));
+
+  /// What the platform permits and why not: the table the risk engine refuses by.
+  Future<api.EligibilityMatrix> eligibility() => _signedIn(_control.getEligibility);
+
   /// Checks every record's hash against the one before it.
   Future<api.AuditIntegrity> auditIntegrity() => _signedIn(_control.verifyAuditTrail, limit: uploadTimeout);
 
@@ -470,6 +476,13 @@ class Backend {
     }
     return true;
   });
+
+  /// Prices this person asked to watch that were reached. Nobody else sees them.
+  Future<api.PriceNoticePage> priceNotices({api.AlertStatus? status, int limit = 50}) =>
+      _signedIn(() => _control.listPriceNotices(status: status, limit: limit));
+
+  Future<api.PriceNotice> acknowledgePriceNotice(String noticeId, {required String key}) =>
+      _signedIn(() => _control.acknowledgePriceNotice(noticeId, key));
 
   // Orders, on the simulated venue only.
 

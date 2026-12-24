@@ -11,8 +11,10 @@ import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
 import 'orders.dart';
+import 'price_alerts.dart';
 
-/// The bell in the workspace's app bar, with how many open alerts nobody has marked as seen.
+/// The bell in the workspace's app bar, with how many open alerts nobody has marked as seen and
+/// how many watched prices were reached.
 /// When the server cannot say, the bell says that instead of showing none.
 class AlertsAction extends StatefulWidget {
   const AlertsAction({super.key, required this.session, required this.onOpen});
@@ -27,40 +29,44 @@ class AlertsAction extends StatefulWidget {
 }
 
 class _AlertsActionState extends State<AlertsAction> {
-  late final _alerts = Loader(
-    widget.session,
-    () => widget.session.backend.alerts(status: api.AlertStatus.OPEN, limit: 1),
-  );
+  late final _unseen = Loader(widget.session, () async {
+    final backend = widget.session.backend;
+    final counts = await Future.wait([
+      backend.alerts(status: api.AlertStatus.OPEN, limit: 1).then((page) => page.unacknowledgedCount),
+      backend.priceNotices(status: api.AlertStatus.OPEN, limit: 1).then((page) => page.unacknowledgedCount),
+    ]);
+    return counts[0] + counts[1];
+  });
   late final ForegroundTimer _timer;
   late final VoidCallback _stopListening;
 
   @override
   void initState() {
     super.initState();
-    _alerts.load();
-    _timer = ForegroundTimer(const Duration(seconds: 30), _alerts.load);
-    _stopListening = widget.session.live.listen({api.StreamTopic.alerts}, _alerts.load);
+    _unseen.load();
+    _timer = ForegroundTimer(const Duration(seconds: 30), _unseen.load);
+    _stopListening = widget.session.live.listen({api.StreamTopic.alerts}, _unseen.load);
   }
 
   @override
   void dispose() {
     _stopListening();
     _timer.dispose();
-    _alerts.dispose();
+    _unseen.dispose();
     super.dispose();
   }
 
   Future<void> _open() async {
     await widget.onOpen();
-    if (mounted) await _alerts.load();
+    if (mounted) await _unseen.load();
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _alerts,
+    listenable: _unseen,
     builder: (context, _) {
-      final unknown = _alerts.failure != null;
-      final unseen = _alerts.value?.$1.unacknowledgedCount ?? 0;
+      final unknown = _unseen.failure != null;
+      final unseen = _unseen.value?.$1 ?? 0;
       return IconButton(
         tooltip: unknown ? Strings.alertsUnknown : Strings.alertsUnseen(unseen),
         onPressed: _open,
@@ -74,7 +80,8 @@ class _AlertsActionState extends State<AlertsAction> {
   );
 }
 
-/// What needs a person's attention: halts, orders with an unknown outcome, and refusals.
+/// What needs a person's attention: halts, orders with an unknown outcome and refusals. After
+/// them, the prices the person asked to watch.
 class AlertsSection extends StatefulWidget {
   const AlertsSection({super.key, required this.session, required this.onOpenRisk});
 
@@ -94,6 +101,10 @@ class _AlertsSectionState extends State<AlertsSection> {
     widget.session,
     () => widget.session.backend.alerts(status: _all ? null : api.AlertStatus.OPEN, limit: _limit),
   );
+  late final _prices = Loader(
+    widget.session,
+    () => widget.session.backend.priceNotices(status: _all ? null : api.AlertStatus.OPEN),
+  );
   late final _seen = Submission(widget.session);
   late final ForegroundTimer _timer;
   late final VoidCallback _stopListening;
@@ -101,9 +112,9 @@ class _AlertsSectionState extends State<AlertsSection> {
   @override
   void initState() {
     super.initState();
-    _alerts.load();
-    _timer = ForegroundTimer(const Duration(seconds: 30), _alerts.load);
-    _stopListening = widget.session.live.listen({api.StreamTopic.alerts}, _alerts.load);
+    _load();
+    _timer = ForegroundTimer(const Duration(seconds: 30), _load);
+    _stopListening = widget.session.live.listen({api.StreamTopic.alerts}, _load);
   }
 
   @override
@@ -112,23 +123,31 @@ class _AlertsSectionState extends State<AlertsSection> {
     _timer.dispose();
     _seen.dispose();
     _alerts.dispose();
+    _prices.dispose();
     super.dispose();
   }
+
+  Future<void> _load() => Future.wait([_alerts.load(), _prices.load()]);
 
   Future<void> _acknowledge(String alertId) async {
     await _seen.send(alertId, (key) => widget.session.backend.acknowledgeAlert(alertId, key: key));
     if (mounted) await _alerts.load();
   }
 
+  Future<void> _acknowledgePrice(String noticeId) async {
+    await _seen.send(noticeId, (key) => widget.session.backend.acknowledgePriceNotice(noticeId, key: key));
+    if (mounted) await _prices.load();
+  }
+
   void _show({required bool all}) {
     setState(() => _all = all);
     _limit = _page;
-    _alerts.load();
+    _load();
   }
 
   @override
   Widget build(BuildContext context) => RefreshIndicator(
-    onRefresh: _alerts.load,
+    onRefresh: _load,
     child: SingleChildScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
@@ -174,9 +193,58 @@ class _AlertsSectionState extends State<AlertsSection> {
               ],
             ),
           ),
+          LoaderCard<api.PriceNoticePage>(
+            title: Strings.pricesReached,
+            loader: _prices,
+            builder: (context, page) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (page.items.isEmpty) Text(_all ? Strings.noPriceReached : Strings.noNewPriceReached),
+                for (final notice in page.items) _price(context, notice),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    onPressed: () =>
+                        Navigator.of(context)
+                            .push(MaterialPageRoute<void>(builder: (_) => PriceAlertsScreen(session: widget.session))),
+                    child: const Text(Strings.seePriceAlerts),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     ),
+  );
+
+  Widget _price(BuildContext context, api.PriceNotice notice) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(notice.title, style: Theme.of(context).textTheme.titleSmall),
+          if (notice.simulated) ...[const SizedBox(height: 4), const SimulatedBadge()],
+          const SizedBox(height: 4),
+          Text(notice.detail),
+          Text(_when(notice.occurrences, notice.firstAt, notice.lastAt), style: small),
+          if (notice.acknowledgedAt != null)
+            Text(Strings.alertSeen(notice.acknowledgedAt!), style: small)
+          else
+            _markSeen(() => _acknowledgePrice(notice.noticeId)),
+        ],
+      ),
+    );
+  }
+
+  static String _when(int times, DateTime first, DateTime last) =>
+      times > 1 ? Strings.alertRepeated(times, first, last) : Strings.moment(first);
+
+  Widget _markSeen(VoidCallback mark) => ListenableBuilder(
+    listenable: _seen,
+    builder: (context, _) => TextButton(onPressed: _seen.busy ? null : mark, child: const Text(Strings.markSeen)),
   );
 
   Widget _alert(BuildContext context, api.Alert alert) {
@@ -204,12 +272,7 @@ class _AlertsSectionState extends State<AlertsSection> {
           ),
           const SizedBox(height: 4),
           Text(alert.detail),
-          Text(
-            alert.occurrences > 1
-                ? Strings.alertRepeated(alert.occurrences, alert.firstAt, alert.lastAt)
-                : Strings.moment(alert.firstAt),
-            style: small,
-          ),
+          Text(_when(alert.occurrences, alert.firstAt, alert.lastAt), style: small),
           if (alert.resolvedAt != null) Text(Strings.alertEnded(alert.resolvedAt!), style: small),
           if (alert.acknowledgedAt != null) Text(Strings.alertSeen(alert.acknowledgedAt!), style: small),
           Wrap(
@@ -226,14 +289,7 @@ class _AlertsSectionState extends State<AlertsSection> {
                 )
               else
                 TextButton(onPressed: widget.onOpenRisk, child: const Text(Strings.seeRisk)),
-              if (open && alert.acknowledgedAt == null)
-                ListenableBuilder(
-                  listenable: _seen,
-                  builder: (context, _) => TextButton(
-                    onPressed: _seen.busy ? null : () => _acknowledge(alert.alertId),
-                    child: const Text(Strings.markSeen),
-                  ),
-                ),
+              if (open && alert.acknowledgedAt == null) _markSeen(() => _acknowledge(alert.alertId)),
             ],
           ),
         ],

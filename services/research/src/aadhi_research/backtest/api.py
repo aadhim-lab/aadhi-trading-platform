@@ -9,6 +9,7 @@ from aadhi_contracts.base import IdStr
 from aadhi_sdk.auth import CurrentPrincipal
 from fastapi import APIRouter, BackgroundTasks, Query, Request
 
+from aadhi_research.backtest.evaluation import EvaluationService
 from aadhi_research.backtest.service import BacktestService
 
 __all__ = ["build_router"]
@@ -23,7 +24,7 @@ def _token(request: Request) -> str:
     return request.headers.get("authorization", "").partition(" ")[2].strip()
 
 
-def build_router(service: BacktestService) -> APIRouter:
+def build_router(service: BacktestService, evaluations: EvaluationService) -> APIRouter:
     router = APIRouter(tags=["backtests"])
 
     @router.get("/v1/cost-models", response_model=models.CostModelList, operation_id="listCostModels")  # fmt: skip
@@ -64,5 +65,33 @@ def build_router(service: BacktestService) -> APIRouter:
     )  # fmt: skip
     async def get_backtest_trades(principal: CurrentPrincipal, backtest_id: IdStr) -> models.BacktestTrades:  # fmt: skip
         return await service.trades(principal, backtest_id)
+
+    @router.get(
+        "/v1/research/evaluations", response_model=models.ExperimentResultPage,
+        operation_id="listEvaluations",
+    )  # fmt: skip
+    async def list_evaluations(
+        principal: CurrentPrincipal, strategy_id: IdStr | None = None, cursor: Cursor = None, limit: Limit = 50
+    ) -> models.ExperimentResultPage:  # fmt: skip
+        return await evaluations.list(principal, strategy_id, cursor, limit)
+
+    @router.post(
+        "/v1/research/evaluations", status_code=202, response_model=models.ExperimentResult,
+        operation_id="createEvaluation",
+    )  # fmt: skip
+    async def create_evaluation(
+        principal: CurrentPrincipal, body: models.ExperimentProtocol, request: Request, background: BackgroundTasks
+    ) -> models.ExperimentResult:  # fmt: skip
+        evaluation, registered = await evaluations.create(principal, body, request.headers["idempotency-key"])  # fmt: skip
+        if registered:
+            background.add_task(evaluations.run_job, principal, _token(request), evaluation.evaluation_id)  # fmt: skip
+        return evaluation
+
+    @router.get(
+        "/v1/research/evaluations/{evaluation_id}", response_model=models.ExperimentResult,
+        operation_id="getEvaluation",
+    )  # fmt: skip
+    async def get_evaluation(principal: CurrentPrincipal, evaluation_id: IdStr) -> models.ExperimentResult:  # fmt: skip
+        return await evaluations.get(principal, evaluation_id)
 
     return router

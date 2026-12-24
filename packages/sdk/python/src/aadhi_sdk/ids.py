@@ -29,7 +29,7 @@ PREFIXES: dict[str, str] = {
     "signal": "sig", "decision": "dec", "candidate": "cnd", "attestation": "att",
     "export": "exp", "replay": "rpy", "tca": "tca", "audit": "aud", "event": "evt",
     "incident": "inc", "alert": "alr", "stream_ticket": "stk",
-    "calibration": "cal",
+    "calibration": "cal", "journal_note": "note", "reconciliation": "rcn",
     "session": "ses", "invitation": "inv", "service": "svc",
     "watchlist": "wl", "price_alert": "pal", "corporate_action": "cact",
     "assistant_run": "run",

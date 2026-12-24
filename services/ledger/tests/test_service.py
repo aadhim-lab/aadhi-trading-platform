@@ -491,9 +491,7 @@ def test_only_the_owning_service_delivers_an_event_and_only_for_its_own_tenant(
     assert world.deliver(event, tenant=TENANT_B).status_code == 403, "a token for another workspace"
     forged = event.model_copy(update={"producer": "oms"})
     assert world.deliver(forged, by="ingress").status_code == 403
-    unknown_topic = world.deliver(
-        event.model_copy(update={"event_type": "order.state/v1"}), by="oms"
-    )
+    unknown_topic = world.deliver(event.model_copy(update={"event_type": "bot.state/v1"}), by="oms")
     assert unknown_topic.status_code == 422
     broken = event.model_copy(update={"payload": event.payload | {"quantity": 1.5}})
     assert world.deliver(broken).status_code == 422

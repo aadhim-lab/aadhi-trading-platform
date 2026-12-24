@@ -24,6 +24,7 @@ from aadhi_ledger.ports import InstrumentTerms, Price
 from aadhi_ledger.service import LedgerService
 from aadhi_ledger.store import MemoryStore
 from aadhi_sdk import testing
+from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 from fastapi.testclient import TestClient
@@ -34,7 +35,8 @@ ACCOUNT, OTHER_ACCOUNT, ACCOUNT_B = new_id("account"), new_id("account"), new_id
 RELIANCE, TCS, SIMBANK, NIFTYFUT, BTCUSDT = (new_id("instrument") for _ in range(5))
 TABLES = (
     "accounts, inbox, trades, ledger_entries, trade_bookings, positions, reconciliation_cases, "
-    "event_sequences, outbox, reports"
+    "event_sequences, outbox, reports, journal_notes, journal_note_revisions, orders, "
+    "order_reconciliations"
 )
 
 
@@ -92,6 +94,19 @@ class FakeMarket:
         return result
 
 
+class FakeAudit:
+    """Stands in for the control service's audit trail."""
+
+    def __init__(self) -> None:
+        self.records: list[tuple[str, models.AuditEventDraft]] = []
+        self.down = False
+
+    async def record(self, tenant_id: str, draft: models.AuditEventDraft) -> None:
+        if self.down:
+            raise ApiError.dependency_unavailable("The audit trail")
+        self.records.append((tenant_id, draft))
+
+
 @pytest.fixture(scope="session")
 def ledger_database() -> testing.TestDatabase:
     database = testing.postgres().create_database()
@@ -108,6 +123,7 @@ class World:
     clock: Clock
     tokens: testing.TokenFactory
     service: LedgerService
+    audit: FakeAudit
     _sequence: dict[str, int] = field(default_factory=dict)
     _key: int = 0
 
@@ -119,6 +135,16 @@ class World:
         token = self.tokens.token(
             tenant_id=tenant, roles=[models.Role.RETAIL_TRADER], account_ids=list(accounts)
         )
+        return {"Authorization": f"Bearer {token}"}
+
+    def person(
+        self, subject: str, tenant: str = TENANT_A, accounts: tuple[str, ...] = (ACCOUNT,)
+    ) -> dict[str, str]:
+        """A named user: notes belong to the person who wrote them."""
+        token = self.tokens.token(
+            subject=subject, tenant_id=tenant, roles=[models.Role.RETAIL_TRADER],
+            account_ids=list(accounts),
+        )  # fmt: skip
         return {"Authorization": f"Bearer {token}"}
 
     def service_caller(self, name: str, tenant: str = TENANT_A) -> dict[str, str]:
@@ -160,7 +186,7 @@ class World:
     def fill(
         self, instrument: str, side: str, quantity: str, price: str, *, at: datetime | None = None,
         account: str = ACCOUNT, fees: dict[str, str] | None = None, execution: str | None = None,
-        currency: str = "INR",
+        currency: str = "INR", order: str | None = None,
     ) -> models.EventEnvelope:  # fmt: skip
         sequence = self._next(account)
         costs = {
@@ -169,7 +195,7 @@ class World:
         }
         payload = models.Fill.model_validate(
             {
-                "fill_id": new_id("fill"), "order_id": new_id("order"), "account_id": account,
+                "fill_id": new_id("fill"), "order_id": order or new_id("order"), "account_id": account,
                 "instrument_id": instrument, "venue": "PAPER",
                 "venue_execution_id": execution or f"X{sequence}", "side": side,
                 "quantity": quantity, "price": {"amount": price, "currency": currency},
@@ -182,10 +208,40 @@ class World:
             correlation_id=payload.order_id, sequence=sequence,
         )  # fmt: skip
 
+    def order(
+        self, order_id: str, instrument: str, side: str, quantity: str, *, state: str,
+        filled: str, decision: str | None = "", state_sequence: int = 5, account: str = ACCOUNT,
+    ) -> models.EventEnvelope:  # fmt: skip
+        """The order manager's ``order.state/v1``. ``decision`` defaults to a new decision
+        ID; None is an order that came from no recorded decision."""
+        stamp = T0.isoformat()
+        payload = models.Order.model_validate(
+            {
+                "order_id": order_id, "account_id": account, "state": state,
+                "filled_quantity": filled, "remaining_quantity": str(Decimal(quantity) - Decimal(filled)),
+                "venue": "PAPER", "created_at": stamp, "updated_at": stamp,
+                "state_sequence": state_sequence, "mode": "PAPER", "simulated": True,
+                "intent": {
+                    "intent_id": new_id("intent"), "tenant_id": TENANT_A, "account_id": account,
+                    "instrument_id": instrument, "side": side, "type": "MARKET",
+                    "quantity": quantity, "time_in_force": "DAY",
+                    "client_order_id": f"c-{order_id}", "source": "AI_ASSISTED", "mode": "PAPER",
+                    "decision_id": new_id("decision") if decision == "" else decision,
+                    "decision_time": stamp, "expires_at": stamp, "intent_hash": "a" * 64,
+                },
+            }
+        )  # fmt: skip
+        return new_event(
+            topics.ORDER_STATE_V1, payload, producer="oms", tenant_id=TENANT_A,
+            correlation_id=order_id, sequence=self._next(account),
+        )  # fmt: skip
+
     def deliver(
         self, *events: models.EventEnvelope, by: str | None = None, tenant: str = TENANT_A
     ) -> Any:
-        owner = by or ("oms" if events[0].event_type == "trade.fill/v1" else "ingress")
+        owner = by or (
+            "oms" if events[0].event_type in ("trade.fill/v1", "order.state/v1") else "ingress"
+        )
         return self.client.post(
             "/internal/v1/ledger/events",
             json={"events": [e.to_wire() for e in events]},
@@ -250,9 +306,12 @@ def build_world(
         store = MemoryStore()
     market, clock, tokens = FakeMarket(), Clock(), testing.TokenFactory()
     service = LedgerService(store, market, cost_basis=method, clock=clock)
-    app = create_app(token_verifier=tokens.verifier(), store=store, market=market, service=service)
+    audit = FakeAudit()
+    app = create_app(
+        token_verifier=tokens.verifier(), store=store, market=market, service=service, audit=audit
+    )
     with TestClient(app) as client:
-        yield World(client, store, kind, market, clock, tokens, service)
+        yield World(client, store, kind, market, clock, tokens, service, audit)
 
 
 @pytest.fixture(params=["memory", "postgres"])
