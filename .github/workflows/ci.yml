@@ -302,6 +302,15 @@ jobs:
       - run: mkdir -p .evidence
       - name: Deploy, back up, restore, upgrade, roll back and recover
         run: sudo STACK_RESULTS="$PWD/.evidence/stack.xml" platform/ci/stack-check.sh --throwaway-machine
+      - uses: ./.github/actions/vulnerability-scanner
+      # Our own images must have no high or critical vulnerability that has a fix. Those of other
+      # projects, which the server file names, are reported (AT-09.11).
+      - name: Scan every image for known vulnerabilities
+        run: |
+          ours=$(docker image ls --format '{{.Repository}}:{{.Tag}}' 'localhost:5000/aadhi/*' | sort -t: -u -k1,2)
+          theirs=$(grep -oP '^\s+image: \K[^$\s]+' platform/compose/docker-compose.server.yml | sort -u)
+          set -o pipefail
+          uv run python tools/vulnerabilities.py images $ours --theirs $theirs | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: stack-check-results-${{ github.sha }}
