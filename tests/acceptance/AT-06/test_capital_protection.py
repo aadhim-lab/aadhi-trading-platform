@@ -25,7 +25,7 @@ async def mandate(platform: Any, ws: Any, mandate_id: str) -> dict[str, Any]:
 
 @pytest.mark.at("AT-06")
 @pytest.mark.req("V3-26.10", "V3-11.02", "V3-11.01")
-@pytest.mark.scenario("AT-06.13")
+@pytest.mark.scenario("AT-06.14")
 async def test_authority_and_limits_once_given_are_never_changed(
     platform: Any, organisation: Any
 ) -> None:

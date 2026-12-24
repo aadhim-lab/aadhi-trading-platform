@@ -31,6 +31,7 @@ import {
 import { canBuildStrategies, canSetLimits, canTrade } from "@/lib/roles";
 import { readWeights, readableSummary, type Spec } from "@/lib/spec";
 import { EvaluationsCard } from "./evaluations";
+import { EvidenceCard } from "./evidence-card";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
 import { BackToStrategies, SpecForm } from "./strategy-builder";
@@ -192,6 +193,7 @@ export function StrategyScreen({ strategyId }: { strategyId: string }) {
               </p>
             ) : null}
           </Card>
+          <EvidenceCard strategyId={data.strategy_id} versions={data.versions} />
           <BacktestsCard strategy={data} />
           <EvaluationsCard strategy={data} mayPlan={mayBuild} />
         </div>

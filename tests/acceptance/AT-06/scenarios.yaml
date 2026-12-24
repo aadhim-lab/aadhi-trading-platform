@@ -56,6 +56,10 @@ scenarios:
     evidence: automated
     due: beta
   - id: AT-06.13
+    proves: "A loss limit reached between orders cancels the resting orders that add exposure, leaves the way out open, halts nothing and is published once"
+    evidence: automated
+    due: beta
+  - id: AT-06.14
     proves: "An approved mandate and a set of limits are never changed afterwards: more authority takes a new approval, and new limits are a new version"
     evidence: automated
     due: beta

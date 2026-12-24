@@ -361,6 +361,35 @@ paths:
       x-req: [V3-13.01]
       responses:
         '200': { description: Current principal., content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
+  /v1/me/product-analytics:
+    get:
+      operationId: getProductAnalytics
+      summary: Whether this person allowed counting which screens they open, and the notice to show when asking.
+      x-phase: beta
+      x-req: [V3-06.20]
+      responses:
+        '200': { description: The person's current choice., content: { application/json: { schema: { $ref: '#/components/schemas/ProductAnalytics' } } } }
+    put:
+      operationId: setProductAnalytics
+      summary: Allow or refuse counting which screens this person opens. Refusing deletes what was counted.
+      x-phase: beta
+      x-req: [V3-06.20]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProductAnalyticsChoice' } } } }
+      responses:
+        '200': { description: The person's choice., content: { application/json: { schema: { $ref: '#/components/schemas/ProductAnalytics' } } } }
+  /v1/product-events:
+    post:
+      operationId: recordProductEvents
+      summary: Count screens this person opened. Without their consent nothing is stored.
+      description: >-
+        A client sends this only after `getProductAnalytics` said `allowed`. The server checks again and
+        answers `counted` 0 when consent is missing. The day is the server's. A failure is never shown to
+        the person and need not be retried.
+      x-phase: beta
+      x-req: [V3-06.20]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProductEvents' } } } }
+      responses:
+        '200': { description: How many were counted., content: { application/json: { schema: { $ref: '#/components/schemas/ProductEventsResult' } } } }
   /v1/accounts:
     get:
       operationId: listAccounts
@@ -790,6 +819,40 @@ components:
         to: { type: string, format: date }
         days: { type: array, items: { $ref: '#/components/schemas/UsageDay' } }
         totals: { type: array, description: One row for every meter., items: { $ref: '#/components/schemas/UsageTotal' } }
+    ProductAnalytics:
+      type: object
+      required: [allowed, notice_version, notice, decided_at]
+      properties:
+        allowed: { type: boolean, description: False until this person says yes to the current notice. }
+        notice_version: { type: integer, minimum: 1 }
+        notice: { type: string, description: The text to show when asking. }
+        decided_at: { type: string, format: date-time, nullable: true, description: When they answered the current notice. Null when they have not been asked. }
+    ProductAnalyticsChoice:
+      type: object
+      additionalProperties: false
+      required: [allowed, notice_version]
+      properties:
+        allowed: { type: boolean }
+        notice_version: { type: integer, minimum: 1, description: The version of the notice that was shown. }
+    ProductClient:
+      type: string
+      enum: [WEB, ANDROID, IOS]
+    ProductScreen:
+      type: string
+      description: The only things that can be counted. A screen's name, never what was on it.
+      enum: [HOME, MARKETS, INSTRUMENT, OPPORTUNITIES, STRATEGIES, BACKTEST, BOTS, TRADE, PORTFOLIO, RISK, DECISION, REPORTS, COSTS, IMPORT, ALERTS, ASSISTANT, ACCOUNTS, PEOPLE, AUDIT, SETTINGS]
+    ProductEvents:
+      type: object
+      additionalProperties: false
+      required: [client, screens]
+      properties:
+        client: { $ref: '#/components/schemas/ProductClient' }
+        screens: { type: array, minItems: 1, maxItems: 100, description: One entry for each time a screen was opened., items: { $ref: '#/components/schemas/ProductScreen' } }
+    ProductEventsResult:
+      type: object
+      required: [counted]
+      properties:
+        counted: { type: integer, minimum: 0 }
     PriceKind:
       type: string
       description: 'GENERATED: the platform''s own synthetic market. REAL: prices of a real market, live or delayed.'
