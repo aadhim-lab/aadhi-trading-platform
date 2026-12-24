@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from aadhi_evidence import junit, records, status, tracker
+from aadhi_evidence import junit, records, report, status, tracker
 from aadhi_evidence.cli import main
 
 SUITE = """
@@ -110,6 +110,27 @@ JUNIT = """<?xml version="1.0"?>
  <testcase classname="util.spec.ts" name="formats a date"/>
 </testsuite></testsuites>
 """
+
+
+def test_a_test_that_is_in_two_runs_counts_once_with_its_worst_result(tmp_path: Path) -> None:
+    build = records.Build.current(tracker.REPO)
+
+    def run(name: str, **results: str) -> Path:
+        made = [
+            records.Record(test, ("V3-33.10",), (), (), test, actual, "", False, build, {})
+            for test, actual in results.items()
+        ]
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps({"records": [record.to_json() for record in made]}))
+        return path
+
+    first = run("first", a="passed", b="failed", c="passed")
+    second = run("second", a="passed", b="passed", c="failed", d="passed")
+    found = report.load_records([first, second])
+    assert {record.test: record.actual for record in found} == {
+        "a": "passed", "b": "failed", "c": "failed", "d": "passed",
+    }  # fmt: skip
+    assert len(found) == 4
 
 
 def test_client_results_are_read_from_junit(tmp_path: Path) -> None:
