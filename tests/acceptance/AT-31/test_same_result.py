@@ -8,8 +8,10 @@ run the same app code; that it installs and runs on real devices is not shown he
 
 from __future__ import annotations
 
+import json
 import re
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -146,6 +148,57 @@ async def test_an_opportunity_reads_the_same_on_every_client(
     await expect(main.get_by_text("What happened, in order")).to_be_visible()
     await phone.tap("See the signed decision record")
     await phone.reach("Validation recorded")
+    assert site.complaints == []
+
+
+@pytest.mark.scenario("AT-31.03")
+@pytest.mark.req("V3-27.06", "V3-27.16", "V3-28.08")
+async def test_a_signed_record_is_the_same_copy_from_every_client(
+    site: Any, phone: Any, organisation: Any
+) -> None:
+    """The record of one decision is copied and checked on the web, on the phone and through the API. The three files hold the very same signed events, all three checks pass and count the same events, and a file with one changed value fails."""
+    ws, p = organisation, organisation.platform
+    decision = (await with_assessed_idea(ws))["decision_id"]
+
+    page = await site.signed_in(ws.manager, f"/decisions/{decision}")
+    await page.get_by_role("button", name="Make a copy").click()
+    await page.get_by_role("button", name="Check the signatures").click()
+    checked = page.get_by_role("status").filter(has_text="events checked.")
+    await expect(checked).to_contain_text("Every signature is valid")
+    async with page.expect_download() as waiting:
+        await page.locator(f'a[download="{decision}.json"]').click()
+    from_web = json.loads(Path(await (await waiting.value).path()).read_text(encoding="utf-8"))
+
+    await phone.sign_in(ws.manager)
+    await phone.section("Opportunities")
+    await phone.tap("BTCINR")
+    await phone.tap("See the signed decision record")
+    await phone.tap("Make a copy")
+    await phone.tap("Check the signatures")
+    seen = await phone.wait("events checked.")
+    [said] = [text for text in seen if "events checked." in text]
+    await phone.tap("Signed record (JSON)")
+    [(name, content)] = await phone.shared()
+    assert name == f"{decision}.json"
+    from_phone = json.loads(content)
+
+    made = await p.call(
+        "createPassportExport", ws.manager, decision_id=decision, json={"formats": ["JSON_MANIFEST"]}
+    )  # fmt: skip
+    from_api = await p.call(
+        "downloadPassportExportFile", ws.manager, export_id=made["export_id"],
+        export_format="JSON_MANIFEST",
+    )  # fmt: skip
+    assert from_web["events"] == from_phone["events"] == from_api["events"]
+    count = len(from_api["events"])
+    assert count > 1
+    assert said == f"Every signature is valid and nothing is missing. {count} events checked."
+    assert f" {count} events checked." in await checked.inner_text()
+    for copy in (from_web, from_phone, from_api):
+        answer = await p.call("verifyPassportManifest", ws.manager, json=copy)
+        assert (answer["valid"], answer["checked_events"]) == (True, count)
+        copy["events"][0]["event_time"] = "2026-01-01T00:00:00Z"
+        assert (await p.call("verifyPassportManifest", ws.manager, json=copy))["valid"] is False
     assert site.complaints == []
 
 
