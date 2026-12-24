@@ -22,6 +22,7 @@ import { EvidenceCard } from "./evidence-card";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
 import { Notice } from "./trade";
+import { versionInForce } from "./version-approval";
 
 type Strategy = Schemas["Strategy"];
 type Account = Schemas["Account"];
@@ -99,9 +100,11 @@ function Evidence({ strategy, versionId }: { strategy: Strategy; versionId: stri
 
 function BotForm({ account, strategies, initial, personal }: { account: Account; strategies: readonly Strategy[]; initial: string; personal: boolean }) {
   const router = useRouter();
-  const [strategyId, setStrategyId] = useState(() => (strategies.find((item) => item.strategy_id === initial) ?? strategies[0]!).strategy_id);
+  const [strategyId, setStrategyId] = useState(() => (strategies.find((item) => item.strategy_id === initial) ?? strategies.find(versionInForce) ?? strategies[0]!).strategy_id);
   const strategy = strategies.find((item) => item.strategy_id === strategyId) ?? strategies[0]!;
-  const version = strategy.versions[strategy.versions.length - 1]!;
+  const newest = strategy.versions[strategy.versions.length - 1]!;
+  const approved = versionInForce(strategy);
+  const version = approved ?? newest;
   const spec = version.spec as Spec;
   const weights = readWeights(spec);
   const [name, setName] = useState("");
@@ -134,7 +137,7 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
   const untilOk = until > daysAhead(0) && until <= daysAhead(365);
   const needsMore = instrumentIds.length === 0;
   const maxed = weights !== null || instrumentIds.length >= (strategy.kind === "GRID" ? 1 : MAX_INSTRUMENTS);
-  const ready = name.trim() !== "" && first.data !== undefined && capitalOk && lossOk && minutesOk && timeOk && untilOk && agreed;
+  const ready = approved !== undefined && name.trim() !== "" && first.data !== undefined && capitalOk && lossOk && minutesOk && timeOk && untilOk && agreed;
 
   function schedule(): Schemas["BotSchedule"] {
     const timezone = "Asia/Kolkata";
@@ -201,11 +204,24 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
           >
             {strategies.map((item) => (
               <option key={item.strategy_id} value={item.strategy_id}>
-                {item.name}, version {item.versions[item.versions.length - 1]!.version}
+                {item.name}, {versionInForce(item) ? `version ${versionInForce(item)!.version}` : "not approved yet"}
               </option>
             ))}
           </SelectField>
-          {strategy.summary ? <p className="text-sm text-fg-muted">{readableSummary(strategy.summary)}</p> : null}
+          {approved ? null : (
+            <Notice>
+              <p>No version of this strategy is approved, so no bot can follow it yet.</p>
+              <Link href={`/strategies/${strategy.strategy_id}`} className="font-medium text-accent-text hover:underline">
+                Go to its approval
+              </Link>
+            </Notice>
+          )}
+          {approved && approved !== newest ? (
+            <p className="text-sm">
+              It follows version {approved.version}, the approved one in force. Version {newest.version} is newer and is not in force.
+            </p>
+          ) : null}
+          {strategy.summary && version === newest ? <p className="text-sm text-fg-muted">{readableSummary(strategy.summary)}</p> : null}
           <Evidence strategy={strategy} versionId={version.strategy_version_id} />
           {choices.map(({ path, values }) => {
             const own = String(readPath(spec, path) ?? "");

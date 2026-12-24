@@ -22,6 +22,7 @@ import { BOT_TONE } from "./home";
 import { InstrumentName } from "./instrument-name";
 import { OrderDialog, OrdersCard } from "./orders";
 import { Notice } from "./trade";
+import { isApproved } from "./version-approval";
 
 type Bot = Schemas["Bot"];
 type Activity = Schemas["BotActivity"];
@@ -219,12 +220,14 @@ function useMandate(bot: Bot) {
 function Controls({ bot }: { bot: Bot }) {
   const me = useMe();
   const { mandate } = useMandate(bot);
+  const version = useStrategyVersion(bot.strategy_version_id);
   const [action, setAction] = useState<BotAction | null>(null);
   const control = useControlBot(bot.bot_id);
   const { keyFor, reset } = useIdempotencyKey();
   if (!canTrade(me.data?.membership.roles ?? [])) return null;
   // Risk refuses every order without an approved permission, so starting would only halt the bot.
-  const barred = mandate !== undefined && mandate.status !== "APPROVED";
+  // The same holds for a strategy version that nobody approved.
+  const barred = (mandate !== undefined && mandate.status !== "APPROVED") || (version.data !== undefined && !isApproved(version.data.version));
   const close = () => {
     setAction(null);
     control.reset();
@@ -370,6 +373,20 @@ function RulesCard({ bot }: { bot: Bot }) {
         <Fact label="Next look">{bot.next_run_at ? <span className="num">{formatDateTime(bot.next_run_at)}</span> : "None planned"}</Fact>
         <Fact label="Last decision">{bot.last_decision_at ? <span className="num">{formatDateTime(bot.last_decision_at)}</span> : "None yet"}</Fact>
       </dl>
+      {version.data && !isApproved(version.data.version) ? (
+        <div className="mt-3">
+          <Notice>
+            <p>
+              {version.data.version.review
+                ? "This version was rejected, so no bot can be started on it. Create a new bot on an approved version."
+                : "This version has not been approved, so no bot can be started on it."}
+            </p>
+            <Link href={`/strategies/${version.data.strategy_id}`} className="font-medium text-accent-text hover:underline">
+              Go to its approval
+            </Link>
+          </Notice>
+        </div>
+      ) : null}
     </Card>
   );
 }

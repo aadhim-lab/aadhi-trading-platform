@@ -18,6 +18,21 @@ Object? readPath(Spec spec, String path) {
   return at;
 }
 
+/// Every value the rules hold with the path to it, in the order they were saved.
+List<(String, String)> listRules(Object? at, [String path = '']) {
+  String under(Object? name) => path.isEmpty ? '$name' : '$path.$name';
+  return switch (at) {
+    final Map<Object?, Object?> map when map.isNotEmpty => [
+      for (final MapEntry(:key, :value) in map.entries) ...listRules(value, under(key)),
+    ],
+    final List<Object?> list when list.any((item) => item is Map || item is List) => [
+      for (final (index, item) in list.indexed) ...listRules(item, under(index + 1)),
+    ],
+    final List<Object?> list => [(path, list.join(', '))],
+    _ => [(path, '$at')],
+  };
+}
+
 bool hasPath(Spec spec, String path) {
   final names = path.split('.');
   final parent = names.length == 1 ? spec : readPath(spec, names.sublist(0, names.length - 1).join('.'));

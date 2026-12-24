@@ -194,6 +194,7 @@ class _BotFormScreenState extends State<BotFormScreen> {
         ValueRow(Strings.capitalAtMost, Strings.money(chosen.mandate.terms.maxCapital)),
         ValueRow(Strings.largestLoss, Strings.money(chosen.mandate.terms.maxLoss)),
         ValueRow(Strings.until, Strings.moment(chosen.mandate.terms.expiresAt)),
+        if (!chosen.strategy.version.isApproved) const WarningNote(Strings.versionNotApproved),
         EvidenceCard(
           key: ValueKey(chosen.strategy.version.strategyVersionId),
           session: widget.session,
