@@ -66,4 +66,25 @@ void main() {
     await settle(tester);
     expect(find.text(line), findsOneWidget);
   });
+
+  testWidgets('with the list of opportunities and one of them', (tester) async {
+    final idea = {...costs.candidate(), 'sharing_notice': line};
+    await open(tester, Strings.opportunities, (s) {
+      s.answers['/v1/opportunities'] = (_) => {
+        'items': [idea],
+        'next_cursor': null,
+      };
+      s.answers['/v1/opportunities/${costs.candidateId}/evidence'] = (_) => {
+        'candidate': idea,
+        'attestation': null,
+        'plain_reason': 'Proposed to risk.',
+        'simulated': true,
+        'sharing_notice': line,
+      };
+    });
+    expect(find.text(line), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.chevron_right).last);
+    await settle(tester);
+    expect(find.text(line), findsOneWidget);
+  });
 }

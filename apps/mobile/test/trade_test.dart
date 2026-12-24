@@ -71,6 +71,29 @@ void main() {
       if (r.method == 'POST') jsonDecode(r.body) as Map<String, dynamic>,
   ];
 
+  testWidgets('V3-14.05: the line about figures not for sharing is with the review, the orders and one order', (
+    tester,
+  ) async {
+    const line = 'Contains figures derived from CoinDCX prices. Not for sharing.';
+    final t = await open(
+      tester,
+      arrange: (s) {
+        s.preview = {...previewJson(), 'sharing_notice': line};
+        s.orders = [
+          {...orderJson(), 'sharing_notice': line},
+        ];
+      },
+    );
+    expect(find.text(line), findsOneWidget);
+    await tap(tester, find.byIcon(Icons.chevron_right).last);
+    expect(find.text(line), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await review(tester);
+    expect(find.text(line), findsOneWidget);
+    expect(sent(t.server), isEmpty);
+  });
+
   testWidgets('V3-13.08: an order is reviewed with cost and risk check, then sent once, exactly as typed', (
     tester,
   ) async {

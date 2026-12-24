@@ -164,6 +164,7 @@ class _OrderScreenState extends State<OrderScreen> {
         Strings.averagePrice,
         order.averageFillPrice == null ? Strings.noneYet : Strings.money(order.averageFillPrice),
       ),
+      for (final notice in {?order.sharingNotice, for (final f in order.fills) ?f.sharingNotice}) SharingNotice(notice),
       if (order.fills.isNotEmpty) ...[
         const Divider(height: 32),
         Text(Strings.fills, style: theme.textTheme.titleMedium),

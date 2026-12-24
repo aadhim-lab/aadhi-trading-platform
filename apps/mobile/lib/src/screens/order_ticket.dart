@@ -286,6 +286,7 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
       ),
       ValueRow(Strings.orderValue, Strings.money(preview.estimatedNotional)),
       ChargesView(preview.estimatedCosts),
+      SharingNotice(preview.sharingNotice),
       Text(
         [if (!request.type.hasLimit) Strings.orderValueIsHighest, Strings.chargesNote].join(' '),
         style: theme.textTheme.bodySmall,

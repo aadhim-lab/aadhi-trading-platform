@@ -158,6 +158,8 @@ class _SignedRecordCardState extends State<SignedRecordCard> {
                 FailureView(failure: failure, compact: true),
               if (_notShared) const WarningNote(Strings.fileNotShared),
               const SizedBox(height: 8),
+              // The person is about to hand this copy on.
+              SharingNotice(copy?.sharingNotice),
               if (ready && copy != null)
                 ..._files(copy)
               else

@@ -85,6 +85,7 @@ class _DecisionScreenState extends State<DecisionScreen> {
                 builder: (context, timeline) => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    SharingNotice(timeline.sharingNotice),
                     for (final event in timeline.events) _EventView(event),
                     if (!timeline.complete) const Text(Strings.moreMayFollow),
                   ],
@@ -126,6 +127,7 @@ class _DecisionScreenState extends State<DecisionScreen> {
       const SizedBox(height: 16),
       Text(Strings.why, style: theme.textTheme.titleMedium),
       Text(decision.plainReason ?? (reasons.isEmpty ? Strings.reasonNotReadable : reasons)),
+      SharingNotice(decision.sharingNotice),
       const Divider(height: 32),
       Text(Strings.aboutDecision, style: theme.textTheme.titleMedium),
       InstrumentBuilder(
@@ -259,6 +261,7 @@ class _ReplayCardState extends State<_ReplayCard> {
       ],
       if (job.differences.isNotEmpty)
         ValueRow(Strings.differentValues, job.differences.map(Strings.humanise).join('\n')),
+      SharingNotice(job.sharingNotice),
       if (job.finishedAt != null)
         Text('${Strings.asOf} ${Strings.moment(job.finishedAt!)}', style: Theme.of(context).textTheme.bodySmall),
     ];
