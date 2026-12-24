@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { CandleChart } from "@/components/ui/candle-chart";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { copy } from "@/lib/copy";
 import { formatDateTime } from "@/lib/format";
@@ -85,7 +86,10 @@ export function CompareScreen({ initial }: { initial: readonly string[] }) {
                   ) : candles.length === 0 ? (
                     <Empty title="No price history for this period">The market may have been closed. Try a longer candle.</Empty>
                   ) : (
-                    <CandleChart candles={candles} label="Price history" axis={axis} active={active} onActive={setActive} />
+                    <>
+                      <CandleChart candles={candles} label="Price history" axis={axis} active={active} onActive={setActive} />
+                      <SharingNotice text={series.sharing_notice} className="mt-3" />
+                    </>
                   )}
                 </Card>
               );

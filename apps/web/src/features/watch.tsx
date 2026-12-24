@@ -10,6 +10,7 @@ import { Button, buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SelectField, TextField } from "@/components/ui/field";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { copy } from "@/lib/copy";
@@ -158,6 +159,7 @@ function ListCard({ list }: { list: Watchlist }) {
                   {quote?.last && quote.stale ? <Badge tone="warning">Out of date</Badge> : null}
                 </span>
               )}
+              {mode === "view" && quote?.last ? <SharingNotice text={quote.sharing_notice} className="w-full" /> : null}
             </li>
           );
         })}
@@ -267,6 +269,7 @@ function AlertRow({ alert }: { alert: PriceAlert }) {
           Until <span className="num">{formatDateTime(alert.expires_at)}</span>
         </p>
       ) : null}
+      <SharingNotice text={alert.sharing_notice} />
       <FormError error={change.error} />
       <div className="flex gap-2">
         {alert.status === "ACTIVE" ? null : (

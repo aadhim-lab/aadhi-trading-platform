@@ -201,3 +201,15 @@ describe("the list of bots", () => {
     expect(scheduleText({ kind: "CRON", cron: "5 9 * * 1", timezone: "Asia/Kolkata" })).toBe("5 9 * * 1 (Asia/Kolkata)");
   });
 });
+
+describe("a bot whose money rests on restricted prices (V3-14.05)", () => {
+  const line = "Contains figures derived from CoinDCX prices. Not for sharing.";
+
+  it("carries the provider's line in the list and beside its own money", async () => {
+    const list = renderScreen(<BotsScreen />, running({ sharing_notice: line }));
+    expect(within(await screen.findByRole("table", { name: "Bots" })).getAllByText(line)).toHaveLength(1);
+    list.unmount();
+    renderScreen(<BotScreen botId="bot_1" />, running({ sharing_notice: line }));
+    expect(await screen.findAllByText(line)).toHaveLength(1);
+  });
+});

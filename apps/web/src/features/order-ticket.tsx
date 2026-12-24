@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextField } from "@/components/ui/field";
 import { Freshness, MoneyText, useNow } from "@/components/ui/money";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { FormError } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -349,6 +350,7 @@ function ChosenInstrument({ id, onChange }: { id: string; onChange: () => void }
             {quote.data_source === "SYNTHETIC" ? <SimulatedBadge /> : null}
             {quote.stale ? <Badge tone="warning">Out of date, orders are refused</Badge> : <Freshness asOf={quote.as_of} staleAfterMs={15_000} />}
           </div>
+          <SharingNotice text={quote.sharing_notice} />
         </>
       ) : (
         <p className="text-sm text-fg-muted">
@@ -452,6 +454,7 @@ function ReviewOrder({
           </Line>
         </dl>
         <Charges costs={preview.estimated_costs} label="Charges in total" />
+        <SharingNotice text={preview.sharing_notice} />
         <p className="text-xs text-fg-muted">
           {hasLimit(request.type) ? "" : "The order value is the highest the risk check allows for. "}
           Charges use the simulated venue&apos;s own rates, not your broker&apos;s. The gap between buying and selling prices is

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FileLink } from "@/components/ui/file-link";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import {
@@ -67,6 +68,7 @@ export function DecisionScreen({ decisionId }: { decisionId: string }) {
         <Badge tone={TONE[data.decision_code] ?? "neutral"}>{DECISION[data.decision_code]}</Badge>
         {data.simulated ? <SimulatedBadge /> : null}
       </PageHeader>
+      <SharingNotice text={data.sharing_notice} className="mb-4" />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="space-y-4">
           <Card title="Why">
@@ -265,6 +267,7 @@ function SignedRecordCard({ decisionId }: { decisionId: string }) {
         {status === "EXPIRED" ? <p role="status">This copy has expired. Make a new one.</p> : null}
         {ready ? (
           <>
+            <SharingNotice text={file.data?.sharing_notice} />
             <ul className="space-y-2">
               {FORMATS.filter((format) => file.data?.download_urls?.[format]).map((format) => (
                 <li key={format}>
@@ -337,6 +340,7 @@ function ReplayForm({ decisionId }: { decisionId: string }) {
         {job && !busy ? (
           <div role="status" className="space-y-2">
             {job.detail ? <p>{job.detail}</p> : null}
+            <SharingNotice text={job.sharing_notice} />
             {job.differences && job.differences.length > 0 ? <p>Did not match: {job.differences.map(humanize).join(", ")}.</p> : null}
           </div>
         ) : null}

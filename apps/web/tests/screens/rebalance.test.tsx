@@ -94,6 +94,17 @@ describe("rebalancing (V3-09.07, V3-09.19)", () => {
     expect(await screen.findByText(/1 order is not finished yet/)).toBeInTheDocument();
   });
 
+  it("carries the provider's line when a price it used is restricted (V3-14.05)", async () => {
+    const user = userEvent.setup();
+    const fake = api();
+    fake.state.sharingNotice = "Contains figures derived from CoinDCX prices. Not for sharing.";
+    renderScreen(<RebalanceScreen />, fake);
+    await screen.findByRole("group", { name: /Share of that money/ });
+    await fill(user, "30", "30");
+    await user.click(screen.getByRole("button", { name: "Show the orders" }));
+    expect(await screen.findByText(fake.state.sharingNotice)).toBeInTheDocument();
+  });
+
   it("does not ask for more than 100 percent, and leaves an empty instrument out", async () => {
     const user = userEvent.setup();
     const fake = api();

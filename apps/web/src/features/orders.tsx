@@ -10,6 +10,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextField } from "@/components/ui/field";
 import { MoneyText } from "@/components/ui/money";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { OPEN_ORDER_STATES, ORDER_STATE, ORDER_TYPE, SIDE, reasonText } from "@/lib/copy";
@@ -38,7 +39,17 @@ export function OrdersCard({ accountId, botId, onOpen }: { accountId: string; bo
   const orders = useOrderHistory(accountId, state, botId);
   const rows = orders.data?.pages.flatMap((page) => page.items) ?? [];
   const columns: ReadonlyArray<Column<Order>> = [
-    { key: "instrument", header: "Instrument", primary: true, cell: (order) => <InstrumentName id={order.intent.instrument_id} /> },
+    {
+      key: "instrument",
+      header: "Instrument",
+      primary: true,
+      cell: (order) => (
+        <>
+          <InstrumentName id={order.intent.instrument_id} />
+          <SharingNotice text={order.sharing_notice} className="mt-1 font-normal" />
+        </>
+      ),
+    },
     { key: "order", header: "Order", cell: (order) => `${SIDE[order.intent.side]}, ${ORDER_TYPE[order.intent.type].toLowerCase()}` },
     {
       key: "filled",
@@ -154,6 +165,7 @@ function OrderDetail({ orderId, onOpen }: { orderId: string; onOpen: (orderId: s
       {STATE_NOTE[order.state] ? <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">{STATE_NOTE[order.state]}</p> : null}
       {order.state === "RISK_REJECTED" ? <RefusedBecause order={order} /> : null}
       <OrderTerms terms={order.intent} />
+      <SharingNotice text={order.sharing_notice} />
       <dl className="grid grid-cols-3 gap-3 border-t border-line pt-3 text-sm">
         <Figure label="Filled">{formatQuantity(order.filled_quantity)}</Figure>
         <Figure label="Still open">{formatQuantity(order.remaining_quantity)}</Figure>
@@ -175,6 +187,8 @@ function OrderDetail({ orderId, onOpen }: { orderId: string; onOpen: (orderId: s
                   Execution ID <span className="num break-all">{fill.venue_execution_id}</span>
                 </p>
                 <Charges costs={fill.fees} label="Charges in total" />
+                {/* The order says it for all of its fills. A fill says it only when its order does not. */}
+                <SharingNotice text={order.sharing_notice ? null : fill.sharing_notice} />
               </li>
             ))}
           </ul>

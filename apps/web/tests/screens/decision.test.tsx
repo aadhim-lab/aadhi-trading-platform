@@ -175,3 +175,13 @@ describe("running a decision again (V3-13.15)", () => {
     expect(screen.queryByText("Same decision again")).not.toBeInTheDocument();
   });
 });
+
+describe("a record worked out from restricted prices (V3-14.05)", () => {
+  it("carries the provider's line at the top", async () => {
+    const api = refused();
+    const line = "Contains figures derived from CoinDCX prices. Not for sharing.";
+    api.state.decisions[DECISION]!.passport.sharing_notice = line;
+    renderScreen(<DecisionScreen decisionId={DECISION} />, api);
+    expect(await screen.findByText(line)).toBeInTheDocument();
+  });
+});
