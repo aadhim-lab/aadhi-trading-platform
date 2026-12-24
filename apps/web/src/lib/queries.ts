@@ -1,11 +1,11 @@
 "use client";
 
-import { unwrap, type Schemas } from "@aadhi/contracts";
+import { ApiProblemError, newIdempotencyKey, unwrap, type Schemas } from "@aadhi/contracts";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isProblem, useApi } from "./api";
 import { OPEN_ORDER_STATES } from "./copy";
 
-/** How often live figures are re-read until the stream is connected. */
+/** How often live figures are re-read. The live connection (live.ts) makes most changes show sooner. */
 const LIVE_MS = 10_000;
 
 export const keys = {
@@ -314,22 +314,32 @@ export function useInstruments(filter: InstrumentFilter) {
 }
 
 /** Latest quotes for up to 100 instruments, re-read every few seconds. */
+const QUOTES_AT_ONCE = 100;
+
 export function useQuotes(instrumentIds: readonly string[]) {
   const api = useApi();
-  const ids = [...instrumentIds].sort().slice(0, 100);
+  const ids = [...instrumentIds].sort();
   return useQuery({
     queryKey: ["quotes", ids] as const,
     enabled: ids.length > 0,
     refetchInterval: 5_000,
-    queryFn: async ({ signal }) =>
-      unwrap(
-        await api.GET("/v1/markets/quotes", {
-          params: { query: { instrument_ids: ids } },
-          // The contract takes one comma-separated value, not a repeated parameter.
-          querySerializer: { array: { style: "form", explode: false } },
-          signal,
-        }),
-      ).items,
+    queryFn: async ({ signal }) => {
+      // The service answers for at most 100 at a time. A row left out would wrongly read "No price".
+      const parts = Array.from({ length: Math.ceil(ids.length / QUOTES_AT_ONCE) }, (_, at) => ids.slice(at * QUOTES_AT_ONCE, (at + 1) * QUOTES_AT_ONCE));
+      const answers = await Promise.all(
+        parts.map(async (part) =>
+          unwrap(
+            await api.GET("/v1/markets/quotes", {
+              params: { query: { instrument_ids: part } },
+              // The contract takes one comma-separated value, not a repeated parameter.
+              querySerializer: { array: { style: "form", explode: false } },
+              signal,
+            }),
+          ),
+        ),
+      );
+      return answers.flatMap((answer) => answer.items);
+    },
   });
 }
 
@@ -461,6 +471,23 @@ export function useRiskPolicy(accountId: string) {
   });
 }
 
+/** Today's loss and the fall from the peak against the limits. Null when no limits are set. */
+export function useRiskStatus(accountId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["risk-status", accountId] as const,
+    queryFn: async ({ signal }) => {
+      try {
+        return unwrap(await api.GET("/v1/risk/status/{account_id}", { params: { path: { account_id: accountId } }, signal }));
+      } catch (error) {
+        if (isProblem(error, "NOT_FOUND")) return null;
+        throw error;
+      }
+    },
+    refetchInterval: LIVE_MS,
+  });
+}
+
 export function useUpdateRiskPolicy() {
   const api = useApi();
   const queries = useQueryClient();
@@ -476,7 +503,10 @@ export function useUpdateRiskPolicy() {
           body: change.body,
         }),
       ),
-    onSettled: (_data, _error, change) => queries.invalidateQueries({ queryKey: ["risk-policy", change.accountId] }),
+    onSettled: async (_data, _error, change) => {
+      await queries.invalidateQueries({ queryKey: ["risk-policy", change.accountId] });
+      await queries.invalidateQueries({ queryKey: ["risk-status", change.accountId] });
+    },
   });
 }
 
@@ -557,10 +587,10 @@ export function useOrder(orderId: string) {
   });
 }
 
-export function useOrderHistory(accountId: string, state: Schemas["OrderState"] | "") {
+export function useOrderHistory(accountId: string, state: Schemas["OrderState"] | "", botId = "") {
   const api = useApi();
   return useInfiniteQuery({
-    queryKey: ["order-history", accountId, state] as const,
+    queryKey: ["order-history", accountId, state, botId] as const,
     initialPageParam: null as string | null,
     getNextPageParam: (page: Schemas["OrderPage"]) => page.next_cursor ?? null,
     // Followed closely while anything is open, so a cancel or an emergency stop shows quickly.
@@ -570,7 +600,7 @@ export function useOrderHistory(accountId: string, state: Schemas["OrderState"] 
       unwrap(
         await api.GET("/v1/orders", {
           params: {
-            query: { account_id: accountId, limit: 25, ...(state ? { state } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
+            query: { account_id: accountId, limit: 25, ...(state ? { state } : {}), ...(botId ? { bot_id: botId } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
           },
           signal,
         }),
@@ -792,6 +822,7 @@ export function useBacktests(strategyId: string) {
   const api = useApi();
   return useInfiniteQuery({
     queryKey: ["backtests", strategyId] as const,
+    enabled: strategyId !== "",
     initialPageParam: null as string | null,
     getNextPageParam: (page: Schemas["BacktestPage"]) => page.next_cursor ?? null,
     refetchInterval: (query) =>
@@ -910,5 +941,250 @@ export function useReplay(started: Schemas["ScenarioJob"] | undefined) {
     refetchInterval: (query) => (query.state.data && !running(query.state.data) ? false : 1_500),
     queryFn: async ({ signal }) =>
       unwrap(await api.GET("/v1/replays/{replay_id}", { params: { path: { replay_id: started?.replay_id ?? "" } }, signal })),
+  });
+}
+
+/** One immutable version and the strategy it belongs to. A saved version never changes. */
+export function useStrategyVersion(versionId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["strategy-version", versionId] as const,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/strategy-versions/{strategy_version_id}", { params: { path: { strategy_version_id: versionId } }, signal })),
+  });
+}
+
+export function useBot(botId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["bot", botId] as const,
+    refetchInterval: 5_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/bots/{bot_id}", { params: { path: { bot_id: botId } }, signal })),
+  });
+}
+
+export type BotAction = "start" | "pause" | "resume" | "stop";
+
+export function useControlBot(botId: string) {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ action, key }: { action: BotAction; key: string }) =>
+      unwrap(
+        await api.POST("/v1/bots/{bot_id}/{action}", {
+          params: { path: { bot_id: botId, action }, header: { "Idempotency-Key": key } },
+        }),
+      ),
+    onSuccess: (bot) => queries.setQueryData(["bot", botId], bot),
+    onSettled: async () => {
+      await queries.invalidateQueries({ queryKey: ["bot", botId] });
+      await queries.invalidateQueries({ queryKey: ["bots"] });
+      await queries.invalidateQueries({ queryKey: ["order-history"] });
+    },
+  });
+}
+
+export interface BotSetup {
+  mandate: Schemas["MandateCreate"];
+  /** False in an organisation, where a second person approves. */
+  approve: boolean;
+  bot: Omit<Schemas["BotCreate"], "mandate_id">;
+  /** One key for each of the three steps, so that asking again never does a step twice. */
+  keys: { propose: string; approve: string; create: string };
+}
+
+/**
+ * Propose the bot's bounds, approve them when the person may, then create the bot stopped.
+ * If the bot itself is refused, its permission is withdrawn: none is left without a bot.
+ */
+export function useSetUpBot() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ mandate, approve, bot, keys: use }: BotSetup) => {
+      const proposed = unwrap(await api.POST("/v1/mandates", { params: { header: { "Idempotency-Key": use.propose } }, body: mandate }));
+      const path = { mandate_id: proposed.mandate_id };
+      if (approve) unwrap(await api.POST("/v1/mandates/{mandate_id}/approve", { params: { path, header: { "Idempotency-Key": use.approve } } }));
+      try {
+        return unwrap(
+          await api.POST("/v1/bots", { params: { header: { "Idempotency-Key": use.create } }, body: { ...bot, mandate_id: proposed.mandate_id } }),
+        );
+      } catch (error) {
+        // A lost connection or a server fault leaves the outcome open: the same keys settle it.
+        if (error instanceof ApiProblemError && error.status < 500) {
+          await api.POST("/v1/mandates/{mandate_id}/revoke", { params: { path, header: { "Idempotency-Key": newIdempotencyKey() } } });
+        }
+        throw error;
+      }
+    },
+    onSettled: async () => {
+      await queries.invalidateQueries({ queryKey: ["bots"] });
+      await queries.invalidateQueries({ queryKey: ["mandates"] });
+    },
+  });
+}
+
+export function useAlerts(status: Schemas["AlertStatus"] | "") {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["alerts", status] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["AlertPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/alerts", {
+          params: { query: { limit: 25, ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+/** How many open alerts nobody has seen yet. */
+export function useAlertCount() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["alerts", "count"] as const,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/alerts", { params: { query: { status: "OPEN", limit: 1 } }, signal })).unacknowledged_count,
+  });
+}
+
+export function useAcknowledgeAlert() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ alertId, key }: { alertId: string; key: string }) =>
+      unwrap(await api.POST("/v1/alerts/{alert_id}/acknowledge", { params: { path: { alert_id: alertId }, header: { "Idempotency-Key": key } } })),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["alerts"] }),
+  });
+}
+
+export function useWatchlists() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["watchlists"] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/markets/watchlists", { signal })).items,
+  });
+}
+
+export type WatchlistChange =
+  | { kind: "create"; body: Schemas["WatchlistInput"] }
+  | { kind: "replace"; list: Schemas["Watchlist"]; body: Schemas["WatchlistInput"] }
+  | { kind: "delete"; list: Schemas["Watchlist"] };
+
+export function useChangeWatchlist() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ change, key }: { change: WatchlistChange; key: string }): Promise<void> => {
+      const header = { "Idempotency-Key": key };
+      if (change.kind === "create") {
+        unwrap(await api.POST("/v1/markets/watchlists", { params: { header }, body: change.body }));
+        return;
+      }
+      const path = { watchlist_id: change.list.watchlist_id };
+      if (change.kind === "delete") unwrap(await api.DELETE("/v1/markets/watchlists/{watchlist_id}", { params: { path, header } }));
+      else
+        unwrap(
+          await api.PUT("/v1/markets/watchlists/{watchlist_id}", {
+            params: { path, header: { ...header, "If-Match": `"${change.list.version}"` } },
+            body: change.body,
+          }),
+        );
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["watchlists"] }),
+  });
+}
+
+export function usePriceAlerts() {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["price-alerts"] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["PriceAlertPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(await api.GET("/v1/markets/price-alerts", { params: { query: { limit: 50, ...(pageParam ? { cursor: pageParam } : {}) } }, signal })),
+  });
+}
+
+export type AlertChange = { kind: "create"; body: Schemas["PriceAlertInput"] } | { kind: "rearm" | "delete"; id: string };
+
+export function useChangeAlert() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ change, key }: { change: AlertChange; key: string }): Promise<void> => {
+      const header = { "Idempotency-Key": key };
+      if (change.kind === "create") {
+        unwrap(await api.POST("/v1/markets/price-alerts", { params: { header }, body: change.body }));
+        return;
+      }
+      const path = { price_alert_id: change.id };
+      if (change.kind === "delete") unwrap(await api.DELETE("/v1/markets/price-alerts/{price_alert_id}", { params: { path, header } }));
+      else unwrap(await api.POST("/v1/markets/price-alerts/{price_alert_id}/rearm", { params: { path, header }, body: {} }));
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["price-alerts"] }),
+  });
+}
+
+export function useCorporateActions(instrumentId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["corporate-actions", instrumentId] as const,
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/markets/corporate-actions", { params: { query: { instrument_id: instrumentId } }, signal })).items,
+  });
+}
+
+export type CorporateActionChange = { kind: "record"; body: Schemas["CorporateActionInput"] } | { kind: "remove"; id: string };
+
+export function useChangeCorporateAction(instrumentId: string) {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ change, key }: { change: CorporateActionChange; key: string }): Promise<void> => {
+      const header = { "Idempotency-Key": key };
+      if (change.kind === "record") unwrap(await api.POST("/v1/markets/corporate-actions", { params: { header }, body: change.body }));
+      else unwrap(await api.DELETE("/v1/markets/corporate-actions/{corporate_action_id}", { params: { path: { corporate_action_id: change.id }, header } }));
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["corporate-actions", instrumentId] }),
+  });
+}
+
+/** Several instruments over the same time, so that their charts line up. */
+export function useCandleSeries(ids: readonly string[], interval: Schemas["CandleInterval"]) {
+  const api = useApi();
+  return useQuery<Schemas["CandleSeriesSet"]>({
+    queryKey: ["candle-series", ids, interval] as const,
+    enabled: ids.length > 0,
+    refetchInterval: Math.min(INTERVAL_SECONDS[interval] * 1000, 60_000),
+    // The charts stay while one is added or removed.
+    placeholderData: (previous, query) => (query?.queryKey[2] === interval ? previous : undefined),
+    queryFn: async ({ signal }) => {
+      const to = new Date();
+      const from = new Date(to.getTime() - INTERVAL_SECONDS[interval] * 1000 * CHART_CANDLES * 4);
+      return unwrap(
+        await api.GET("/v1/markets/candles/compare", {
+          params: { query: { instrument_ids: [...ids], interval, from: from.toISOString(), to: to.toISOString(), limit: 500 } },
+          // The contract takes one comma-separated value, not a repeated parameter.
+          querySerializer: { array: { style: "form", explode: false } },
+          signal,
+        }),
+      );
+    },
+  });
+}
+
+export function useNews(instrumentId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["news", instrumentId] as const,
+    enabled: instrumentId !== null,
+    staleTime: 300_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/markets/news", { params: { query: { instrument_id: instrumentId!, limit: 10 } }, signal })),
   });
 }

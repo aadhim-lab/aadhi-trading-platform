@@ -21,7 +21,7 @@ from aadhi_sdk.events import parse_event
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.tokens import service_scope
 
-from aadhi_control import stream
+from aadhi_control import price_notices, stream, usage
 
 __all__ = ["MOMENTS", "SOURCES", "apply", "check_delivery", "model"]
 
@@ -30,6 +30,7 @@ SOURCES = stream.SOURCES
 live hints and never raise an alert."""
 
 K = models.AlertKind
+T = models.StreamTopic
 MOMENTS = frozenset({K.RISK_REJECTED, K.STALE_DATA})
 """Kinds with no event that ends them: acknowledging closes them."""
 
@@ -75,8 +76,8 @@ class Counts:
     raised: int = 0
     resolved: int = 0
     ignored: int = 0
-    changed: list[str | None] = field(default_factory=list)
-    """The account of every alert that changed, None for the workspace."""
+    changed: list[stream.Hint] = field(default_factory=list)
+    """What to tell open apps about the alerts that changed."""
 
 
 def read(payload: ContractModel) -> Finding | None:
@@ -168,6 +169,14 @@ async def apply(
         except ValueError as exc:
             raise ApiError.validation(f"{envelope.event_id} is not a valid event.") from exc
         hints += stream.hints_of(payload)
+        if isinstance(payload, models.PriceAlert):
+            if await _is_new(conn, tenant_id, envelope) and await price_notices.record(
+                conn, tenant_id, envelope.event_time, payload
+            ):
+                counts.raised += 1
+            else:
+                counts.ignored += 1
+            continue
         finding = read(payload)
         if finding is None:
             counts.ignored += 1
@@ -175,14 +184,27 @@ async def apply(
             await _moment(conn, tenant_id, envelope, finding, counts)
         else:
             await _condition(conn, tenant_id, envelope.event_time, finding, counts)
-    hints += [(models.StreamTopic.alerts, account_id) for account_id in counts.changed]
-    await stream.hint(conn, tenant_id, hints)
+    await usage.count(conn, tenant_id, events)
+    await stream.hint(conn, tenant_id, hints + counts.changed)
     return models.AlertEventResult(
         received=len(events),
         raised=counts.raised,
         resolved=counts.resolved,
         ignored=counts.ignored,
     )
+
+
+async def _is_new(conn: Connection, tenant_id: str, envelope: models.EventEnvelope) -> bool:
+    """Remember an event that is counted, so a repeated delivery changes nothing."""
+    await conn.execute("DELETE FROM alert_events_seen WHERE seen_at < now() - interval '7 days'")
+    new = await (
+        await conn.execute(
+            "INSERT INTO alert_events_seen (tenant_id, event_id) VALUES (%s, %s) "
+            "ON CONFLICT DO NOTHING RETURNING 1",
+            [tenant_id, envelope.event_id],
+        )
+    ).fetchone()
+    return new is not None
 
 
 async def _moment(
@@ -192,15 +214,7 @@ async def _moment(
     finding: Finding,
     counts: Counts,
 ) -> None:
-    await conn.execute("DELETE FROM alert_events_seen WHERE seen_at < now() - interval '7 days'")
-    new = await (
-        await conn.execute(
-            "INSERT INTO alert_events_seen (tenant_id, event_id) VALUES (%s, %s) "
-            "ON CONFLICT DO NOTHING RETURNING 1",
-            [tenant_id, envelope.event_id],
-        )
-    ).fetchone()
-    if new is None:
+    if not await _is_new(conn, tenant_id, envelope):
         counts.ignored += 1
         return
     repeated = await (
@@ -216,7 +230,7 @@ async def _moment(
     if repeated is None:
         await _open(conn, tenant_id, envelope.event_time, finding)
     counts.raised += 1
-    counts.changed.append(finding.account_id)
+    counts.changed.append(stream.Hint(T.alerts, finding.account_id))
 
 
 async def _condition(
@@ -236,7 +250,7 @@ async def _condition(
     if finding.active and not is_open:
         await _open(conn, tenant_id, at, finding)
         counts.raised += 1
-        counts.changed.append(finding.account_id)
+        counts.changed.append(stream.Hint(T.alerts, finding.account_id))
         return
     if latest is None or not is_open:
         counts.ignored += 1
@@ -255,7 +269,7 @@ async def _condition(
         [at, finding.sequence, latest["alert_id"]],
     )
     counts.resolved += 1
-    counts.changed.append(finding.account_id)
+    counts.changed.append(stream.Hint(T.alerts, finding.account_id))
 
 
 async def _open(conn: Connection, tenant_id: str, at: datetime, finding: Finding) -> None:

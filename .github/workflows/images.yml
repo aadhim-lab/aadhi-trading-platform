@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [control, data, ingress, ledger, oms, passport, replay, research, risk, tca, web, edge]
+        image: [assistant, control, data, ingress, ledger, oms, passport, replay, research, risk, tca, web, edge]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

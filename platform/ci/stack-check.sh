@@ -10,7 +10,7 @@
 # It builds every image, puts them in a registry on this machine, and then does what the
 # owner does on the server, with the same scripts: deploy (secrets, database, migrations,
 # every service ready), open the site and the API, create a workspace, back up, restore the
-# backup, deploy the next release and roll back. Building an image does not show that it
+# backup, deploy the next release, roll back, and recover from a lost database. Building an image does not show that it
 # starts; this does.
 #
 # What differs from the server: bootstrap.sh is not run (it would harden this machine), and
@@ -154,6 +154,28 @@ say "BACKUP AND RESTORE"
 "$AADHI_REPO/platform/backup/backup.sh"
 "$AADHI_REPO/platform/backup/restore-test.sh"
 
+say "THE LAST MINUTES"
+# The workspace above is newer than the full copy that the first deployment made, so it is
+# only in the change log.
+in_database() {
+  docker exec -i -u postgres "$(docker ps -q --filter label=com.docker.compose.project=aadhi-quant \
+    --filter label=com.docker.compose.service=postgres)" psql -X -A -t -q -U aadhi_admin -d aadhi_quant -c "$1"
+}
+ship_everything() {
+  local piece
+  piece="$(in_database "SELECT pg_walfile_name(pg_switch_wal())")"
+  for _ in $(seq 1 60); do
+    [ ! -e "$AADHI_STATE/wal/$piece" ] || break
+    sleep 1
+  done
+  "$AADHI_REPO/platform/backup/ship-log.sh"
+  [ -s "/var/backups/aadhi/log/wal/$piece.gz.age" ] || die "piece $piece of the change log was not shipped"
+}
+ship_everything
+AADHI_RECOVERY_CHECK_SQL="SELECT count(*) FROM control.tenants WHERE name = 'Stack check'" \
+  "$AADHI_REPO/platform/backup/recover-to-latest.sh" --test | tee "$WORK/recovery.log"
+grep -q "Check: 1$" "$WORK/recovery.log" || die "the newest workspace did not come back"
+
 say "NEXT RELEASE"
 export AADHI_RELEASE="$second"
 "$AADHI_REPO/platform/server/deploy.sh" "$second"
@@ -166,5 +188,22 @@ working
 [ "$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2-)" = "$first --rollback" ] \
   || die "the roll back was not recorded"
 
+say "THE DATABASE IS LOST"
+# As in docs/runbooks/backups.md: recover into a new volume and start the same release on it.
+"$AADHI_REPO/platform/server/operator.sh" create-workspace --name "Just before" --kind ORGANIZATION \
+  --admin-email last@example.com > /dev/null
+ship_everything
+lost_at="$(date +%s)"
+docker ps -q --filter label=com.docker.compose.project=aadhi-quant | xargs docker rm -f >/dev/null
+docker volume rm aadhi-quant_pgdata >/dev/null
+"$AADHI_REPO/platform/backup/recover-to-latest.sh" --into aadhi-quant_pgdata_recovered
+echo "AADHI_PGDATA_VOLUME=aadhi-quant_pgdata_recovered" >> "$AADHI_ETC/server.env"
+"$AADHI_REPO/platform/server/deploy.sh" "$first" --rollback
+working
+[ "$(in_database "SELECT count(*) FROM control.tenants WHERE name IN ('Stack check', 'Just before')")" = 2 ] \
+  || die "a workspace is missing after the recovery"
+"$AADHI_REPO/platform/backup/ship-log.sh" --base
+say "Back from a lost database in $(($(date +%s) - lost_at)) seconds."
+
 "$AADHI_REPO/platform/server/status.sh"
-say "Every image starts, and deploy, backup, restore, next release and roll back work."
+say "Every image starts, and deploy, backup, restore, next release, roll back and recovery work."

@@ -18,6 +18,7 @@ import { useHalts, useMe, useResumeHalt, useRiskEvents } from "@/lib/queries";
 import { canSetLimits } from "@/lib/roles";
 import { EmergencyStopButton } from "./emergency-stop";
 import { RISK_COLUMNS } from "./home";
+import { LossLimitsCard } from "./loss-limits";
 import { MandatesCard } from "./mandates";
 import { LimitsCard } from "./risk-limits";
 
@@ -93,6 +94,7 @@ export function RiskScreen() {
         </Card>
         {account?.kind === "PAPER" ? (
           <>
+            <LossLimitsCard accountId={account.account_id} />
             <LimitsCard key={account.account_id} account={account} />
             <MandatesCard accountId={account.account_id} name={account.name} />
             <DecisionsCard accountId={account.account_id} name={account.name} />

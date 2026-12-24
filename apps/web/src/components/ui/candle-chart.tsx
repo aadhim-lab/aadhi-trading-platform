@@ -18,9 +18,27 @@ const PAD = { top: 12, right: 72, bottom: 12, left: 8 };
  * decimal string the server sent. Direction is shown by shape as well as colour: a rising
  * candle is hollow, a falling one is filled.
  */
-export function CandleChart({ candles, label }: { candles: readonly Candle[]; label: string }) {
-  const [active, setActive] = useState<number | null>(null);
+export function CandleChart({
+  candles,
+  label,
+  axis,
+  active: sharedActive = null,
+  onActive,
+}: {
+  candles: readonly Candle[];
+  label: string;
+  /** Start times to draw along, when several charts share them. Without it, those of the candles. */
+  axis?: readonly string[];
+  /** The place being read, when several charts read together. */
+  active?: number | null;
+  onActive?: (index: number | null) => void;
+}) {
+  const [ownActive, setOwnActive] = useState<number | null>(null);
+  const active = onActive ? sharedActive : ownActive;
+  const setActive = onActive ?? setOwnActive;
   if (candles.length === 0) return null;
+  const slots = axis ?? candles.map((candle) => candle.start);
+  const slotOf = new Map(slots.map((start, index) => [start, index]));
 
   const lows = candles.map((candle) => Number(candle.low));
   const highs = candles.map((candle) => Number(candle.high));
@@ -29,7 +47,7 @@ export function CandleChart({ candles, label }: { candles: readonly Candle[]; la
   const span = max - min || 1;
   const plotWidth = WIDTH - PAD.left - PAD.right;
   const plotHeight = HEIGHT - PAD.top - PAD.bottom;
-  const step = plotWidth / candles.length;
+  const step = plotWidth / slots.length;
   const body = Math.max(1, step * 0.64);
   const y = (price: number) => PAD.top + ((max - price) / span) * plotHeight;
 
@@ -37,33 +55,40 @@ export function CandleChart({ candles, label }: { candles: readonly Candle[]; la
   const highest = candles[highs.indexOf(max)]!.high;
   const lowest = candles[lows.indexOf(min)]!.low;
   const last = candles[candles.length - 1]!;
-  const shown = candles[active ?? candles.length - 1]!;
+  // Where this market was closed there is nothing to read, and no other candle stands in for it.
+  const shown = active === null ? last : candles.find((candle) => candle.start === slots[active]);
   const rising = (candle: Candle) => Number(candle.close) >= Number(candle.open);
 
   function move(delta: number) {
-    setActive((current) => Math.min(candles.length - 1, Math.max(0, (current ?? candles.length - 1) + delta)));
+    setActive(Math.min(slots.length - 1, Math.max(0, (active ?? slots.length - 1) + delta)));
   }
 
   return (
     <figure>
       <figcaption aria-live="polite" className="num mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-fg-muted">
-        <span>{formatDateTime(shown.start)}</span>
-        <span>
-          Open <span className="font-semibold text-fg">{formatQuantity(shown.open)}</span>
-        </span>
-        <span>
-          High <span className="font-semibold text-fg">{formatQuantity(shown.high)}</span>
-        </span>
-        <span>
-          Low <span className="font-semibold text-fg">{formatQuantity(shown.low)}</span>
-        </span>
-        <span>
-          Close <span className="font-semibold text-fg">{formatQuantity(shown.close)}</span>{" "}
-          <span className={rising(shown) ? "text-positive" : "text-negative"}>{rising(shown) ? "▲ up" : "▼ down"}</span>
-        </span>
-        <span>
-          Volume <span className="font-semibold text-fg">{formatQuantity(shown.volume)}</span>
-        </span>
+        <span>{formatDateTime(shown?.start ?? slots[active!]!)}</span>
+        {shown ? (
+          <>
+            <span>
+              Open <span className="font-semibold text-fg">{formatQuantity(shown.open)}</span>
+            </span>
+            <span>
+              High <span className="font-semibold text-fg">{formatQuantity(shown.high)}</span>
+            </span>
+            <span>
+              Low <span className="font-semibold text-fg">{formatQuantity(shown.low)}</span>
+            </span>
+            <span>
+              Close <span className="font-semibold text-fg">{formatQuantity(shown.close)}</span>{" "}
+              <span className={rising(shown) ? "text-positive" : "text-negative"}>{rising(shown) ? "▲ up" : "▼ down"}</span>
+            </span>
+            <span>
+              Volume <span className="font-semibold text-fg">{formatQuantity(shown.volume)}</span>
+            </span>
+          </>
+        ) : (
+          <span>No trades then</span>
+        )}
       </figcaption>
       <svg
         role="img"
@@ -81,7 +106,7 @@ export function CandleChart({ candles, label }: { candles: readonly Candle[]; la
         onPointerMove={(event) => {
           const box = event.currentTarget.getBoundingClientRect();
           const x = ((event.clientX - box.left) / box.width) * WIDTH - PAD.left;
-          setActive(Math.min(candles.length - 1, Math.max(0, Math.floor(x / step))));
+          setActive(Math.min(slots.length - 1, Math.max(0, Math.floor(x / step))));
         }}
         onPointerLeave={() => setActive(null)}
       >
@@ -101,7 +126,9 @@ export function CandleChart({ candles, label }: { candles: readonly Candle[]; la
         {active !== null ? (
           <rect x={PAD.left + active * step} y={PAD.top} width={step} height={plotHeight} className="fill-muted" />
         ) : null}
-        {candles.map((candle, index) => {
+        {candles.map((candle) => {
+          const index = slotOf.get(candle.start);
+          if (index === undefined) return null;
           const up = rising(candle);
           const center = PAD.left + index * step + step / 2;
           const top = y(Math.max(Number(candle.open), Number(candle.close)));

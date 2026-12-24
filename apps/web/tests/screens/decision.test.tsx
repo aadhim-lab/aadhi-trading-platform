@@ -140,6 +140,30 @@ describe("running a decision again (V3-13.15)", () => {
     expect(api.requests.find((item) => item.path === "/v1/replays")!.body).toEqual({ decision_id: DECISION, replay_type: "EVIDENCE", seed: 0 });
   });
 
+  it("is not offered for a bot's order, and names the strategy behind it", async () => {
+    const api = proposed();
+    api.state.decisions[DECISION]!.passport.strategy_version = "stv_1";
+    api.state.decisions[DECISION]!.timeline.events[0]!.payload = { side: "BUY", quantity: "1", policy_version: "bot-rules@1" };
+    api.state.strategies = [
+      {
+        strategy_id: "stg_1",
+        tenant_id: IDS.tenant,
+        name: "Trend one",
+        kind: "TREND_FOLLOWING",
+        status: "DRAFT",
+        created_by: IDS.user,
+        created_at: T0,
+        versions: [
+          { strategy_version_id: "stv_1", strategy_id: "stg_1", version: 1, spec: {}, spec_hash: "b".repeat(64), sdk_version: "1", created_by: IDS.user, created_at: T0 },
+        ],
+      },
+    ];
+    renderScreen(<DecisionScreen decisionId={DECISION} />, api);
+    expect(await screen.findByRole("link", { name: "Trend one, version 1" })).toHaveAttribute("href", "/strategies/stg_1");
+    await screen.findByText("Request received");
+    expect(screen.queryByRole("button", { name: "Run it again" })).not.toBeInTheDocument();
+  });
+
   it("names what did not match", async () => {
     const user = userEvent.setup();
     const api = proposed();

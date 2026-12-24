@@ -202,22 +202,71 @@ def test_every_alert_says_what_it_means_and_what_to_do() -> None:
         "DatabaseDown",
         "BackupTooOld",
         "RestoreTestTooOld",
+        "ChangeLogNotShipped",
+        "RecoveryTestTooOld",
         "CertificateExpiresSoon",
         "DiskAlmostFull",
     } <= set(names)
     # The timestamps the backup alerts read are the ones the scripts write.
-    scripts = (PLATFORM / "backup" / "backup.sh").read_text() + (
-        PLATFORM / "backup" / "restore-test.sh"
-    ).read_text()
+    scripts = "".join(p.read_text() for p in (PLATFORM / "backup").glob("*.sh"))
     for metric in re.findall(r"aadhi_[a-z_]+_seconds", json.dumps(rules)):
         assert metric in scripts, metric
 
 
+@pytest.mark.req("V3-17.10")
+@pytest.mark.at("AT-10")
+def test_the_database_hands_over_its_log_often_enough_for_the_recovery_target() -> None:
+    """At most 5 minutes of data may be lost: up to a minute until a piece is closed, up to
+    a minute until the timer runs, and an alarm when nothing was shipped for 5 minutes."""
+    command = CONTAINERS["postgres"]["command"]
+    assert "archive_mode=on" in command and "archive_timeout=60" in command
+    assert any(str(v).endswith("/wal:/wal") for v in CONTAINERS["postgres"]["volumes"])
+    backup = PLATFORM / "backup"
+    assert "OnCalendar=minutely" in (backup / "aadhi-log.timer").read_text()
+    alarm = next(
+        rule
+        for group in yaml.safe_load((PLATFORM / "monitoring" / "alerts.yml").read_text())["groups"]
+        for rule in group["rules"]
+        if rule["alert"] == "ChangeLogNotShipped"
+    )
+    assert "> 300" in alarm["expr"] and alarm["labels"]["severity"] == "critical"
+    # Every timer is installed, switched on, and runs a script that exists.
+    bootstrap = (PLATFORM / "server" / "bootstrap.sh").read_text()
+    enabled = next(
+        line for line in bootstrap.splitlines() if line.startswith("systemctl enable aadhi-")
+    )
+    for timer in backup.glob("*.timer"):
+        assert timer.name in enabled and bootstrap.count(timer.name) == 2, timer.name
+        service = timer.with_suffix(".service")
+        assert f"backup/{service.name}" in bootstrap
+        for script in re.findall(r"^ExecStart=/opt/aadhi/repo/(\S+)", service.read_text(), re.M):
+            assert (REPO / script).stat().st_mode & 0o111, script
+
+
+def test_every_event_routed_to_the_control_service_is_one_it_takes() -> None:
+    from aadhi_contracts import topics
+    from aadhi_control.alerts import SOURCES
+
+    routes = json.loads(CONTAINERS["control"]["environment"]["AADHI_EVENT_ROUTES"])
+    routed = {topic for topic, urls in routes.items() if any("//control:" in u for u in urls)}
+    assert routed == set(SOURCES)
+    assert {topic: topics.TOPICS[topic].owner for topic in routed} == SOURCES
+
+
 # Settings a service reads that the stack leaves out on purpose, and why that is right.
 LEFT_OUT = {
+    "AADHI_AI_PROVIDER": "no outside model until the owner provides a key and a budget (ADR 0034)",
+    "AADHI_AI_API_KEY": "as above; it is a secret file when it exists",
+    "AADHI_AI_MONTHLY_BUDGET_USD": "as above; there is no default budget",
+    "AADHI_AI_INPUT_PRICE_PER_MTOK_USD": "as above; prices are the provider's, never assumed",
+    "AADHI_AI_OUTPUT_PRICE_PER_MTOK_USD": "as above",
+    "AADHI_AI_MODEL": "the default model is the intended one",
+    "AADHI_AI_TENANT_MONTHLY_TOKENS": "the default monthly limit of a workspace is intended",
+    "AADHI_AI_RUNS_PER_MINUTE": "the default limit per person is intended",
     "AADHI_AUTH_ISSUER": "the default is the same in every service",
     "AADHI_CONTROL_RETIRED_KEYS": "only while a signing key is being rotated (runbook)",
     "AADHI_DATA_COINDCX_ENABLED": "off until the owner has settled the data terms",
+    "AADHI_DATA_NEWS_ENABLED": "off until the owner switches headlines on (decision record 0031)",
     "AADHI_DATA_SYNTHETIC_SEED": "the default market is the intended one",
     "AADHI_LEDGER_COST_BASIS": "FIFO is the intended default",
     "AADHI_LEDGER_DATABASE_URL": "older name; AADHI_DATABASE_URL is set",
@@ -345,5 +394,8 @@ def test_event_routes_reach_an_internal_operation_of_a_service_in_the_stack(
         tca = "http://tca:8000/internal/v1/tca/events"
         for topic in ("import.trade/v1", "import.applied/v1", "trade.fill/v1", "order.state/v1"):
             assert tca in routes[topic], topic
+        # The ledger hears of every order state too: it compares a finished order with its
+        # books and records the result on the decision's Passport (V3-27.05).
+        assert "http://ledger:8000/internal/v1/ledger/events" in routes["order.state/v1"]
         assert set(routes) <= declared
         assert {url for urls in routes.values() for url in urls} <= intakes

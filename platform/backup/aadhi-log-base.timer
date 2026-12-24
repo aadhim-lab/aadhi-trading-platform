@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily full copy that the change log builds on
+
+[Timer]
+OnCalendar=*-*-* 20:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

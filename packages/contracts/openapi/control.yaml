@@ -217,6 +217,31 @@ paths:
       x-req: [V3-15.02]
       responses:
         '200': { description: Result of the check., content: { application/json: { schema: { $ref: '#/components/schemas/AuditIntegrity' } } } }
+  /v1/usage:
+    get:
+      operationId: getUsage
+      summary: How much the workspace used, per day. Administrators and oversight roles.
+      description: >-
+        Counts, not money: there are no plans or prices yet. Days are UTC. A day or meter with nothing
+        counted is left out.
+      x-phase: beta
+      x-req: [V3-06.21]
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, description: 'Included. At most 92 days after from.', schema: { type: string, format: date } }
+      responses:
+        '200': { description: Usage., content: { application/json: { schema: { $ref: '#/components/schemas/Usage' } } } }
+  /v1/eligibility:
+    get:
+      operationId: getEligibility
+      summary: What may be traded with each kind of market, and why not.
+      description: >-
+        The risk engine refuses by the same table. No row has been confirmed by a lawyer.
+        A client shows `needs` as open questions and never as legal advice.
+      x-phase: beta
+      x-req: [V3-06.02, V3-02.01]
+      responses:
+        '200': { description: The table., content: { application/json: { schema: { $ref: '#/components/schemas/EligibilityMatrix' } } } }
   /v1/alerts:
     get:
       operationId: listAlerts
@@ -246,6 +271,31 @@ paths:
       parameters: [{ name: alert_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: The alert., content: { application/json: { schema: { $ref: '#/components/schemas/Alert' } } } }
+  /v1/price-notices:
+    get:
+      operationId: listPriceNotices
+      summary: Prices the caller asked to watch that were reached. Newest first.
+      description: >-
+        The other half of the bell: a client shows these beside `listAlerts` and adds both counts.
+        A notice belongs to the person who set the price alert, and nobody else sees it, whatever
+        their role. The live hint for both lists is the topic `alerts`.
+      x-phase: beta
+      x-req: [V3-06.13]
+      parameters:
+        - { name: status, in: query, required: false, description: 'OPEN: not seen yet.', schema: { $ref: '#/components/schemas/AlertStatus' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Notices., content: { application/json: { schema: { $ref: '#/components/schemas/PriceNoticePage' } } } }
+  /v1/price-notices/{notice_id}/acknowledge:
+    post:
+      operationId: acknowledgePriceNotice
+      summary: Record that its owner has seen a price notice, which closes it. Again returns it unchanged.
+      x-phase: beta
+      x-req: [V3-06.13]
+      parameters: [{ name: notice_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: The notice., content: { application/json: { schema: { $ref: '#/components/schemas/PriceNotice' } } } }
   /v1/stream/tickets:
     post:
       operationId: createStreamTicket
@@ -261,10 +311,11 @@ paths:
   /internal/v1/alerts/events:
     post:
       operationId: applyAlertEvents
-      summary: Deliver events that can raise or end an alert, or that open apps should hear of. Service callers only; the tenant comes from the token.
+      summary: Deliver events that can raise or end an alert, that open apps should hear of, or that count as usage. Service callers only; the tenant comes from the token.
       description: >-
-        Accepts `risk.decision/v1`, `risk.halt/v1`, `order.state/v1`, `trade.fill/v1`, `bot.state/v1`
-        and `ledger.posted/v1` envelopes, each from the service that owns the topic. Delivery is
+        Accepts `risk.decision/v1`, `risk.halt/v1`, `order.state/v1`, `trade.fill/v1`, `bot.state/v1`,
+        `ledger.posted/v1`, `market.alert.triggered/v1`, `market.alert.expired/v1`,
+        `backtest.completed/v1` and `import.applied/v1` envelopes, each from the service that owns the topic. Delivery is
         idempotent by event ID.
       x-internal: true
       x-phase: beta
@@ -712,6 +763,59 @@ components:
         broker: { type: string, nullable: true }
         base_currency: { $ref: '#/components/schemas/Currency' }
         starting_cash: { $ref: '#/components/schemas/Money' }
+    UsageMeter:
+      type: string
+      description: >-
+        ORDER_CHECKS: orders the risk engine decided on, refused ones included. FILLS: simulated fills.
+        BACKTESTS: finished backtests. IMPORTS: files of trade history that were booked.
+      enum: [ORDER_CHECKS, FILLS, BACKTESTS, IMPORTS]
+    UsageDay:
+      type: object
+      required: [day, meter, quantity]
+      properties:
+        day: { type: string, format: date }
+        meter: { $ref: '#/components/schemas/UsageMeter' }
+        quantity: { type: integer, format: int64, minimum: 1 }
+    UsageTotal:
+      type: object
+      required: [meter, quantity]
+      properties:
+        meter: { $ref: '#/components/schemas/UsageMeter' }
+        quantity: { type: integer, format: int64, minimum: 0 }
+    Usage:
+      type: object
+      required: [from, to, days, totals]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days: { type: array, items: { $ref: '#/components/schemas/UsageDay' } }
+        totals: { type: array, description: One row for every meter., items: { $ref: '#/components/schemas/UsageTotal' } }
+    PriceKind:
+      type: string
+      description: 'GENERATED: the platform''s own synthetic market. REAL: prices of a real market, live or delayed.'
+      enum: [GENERATED, REAL]
+    LegalReview:
+      type: string
+      enum: [UNCONFIRMED, CONFIRMED]
+    EligibilityRule:
+      type: object
+      required: [asset_class, mode, prices, allowed, explanation, legal_review, needs]
+      properties:
+        asset_class: { $ref: '#/components/schemas/AssetClass' }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        prices: { $ref: '#/components/schemas/PriceKind' }
+        allowed: { type: boolean, description: 'Whether the platform permits it. This is not a statement about the law.' }
+        reason_code: { type: string, nullable: true, example: LIVE_TRADING_DISABLED, description: Why it is refused. Null when it is allowed. }
+        explanation: { type: string }
+        legal_review: { $ref: '#/components/schemas/LegalReview' }
+        needs: { type: array, items: { type: string }, description: What somebody must confirm or approve first. }
+    EligibilityMatrix:
+      type: object
+      required: [version, legal_review, items]
+      properties:
+        version: { type: integer }
+        legal_review: { allOf: [{ $ref: '#/components/schemas/LegalReview' }], description: CONFIRMED only when every row is. }
+        items: { type: array, items: { $ref: '#/components/schemas/EligibilityRule' } }
     AlertKind:
       type: string
       description: >-
@@ -755,6 +859,29 @@ components:
         next_cursor: { type: string, nullable: true }
         open_count: { type: integer, description: 'Open alerts the caller may see, whatever the filters.' }
         unacknowledged_count: { type: integer, description: 'Open alerts nobody has acknowledged yet, for a badge.' }
+    PriceNotice:
+      type: object
+      x-carries-results: true
+      required: [notice_id, price_alert_id, instrument_id, status, title, detail, occurrences, first_at, last_at, simulated]
+      properties:
+        notice_id: { $ref: '#/components/schemas/Id' }
+        price_alert_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        status: { allOf: [{ $ref: '#/components/schemas/AlertStatus' }], description: RESOLVED once its owner has seen it. }
+        title: { type: string, example: SIMBANK is above 120.00 INR }
+        detail: { type: string, description: 'The price that was reached, whether it is generated or real, and the note the person typed.' }
+        occurrences: { type: integer, minimum: 1, description: Reached again before it was seen is counted here. }
+        first_at: { $ref: '#/components/schemas/Timestamp' }
+        last_at: { $ref: '#/components/schemas/Timestamp' }
+        acknowledged_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        simulated: { type: boolean }
+    PriceNoticePage:
+      type: object
+      required: [items, unacknowledged_count]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PriceNotice' } }
+        next_cursor: { type: string, nullable: true }
+        unacknowledged_count: { type: integer, description: 'Notices the caller has not seen, whatever the filter. For a badge.' }
     StreamTicket:
       type: object
       required: [ticket, expires_at]

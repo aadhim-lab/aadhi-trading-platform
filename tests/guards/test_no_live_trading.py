@@ -111,7 +111,8 @@ def test_the_live_lock_is_a_literal_false_set_in_one_place() -> None:
 def test_research_replay_and_ai_code_cannot_import_the_order_manager_or_adapters() -> None:
     """Version 3.0 section 5.1: research, replay, AI and signal code cannot reach execution."""
     walled_off = ("services/research/", "services/replay/", "services/passport/", "services/ingress/",
-                  "services/tca/", "services/data/", "services/ledger/", "services/control/")  # fmt: skip
+                  "services/tca/", "services/data/", "services/ledger/", "services/control/",
+                  "services/assistant/")  # fmt: skip
     problems = []
     for path in source_files():
         if path.suffix != ".py" or not rel(path).startswith(walled_off) or "/tests/" in rel(path):

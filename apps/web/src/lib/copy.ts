@@ -13,6 +13,10 @@ export const copy = {
   portfolio: "Portfolio",
   strategies: "Strategies",
   opportunities: "Opportunities",
+  bots: "Bots",
+  alerts: "Alerts",
+  compare: "Compare charts",
+  watchlists: "Watchlists and price alerts",
   reports: "Reports",
   importTrades: "Import trades",
   costs: "Costs",
@@ -414,4 +418,32 @@ export const REPLAY_STATUS: Record<Schemas["ScenarioJob"]["status"], string> = {
   MISMATCHED: "Different decision",
   UNVERIFIABLE: "Cannot be checked",
   FAILED: "Could not finish",
+};
+
+/** What came of one pass of a bot. */
+export const BOT_OUTCOME: Record<Schemas["BotActivity"]["outcome"], string> = {
+  ORDERED: "Order placed",
+  NO_ACTION: "Nothing to do",
+  SKIPPED: "Skipped",
+  HALTED: "Halted",
+  FAILED: "Failed",
+  CONTROL: "Changed",
+};
+
+export const LOSS_STATE: Record<Schemas["RiskStatus"]["state"], { label: string; meaning: string }> = {
+  OK: { label: "Within the limits", meaning: "" },
+  NEAR_LIMIT: { label: "Near a limit", meaning: "At least 80% of a loss limit is used." },
+  REACHED: { label: "Limit reached", meaning: "Orders that add risk are refused. Orders that close a position still go through the checks." },
+  UNKNOWN: { label: "Not known", meaning: "Orders that add risk are refused until the figures are known." },
+};
+
+export const LOSS_UNKNOWN: Record<NonNullable<Schemas["RiskStatus"]["unknown_reason"]>, string> = {
+  ACCOUNT_VALUE_UNAVAILABLE: "The value of the account could not be worked out, for example because a price is out of date.",
+  CURRENCY_NOT_SUPPORTED: "The account's currency is not supported for loss limits yet.",
+};
+
+export const CORPORATE_ACTION: Record<Schemas["CorporateActionType"], string> = {
+  DIVIDEND: "Dividend",
+  BONUS: "Bonus shares",
+  SPLIT: "Split",
 };

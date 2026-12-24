@@ -37,6 +37,9 @@ Future<void> openSection(WidgetTester tester, String section) async {
     final entry = find.widgetWithText(ListTile, section);
     final list = find.ancestor(of: find.byType(ListTile), matching: find.byType(Scrollable)).first;
     await tester.scrollUntilVisible(entry, 100, scrollable: list);
+    // The last entry may be only half in sight, where a tap would miss it.
+    await tester.ensureVisible(entry);
+    await tester.pump();
     await tester.tap(entry);
   } else {
     await tester.tap(tab);
@@ -110,6 +113,7 @@ class FakeServer {
   List<Map<String, dynamic>> quotes = [quoteJson()];
   Map<String, List<Map<String, dynamic>>> candles = {};
   List<Map<String, dynamic>> alerts = [];
+  List<Map<String, dynamic>> priceNotices = [];
   Map<String, dynamic> portfolio = portfolioJson();
   List<Map<String, dynamic>> positions = [positionJson()];
 
@@ -320,6 +324,17 @@ class FakeServer {
               if (ids.contains(quote['instrument_id'])) quote,
           ],
         });
+      case '/v1/price-notices':
+        if (!authorised) return _problem(401);
+        final unseen = [
+          for (final n in priceNotices)
+            if (n['status'] == 'OPEN') n,
+        ];
+        return _json(200, {
+          'items': request.url.queryParameters['status'] == 'OPEN' ? unseen : priceNotices,
+          'next_cursor': null,
+          'unacknowledged_count': unseen.length,
+        });
       case '/v1/alerts':
         if (!authorised) return _problem(401);
         final open = [
@@ -417,6 +432,7 @@ class FakeServer {
     if (answers['${request.method} $path'] ?? answers[path] case final answer?) {
       return authorised ? _json(200, answer(request.url.queryParameters)) : _problem(401);
     }
+    if (path == '/v1/markets/corporate-actions') return authorised ? _json(200, {'items': <Object>[]}) : _problem(401);
     if (path.startsWith('/v1/decisions/')) {
       if (!authorised) return _problem(401);
       return _json(200, path.endsWith('/timeline') ? timeline : passport);

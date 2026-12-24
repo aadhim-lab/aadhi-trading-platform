@@ -11,7 +11,7 @@ from aadhi_sdk.ids import new_id
 from starlette.websockets import WebSocketDisconnect
 
 from .conftest import Person, World, key
-from .test_alerts import acknowledge, deliver, halt, listed, order
+from .test_alerts import acknowledge, deliver, halt, listed, order, price_alert
 
 pytestmark = [
     pytest.mark.req("V3-04.10"), pytest.mark.req("V3-05.02"), pytest.mark.at("AT-09"),
@@ -87,8 +87,8 @@ def test_every_kind_of_result_names_its_topic_and_account() -> None:
     account = new_id("account")
     expected = {models.Fill: "fills", models.Bot: "bots", models.PostingGroup: "portfolio"}
     for payload, topic in expected.items():
-        [(found, about)] = hints_of(payload.model_construct(account_id=account))
-        assert (found.value, about) == (topic, account)
+        [found] = hints_of(payload.model_construct(account_id=account))
+        assert (found.topic.value, found.account_id, found.user_id) == (topic, account, None)
 
 
 def test_a_person_hears_only_of_their_own_accounts(world: World, hub: Hub) -> None:
@@ -202,3 +202,17 @@ def test_after_an_interruption_everyone_is_told_to_fetch_again(world: World, hub
         ready(socket)
         deliver(world, "oms", person.tenant_id, order(person, account, new_id("order"), "ACKNOWLEDGED", 2))  # fmt: skip
         assert hears(socket) == ("orders", account)
+
+
+def test_a_price_alert_is_heard_by_its_owner_only(world: World, hub: Hub) -> None:
+    admin = world.new_workspace()
+    trader = world.invite(admin, ["TRADER_OPERATOR"])
+    with connect(world, ticket(world, admin)) as overseer, connect(world, ticket(world, trader)) as owner:  # fmt: skip
+        ready(overseer)
+        ready(owner)
+        for status in ("EXPIRED", "TRIGGERED"):
+            deliver(world, "data", trader.tenant_id, price_alert(trader, new_id("price_alert"), status))  # fmt: skip
+            assert hears(owner) == ("alerts", None)
+        # The administrator's next message is the one after it, about the whole workspace.
+        deliver(world, "risk", admin.tenant_id, halt(admin, new_id("halt"), "ACTIVE"))
+        assert hears(overseer) == ("risk", None)

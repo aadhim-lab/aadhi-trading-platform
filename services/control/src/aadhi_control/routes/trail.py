@@ -24,7 +24,6 @@ from aadhi_control.context import (
     throttle_check,
     throttle_failure,
     throttle_key,
-    throttle_reset,
 )
 from aadhi_control.routes.workspace import decode_cursor, encode_cursor
 
@@ -105,7 +104,11 @@ async def issue_service_token(
 ) -> models.ServiceToken:
     """A platform service proves its identity with its own secret and gets a short-lived
     token for one tenant. This is the only place a tenant is named in a request; the caller
-    is a service on the private network, and the result is still a token like any other."""
+    is a service on the private network, and the result is still a token like any other.
+
+    Wrong guesses are slowed down, but never for the service that has the right secret:
+    the secret is 256 random bits, so letting it through helps nobody guess it, while
+    locking it out would let anyone on that network stop a service from working."""
     refused = ApiError.unauthenticated("Service credentials are not valid.")
     expected = control.settings.service_secret_hashes.get(body.service)
     presented = hashlib.sha256(body.service_secret.encode("utf-8")).hexdigest()
@@ -114,13 +117,12 @@ async def issue_service_token(
     key = throttle_key("service", body.service)
     tenant: dict[str, Any] | None = None
     async with control.db.tenant(body.tenant_id) as conn:
-        await throttle_check(conn, key)
         if expected is not None and matches:
-            await throttle_reset(conn, key)
             tenant = await (
                 await conn.execute("SELECT tenant_id FROM tenants WHERE status = 'ACTIVE'")
             ).fetchone()
         else:
+            await throttle_check(conn, key)
             await throttle_failure(conn, key, max_failures=control.settings.max_failed_attempts)
     if expected is None or not matches:
         log.warning("service token refused", extra={"fields": {"claimed_service": body.service}})

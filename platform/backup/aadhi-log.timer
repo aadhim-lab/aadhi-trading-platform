@@ -1,0 +1,9 @@
+[Unit]
+Description=Ship the change log of the AADHI Quant AI database
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
