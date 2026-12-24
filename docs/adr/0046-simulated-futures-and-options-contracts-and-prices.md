@@ -1,4 +1,4 @@
-# 0044. Simulated futures and options: contracts listed by rule, priced from the underlying
+# 0046. Simulated futures and options: contracts listed by rule, priced from the underlying
 
 Status: Accepted, 24 December 2026
 
