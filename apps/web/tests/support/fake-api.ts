@@ -102,6 +102,8 @@ export interface FakeState {
   strategies: S["Strategy"][];
   opportunities: S["DecisionEvidence"][];
   templates: S["StrategyTemplate"][];
+  evaluations: S["ExperimentResult"][];
+  comparison: S["StrategyVersionComparison"] | null;
   costModels: S["CostModel"][];
   backtests: S["Backtest"][];
   curves: Record<string, S["BacktestEquityCurve"]>;
@@ -309,6 +311,8 @@ export function seed(): FakeState {
     reports: [],
     replay: {},
     strategies: [],
+    evaluations: [],
+    comparison: null,
     opportunities: [],
     templates: [],
     costModels: [],
@@ -1144,6 +1148,34 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         strategy.versions = [...strategy.versions, version];
         strategy.draft_spec = version.spec;
         return remember(version, 201);
+      }
+      if (path === "/v1/research/evaluations" && method === "GET") {
+        const strategy = url.searchParams.get("strategy_id");
+        return json({ items: state.evaluations.filter((item) => item.strategy_id === strategy), simulated: true } satisfies S["ExperimentResultPage"]);
+      }
+      if (path === "/v1/research/evaluations" && method === "POST") {
+        const protocol = body as S["ExperimentProtocol"];
+        const owner = state.strategies.find((item) => item.versions.some((v) => v.strategy_version_id === protocol.strategy_version_id));
+        if (!owner) return problem(404, "NOT_FOUND", "Strategy version not found");
+        const evaluation: S["ExperimentResult"] = {
+          evaluation_id: id("evl"),
+          protocol,
+          protocol_hash: "d".repeat(64),
+          status: "REGISTERED",
+          strategy_id: owner.strategy_id,
+          registered_at: T0,
+          earlier_evaluations: state.evaluations.length,
+          simulated: true,
+        };
+        state.evaluations.unshift(evaluation);
+        return remember(evaluation, 202);
+      }
+      if ((found = match(/^\/v1\/research\/evaluations\/([^/]+)$/)) && method === "GET") {
+        const evaluation = state.evaluations.find((item) => item.evaluation_id === found![1]);
+        return evaluation ? json(evaluation) : problem(404, "NOT_FOUND", "Evaluation not found");
+      }
+      if (/^\/v1\/strategies\/[^/]+\/versions\/compare$/.test(path) && method === "GET") {
+        return state.comparison ? json(state.comparison) : problem(404, "NOT_FOUND", "Strategy version not found");
       }
       if (path === "/v1/backtests" && method === "GET") {
         const strategy = url.searchParams.get("strategy_id");
