@@ -458,7 +458,8 @@ class LedgerService:
             applied += 1
             newly.add(item.envelope.event_id)
             remember(item, "APPLIED")
-            await tx.resolve_cases(item.envelope.event_id)
+            for closed in await tx.resolve_cases(item.envelope.event_id, now):
+                announcements.append((topics.RECONCILE_RESOLVED_V1, closed, item.envelope))
             if trade is not None:
                 fresh.append(trade)
                 batch_instruments[trade.trade_id] = trade.instrument_id
@@ -1195,7 +1196,7 @@ class LedgerService:
             )
             result_id = new_id("reconciliation")
             have = {statements.execution_id(r) for r in counted}
-            outside_ids, cases = await self._outside(
+            outside_ids, cases, resolved = await self._outside(
                 tx, account_id, given, compared, have, result_id, simulated, now
             )
             result = models.StatementReconciliation.model_validate(
@@ -1220,15 +1221,17 @@ class LedgerService:
                     statement=wire,
                 )
             )
-            first = await tx.reserve_sequences(account_id, len(cases))
+            told = [(topics.RECONCILE_EXCEPTION_V1, case) for case in cases]
+            told += [(topics.RECONCILE_RESOLVED_V1, case) for case in resolved]
+            first = await tx.reserve_sequences(account_id, len(told))
             await tx.add_events(
                 [
                     new_event(
-                        topics.RECONCILE_EXCEPTION_V1, case, producer=PRODUCER,
-                        tenant_id=principal.tenant_id, correlation_id=result_id,
-                        sequence=first + n, event_time=now, simulated=simulated,
+                        topic, case, producer=PRODUCER, tenant_id=principal.tenant_id,
+                        correlation_id=result_id, sequence=first + n, event_time=now,
+                        simulated=simulated,
                     )
-                    for n, case in enumerate(cases)
+                    for n, (topic, case) in enumerate(told)
                 ]
             )  # fmt: skip
         return result
@@ -1237,13 +1240,14 @@ class LedgerService:
     async def _outside(
         tx: Tx, account_id: str, given: models.VenueStatement, compared: statements.Comparison,
         have: set[str | None], result_id: str, simulated: bool, now: datetime,
-    ) -> tuple[list[str], list[models.ReconciliationCase]]:  # fmt: skip
+    ) -> tuple[list[str], list[models.ReconciliationCase], list[models.ReconciliationCase]]:  # fmt: skip
         """Record the activity outside the platform that this statement shows, once each,
         and close what an agreeing statement has now cleared. Returns the items this
-        statement shows and the cases opened for the new ones."""
+        statement shows, the cases opened for the new ones and the cases closed."""
         found = statements.outside(given, compared.breaks)
         ids: list[str] = []
         cases: list[models.ReconciliationCase] = []
+        resolved: list[models.ReconciliationCase] = []
         for one in found:
             known = await tx.external_by_key(account_id, one.key)
             if known is not None and known.item.status is models.ExternalActivityStatus.OPEN:
@@ -1308,8 +1312,10 @@ class LedgerService:
                         key=record.key,
                     )
                 )
-                await tx.resolve_case(item.case_id)
-        return ids, cases
+                closed = await tx.resolve_case(item.case_id, now)
+                if closed is not None:
+                    resolved.append(closed)
+        return ids, cases, resolved
 
     async def external_activity(
         self, principal: Principal, account_id: str, *, status: str | None,

@@ -35,6 +35,10 @@ def exceptions(world: World) -> list[dict[str, Any]]:
     return [e.payload for e in world.outbox() if e.event_type == "reconcile.exception/v1"]
 
 
+def closures(world: World) -> list[dict[str, Any]]:
+    return [e.payload for e in world.outbox() if e.event_type == "reconcile.resolved/v1"]
+
+
 # -- telling outside activity from an ordinary difference ---------------------------------
 
 
@@ -145,7 +149,13 @@ def test_it_is_cleared_when_the_books_have_the_trade(world: World) -> None:
     assert item["status"] == "RESOLVED" and item["resolved_at"] is not None
     assert activity(world, status="OPEN") == []
     assert world.portfolio()["reconciliation_status"] == "RECONCILED"
-    assert len(exceptions(world)) == 1
+    # The same case is announced closed, once, so that whoever blocked on it can let go.
+    [opened], [closed] = exceptions(world), closures(world)
+    assert (closed["case_id"], closed["status"]) == (opened["case_id"], "RESOLVED")
+    assert closed["external_activity_id"] == item["external_activity_id"]
+    assert closed["resolved_at"] is not None and opened["resolved_at"] is None
+    submit(world, body(world, [*events, late]))
+    assert len(closures(world)) == 1
 
 
 @REQ
@@ -171,6 +181,7 @@ def test_a_withdrawal_and_a_transfer_are_detected_when_every_trade_agrees(world:
     later = agreed | {"period_end": world.clock.now.isoformat()}
     assert submit(world, later).json()["status"] == "RECONCILED"
     assert {i["status"] for i in activity(world)} == {"RESOLVED"}
+    assert sorted(c["case_id"] for c in closures(world)) == sorted(e["case_id"] for e in exceptions(world))  # fmt: skip
     assert world.portfolio()["reconciliation_status"] == "RECONCILED"
 
 

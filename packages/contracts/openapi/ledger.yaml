@@ -632,6 +632,7 @@ components:
         external_activity_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: Set when the case was opened for activity outside the platform. }
         detail: { type: string }
         opened_at: { $ref: '#/components/schemas/Timestamp' }
+        resolved_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
     OrderReconciliation:
       type: object
       description: >-
@@ -756,6 +757,12 @@ x-events:
     tenant_scoped: true
   reconcile.exception/v1:
     description: Reconciliation found a difference that needs review. Blocks new exposure on the account.
+    payload: ReconciliationCase
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  reconcile.resolved/v1:
+    description: A reconciliation case announced on reconcile.exception/v1 is closed. The payload is the same case, with the same case_id, now RESOLVED.
     payload: ReconciliationCase
     partition_key: account_id
     classification: CONFIDENTIAL

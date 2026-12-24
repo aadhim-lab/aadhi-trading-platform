@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -293,8 +293,12 @@ class Tx(Protocol):
 
     async def add_case(self, case: models.ReconciliationCase) -> None: ...
     async def open_cases(self, account_id: str) -> list[models.ReconciliationCase]: ...
-    async def resolve_cases(self, source_event_id: str) -> None:
-        """Close the cases opened for an event that has now been booked."""
+    async def resolve_cases(
+        self, source_event_id: str, now: datetime
+    ) -> list[models.ReconciliationCase]:
+        """Close the cases opened for an event that has now been booked. Returns the cases
+        this call closed."""
+        ...
 
     async def balances(self, account_id: str) -> dict[str, Decimal]:
         """Debits less credits for each ledger account of the trading account."""
@@ -362,7 +366,10 @@ class Tx(Protocol):
         """Newest first."""
         ...
 
-    async def resolve_case(self, case_id: str) -> None: ...
+    async def resolve_case(self, case_id: str, now: datetime) -> models.ReconciliationCase | None:
+        """Close one open case. Returns it as closed, or None when it was not open."""
+        ...
+
     async def external_by_key(self, account_id: str, key: str) -> ExternalRecord | None: ...
     async def put_external(self, record: ExternalRecord) -> None:
         """Insert the item, or replace it when its status changes."""
@@ -501,13 +508,22 @@ class _MemoryTx:
     async def open_cases(self, account_id: str) -> list[models.ReconciliationCase]:
         return [c for c in self._d.cases if c.account_id == account_id and c.status.value == "OPEN"]
 
-    async def resolve_cases(self, source_event_id: str) -> None:
-        self._d.cases = [
-            c.model_copy(update={"status": models.ReconciliationCaseStatus.RESOLVED})
-            if c.source_event_id == source_event_id
-            else c
-            for c in self._d.cases
-        ]
+    def _close(self, chosen: Callable[[models.ReconciliationCase], bool], now: datetime) -> list[models.ReconciliationCase]:  # fmt: skip
+        closed = []
+        for n, case in enumerate(self._d.cases):
+            if case.status.value == "OPEN" and chosen(case):
+                self._d.cases[n] = case.model_copy(
+                    update={
+                        "status": models.ReconciliationCaseStatus.RESOLVED, "resolved_at": now
+                    }
+                )  # fmt: skip
+                closed.append(self._d.cases[n])
+        return closed
+
+    async def resolve_cases(
+        self, source_event_id: str, now: datetime
+    ) -> list[models.ReconciliationCase]:
+        return self._close(lambda c: c.source_event_id == source_event_id, now)
 
     async def balances(self, account_id: str) -> dict[str, Decimal]:
         totals: dict[str, Decimal] = {}
@@ -648,13 +664,9 @@ class _MemoryTx:
             :limit
         ]
 
-    async def resolve_case(self, case_id: str) -> None:
-        self._d.cases = [
-            c.model_copy(update={"status": models.ReconciliationCaseStatus.RESOLVED})
-            if c.case_id == case_id
-            else c
-            for c in self._d.cases
-        ]
+    async def resolve_case(self, case_id: str, now: datetime) -> models.ReconciliationCase | None:
+        closed = self._close(lambda c: c.case_id == case_id, now)
+        return closed[0] if closed else None
 
     async def external_by_key(self, account_id: str, key: str) -> ExternalRecord | None:
         return next(
