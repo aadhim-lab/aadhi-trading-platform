@@ -53,14 +53,20 @@ class Registry:
         self.versions: dict[str, dict[str, Any]] = {}
         self.down = False
 
-    def add(self, spec: dict[str, Any]) -> str:
+    def add(self, spec: dict[str, Any], *, approved: bool = True) -> str:
         version_id = new_id("strategy_version")
+        digest, author = canonical.sha256_hex(spec), new_id("user")
+        review = {
+            "status": "APPROVED", "spec_hash": digest, "decided_by": new_id("user"),
+            "decided_at": datetime.now(UTC), "independent": True,
+        }  # fmt: skip
         self.versions[version_id] = {
             "strategy_id": new_id("strategy"), "name": "Test", "kind": spec["kind"], "status": "DRAFT",
             "version": {
                 "strategy_version_id": version_id, "strategy_id": new_id("strategy"), "version": 1,
-                "spec": spec, "spec_hash": canonical.sha256_hex(spec), "sdk_version": "strategy-sdk@1.0.0",
-                "created_by": new_id("user"), "created_at": datetime.now(UTC),
+                "spec": spec, "spec_hash": digest, "sdk_version": "strategy-sdk@1.0.0",
+                "created_by": author, "created_at": datetime.now(UTC),
+                "review": review if approved else None,
             },
         }  # fmt: skip
         return version_id
@@ -1238,3 +1244,62 @@ def test_history_that_ends_far_from_the_price_that_trades_now_is_not_acted_on(wo
         "ends far from the price it trades at now" in shown["state_reason"]
         and world.orders(bot_id) == []
     )
+
+
+# -- only an approved version is run (Version 3.0 section 8.1, step 7) --------------------
+
+
+@pytest.mark.req("V3-08.07")
+def test_a_bot_is_not_started_on_a_version_nobody_approved(world: BotWorld) -> None:
+    world.history("100", "100")
+    version_id = world.registry.add(DCA, approved=False)
+    bot_id = world.create(DCA, version_id=version_id)["bot_id"]  # it may be prepared
+    refused = world.act(bot_id, "start", expect=409)
+    assert "has not been approved" in refused["detail"]
+    assert "second person" in refused["detail"]  # it says what to do about it
+    assert world.get(bot_id)["state"] == "STOPPED" and world.orders(bot_id) == []
+    assert bot_id not in asyncio.run(worker.pump(world.bots))  # and it never starts by itself
+    # Once it is approved the same bot starts and trades.
+    held = world.registry.versions[version_id]["version"]
+    held["review"] = {
+        "status": "APPROVED", "spec_hash": held["spec_hash"], "decided_by": new_id("user"),
+        "decided_at": datetime.now(UTC), "independent": True,
+    }  # fmt: skip
+    world.act(bot_id, "start")
+    assert world.tick(bot_id) == "ORDERED"
+
+
+@pytest.mark.req("V3-08.07")
+@pytest.mark.parametrize("review", [None, "REJECTED", "OTHER_HASH"])
+def test_a_running_bot_stops_deciding_when_its_version_is_not_approved(world: BotWorld, review: str | None) -> None:  # fmt: skip
+    world.history("100", "100")
+    bot = world.started(DCA)
+    held = world.registry.versions[bot["strategy_version_id"]]["version"]
+    if review is None:
+        held["review"] = None
+    elif review == "REJECTED":
+        held["review"] = held["review"] | {"status": "REJECTED"}
+    else:  # an approval that was given for another specification
+        held["review"] = held["review"] | {"spec_hash": "0" * 64}
+    assert world.tick(bot["bot_id"]) == "HALTED"
+    shown = world.get(bot["bot_id"])
+    assert shown["state"] == "HALTED" and "has not been approved" in shown["state_reason"]
+    assert world.orders(bot["bot_id"]) == []
+    world.act(bot["bot_id"], "resume", expect=409)
+
+
+@pytest.mark.req("V3-08.07")
+def test_a_bot_that_loses_its_approval_also_takes_its_resting_orders_out_of_the_market(world: BotWorld) -> None:  # fmt: skip
+    """Orders already resting at the venue could still fill for a version nobody approved."""
+    grid = spec_of("GRID", {"lower": "90", "upper": "110", "levels": 5, "order_amount": "5000"})
+    world.history("101", "101")
+    bot = world.started(grid)
+    assert world.tick(bot["bot_id"]) == "ORDERED"
+    assert world.get(bot["bot_id"])["open_orders"] > 0
+    world.registry.versions[bot["strategy_version_id"]]["version"]["review"] = None
+    # No new candle has closed: without the check the bot would only idle and keep its orders.
+    assert world.tick(bot["bot_id"]) == "HALTED"
+    shown = world.get(bot["bot_id"])
+    assert shown["state"] == "HALTED" and "has not been approved" in shown["state_reason"]
+    assert shown["open_orders"] == 0
+    assert {o["state"] for o in world.orders(bot["bot_id"])} == {"CANCELED"}

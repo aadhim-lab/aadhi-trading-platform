@@ -176,6 +176,23 @@ def _far_apart(close: Decimal, quote: models.Quote) -> bool:
     return traded / close > _APART or close / traded > _APART
 
 
+NOT_APPROVED: Final = (
+    "This strategy version has not been approved, so no bot runs it. Approve the version "
+    "under Strategies first; in an organisation a second person does that."
+)
+
+
+def _not_approved(detail: models.StrategyVersionDetail) -> str | None:
+    """Why the version may not be run for want of an approval, or None.
+
+    The approval must be for exactly the specification the version holds now.
+    """
+    review = detail.version.review
+    if review is None or review.status.value != "APPROVED" or review.spec_hash != detail.version.spec_hash:  # fmt: skip
+        return NOT_APPROVED
+    return None
+
+
 # Telling research is never allowed to hold anything up, and a strategy version without a
 # tested forecast is not asked about again for a while.
 SIGNAL_TIMEOUT: Final = 3.0
@@ -482,6 +499,13 @@ class Bots:
                 raise ApiError.dependency_unavailable("The risk service") from exc
             if halted is not None:
                 raise ApiError.conflict(f"{halted} The bot stays as it is.")
+            # Only an approved version of a strategy that is not suspended is switched on.
+            try:
+                stopped = await self._strategy_stopped(row)
+            except Unavailable as exc:
+                raise ApiError.dependency_unavailable("The strategy registry") from exc
+            if stopped is not None:
+                raise ApiError.conflict(f"{stopped} The bot stays as it is.")
         now = self.clock()
         async with self.oms.db.tenant(tenant) as conn:
             row = await self._row(conn, bot_id, lock=True)
@@ -714,6 +738,21 @@ class Bots:
         spec = _spec_of(row)
         interval = timedelta(seconds=SECONDS[spec.interval.value])
 
+        # A version nobody approved, or a suspended strategy, stops the bot on any pass, also
+        # one that would only idle because the market is closed or no candle is new. When
+        # research cannot be asked here, the paths that send anything ask again and fail
+        # closed there; idling sends nothing.
+        try:
+            stopped = await self._strategy_stopped(row)
+        except Unavailable:
+            stopped = None
+        if stopped is not None:
+            await self._stop_running(row, book, "HALTED", stopped)
+            if stopped == NOT_APPROVED:
+                # Orders resting at the venue could still fill for a version nobody approved.
+                await self.cancel_resting(tenant, bot_id)
+            return "HALTED"
+
         # A split or bonus issue since the bot last decided: what it holds, what it remembers
         # and any plan it stored are in the old shares. Checked before a stored plan is sent
         # and also when the market is closed.
@@ -841,7 +880,7 @@ class Bots:
             return "The strategy version of this bot can no longer be found unchanged."
         if detail.status.value in ("SUSPENDED", "RETIRED"):
             return "The strategy was suspended, so the bot stopped deciding."
-        return None
+        return _not_approved(detail)
 
     async def _cancel_unprocessed(self, row: Row) -> None:
         """Cancel orders of the bot that were created and never processed. They have not
