@@ -30,7 +30,7 @@ from aadhi_sdk.tokens import require_service, service_scope
 from fastapi import APIRouter, Depends, FastAPI
 from pydantic import ValidationError
 
-from aadhi_risk import reconcile
+from aadhi_risk import reconcile, shares
 from aadhi_risk.context import Risk, RiskDep
 from aadhi_risk.ports import Unavailable
 from aadhi_risk.reservations import apply_fill, lock_account
@@ -41,8 +41,12 @@ router = APIRouter()
 log = logging.getLogger("aadhi.risk.external")
 TOPIC: Final = "import.trade/v1"
 OWNER: Final = "ingress"
-Sender = Annotated[Principal, Depends(require_service(OWNER, reconcile.OWNER))]
-_OWNERS: Final = {TOPIC: OWNER} | dict.fromkeys(reconcile.TOPICS, reconcile.OWNER)
+Sender = Annotated[Principal, Depends(require_service(OWNER, reconcile.OWNER, shares.OWNER))]
+_OWNERS: Final = (
+    {TOPIC: OWNER}
+    | dict.fromkeys(reconcile.TOPICS, reconcile.OWNER)
+    | dict.fromkeys(shares.TOPICS, shares.OWNER)
+)
 
 _UNKNOWN_INSTRUMENT: Final = "The data service does not know this instrument."
 _OTHER_CURRENCY: Final = "The account already holds this instrument in another currency."
@@ -137,6 +141,7 @@ async def apply_risk_events(
     owner = _OWNERS.get(body.events[0].event_type)
     trades: list[tuple[str, models.ImportedTrade]] = []
     cases: list[tuple[str, models.ReconciliationCase]] = []
+    actions: list[tuple[str, bool, models.CorporateAction]] = []
     for envelope in body.events:
         topic = envelope.event_type
         if owner is None or _OWNERS.get(topic) != owner:
@@ -145,6 +150,9 @@ async def apply_risk_events(
             raise ApiError.forbidden(f"{topic} is delivered by the {owner} service.")
         if envelope.tenant_id != tenant:
             raise ApiError.forbidden("An event belongs to a different workspace.")
+        if owner == shares.OWNER:
+            actions.append(shares.parse(envelope))
+            continue
         if owner == reconcile.OWNER:
             cases.append(reconcile.parse(envelope))
             continue
@@ -155,6 +163,21 @@ async def apply_risk_events(
         if trade.quantity <= 0 or trade.price.amount <= 0:
             raise ApiError.validation("An imported trade needs a quantity and a price above zero.")
         trades.append((envelope.event_id, trade))
+    if actions:
+        async with risk.db.tenant(tenant) as conn:
+            changed, known, instruments = await shares.keep(conn, tenant, actions, now)
+            holders = await (
+                await conn.execute(
+                    "SELECT DISTINCT account_id FROM positions WHERE instrument_id = ANY(%s) "
+                    "ORDER BY account_id",
+                    [sorted(instruments)],
+                )
+            ).fetchall()
+            for holder in holders:  # the lock brings the positions across the action
+                await lock_account(conn, tenant, holder["account_id"], now)
+        return models.RiskEventResult(
+            received=len(actions), applied=changed, duplicates=known, parked=0
+        )
     if cases:
         async with risk.db.tenant(tenant) as conn:
             changed, known = await reconcile.apply(conn, tenant, cases, now)
@@ -178,7 +201,7 @@ async def apply_risk_events(
     applied = duplicates = parked = 0
     async with risk.db.tenant(tenant) as conn:
         for account_id in accounts:
-            await lock_account(conn, tenant, account_id)
+            await lock_account(conn, tenant, account_id, now)
         for event_id, trade in trades:
             seen = await (
                 await conn.execute(
@@ -217,6 +240,8 @@ async def apply_risk_events(
                 log.warning("imported trade parked", extra={"fields": {"trade_id": trade.trade_id, "reason": reason}})  # fmt: skip
         for account_id in accounts:
             applied += await _retry_account(conn, tenant, account_id, terms, now)
+            # A trade from before a split is counted in the shares of its own day.
+            await shares.restate(conn, account_id, now)
     return models.RiskEventResult(
         received=len(trades), applied=applied, duplicates=duplicates, parked=parked
     )
@@ -277,8 +302,10 @@ async def retry_parked(risk: Risk) -> int:
         except ApiError:
             continue  # the data service is away; the next round asks again
         async with risk.db.tenant(tenant) as conn:
-            await lock_account(conn, tenant, account_id)
-            counted += await _retry_account(conn, tenant, account_id, terms, risk.clock())
+            now = risk.clock()
+            await lock_account(conn, tenant, account_id, now)
+            counted += await _retry_account(conn, tenant, account_id, terms, now)
+            await shares.restate(conn, account_id, now)
     return counted
 
 

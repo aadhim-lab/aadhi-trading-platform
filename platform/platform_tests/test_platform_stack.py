@@ -404,7 +404,11 @@ def test_event_routes_reach_an_internal_operation_of_a_service_in_the_stack(
         # books and records the result on the decision's Passport (V3-27.05).
         assert "http://ledger:8000/internal/v1/ledger/events" in routes["order.state/v1"]
         # And of every corporate action a person records, to apply it to what they hold.
+        # Risk hears of it too, so both count the same shares after a split.
         for topic in ("market.corporate_action.recorded/v1", "market.corporate_action.removed/v1"):
-            assert routes[topic] == ["http://ledger:8000/internal/v1/ledger/events"], topic
+            assert routes[topic] == [
+                "http://ledger:8000/internal/v1/ledger/events",
+                "http://risk:8000/internal/v1/risk/events",
+            ], topic
         assert set(routes) <= declared
         assert {url for urls in routes.values() for url in urls} <= intakes

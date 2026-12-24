@@ -108,6 +108,17 @@ passes the risk service, and if risk cannot answer, the answer is no.
   account's resting orders that would add exposure, so the order manager cancels them.
   Only the ledger resolving the case lifts the block. This is not a halt: a halt refuses
   every order, and a person lifts it.
+- **Splits and bonus issues** (V3-01.12). Risk takes the data service's
+  `market.corporate_action.recorded/v1` and `removed/v1` and, from the start of the ex-date
+  (UTC), counts the position in the new shares by the ledger's rules: whole shares, the
+  fraction dropped at the action, the position's cost unchanged, a removed action no longer
+  applied. For an instrument with such an action the position is worked out again from its
+  trades and fills in the order they happened, because a running total cannot give the
+  ledger's answer once a trade arrives late or an action is removed. A property test books
+  the same trades and actions in the ledger's own code and compares the share counts.
+  Limit: a fill is placed by the time risk applied it, the ledger by its execution time;
+  these could fall on different sides of an ex-date only for a fill within moments of
+  midnight UTC in an instrument that has a recorded action.
 
 ## Consequences
 
