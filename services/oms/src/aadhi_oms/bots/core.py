@@ -1057,8 +1057,12 @@ class Bots:
         if self.signals is None or self.prices is None or bar_at is None or not orders:
             return
         key = (row["tenant_id"], row["strategy_version_id"])
-        until = self._untested.get(key)
-        if until is not None and self.clock() < until:
+        now = self.clock()
+        # Entries whose hour has passed are forgotten, so the list never outgrows the
+        # versions asked about in the last hour.
+        for passed in [k for k, until in self._untested.items() if until <= now]:
+            del self._untested[passed]
+        if key in self._untested:
             return
         task = asyncio.get_running_loop().create_task(self._send_signals(row, orders, bar_at))
         self._telling.add(task)
