@@ -62,10 +62,14 @@ def chrome() -> str:
     return found
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+def free_ports(count: int) -> list[int]:
+    """Different free ports. Each is held until all are chosen: asked for one after another,
+    the system can give the same port twice, and the front would then call itself."""
+    with contextlib.ExitStack() as held:
+        probes = [held.enter_context(socket.socket()) for _ in range(count)]
+        for probe in probes:
+            probe.bind(("127.0.0.1", 0))
+        return [int(probe.getsockname()[1]) for probe in probes]
 
 
 class _Gateway:
@@ -211,7 +215,7 @@ async def _work(platform: Platform) -> None:
 
 @asynccontextmanager
 async def site(platform: Platform, server_js: Path) -> AsyncIterator[Site]:
-    gateway, web, front = _free_port(), _free_port(), _free_port()
+    gateway, web, front = free_ports(3)
     node = shutil.which("node")
     assert node, "the web app needs Node.js"
     environment = {
