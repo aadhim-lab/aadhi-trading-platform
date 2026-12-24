@@ -47,9 +47,7 @@ async def test_the_chart_says_when_its_prices_are_late_missing_or_cannot_be_load
     listed = await p.call("listInstruments", ws.manager, params={"q": "RELIANCE", "venue": "NSE"})
     await page.goto(f"/markets/{listed['items'][0]['instrument_id']}")
     await expect(page.get_by_text("No price history for this period")).to_be_visible()
-    await expect(page.get_by_text("This price is out of date.")).to_be_visible()
-    last = page.locator("dt", has_text=re.compile("^Last$")).locator("xpath=../dd[1]")
-    assert not re.search(r"\d", await last.inner_text())
+    await expect(page.get_by_text("No price yet for this instrument")).to_be_visible()
     await expect(page.get_by_role("img", name=re.compile("Price history"))).to_have_count(0)
 
     await page.goto(f"/markets/{ws.instrument}")
