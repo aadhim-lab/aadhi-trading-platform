@@ -4,7 +4,7 @@ FLUTTER ?= flutter
 DART ?= dart
 CLIENT := ../../packages/contracts/dist/dart/pubspec.yaml
 
-.PHONY: help get brand check format run build-android build-android-release build-ios
+.PHONY: help get brand check format run build-android build-android-release build-ios build-ios-release
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-22s %s\n", $$1, $$2}'
@@ -37,3 +37,6 @@ build-android-release: brand ## Unsigned release APK to sign and install by hand
 
 build-ios: brand ## iPhone simulator build, no signing (macOS only)
 	$(FLUTTER) build ios --simulator --debug
+
+build-ios-release: brand ## Release build for a real iPhone, unsigned: signing waits for the Apple account (macOS only)
+	$(FLUTTER) build ios --release --no-codesign $(if $(BUILD_NUMBER),--build-number=$(BUILD_NUMBER))

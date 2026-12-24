@@ -69,13 +69,18 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          # Without this every run downloads every build library, and Maven Central then
-          # answers "too many requests". This file is in the key because it names Flutter's version.
-          cache: gradle
-          cache-dependency-path: |
-            apps/mobile/android/**/*.gradle.kts
-            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
-            .github/workflows/mobile.yml
+      # Without this every run downloads every build library, and Maven Central then answers
+      # "too many requests". After a change the nearest older set is used, so only what is new
+      # is downloaded.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-debug-${{ env.FLUTTER_VERSION }}-${{ hashFiles('apps/mobile/android/**/*.gradle.kts', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-debug-
+            gradle-
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -124,6 +129,8 @@ jobs:
           cache: true
       - name: iPhone simulator build (no signing)
         run: make -C apps/mobile build-ios
+      - name: iPhone release build for a real phone (no signing, so it cannot be installed yet)
+        run: make -C apps/mobile build-ios-release BUILD_NUMBER=${{ github.run_number }}
 
   android-to-install:
     name: Android app to install by hand
@@ -134,6 +141,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.build == 'android-to-install'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: write # to leave the file in a draft release, which the public cannot see
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -144,11 +153,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            apps/mobile/android/**/*.gradle.kts
-            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
-            .github/workflows/mobile.yml
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-release-${{ env.FLUTTER_VERSION }}-${{ hashFiles('apps/mobile/android/**/*.gradle.kts', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-release-
+            gradle-
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -156,12 +169,6 @@ jobs:
           cache: true
       - name: Release build for the brand's own server address, unsigned
         run: make -C apps/mobile build-android-release BUILD_NUMBER=${{ github.run_number }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-release-unsigned-${{ github.sha }}
-          overwrite: true
-          path: apps/mobile/build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 14
       - name: Let the emulator use the processor directly
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -176,9 +183,19 @@ jobs:
           disable-animations: true
           script: apps/mobile/tool/try_release.sh apps/mobile/build/app/outputs/flutter-apk/app-release.apk start-check
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
         with:
           name: android-start-check-${{ github.sha }}
           overwrite: true
           path: start-check/
           retention-days: 14
+      - name: Leave the unsigned file in a draft release, to be signed and then deleted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp apps/mobile/build/app/outputs/flutter-apk/app-release.apk unsigned.apk
+          sha256sum unsigned.apk
+          gh release create "android-build-${{ github.run_number }}" --draft --target "$GITHUB_SHA" \
+            --title "Unsigned Android build ${{ github.run_number }}" \
+            --notes "Not signed, so no phone installs it. See apps/mobile/README.md." \
+            unsigned.apk start-check/screen.png start-check/screen.xml
