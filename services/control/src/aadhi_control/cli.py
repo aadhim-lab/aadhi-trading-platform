@@ -2,7 +2,7 @@
 
     python -m aadhi_control.cli migrate
     python -m aadhi_control.cli create-workspace --name "Acme Capital" --kind ORGANIZATION --admin-email a@example.com
-    python -m aadhi_control.cli invite-testers --web https://app.example.com a@example.com b@example.com
+    python -m aadhi_control.cli invite-testers --web <address of the web app> a@example.com b@example.com
     python -m aadhi_control.cli reset-mfa --email a@example.com
     python -m aadhi_control.cli make-personal --email a@example.com
     python -m aadhi_control.cli allow-own-use-prices --email a@example.com
