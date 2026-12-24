@@ -9,6 +9,7 @@ import { TextField } from "@/components/ui/field";
 import { FormError } from "@/components/ui/states";
 import { ApiProvider, useApi } from "@/lib/api";
 import { copy } from "@/lib/copy";
+import { invitationCode } from "@/lib/invitation";
 
 const MIN_PASSWORD = 12;
 
@@ -21,6 +22,52 @@ export function AcceptInvitationScreen({ token }: { token: string | undefined })
 }
 
 export function AcceptInvitationForm({ token }: { token: string | undefined }) {
+  const [code, setCode] = useState(() => invitationCode(token ?? ""));
+  return code ? <DetailsForm code={code} onAnotherCode={() => setCode("")} /> : <CodeForm onCode={setCode} />;
+}
+
+/** For a link that lost its code, and for the first person, whose code is printed by the server without a link. */
+function CodeForm({ onCode }: { onCode: (code: string) => void }) {
+  const [text, setText] = useState("");
+  const [empty, setEmpty] = useState(false);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const code = invitationCode(text);
+    setEmpty(!code);
+    if (code) onCode(code);
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <p role="status" className="text-sm">
+        This link is cut short: the long code at its end is missing. Copy the whole link, including the code, and open it again, or paste
+        it here.
+      </p>
+      <TextField
+        label="Invitation link or code"
+        hint="Spaces and line breaks in it do no harm."
+        name="invitation"
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        required
+        value={text}
+        error={empty ? "There is no code in this. Copy the whole link, including the long code at the end." : undefined}
+        onChange={(event) => {
+          setText(event.target.value);
+          setEmpty(false);
+        }}
+      />
+      <Button type="submit" variant="primary" size="lg" className="w-full">
+        Continue
+      </Button>
+    </form>
+  );
+}
+
+function DetailsForm({ code, onAnotherCode }: { code: string; onAnotherCode: () => void }) {
   const api = useApi();
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -29,7 +76,7 @@ export function AcceptInvitationForm({ token }: { token: string | undefined }) {
     mutationFn: async () =>
       unwrap(
         await api.POST("/v1/auth/invitations/accept", {
-          body: { invitation_token: token ?? "", display_name: name.trim(), password },
+          body: { invitation_token: code, display_name: name.trim(), password },
         }),
       ),
   });
@@ -41,14 +88,6 @@ export function AcceptInvitationForm({ token }: { token: string | undefined }) {
     event.preventDefault();
     if (tooShort || mismatch) return;
     accept.mutate();
-  }
-
-  if (!token) {
-    return (
-      <p role="alert" className="text-sm text-negative">
-        This link is incomplete. Open the link from your invitation email again.
-      </p>
-    );
   }
 
   if (accept.isSuccess) {
@@ -94,6 +133,14 @@ export function AcceptInvitationForm({ token }: { token: string | undefined }) {
         onChange={(event) => setAgain(event.target.value)}
       />
       <FormError error={accept.error} />
+      {accept.isError ? (
+        <p className="text-sm text-fg-muted">
+          If part of the code was missing when you copied it, the code is refused too.{" "}
+          <button type="button" onClick={onAnotherCode} className="font-medium text-accent-text underline underline-offset-4">
+            Paste the link or code again
+          </button>
+        </p>
+      ) : null}
       <Button type="submit" variant="primary" size="lg" busy={accept.isPending} className="w-full">
         Create my account
       </Button>

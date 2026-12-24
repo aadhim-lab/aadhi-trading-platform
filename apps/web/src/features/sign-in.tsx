@@ -122,7 +122,7 @@ export function SignInScreen({ next, go = (path) => window.location.assign(path)
           {copy.signIn}
         </Button>
         <p className="text-xs text-fg-muted">
-          The beta is by invitation. Use the link in your invitation email to set your password first.
+          The beta is by invitation. Open your invitation link to set your password first.
         </p>
       </form>
     );
