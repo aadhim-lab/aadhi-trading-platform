@@ -71,6 +71,17 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   holidays by definition. Settlement is dated, not timed: a trade counts as settled from
   the start of its settlement date in the market's time zone. Settlement moves no money
   between ledger accounts; it is a view of the trades over the same balanced entries.
+- **Venue statements** (`statement.py`, V3-12.02): `POST
+  /v1/accounts/{id}/statement-reconciliations` takes a statement as data (the executions
+  of a period and, when it has them, the holdings and cash at the end of it) and lists
+  every difference from the books: an execution on one side only, the same execution with
+  a different quantity, price, side, fees or time, an execution listed twice, and holdings
+  or cash that differ. The books are taken as they stood at the end of the period. A
+  section the statement lacks is not compared and is not named in `compared`. Each finding
+  is kept with the statement as given and is never changed; nothing is adjusted to make
+  the two sides agree. The statement shape is the platform's own: no broker file format
+  has been confirmed, and reading one is the import service's work. A person with the
+  account, the import service or the order manager may hand one in.
 - **Events in**: `POST /internal/v1/ledger/events` (`applyLedgerEvents`), from the service
   that owns each topic.
 - **Storage** (`pg.py`, `migrations/`): PostgreSQL with forced row-level security,
@@ -78,7 +89,7 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   has the in-memory store used in development.
 
 Not built yet: exchange holidays in settlement dates, the optional same-day (T+0) equity cycle, mergers and other corporate actions, currency conversion, deposits and
-withdrawals beyond the paper opening balance, reconciliation against a venue statement,
+withdrawals beyond the paper opening balance, reading a real broker's statement file,
 PDF reports, publishing the outbox to the bus.
 
 ## Configuration

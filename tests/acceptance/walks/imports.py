@@ -53,6 +53,20 @@ async def walk(ws: Workspace) -> None:
             "listSettlements",
         ):  # fmt: skip
             await p.call(name, who, account_id=account)
+    finding = await p.call(
+        "reconcileVenueStatement", who, account_id=ws.imported,
+        json={
+            "venue": "SAMPLE", "origin": "USER_PROVIDED",
+            "period_start": "2020-01-01T00:00:00Z", "period_end": "2020-01-02T00:00:00Z",
+            "trades": [],
+        },
+    )  # fmt: skip
+    ws.own(finding["statement_reconciliation_id"])
+    await p.call("listStatementReconciliations", who, account_id=ws.imported)
+    await p.call(
+        "getStatementReconciliation", who, account_id=ws.imported,
+        statement_reconciliation_id=finding["statement_reconciliation_id"],
+    )  # fmt: skip
     report = await p.call(
         "createReport", who,
         json={"kind": "LEDGER", "format": "JSON", "account_id": ws.imported},
@@ -98,5 +112,6 @@ WALK = Walk(
         "listLedgerEntries",
         "listOrderReconciliations",
         "listSettlements",
+        "listStatementReconciliations",
     },
 )

@@ -69,6 +69,44 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
       responses:
         '200': { description: Settlements., content: { application/json: { schema: { $ref: '#/components/schemas/SettlementPage' } } } }
+  /v1/accounts/{account_id}/statement-reconciliations:
+    get:
+      operationId: listStatementReconciliations
+      summary: Each comparison of the account's books with a venue statement, newest first.
+      x-phase: beta
+      x-req: [V3-12.02]
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Comparisons., content: { application/json: { schema: { $ref: '#/components/schemas/StatementReconciliationPage' } } } }
+    post:
+      operationId: reconcileVenueStatement
+      summary: Compare the account's books with a statement from its venue or broker and list every difference.
+      description: >-
+        The statement is given as data, not as a file: reading a broker's own file format is the
+        import service's work, and no broker format has been confirmed. The ledger compares the
+        statement's trades, and its positions and cash when the statement has them, with its own
+        books for the same period. It reports each difference and changes nothing to make the two
+        agree.
+      x-phase: beta
+      x-req: [V3-12.02]
+      parameters: [{ $ref: '#/components/parameters/AccountIdPath' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/VenueStatement' } } } }
+      responses:
+        '201': { description: The comparison., content: { application/json: { schema: { $ref: '#/components/schemas/StatementReconciliation' } } } }
+  /v1/accounts/{account_id}/statement-reconciliations/{statement_reconciliation_id}:
+    get:
+      operationId: getStatementReconciliation
+      summary: One comparison with a venue statement.
+      x-phase: beta
+      x-req: [V3-12.02]
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { name: statement_reconciliation_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      responses:
+        '200': { description: The comparison., content: { application/json: { schema: { $ref: '#/components/schemas/StatementReconciliation' } } } }
   /v1/reports:
     get:
       operationId: listReports
@@ -427,6 +465,99 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Settlement' } }
+        next_cursor: { type: string, nullable: true }
+    StatementOrigin:
+      type: string
+      description: >-
+        SIMULATED when the statement was produced by the simulated venue or made up for a test;
+        USER_PROVIDED when a person supplied it from their broker. Neither is a confirmed broker
+        format, and neither makes the books broker-verified.
+      enum: [SIMULATED, USER_PROVIDED]
+    StatementTrade:
+      type: object
+      required: [venue_execution_id, instrument_id, side, quantity, price, executed_at]
+      additionalProperties: false
+      properties:
+        venue_execution_id: { type: string, minLength: 1, maxLength: 128, description: The venue's own ID of the execution. }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        side: { $ref: '#/components/schemas/Side' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        price: { $ref: '#/components/schemas/Money' }
+        fees: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'All charges on the execution. Left out when the statement does not give them; fees are then not compared.' }
+        executed_at: { $ref: '#/components/schemas/Timestamp' }
+    StatementPosition:
+      type: object
+      required: [instrument_id, quantity]
+      additionalProperties: false
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'Held at the end of the period, settled or not. Negative for a short position.' }
+    VenueStatement:
+      type: object
+      required: [venue, origin, period_start, period_end, trades]
+      additionalProperties: false
+      properties:
+        venue: { type: string, minLength: 1, maxLength: 32, example: PAPER }
+        origin: { $ref: '#/components/schemas/StatementOrigin' }
+        period_start: { $ref: '#/components/schemas/Timestamp' }
+        period_end: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: Not in the future. Positions and cash are as of this time. }
+        trades: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/StatementTrade' }, description: Every execution of the period. }
+        positions: { type: array, nullable: true, maxItems: 2000, items: { $ref: '#/components/schemas/StatementPosition' }, description: 'Every holding at the end of the period. Left out when the statement has no holdings section; positions are then not compared.' }
+        cash: { type: array, nullable: true, maxItems: 20, items: { $ref: '#/components/schemas/Money' }, description: 'The cash balance of each currency at the end of the period. Left out when the statement has none; cash is then not compared.' }
+    StatementBreakKind:
+      type: string
+      description: >-
+        TRADE_NOT_IN_LEDGER: the statement has an execution the books do not.
+        TRADE_NOT_IN_STATEMENT: the books have a trade of the period the statement does not.
+        TRADE_DIFFERS: the same execution, with a different value in `field`.
+        DUPLICATE_IN_STATEMENT: the statement lists one execution ID more than once.
+        POSITION_DIFFERS and CASH_DIFFERS: the figures at the end of the period differ.
+      enum: [TRADE_NOT_IN_LEDGER, TRADE_NOT_IN_STATEMENT, TRADE_DIFFERS, DUPLICATE_IN_STATEMENT, POSITION_DIFFERS, CASH_DIFFERS]
+    StatementBreak:
+      type: object
+      description: One difference between the books and the statement.
+      required: [kind, detail]
+      properties:
+        kind: { $ref: '#/components/schemas/StatementBreakKind' }
+        instrument_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        venue_execution_id: { type: string, nullable: true }
+        trade_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The trade in the books. }
+        field: { type: string, nullable: true, description: 'What differs: instrument_id, side, quantity, price, currency, fees, executed_at, or a currency code for cash.' }
+        ledger: { type: string, nullable: true, description: What the books say. Null when the books have nothing. }
+        statement: { type: string, nullable: true, description: What the statement says. Null when the statement has nothing. }
+        detail: { type: string, description: The difference in plain words. }
+    StatementSection:
+      type: string
+      enum: [TRADES, POSITIONS, CASH]
+    StatementReconciliation:
+      type: object
+      description: >-
+        The comparison of one statement with the books. RECONCILED only when no difference was
+        found in the sections compared; `compared` names them, and a section that is not named
+        was not checked. Nothing is adjusted to make the two agree.
+      x-carries-results: true
+      required: [statement_reconciliation_id, account_id, venue, origin, period_start, period_end, statement_sha256, status, compared, statement_trades, ledger_trades, matched_trades, breaks, reconciled_at, simulated]
+      properties:
+        statement_reconciliation_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        venue: { type: string }
+        origin: { $ref: '#/components/schemas/StatementOrigin' }
+        period_start: { $ref: '#/components/schemas/Timestamp' }
+        period_end: { $ref: '#/components/schemas/Timestamp' }
+        statement_sha256: { type: string, description: Hash of the statement as it was given. }
+        status: { type: string, enum: [RECONCILED, EXCEPTION] }
+        compared: { type: array, items: { $ref: '#/components/schemas/StatementSection' } }
+        statement_trades: { type: integer }
+        ledger_trades: { type: integer, description: Trades of the period in the books for this venue. }
+        matched_trades: { type: integer, description: 'Executions found on both sides, whether or not every field agrees.' }
+        breaks: { type: array, items: { $ref: '#/components/schemas/StatementBreak' } }
+        reconciled_at: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
+    StatementReconciliationPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/StatementReconciliation' } }
         next_cursor: { type: string, nullable: true }
     ReconciliationCase:
       type: object
