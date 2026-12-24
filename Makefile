@@ -4,7 +4,7 @@ SHELL := /bin/bash
 UV := uv
 DART ?= dart
 
-.PHONY: decisions help bootstrap contracts contracts-check lint format typecheck test test-py test-ts test-dart guards conformance acceptance evidence licences tracker-sync check clean dev-up dev-down
+.PHONY: decisions help bootstrap contracts contracts-check lint format typecheck test test-py test-ts test-dart guards conformance acceptance evidence licences vulnerabilities tracker-sync check clean dev-up dev-down
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -19,7 +19,7 @@ contracts: ## Check the contract files and generate Python, TypeScript and Dart 
 
 contracts-check: ## Check the contract files only (fast; no code generation)
 	$(UV) run python packages/contracts/scripts/bundle.py
-	pnpm exec redocly lint packages/contracts/dist/openapi.yaml --config packages/contracts/redocly.yaml
+	REDOCLY_TELEMETRY=off pnpm exec redocly lint packages/contracts/dist/openapi.yaml --config packages/contracts/redocly.yaml
 
 lint: ## Lint Python
 	$(UV) run ruff check .
@@ -68,6 +68,9 @@ evidence: ## Run every Python, web and phone test and report what this build pro
 	@if command -v flutter >/dev/null; then cd apps/mobile && flutter test --machine > ../../.evidence/mobile.json; \
 	else rm -f .evidence/mobile.json; echo "Flutter is not installed: the phone tests are left out of the evidence"; fi
 	$(UV) run python -m aadhi_evidence report $(if $(shell command -v flutter),--strict) $(CLIENT_RESULTS)
+
+vulnerabilities: ## Known vulnerabilities in the packages we use (needs OSV-Scanner)
+	$(UV) run python tools/vulnerabilities.py
 
 licences: ## Rebuild the licence register after a change of dependencies
 	$(UV) run python tools/licences.py write && $(UV) run python tools/licences.py check

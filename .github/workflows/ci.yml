@@ -101,6 +101,8 @@ jobs:
       - uses: ./.github/actions/phone-app
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
+      # AT-09.06 scans the lock files (tools/vulnerabilities.py).
+      - uses: ./.github/actions/vulnerability-scanner
       - name: Lint and format
         run: make lint
       - name: Type check
@@ -187,6 +189,8 @@ jobs:
       - uses: ./.github/actions/phone-app
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
+      # AT-09.06 scans the lock files (tools/vulnerabilities.py).
+      - uses: ./.github/actions/vulnerability-scanner
       - name: Type check the evidence tool
         run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py tools/evidence/src
       - name: Run every Python test and record one result per test
@@ -464,20 +468,3 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 \
             detect --source /repo --redact --no-banner --exit-code 1 --log-opts="HEAD"
-      - uses: astral-sh/setup-uv@v5
-        with:
-          version: ${{ env.UV_VERSION }}
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Python dependency audit
-        # Reports known vulnerabilities. Not blocking yet, so a new advisory in an unrelated
-        # package cannot stop seven threads at once; WP-20 makes it blocking for release.
-        continue-on-error: true
-        run: |
-          uv export --frozen --all-packages --no-emit-workspace --no-hashes -o /tmp/requirements.txt
-          uvx pip-audit==2.7.3 -r /tmp/requirements.txt --disable-pip
-      - uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - name: JavaScript dependency audit
-        continue-on-error: true
-        run: pnpm audit --audit-level high
