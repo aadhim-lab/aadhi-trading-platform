@@ -18,6 +18,7 @@ Rules this module keeps:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import UTC, datetime, timedelta
@@ -55,7 +56,7 @@ from psycopg.types.json import Jsonb
 
 from aadhi_oms.bots import BOT_RULES, schedule
 from aadhi_oms.bots.book import Book, Working
-from aadhi_oms.bots.ports import PricePort, StrategyPort
+from aadhi_oms.bots.ports import PricePort, SignalPort, StrategyPort
 from aadhi_oms.orders.core import FINAL, OVERSEERS, Oms, Origin
 from aadhi_oms.orders.ports import Refused, Unavailable
 
@@ -148,6 +149,11 @@ def _closed_bars(candles: list[models.Candle], interval: timedelta, now: datetim
     return out
 
 
+# Telling research is never allowed to hold anything up, and a strategy version without a
+# tested forecast is not asked about again for a while.
+SIGNAL_TIMEOUT: Final = 3.0
+ASK_AGAIN_AFTER: Final = timedelta(hours=1)
+
 # How far back candles are looked for: a market open six hours on five days a week has
 # about one candle where a market open all day has six, and a closure of several days
 # (a holiday week) must not leave a bot without history.
@@ -169,8 +175,14 @@ def _spec_of(row: Row) -> StrategySpec:
 class Bots:
     """Bot records, their controls and the pass that runs them."""
 
-    def __init__(self, oms: Oms, *, strategies: StrategyPort | None, prices: PricePort | None) -> None:  # fmt: skip
-        self.oms, self.strategies, self.prices = oms, strategies, prices
+    def __init__(
+        self, oms: Oms, *, strategies: StrategyPort | None, prices: PricePort | None,
+        signals: SignalPort | None = None,
+    ) -> None:  # fmt: skip
+        self.oms, self.strategies, self.prices, self.signals = oms, strategies, prices, signals
+        self._telling: set[asyncio.Task[None]] = set()
+        # Strategy versions research has no tested forecast for, and when to ask again.
+        self._untested: dict[tuple[str, str], datetime] = {}
 
     @property
     def clock(self) -> Any:
@@ -1027,4 +1039,65 @@ class Bots:
             if stopping is not None and locked["state"] == "RUNNING":
                 await self._change_state(conn, locked, "HALTED", stopping, outcome="HALTED", alert=True)  # fmt: skip
                 return "HALTED"
+        # The bot's own work on this candle is finished and stored. Only now, and without
+        # waiting, research is told what the rules decided.
+        self._tell(row, plan, bar_at)
         return "ORDERED" if placed else "NO_ACTION"
+
+    # -- telling research ----------------------------------------------------------------
+
+    def _tell(self, row: Row, plan: dict[str, Any], bar_at: datetime | None) -> None:
+        """Start telling research what the rules decided on this candle, so that a person
+        can see it under Opportunities when the strategy version has a tested forecast.
+
+        Nothing comes back to the bot: the task is not awaited, its answer is not read and
+        its failure is only logged. It never places, changes or cancels an order.
+        """
+        orders = plan.get("orders", [])
+        if self.signals is None or self.prices is None or bar_at is None or not orders:
+            return
+        key = (row["tenant_id"], row["strategy_version_id"])
+        until = self._untested.get(key)
+        if until is not None and self.clock() < until:
+            return
+        task = asyncio.get_running_loop().create_task(self._send_signals(row, orders, bar_at))
+        self._telling.add(task)
+        task.add_done_callback(self._telling.discard)
+
+    async def _send_signals(self, row: Row, orders: list[dict[str, Any]], bar_at: datetime) -> None:  # fmt: skip
+        assert self.signals is not None and self.prices is not None
+        tenant = row["tenant_id"]
+        candle = timedelta(seconds=SECONDS[_spec_of(row).interval.value])
+        closed = bar_at + candle
+        try:
+            async with asyncio.timeout(SIGNAL_TIMEOUT):
+                for planned in orders:
+                    instrument = await self.prices.instrument(tenant, planned["instrument_id"])
+                    if instrument is None:
+                        continue
+                    signal = {
+                        "account_id": row["account_id"],
+                        "strategy_version_id": row["strategy_version_id"],
+                        "instrument_id": planned["instrument_id"],
+                        "venue_id": VENUE,
+                        "asset_class": instrument.asset_class.value,
+                        "side": planned["side"],
+                        "quantity": planned["quantity"],
+                        "currency": instrument.quote_currency,
+                        "bar_time": closed.isoformat(),
+                        "expiry_time": (closed + candle).isoformat(),
+                        "mode": "PAPER",
+                    }
+                    known = await self.signals.submit(tenant, signal, f"{planned['client_order_id']}-signal")  # fmt: skip
+                    if not known:
+                        self._untested[(tenant, row["strategy_version_id"])] = self.clock() + ASK_AGAIN_AFTER  # fmt: skip
+                        return
+        except (Unavailable, Refused, TimeoutError) as error:
+            log.info("signal not delivered", extra={"fields": {"bot_id": row["bot_id"], "why": str(error)[:200]}})  # fmt: skip
+        except Exception:
+            log.exception("signal not delivered", extra={"fields": {"bot_id": row["bot_id"]}})
+
+    async def told(self) -> None:
+        """Wait for the signals that are on their way. For shutdown and for tests."""
+        while self._telling:
+            await asyncio.gather(*list(self._telling), return_exceptions=True)

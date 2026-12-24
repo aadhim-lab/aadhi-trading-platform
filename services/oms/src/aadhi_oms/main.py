@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from aadhi_oms import __version__
 from aadhi_oms.bots import api as bots_api
 from aadhi_oms.bots.core import Bots
-from aadhi_oms.bots.ports import HttpPrices, HttpStrategies
+from aadhi_oms.bots.ports import HttpPrices, HttpSignals, HttpStrategies
 from aadhi_oms.bots.worker import attach_scheduler
 from aadhi_oms.orders import api
 from aadhi_oms.orders.core import Oms
@@ -65,6 +65,9 @@ def _bots_from_env(oms: Oms) -> Bots:
         oms,
         strategies=HttpStrategies(research_url, tokens) if research_url and tokens else None,
         prices=HttpPrices(data_url, tokens) if data_url and tokens else None,
+        signals=HttpSignals(research_url, tokens, timeout_seconds=2.0)
+        if research_url and tokens
+        else None,
     )
 
 

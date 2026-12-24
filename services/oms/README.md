@@ -55,6 +55,12 @@ candle, whether or not any app is open.
   not while a halt stands. Three failed passes move it to `ERROR`. A candle that is too old
   or still forming is never acted on. Each of these is recorded with `alert: true` and
   published as `bot.state/v1`.
+- **Telling research.** After a pass has finished and is stored, the runtime tells the
+  research service what the rules decided (`POST /internal/v1/signals`), so that a person can
+  see it under Opportunities when the strategy version has a tested forecast. The message
+  carries no forecast, confidence or price. The bot does not wait for the answer, does not
+  read it and is not affected when it fails; a version without a tested forecast is not asked
+  about again for an hour. Nothing comes back into the order path.
 - **Stop** cancels the bot's resting orders and keeps what it holds. Nothing is sold for the
   user without a rule asking for it.
 - `MARKET_HOURS` is the regular NSE and BSE cash session, Monday to Friday. Exchange holidays

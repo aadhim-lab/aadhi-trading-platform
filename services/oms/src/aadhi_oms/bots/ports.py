@@ -12,7 +12,7 @@ from aadhi_contracts.base import ContractModel
 
 from aadhi_oms.orders.ports import Refused, Unavailable, _Client
 
-__all__ = ["HttpPrices", "HttpStrategies", "PricePort", "StrategyPort"]
+__all__ = ["HttpPrices", "HttpSignals", "HttpStrategies", "PricePort", "SignalPort", "StrategyPort"]
 
 _PAGE = 500
 _MAX_PAGES = 20
@@ -34,6 +34,13 @@ class PricePort(Protocol):
         ...
 
 
+class SignalPort(Protocol):
+    async def submit(self, tenant_id: str, signal: dict[str, Any], key: str) -> bool:
+        """Tell research what the strategy decided. False when the strategy version has no
+        tested forecast, so there is nothing to show yet. Raises when it could not be told."""
+        ...
+
+
 class HttpStrategies(_Client):
     """Research service: ``GET /v1/strategy-versions/{id}``."""
 
@@ -45,6 +52,20 @@ class HttpStrategies(_Client):
                 return None
             raise Unavailable(f"strategy version: {refused.status}") from refused
         return _parse(models.StrategyVersionDetail, body)
+
+
+class HttpSignals(_Client):
+    """Research service: ``POST /internal/v1/signals``. The answer is for a person to read
+    under Opportunities. The bot never waits for it and never acts on it."""
+
+    async def submit(self, tenant_id: str, signal: dict[str, Any], key: str) -> bool:
+        try:
+            await self._call(tenant_id, "POST", "/internal/v1/signals", json=signal, key=key, ok=(201,))  # fmt: skip
+        except Refused as refused:
+            if refused.status == 422 and "NO_TESTED_FORECAST" in (refused.code, *refused.reason_codes):  # fmt: skip
+                return False
+            raise
+        return True
 
 
 class HttpPrices(_Client):
