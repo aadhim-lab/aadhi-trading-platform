@@ -25,6 +25,6 @@ runs:
           --output ~/.local/bin/caddy
     - shell: bash
       run: |
-        sudo apt-get update -q && sudo apt-get install -y -q age
+        sudo platform/server/install-age.sh
         echo "AADHI_CADDY=$HOME/.local/bin/caddy" >> "$GITHUB_ENV"
         echo "AADHI_PLATFORM_TOOLS=required" >> "$GITHUB_ENV"

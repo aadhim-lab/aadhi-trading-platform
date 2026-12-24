@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for a newly approved release of AADHI Quant AI
+
+[Timer]
+OnActiveSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

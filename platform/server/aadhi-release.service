@@ -1,0 +1,12 @@
+[Unit]
+Description=Move AADHI Quant AI to the release approved on main
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/aadhi/repo/platform/server/follow-release.sh
+TimeoutStartSec=60min
+PrivateTmp=true
+ProtectHome=true

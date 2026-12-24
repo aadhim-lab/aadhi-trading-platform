@@ -16,6 +16,13 @@ need_root
 RELEASES="$AADHI_STATE/releases.log"
 [ -s "$RELEASES" ] || die "no release has been recorded on this server"
 current="$(tail -n 1 "$RELEASES" | cut -d' ' -f2)"
+# A deployment that failed is not in the list of releases: going back then means the newest
+# release in the list, not the one before it.
+started="$(cat "$AADHI_STATE/release-started" 2>/dev/null || true)"
+if [ -n "$started" ] && [ "$started" != "$current" ]; then
+  say "Going back from the failed deployment of $started to $current"
+  exec "$HERE/deploy.sh" "$current" --rollback
+fi
 target="$(cut -d' ' -f2 "$RELEASES" | awk -v current="$current" '$0 != current { last = $0 } END { print last }')"
 [ -n "$target" ] || die "there is no earlier release to go back to"
 

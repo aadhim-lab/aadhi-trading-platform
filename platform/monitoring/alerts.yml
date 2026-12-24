@@ -199,6 +199,13 @@ groups:
         annotations:
           summary: "{{ $value }} running bots have a permission that ended or ends within 3 days"
           runbook: docs/runbooks/alerts.md#botpermissionending
+      - alert: ReleaseNotRunning
+        expr: aadhi_release_not_running > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "The approved release is not the one that runs on the server"
+          runbook: docs/runbooks/alerts.md#releasenotrunning
       - alert: MonitorsNotRunning
         expr: (time() - aadhi_monitors_last_success_timestamp_seconds) > 300 or absent(aadhi_monitors_last_success_timestamp_seconds)
         for: 5m
