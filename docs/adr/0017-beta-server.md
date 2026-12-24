@@ -80,7 +80,7 @@ containers already there.
   move to separate hosts.
 - Services expose readiness, not metrics. Per-service metrics (ingest lag, signer health,
   risk rejections) of section 17 come with the services that own them.
-- The Stack workflow runs deploy, backup, restore, the next release and roll back with every
+- The job "Every image starts" in `ci.yml` runs deploy, backup, restore, the next release and roll back with every
   image on the pipeline's machine. The hardening script cannot run there; it is exercised on
   the server on the first day.
 - Image signatures are made but not yet verified at deployment; WP-20 adds the check.

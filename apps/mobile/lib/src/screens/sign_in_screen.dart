@@ -43,13 +43,13 @@ class _SignInScreenState extends State<SignInScreen> {
     if (_email.text.trim().isEmpty || _password.text.isEmpty) return;
     await _flow.submitCredentials(email: _email.text, password: _password.text);
     // The password is not needed again whatever the answer was.
-    if (_flow.step != SignInStep.credentials) _password.clear();
+    if (mounted && _flow.step != SignInStep.credentials) _password.clear();
   }
 
   Future<void> _submitCode() async {
     if (_code.text.trim().isEmpty) return;
     await (_recovery ? _flow.submitRecoveryCode(_code.text) : _flow.submitCode(_code.text));
-    _code.clear();
+    if (mounted) _code.clear(); // signed in: the screen is gone, and the code with it
   }
 
   void _startAgain() {

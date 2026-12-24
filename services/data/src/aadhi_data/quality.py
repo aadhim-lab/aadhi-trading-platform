@@ -20,6 +20,15 @@ Checks, in order:
                     is open, once per episode.
 - ``RECONNECT``     the feed reported a reconnect. Quotes held from before it are served as
                     stale until a new one arrives.
+
+Where a second, independent source is set up for an instrument, the two are compared:
+
+- ``FEED_DISAGREEMENT``  the two prices, both current, differ by more than the limit. One
+                    such comparison is enough: from then on the instrument's quote is
+                    served ``disputed`` and ``stale``, which blocks new orders, alerts and
+                    estimates. Neither source is believed over the other.
+- ``FEEDS_AGREE_AGAIN``  the sources agreed several times in a row and the dispute is over.
+                    A second source that stops answering clears nothing.
 """
 
 from __future__ import annotations
@@ -46,6 +55,8 @@ class QualityLimits:
     clock_skew: timedelta = timedelta(seconds=2)
     outlier_ratio: Decimal = Decimal("0.20")
     outlier_confirmations: int = 3
+    disagreement_ratio: Decimal = Decimal("0.01")
+    agreement_confirmations: int = 3
 
 
 DEFAULT_LIMITS: dict[models.DataSource, QualityLimits] = {
@@ -64,6 +75,9 @@ class _State:
     awaiting_resync: bool = False
     pending_outlier: Decimal | None = None
     outlier_count: int = 0
+    disputed: bool = False
+    agreed: int = 0
+    last_check: tuple[int, datetime] | None = None
 
 
 @dataclass(slots=True)
@@ -103,9 +117,62 @@ class QualityMonitor:
         """
         with self._lock:
             accepted = self._observe(quote, now, open_since)
+            disputed = self._states[quote.instrument_id].disputed
         if accepted and self.on_quote is not None:
-            self.on_quote(quote)
+            # What is published says the same as what is served.
+            self.on_quote(
+                quote.model_copy(update={"stale": True, "disputed": True}) if disputed else quote
+            )
         return accepted
+
+    def compare(self, check: models.Quote, *, now: datetime) -> None:
+        """Hold the price we serve against a second source's quote for the same instrument.
+
+        Only two current prices are compared: a check quote that is old, ahead of the
+        clock, without a positive price or already seen says nothing either way.
+        """
+        with self._lock:
+            state = self._states.get(check.instrument_id)
+            if state is None or state.quote is None:
+                return
+            ours, limits = state.quote, self._limits(state.quote.data_source)
+            seen = (check.sequence, check.as_of)
+            if state.last_check == seen:
+                return
+            a, b = _mid(ours), _mid(check)
+            current = (
+                not state.awaiting_resync
+                and now - ours.as_of <= limits.freshness
+                and -limits.clock_skew <= now - check.as_of <= limits.freshness
+            )
+            if not current or a is None or b is None or a <= 0 or b <= 0:
+                return
+            state.last_check = seen
+            apart = abs(a - b) > min(a, b) * limits.disagreement_ratio
+            if apart:
+                state.agreed = 0
+                if not state.disputed:
+                    state.disputed = True
+                    self._raise(
+                        check.instrument_id, "FEED_DISAGREEMENT", now,
+                        f"{a} here and {b} from the second source differ by more than "
+                        f"{limits.disagreement_ratio:%}",
+                    )  # fmt: skip
+            elif state.disputed:
+                state.agreed += 1
+                if state.agreed >= limits.agreement_confirmations:
+                    state.disputed, state.agreed = False, 0
+                    self._raise(
+                        check.instrument_id,
+                        "FEEDS_AGREE_AGAIN",
+                        now,
+                        f"the sources agreed {limits.agreement_confirmations} times in a row",
+                    )
+
+    def disputed(self, instrument_id: str) -> bool:
+        with self._lock:
+            state = self._states.get(instrument_id)
+            return state is not None and state.disputed
 
     def _observe(self, quote: models.Quote, now: datetime, open_since: datetime | None) -> bool:
         limits = self._limits(quote.data_source)
@@ -192,7 +259,9 @@ class QualityMonitor:
                     instrument_id, "STALE", now,
                     f"last good quote is from {quote.as_of.isoformat()}",
                 )  # fmt: skip
-            return quote.model_copy(update={"stale": stale})
+            return quote.model_copy(
+                update={"stale": stale or state.disputed, "disputed": state.disputed}
+            )
 
 
 def _mid(quote: models.Quote) -> Decimal | None:

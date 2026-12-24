@@ -36,6 +36,7 @@ from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import is_valid_id, new_id
 from psycopg.types.json import Jsonb
 
+from aadhi_data.adjustment import ShareChanges, share_changes
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.market import MarketService
 
@@ -326,6 +327,7 @@ class CorporateActions:
         self._store = store
         self._schedule = load_schedule() if schedule is None else schedule
         self._clock = clock
+        market.use_share_changes(self.share_changes)
         for instrument_id in self._schedule:
             instrument = market.master.find(instrument_id)
             if instrument is None or instrument.data_source is not models.DataSource.SYNTHETIC:
@@ -352,6 +354,16 @@ class CorporateActions:
         ]
         items.sort(key=lambda a: (a.ex_date, a.type.value, a.corporate_action_id))
         return models.CorporateActionList(items=items)
+
+    async def share_changes(
+        self, principal: Principal, instrument: models.Instrument
+    ) -> ShareChanges:
+        """The splits and bonus issues that apply to this caller's view of an instrument:
+        the simulated schedule, and for an imported record what their workspace recorded."""
+        items = list(self._schedule.get(instrument.instrument_id, ()))
+        if instrument.data_source is models.DataSource.USER_HISTORY:
+            items += await self._store.list(principal.tenant_id, instrument.instrument_id)
+        return share_changes(instrument, items)
 
     def _event(self, topic: topics.Topic, tenant_id: str) -> Any:
         now = self._clock()

@@ -19,7 +19,7 @@ No row is ever described as certified or live-approved, and none can place an or
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from aadhi_contracts import models
@@ -72,10 +72,17 @@ def _row(**fields: Any) -> models.Connector:
 class CapabilityTable:
     """The eligibility table: one row per venue, built once when the service starts."""
 
-    def __init__(self, master: InstrumentMaster, feeds: Mapping[models.DataSource, Any]) -> None:
+    def __init__(
+        self,
+        master: InstrumentMaster,
+        feeds: Mapping[models.DataSource, Any],
+        *,
+        cross_checked: Collection[models.DataSource] = (),
+    ) -> None:
         rows: dict[str, models.Connector] = {}
         for source, feed in feeds.items():
             row = _from_manifest(feed.manifest)
+            row = row.model_copy(update={"cross_checked": source in cross_checked})
             if row.data_source is not source:
                 raise ValueError(f"{row.adapter} is registered under a source it does not declare")
             if row.venue in rows:

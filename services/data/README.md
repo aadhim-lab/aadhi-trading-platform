@@ -25,10 +25,13 @@ Built (WP-04 and decision record 0016): all 21 contract operations. WP-06: the C
   instruments with tick, lot, minimum quantity, currency, calendar and ISIN. Search by symbol
   prefix, name or ISIN, with paging.
 - **Synthetic market** (`synthetic/`): deterministic candles (1m, 5m, 15m, 1h, 1d) and
-  per-second quotes for the 15 instruments on venue `SIM`, from 3 January 2022 to now.
+  per-second quotes for the 16 instruments on venue `SIM`, from 3 January 2022 to now.
   Session hours for equities, 24x7 for crypto. Never returns the future.
 - **Data quality** (`quality.py`): gap, out-of-order, stale, crossed book, outlier and
   reconnect checks. Bad quotes are quarantined; stale quotes are served marked.
+  Where a second source is set up, the two are compared: a difference of more than 1%
+  marks the instrument `disputed` and `stale`, which blocks new orders, until they agree
+  three times in a row. No connector has a second source in the beta (decision record 0039).
 - **Entitlement** (`entitlements.py`): exchange prices only for callers with the scope
   `marketdata:exchange-internal`.
 - **Registered instruments** (`registry.py`, `migrations/`): `POST /v1/markets/instruments`
@@ -59,6 +62,11 @@ Built (WP-04 and decision record 0016): all 21 contract operations. WP-06: the C
   the publishers, found by the GDELT Project and shown with its citation. No article text,
   no images, nothing from an exchange or broker site, nothing for simulated instruments.
   Off unless `AADHI_DATA_NEWS_ENABLED=true`. See decision record 0031.
+- **Adjusted price history** (`adjustment.py`): `getCandles` and `getCandleSeries` answer the
+  price as traded by default. With `adjustment=SPLITS`, history before each split or bonus
+  issue is restated in today's shares by the exact factor on the record, and the answer
+  names the actions it was built on. Nothing stored changes. `SIMRETAIL` is the simulated
+  share that has a split and a bonus issue to show it on. See decision record 0040.
 - **Charts side by side** (`getCandleSeries`): candles of up to eight instruments on one
   shared time axis. A long range is cut at the same moment for every series.
 - **Fault injection** (`synthetic/faults.py`): `FaultyFeed` for the AT-03 cases.

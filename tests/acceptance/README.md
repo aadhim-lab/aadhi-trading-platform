@@ -57,6 +57,16 @@ script error and every script the content policy blocked, and should end empty. 
 order worker and the price alerts run by themselves, as on the server. It needs `pnpm install`
 and Chrome or Chromium (`AADHI_CHROME` names one that is not on the path).
 
+## The phone app beside it
+
+The `phone` fixture (`_phone.py`) starts the real Flutter app on a screen of a phone's size,
+against the services of `platform`. `phone.sign_in(person)`, `section`, `tap`, `enter` and
+`reach` act as a person would, and each returns the texts then on the screen. Only the phone's
+own parts are stand-ins: key store, fingerprint reader, file picker and share sheet. A fault the
+app reports fails the test. It needs Flutter (`AADHI_FLUTTER` names one that is not on the path),
+the Dart client (`make contracts`) and `make -C apps/mobile brand`. Without Flutter these tests
+are left out on your machine; the pipeline always runs them.
+
 ## One file per service and area
 
 Nothing here is a shared list, so work on two services does not meet in one file:
