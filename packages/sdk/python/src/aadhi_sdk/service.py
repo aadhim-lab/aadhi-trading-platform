@@ -29,6 +29,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from aadhi_sdk import __version__ as sdk_version
 from aadhi_sdk.auth import TokenVerifier, current_principal
 from aadhi_sdk.errors import PROBLEM_CONTENT_TYPE, ApiError
+from aadhi_sdk.ids import is_valid_id
 from aadhi_sdk.safety import LIVE_TRADING_ENABLED
 
 __all__ = ["ReadinessCheck", "create_service", "request_id", "trace_id"]
@@ -41,6 +42,9 @@ _TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_\-:.]{1,128}$")
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9_\-:.]{16,128}$")
 _MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
+# A part of a path that may be logged: a word of the route, or one of our own IDs. Anything
+# else was typed by the caller and may be a password or a token.
+_LOGGED_SEGMENT = re.compile(r"^[a-z0-9][a-z0-9_.\-]{0,30}$")
 _REDACTED_KEYS = ("authorization", "password", "secret", "token", "api_key", "cookie", "otp")
 
 
@@ -78,12 +82,22 @@ class _JsonFormatter(logging.Formatter):
         return json.dumps(entry, default=str)
 
 
+def _loggable_path(path: str) -> str:
+    return "/".join(
+        part if not part or _LOGGED_SEGMENT.match(part) or is_valid_id(part) else "[redacted]"
+        for part in path.split("/")
+    )
+
+
 def _configure_logging(service: str) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(_JsonFormatter(service))
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(os.environ.get("AADHI_LOG_LEVEL", "INFO"))
+    # The HTTP client writes the full address of every request, filters included.
+    for client in ("httpx", "httpcore"):
+        logging.getLogger(client).setLevel(logging.WARNING)
 
 
 def _problem(error: ApiError) -> JSONResponse:
@@ -156,7 +170,7 @@ def create_service(
             extra={
                 "fields": {
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": _loggable_path(request.url.path),
                     "status": response.status_code,
                     "duration_ms": round((time.perf_counter() - started) * 1000, 2),
                 }
