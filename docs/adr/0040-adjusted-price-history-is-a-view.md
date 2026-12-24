@@ -23,7 +23,10 @@ earlier result.
 3. The answer says which view it is (`adjustment`) and, for the adjusted view, what it was
    built on (`adjusted_as_of`: the action IDs and a SHA-256 over their IDs, ex-dates and
    factors). A stored result can so record its basis and see later that it changed.
-4. The actions used are the simulated schedule and, for an imported record, the splits the
+4. Only actions whose ex-date has been reached, by the data service's clock in the
+   instrument's calendar, are applied and named. An action recorded for a future ex-date
+   changes nothing until that day, so the adjusted series always ends at the price that
+   trades now; on the ex-date the basis and its hash change. The actions used are the simulated schedule and, for an imported record, the splits the
    caller's own workspace recorded. Another workspace's records never reach the answer.
 5. Nothing is stored or rewritten. The adjusted view is computed from the raw page on each
    request.

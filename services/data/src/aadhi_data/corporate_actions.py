@@ -37,6 +37,7 @@ from aadhi_sdk.ids import is_valid_id, new_id
 from psycopg.types.json import Jsonb
 
 from aadhi_data.adjustment import ShareChanges, share_changes
+from aadhi_data.calendars import get_calendar
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.market import MarketService
 
@@ -363,7 +364,11 @@ class CorporateActions:
         items = list(self._schedule.get(instrument.instrument_id, ()))
         if instrument.data_source is models.DataSource.USER_HISTORY:
             items += await self._store.list(principal.tenant_id, instrument.instrument_id)
-        return share_changes(instrument, items)
+        # Only what has happened. An action whose ex-date is still ahead has changed no
+        # share yet, so the adjusted series stays in the shares that trade today and ends
+        # at the current price. On the ex-date the basis, and its hash, change.
+        today = get_calendar(instrument.calendar or "24x7").local_date(self._clock())
+        return share_changes(instrument, [a for a in items if a.ex_date <= today])
 
     def _event(self, topic: topics.Topic, tenant_id: str) -> Any:
         now = self._clock()
