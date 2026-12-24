@@ -151,6 +151,7 @@ jobs:
         if: always()
         with:
           name: phone-test-results-${{ github.sha }}
+          overwrite: true # a repeated job replaces what its first try recorded
           path: .evidence/mobile.json
           include-hidden-files: true
           retention-days: 90
@@ -196,6 +197,7 @@ jobs:
         if: always()
         with:
           name: test-records-${{ github.sha }}
+          overwrite: true # a repeated job replaces what its first try recorded
           path: .evidence/
           include-hidden-files: true
           retention-days: 90
@@ -259,6 +261,7 @@ jobs:
         if: always()
         with:
           name: phone-journeys-${{ github.sha }}
+          overwrite: true # a repeated job replaces what its first try recorded
           path: .evidence/emulator.json
           include-hidden-files: true
           retention-days: 90
@@ -298,6 +301,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: stack-check-results-${{ github.sha }}
+          overwrite: true # a repeated job replaces what its first try recorded
           path: .evidence/stack.xml
           include-hidden-files: true
           retention-days: 90
