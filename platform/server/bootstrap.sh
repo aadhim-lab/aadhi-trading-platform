@@ -69,7 +69,7 @@ if [ ! -s /home/aadhi/.ssh/authorized_keys ] && [ -s /root/.ssh/authorized_keys 
 fi
 # The operator may run the platform's own scripts as root, and nothing else.
 cat > /etc/sudoers.d/aadhi <<'CONF'
-aadhi ALL=(root) NOPASSWD: /opt/aadhi/repo/platform/server/deploy.sh, /opt/aadhi/repo/platform/server/rollback.sh, /opt/aadhi/repo/platform/server/init-secrets.sh, /opt/aadhi/repo/platform/server/status.sh, /opt/aadhi/repo/platform/server/operator.sh, /opt/aadhi/repo/platform/backup/backup.sh, /opt/aadhi/repo/platform/backup/restore-test.sh, /opt/aadhi/repo/platform/backup/ship-log.sh, /opt/aadhi/repo/platform/backup/recover-to-latest.sh, /opt/aadhi/repo/platform/monitoring/write-monitors.sh
+aadhi ALL=(root) NOPASSWD: /opt/aadhi/repo/platform/server/deploy.sh, /opt/aadhi/repo/platform/server/rollback.sh, /opt/aadhi/repo/platform/server/init-secrets.sh, /opt/aadhi/repo/platform/server/status.sh, /opt/aadhi/repo/platform/server/operator.sh, /opt/aadhi/repo/platform/server/product-report.sh, /opt/aadhi/repo/platform/backup/backup.sh, /opt/aadhi/repo/platform/backup/restore-test.sh, /opt/aadhi/repo/platform/backup/ship-log.sh, /opt/aadhi/repo/platform/backup/recover-to-latest.sh, /opt/aadhi/repo/platform/monitoring/write-monitors.sh
 CONF
 chmod 0440 /etc/sudoers.d/aadhi
 visudo -cf /etc/sudoers.d/aadhi >/dev/null
