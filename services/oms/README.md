@@ -27,7 +27,7 @@ list, get, start, pause, resume and stop, for trend, momentum, mean reversion, b
 custom rules, grid, DCA and rebalancing strategy versions, all in simulation.
 
 - `orders/core.py` is the order logic, `orders/api.py` the endpoints, `orders/worker.py` the
-  background pass (venue matching, unknown orders, halts, follow-ups), `orders/ports.py` the
+  background pass (venue matching, unknown orders, halts, loss limits, follow-ups), `orders/ports.py` the
   calls to risk, the Passport and the data service.
 - `aadhi_oms.testing.OmsHarness` runs the order manager, the risk service and the Passport
   together for tests. `tests/acceptance/AT-05` and `AT-06` use it.
