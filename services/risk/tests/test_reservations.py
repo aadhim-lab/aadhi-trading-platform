@@ -121,6 +121,10 @@ def test_risk_fails_closed_when_it_cannot_see_prices_the_account_or_a_policy(wor
     stale = world.reserve()
     assert stale["reason_codes"] == ["STALE_DATA"]
     world.h.market.stale.clear()
+    world.h.market.disputed.add(world.instrument)
+    disputed = world.reserve()
+    assert disputed["reason_codes"] == ["STALE_DATA"] and "feeds_agree" in failed(disputed)
+    world.h.market.disputed.clear()
     assert world.reserve()["outcome"] == "APPROVED"
     assert world.sql("SELECT count(*) FROM reservations WHERE tenant_id = %s", [world.tenant])[0][0] == 1  # fmt: skip
 

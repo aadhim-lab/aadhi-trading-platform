@@ -56,11 +56,19 @@ class FakeMarket:
 
     def __init__(self) -> None:
         self.instruments = {
-            RELIANCE: InstrumentTerms(RELIANCE, "INR", Decimal(1), "EQUITY", "NSE", "RELIANCE"),
-            TCS: InstrumentTerms(TCS, "INR", Decimal(1), "EQUITY", "NSE", "TCS"),
-            SIMBANK: InstrumentTerms(SIMBANK, "INR", Decimal(1), "EQUITY", "SIM", "SIMBANK"),
-            NIFTYFUT: InstrumentTerms(NIFTYFUT, "INR", Decimal(50), "FUTURE", "SIM", "SIMNIFTYFUT"),
-            BTCUSDT: InstrumentTerms(BTCUSDT, "USDT", Decimal(1), "CRYPTO_SPOT", "SIM", "BTCUSDT"),
+            RELIANCE: InstrumentTerms(
+                RELIANCE, "INR", Decimal(1), "EQUITY", "NSE", "RELIANCE", "XNSE"
+            ),
+            TCS: InstrumentTerms(TCS, "INR", Decimal(1), "EQUITY", "NSE", "TCS", "XNSE"),
+            SIMBANK: InstrumentTerms(
+                SIMBANK, "INR", Decimal(1), "EQUITY", "SIM", "SIMBANK", "XSIM"
+            ),
+            NIFTYFUT: InstrumentTerms(
+                NIFTYFUT, "INR", Decimal(50), "FUTURE", "SIM", "SIMNIFTYFUT", "XSIM"
+            ),
+            BTCUSDT: InstrumentTerms(
+                BTCUSDT, "USDT", Decimal(1), "CRYPTO_SPOT", "SIM", "BTCUSDT", "24x7"
+            ),
         }
         self.quotes: dict[str, Price] = {}
         self.down = False

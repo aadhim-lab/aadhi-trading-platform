@@ -50,6 +50,7 @@ async def walk(ws: Workspace) -> None:
     for account in (ws.account, ws.imported):
         for name in (
             "getPortfolio", "listPositions", "listLedgerEntries", "listOrderReconciliations",
+            "listSettlements",
         ):  # fmt: skip
             await p.call(name, who, account_id=account)
     report = await p.call(
@@ -96,5 +97,6 @@ WALK = Walk(
         "listPositions",
         "listLedgerEntries",
         "listOrderReconciliations",
+        "listSettlements",
     },
 )

@@ -170,6 +170,7 @@ def _quote_facts(quote: models.Quote) -> engine.QuoteFacts:
         last=quote.last,
         as_of=quote.as_of,
         stale=quote.stale,
+        disputed=bool(quote.disputed),
         bid_size=quote.bid_size,
         ask_size=quote.ask_size,
         volume=quote.volume,

@@ -97,6 +97,10 @@ passes the risk service, and if risk cannot answer, the answer is no.
   order that only reduces a position is never named, and nothing is halted: a halt refuses
   every new order, including the way out, and stays a person's decision. When the ledger
   cannot give the account's value nothing is opened and nothing is cleared.
+- **A price two sources disagree about** (V3-11.09). The data service marks such a quote
+  `disputed` and stale. The check `feeds_agree` refuses the order with STALE_DATA and names
+  the cause, and a disputed price is never used to value an order. The stale flag stays the
+  floor: the order is refused even where the new field is not read.
 
 ## Consequences
 
