@@ -217,6 +217,52 @@ def test_a_halt_refuses_new_orders_and_cancels_resting_ones(world: World) -> Non
     assert world.held() == []
 
 
+@pytest.mark.req("V3-11.12", "V3-17.09")
+def test_a_halt_seen_by_several_loops_at_once_cancels_each_order_once(world: World) -> None:
+    """The halt watch, the worker's pass and a second process all find the halt while the
+    venue is still busy with the first cancel. The order is cancelled once, what it reserved
+    is given back once."""
+    import asyncio
+
+    from aadhi_contracts import models
+    from aadhi_oms.orders import worker
+
+    resting = world.submit(limit_price="99.00")
+    officer = world.h.user(world.tenant, models.Role.RISK_OFFICER, account=world.account)
+    halt = world.h.risk_client.post(
+        "/v1/risk/halts", headers=officer | world.h.key(),
+        json={"scope": "ACCOUNT", "scope_id": world.account, "reason": "test halt"},
+    )  # fmt: skip
+    assert halt.status_code in (200, 201), halt.text
+    cancel, asked = world.h.venue.cancel, []
+
+    async def slow(order: models.Order) -> models.Order:
+        asked.append(order.order_id)
+        await asyncio.sleep(0.2)
+        return await cancel(order)
+
+    world.h.venue.cancel = slow  # type: ignore[method-assign]
+
+    async def together() -> None:
+        at_once = [worker.watch_halts(world.h.oms) for _ in range(3)]
+        await asyncio.gather(*at_once, worker.pump(world.h.oms))
+
+    world.h.run(together())
+    world.h.pump()
+    assert asked and set(asked) == {resting["order_id"]}
+    assert world.get(resting["order_id"])["state"] == "CANCELED"
+    assert world.held() == []
+    done = world.h.rows(
+        world.tenant,
+        "SELECT kind, action, payload, last_error FROM follow_ups WHERE order_id = %s",
+        resting["order_id"],
+    )
+    released = [f for f in done if (f["kind"], f["action"]) == ("RISK", "release")]
+    ended = [f for f in done if f["payload"].get("state") == "CANCELED"]
+    assert len(released) == len(ended) == 1, done
+    assert all(f["last_error"] is None for f in done)
+
+
 @pytest.mark.req("V3-10.05")
 def test_after_a_restart_resting_orders_work_on_and_a_send_in_flight_is_unknown(
     world: World,
