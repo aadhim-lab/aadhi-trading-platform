@@ -14,7 +14,7 @@ import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { RECONCILIATION, copy } from "@/lib/copy";
 import { formatDateTime } from "@/lib/format";
-import { useOutsideActivity, usePortfolio, useStatementComparisons } from "@/lib/queries";
+import { useOutsideActivity, usePortfolio, useStatementComparison, useStatementComparisons } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 import { StatementForm } from "./statement-form";
 
@@ -37,6 +37,12 @@ const DIFFERENCE: Record<Schemas["StatementBreakKind"], string> = {
   DUPLICATE_IN_STATEMENT: "Trade listed twice in the statement",
   POSITION_DIFFERS: "Holding differs",
   CASH_DIFFERS: "Cash differs",
+};
+
+const SETTLED: Record<Schemas["ExternalActivityResolution"], string> = {
+  BOOKED: "The books now have this trade.",
+  AGREES_AGAIN: "A later statement agrees with the books again.",
+  NOT_IN_LATER_STATEMENT: "A later statement covers this time and does not list the trade, so the earlier statement is taken to have been wrong.",
 };
 
 const SECTION: Record<Schemas["StatementSection"], string> = { TRADES: "trades", POSITIONS: "holdings", CASH: "cash" };
@@ -130,7 +136,7 @@ function Standing({ accountId, paper }: { accountId: string; paper: boolean }) {
           {paper
             ? " While a difference is open, new orders that add exposure are refused in this account. Orders that only reduce a position still pass."
             : ""}{" "}
-          It is settled when a newer statement agrees with the books, or when a missing trade is booked. This platform never changes its books
+          It is settled when a newer statement agrees with the books, when a missing trade is booked, or when a newer statement for the same time no longer lists the trade. This platform never changes its books
           to match.
         </p>
       ) : null}
@@ -165,6 +171,7 @@ function ActivityRow({ row }: { row: Activity }) {
         {row.simulated ? <SimulatedBadge /> : null}
       </div>
       <p className="break-words">{row.detail}</p>
+      {row.resolution ? <SettledBy row={row} resolution={row.resolution} /> : null}
       <p className="text-xs text-fg-muted">
         Found <span className="num">{formatDateTime(row.detected_at)}</span>
         {row.resolved_at ? (
@@ -174,6 +181,27 @@ function ActivityRow({ row }: { row: Activity }) {
         ) : null}
       </p>
     </li>
+  );
+}
+
+/** How an item was settled, and by which statement, so that a person can see what was trusted over what. */
+function SettledBy({ row, resolution }: { row: Activity; resolution: Schemas["ExternalActivityResolution"] }) {
+  const by = row.resolved_by_statement_reconciliation_id;
+  return (
+    <p>
+      {SETTLED[resolution]} {by ? <StatementNamed accountId={row.account_id} comparisonId={by} /> : null}
+    </p>
+  );
+}
+
+function StatementNamed({ accountId, comparisonId }: { accountId: string; comparisonId: string }) {
+  const statement = useStatementComparison(accountId, comparisonId).data;
+  if (!statement) return null;
+  return (
+    <>
+      It was the statement as of <span className="num">{formatDateTime(statement.period_end)}</span>, compared{" "}
+      <span className="num">{formatDateTime(statement.reconciled_at)}</span>.
+    </>
   );
 }
 

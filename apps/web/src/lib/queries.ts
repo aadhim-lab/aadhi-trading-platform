@@ -469,6 +469,22 @@ export function useStatementComparisons(accountId: string) {
   });
 }
 
+/** One comparison. Its finding is never changed, so it is read once. */
+export function useStatementComparison(accountId: string, comparisonId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["statements", accountId, comparisonId] as const,
+    staleTime: Infinity,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/statement-reconciliations/{statement_reconciliation_id}", {
+          params: { path: { account_id: accountId, statement_reconciliation_id: comparisonId } },
+          signal,
+        }),
+      ),
+  });
+}
+
 /** What a statement shows that this platform did not do. */
 export function useOutsideActivity(accountId: string, status: Schemas["ExternalActivityStatus"] | "") {
   const api = useApi();
