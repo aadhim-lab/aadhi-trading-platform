@@ -34,6 +34,9 @@ __all__ = [
     "Unavailable",
 ]
 
+_HALT_PAGE = 500
+_MAX_HALT_PAGES = 20
+
 
 class Unavailable(Exception):
     """The other service gave no usable answer."""
@@ -144,9 +147,18 @@ class HttpRisk(_Client):
         return _parse(models.RiskReservation, await self._call(tenant_id, "POST", path, json=body, key=key))  # fmt: skip
 
     async def active_halts(self, tenant_id: str) -> list[models.Halt]:
-        data = await self._call(tenant_id, "GET", "/v1/risk/halts", params={"limit": "500"})
-        page = _parse(models.HaltPage, data)
-        return [h for h in page.items if h.status.value == "ACTIVE"]
+        """Every active halt, however many past ones there are: only active halts are
+        asked for, and every page is read. A list that cannot be read to its end is an
+        error, never a shorter list."""
+        found: list[models.Halt] = []
+        params = {"limit": str(_HALT_PAGE), "status": "ACTIVE"}
+        for _ in range(_MAX_HALT_PAGES):
+            page = _parse(models.HaltPage, await self._call(tenant_id, "GET", "/v1/risk/halts", params=params))  # fmt: skip
+            found += [h for h in page.items if h.status.value == "ACTIVE"]
+            if page.next_cursor is None:
+                return found
+            params = {**params, "cursor": page.next_cursor}
+        raise Unavailable("/v1/risk/halts: more active halts than can be read")
 
     async def loss_limits_reached(self, tenant_id: str) -> list[models.ReachedAccount]:
         # Each question is a new one: an answer stored for an earlier key must never be replayed.

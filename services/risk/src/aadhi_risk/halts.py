@@ -14,7 +14,7 @@ unresolved exposure. Forced liquidation is a separate, authorised procedure.
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from aadhi_contracts import models
 from aadhi_sdk import idempotency
@@ -142,6 +142,7 @@ async def list_halts(
     risk: RiskDep,
     cursor: Annotated[str | None, Query(max_length=512)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    status: Annotated[Literal["ACTIVE", "RESUMED"] | None, Query()] = None,
 ) -> models.HaltPage:
     async with risk.db.tenant(principal.tenant_id) as conn:
         rows = await (
@@ -149,11 +150,13 @@ async def list_halts(
                 """
                 SELECT * FROM halts WHERE (%(before)s::text IS NULL OR halt_id < %(before)s)
                   AND (%(all)s OR scope <> 'ACCOUNT' OR scope_id = ANY(%(mine)s))
+                  AND (%(status)s::text IS NULL OR status = %(status)s)
                 ORDER BY halt_id DESC LIMIT %(limit)s
                 """,
                 {
                     "before": decode_cursor(cursor),
                     "limit": limit + 1,
+                    "status": status,
                     # A halt on one account names that account, so a person sees it only with
                     # access to the account. Wider halts stay visible: they explain why
                     # orders stop. Overseers and platform services see every halt.

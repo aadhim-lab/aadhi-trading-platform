@@ -431,3 +431,47 @@ def test_at_a_loss_limit_resting_orders_that_add_exposure_are_cancelled_and_the_
     assert "HALTED" not in refused["reason_codes"]
     closing = world.submit(side="SELL", quantity="6", type="MARKET")
     assert closing["state"] == "FILLED", "getting out is still possible"
+
+
+@pytest.mark.req("V3-11.12")
+def test_an_old_halt_is_still_enforced_behind_any_number_of_later_ones(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The order manager reads every page of active halts. A stop on the workspace that is
+    older than many halts made and lifted since still cancels a resting order."""
+    from aadhi_contracts import models
+    from aadhi_oms.orders import ports
+
+    monkeypatch.setattr(ports, "_HALT_PAGE", 1)
+    officer = world.h.user(world.tenant, models.Role.RISK_OFFICER, account=world.account)
+    ok = {"approval_note": "Checked.", "reconciliation_confirmed": True}
+
+    def halt(scope: str, scope_id: str | None) -> dict[str, object]:
+        made = world.h.risk_client.post(
+            "/v1/risk/halts", headers=officer | world.h.key(),
+            json={"scope": scope, "scope_id": scope_id, "reason": "test halt", "cancel_open_orders": scope != "STRATEGY"},
+        )  # fmt: skip
+        assert made.status_code in (200, 201), made.text
+        body: dict[str, object] = made.json()
+        return body
+
+    resting = world.submit(limit_price="99.00")
+    from aadhi_sdk.ids import new_id
+
+    # Two active halts that cancel nothing here, then the one that covers the order, oldest.
+    old = halt("ACCOUNT", world.account)
+    world.h.rows(world.tenant, "UPDATE orders SET cancel_requested = false WHERE order_id = %s RETURNING order_id", resting["order_id"])  # fmt: skip
+    for _ in range(3):
+        later = halt("BOT", new_id("bot"))
+        lifted = world.h.risk_client.post(
+            f"/v1/risk/halts/{later['halt_id']}/resume", headers=officer | world.h.key(), json=ok
+        )
+        assert lifted.status_code == 200, lifted.text
+    for _ in range(2):
+        halt("BOT", new_id("bot"))
+
+    found = world.h.run(world.h.oms.risk.active_halts(world.tenant))
+    assert len(found) == 3 and old["halt_id"] in {h.halt_id for h in found}
+    world.h.pump()
+    world.h.pump()
+    assert world.get(resting["order_id"])["state"] == "CANCELED"
