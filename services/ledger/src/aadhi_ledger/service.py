@@ -639,6 +639,15 @@ class LedgerService:
                 cost_basis_method=self._cost_basis.value, opened_at=opened.opened_at,
                 kind=opened.kind.value,
             )  # fmt: skip
+        elif account.kind is None:
+            # The account's trades arrived before its announcement, so it was created with
+            # the first trade's currency as a stand-in. The announcement is the authority.
+            account = account.model_copy(
+                update={
+                    "kind": opened.kind.value, "base_currency": opened.base_currency,
+                    "opened_at": opened.opened_at,
+                }
+            )  # fmt: skip
         else:
             account = account.model_copy(update={"kind": opened.kind.value})
         cash = opened.starting_cash
