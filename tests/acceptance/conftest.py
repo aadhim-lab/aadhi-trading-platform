@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import importlib.util
 import os
 import shutil
+import sys
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from aadhi_contracts import operations
@@ -27,14 +30,26 @@ from ._platform import Platform, Workspace, migrated, running
 SERVICES = sorted({operation.owner for operation in operations.OPERATIONS})
 
 
+def _tool(name: str) -> ModuleType:
+    """A script of ``tools/``, which is a folder of scripts and not a package."""
+    spec = importlib.util.spec_from_file_location(name, tracker.REPO / f"tools/{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # its dataclass looks itself up there
+    spec.loader.exec_module(module)
+    return module
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Without Flutter on a developer's machine the tests that use the phone app are left out
-    of the run. The pipeline has Flutter and always runs them, and those that need an emulator
+    of the run, and without OSV-Scanner the tests that use that. The pipeline has both and always runs them, and those that need an emulator
     in the job that has one: elsewhere they would record something they did not show."""
     in_pipeline = bool(os.environ.get("CI"))
     unmet = set()
     if not _phone.flutter() and not in_pipeline:
         unmet |= {"phone", "emulated_phone"}
+    if not _tool("vulnerabilities").scanner() and not in_pipeline:
+        unmet.add("vulnerability_scan")
     if in_pipeline and not _phone.device():
         unmet.add("emulated_phone")
     left_out = [item for item in items if unmet & set(getattr(item, "fixturenames", ()))]
@@ -164,3 +179,9 @@ def emulated_phone(phone: _phone.Phone) -> _phone.Phone:
 def ledger_books() -> type[Books]:
     """The ledger on its own from a stated moment (see ``_books.py``)."""
     return Books
+
+
+@pytest.fixture(scope="session")
+def vulnerability_scan() -> ModuleType:
+    """``tools/vulnerabilities.py``, for the tests that need OSV-Scanner."""
+    return _tool("vulnerabilities")

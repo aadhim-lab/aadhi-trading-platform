@@ -25,7 +25,7 @@ scenarios:
     evidence: automated
     due: beta
   - id: AT-09.06
-    proves: "The dependency scan shows no known high or critical vulnerability at release"
+    proves: "The dependency scan shows no known high or critical vulnerability in any package of the lock files"
     evidence: automated
     due: beta
   - id: AT-09.07
@@ -43,5 +43,9 @@ scenarios:
     needs: "An independent penetration test"
   - id: AT-09.10
     proves: "Every package and container image in use is in the licence register, with a licence that is permitted or was accepted by name"
+    evidence: automated
+    due: beta
+  - id: AT-09.11
+    proves: "The container images of a release have no known high or critical vulnerability for which a fix is available"
     evidence: automated
     due: beta
