@@ -293,10 +293,10 @@ class Platform:
             await db.close()
         return await self.join(issued.invitation_token, email)
 
-    async def join(self, invitation_token: str, email: str) -> Caller:
+    async def join(self, invitation_token: str, email: str, **more: Any) -> Caller:
         user = await self.call(
             "acceptInvitation", None,
-            json={"invitation_token": invitation_token, "display_name": "Test Person", "password": PASSWORD},
+            json={"invitation_token": invitation_token, "display_name": "Test Person", "password": PASSWORD, **more},
         )  # fmt: skip
         first = await self.call("signIn", None, json={"email": email, "password": PASSWORD})
         assert first["status"] == "MFA_ENROLMENT_REQUIRED"

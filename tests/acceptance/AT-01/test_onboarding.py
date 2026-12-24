@@ -6,10 +6,15 @@ control service after a real sign-in.
 
 from __future__ import annotations
 
+import secrets
+from decimal import Decimal
 from typing import Any
 
 import pytest
 from aadhi_contracts import models
+from aadhi_control import cli
+from aadhi_risk.testing import limits
+from aadhi_sdk.db import Database
 
 pytestmark = [pytest.mark.at("AT-01"), pytest.mark.req("V3-03.10", "V3-15.01")]
 
@@ -96,3 +101,68 @@ async def test_an_administrator_manages_people_of_their_own_organisation_only(
         "createInvitation", admin, json={"email": "x@example.com", "roles": ["PLATFORM_SUPPORT"]}
     )
     assert too_much.status_code == 403
+
+
+@pytest.mark.scenario("AT-01.11")
+@pytest.mark.req("V3-15.02", "V3-14.05", "V3-11.10")
+async def test_an_invited_tester_agrees_joins_and_places_a_simulated_trade(platform: Any) -> None:
+    """The operator's one command invites two people. The first reads the notice, cannot join
+    without agreeing to it, and then trades simulated money on generated prices, with nobody
+    else's help. Nothing of that is visible to the second tester."""
+    p = platform
+    emails = [f"{secrets.token_hex(6)}@example.com" for _ in range(2)]
+    db = Database(p.database.service_dsn("control"), service="control", max_size=2)
+    try:
+        issued = dict(await cli.invite_testers(db, emails=emails, invitation_ttl_seconds=600))
+    finally:
+        await db.close()
+
+    notice = await p.call("getBetaNotice", None)
+    unread = await p.ask(
+        "acceptInvitation", None,
+        json={"invitation_token": issued[emails[0]].invitation_token, "display_name": "Hasty",
+              "password": PASSWORD},
+    )  # fmt: skip
+    assert unread.status_code == 422, "nobody joins without agreeing to the notice"
+    tester, neighbour = [
+        await p.join(issued[email].invitation_token, email, notice_version=notice["version"])
+        for email in emails
+    ]
+    assert tester.tenant_id != neighbour.tenant_id
+
+    paper = await p.call(
+        "createAccount", tester,
+        json={"name": "Practice", "kind": "PAPER", "base_currency": "INR",
+              "starting_cash": {"amount": "100000.00", "currency": "INR"}},
+    )  # fmt: skip
+    account = paper["account_id"]
+    await p.sign_in(tester)
+    await p.deliver()
+    found = await p.call("listInstruments", tester, params={"q": "BTCINR"})
+    assert {item["venue"] for item in found["items"]} == {"SIM"}, "generated prices only"
+    instrument = found["items"][0]
+    order = {
+        "account_id": account, "instrument_id": instrument["instrument_id"], "side": "BUY",
+        "type": "MARKET", "quantity": str(10 * Decimal(instrument["min_quantity"])),
+        "time_in_force": "DAY", "client_order_id": f"acceptance-{secrets.token_hex(8)}",
+    }  # fmt: skip
+    # Risk fails closed: without limits there is no trade.
+    early = await p.ask("submitOrder", tester, json=order)
+    assert not early.is_success or early.json()["state"] == "RISK_REJECTED", early.text
+    await p.step_up(tester)
+    await p.call(
+        "updateRiskPolicy", tester, account_id=account, json=limits(), headers={"If-Match": '"0"'}
+    )
+    order["client_order_id"] = f"acceptance-{secrets.token_hex(8)}"
+    placed = await p.call("submitOrder", tester, json=order)
+    assert (placed["state"], placed["mode"], placed["simulated"]) == ("FILLED", "PAPER", True)
+    await p.deliver()
+    held = (await p.call("listPositions", tester, account_id=account))["items"]
+    assert [(item["instrument_id"], item["simulated"]) for item in held] == [
+        (instrument["instrument_id"], True)
+    ]
+
+    # The other tester sees an empty workspace.
+    for operation in ("listAccounts", "listOrders"):
+        assert (await p.call(operation, neighbour))["items"] == []
+    assert (await p.ask("getOrder", neighbour, order_id=placed["order_id"])).status_code == 404
