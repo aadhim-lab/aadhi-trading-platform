@@ -51,6 +51,15 @@ def build_router(service: StrategyService) -> APIRouter:
     async def get_strategy_version(principal: CurrentPrincipal, strategy_version_id: IdStr) -> models.StrategyVersionDetail:  # fmt: skip
         return await service.version_detail(principal, strategy_version_id)
 
+    @router.get(
+        "/v1/strategies/{strategy_id}/versions/compare",
+        response_model=models.StrategyVersionComparison, operation_id="compareStrategyVersions",
+    )  # fmt: skip
+    async def compare_strategy_versions(
+        principal: CurrentPrincipal, strategy_id: IdStr, from_version_id: IdStr, to_version_id: IdStr
+    ) -> models.StrategyVersionComparison:  # fmt: skip
+        return await service.compare(principal, strategy_id, from_version_id, to_version_id)
+
     @router.post(
         "/v1/strategies/{strategy_id}/versions", status_code=201,
         response_model=models.StrategyVersion, operation_id="createStrategyVersion",

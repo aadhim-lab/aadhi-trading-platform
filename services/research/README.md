@@ -101,6 +101,13 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   and after costs, its walk-forward step and whether it was out of sample; `GET
   /v1/backtests/{id}/trades` serves them. `BacktestService.trade_evidence` gives code inside
   this service the trades of the newest walk-forward run that passed the gate, or nothing.
+- **Version comparison** (`strategy/compare.py`): `GET
+  /v1/strategies/{id}/versions/compare` lists the specification values that differ between
+  two versions, shows each version's newest successful backtest (a walk-forward one when
+  there is any) and locked evaluation, says whether the two tests are comparable, and gives
+  review cues by fixed rules (a removed or widened stop, more tuning, an untested version,
+  no out-of-sample test, no held-out evaluation). No model is involved and no cue says one
+  version is better.
 - **Locked evaluations** (`backtest/evaluation.py`, `migrations/0006_evaluations.sql`): a plan
   (version, held-out period, baseline, deciding figure, least days) is registered and hashed
   before its single run. The period must be data no backtest of the strategy has read, and is
