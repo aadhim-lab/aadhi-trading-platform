@@ -381,6 +381,7 @@ components:
         streaming: { type: boolean }
         orders: { type: boolean, description: Always false. A market data connector cannot place an order. }
         simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
+        cross_checked: { type: boolean, default: false, description: True when a second source is compared with this connector's prices. False means there is one source and nothing to compare it with. }
         notes: { type: string }
     ConnectorList:
       type: object
@@ -461,7 +462,8 @@ components:
         currency: { $ref: '#/components/schemas/Currency' }
         as_of: { $ref: '#/components/schemas/Timestamp' }
         received_at: { $ref: '#/components/schemas/Timestamp' }
-        stale: { type: boolean, description: True when the quote is older than the freshness limit. Stale quotes block new orders. }
+        stale: { type: boolean, description: "True when the quote must not be used as a current price: it is older than the freshness limit, or it is disputed. Stale quotes block new orders." }
+        disputed: { type: boolean, default: false, description: "True while a second, independent source disagrees with this price by more than the limit. A disputed quote is also marked stale, so it blocks new orders. It clears after the sources have agreed again several times in a row." }
         data_source: { $ref: '#/components/schemas/DataSource' }
         sequence: { type: integer, format: int64 }
     QuoteList:
@@ -496,7 +498,7 @@ components:
       required: [instrument_id, kind, detected_at]
       properties:
         instrument_id: { $ref: '#/components/schemas/Id' }
-        kind: { type: string, enum: [GAP, OUT_OF_ORDER, STALE, CROSSED_BOOK, OUTLIER, RECONNECT] }
+        kind: { type: string, enum: [GAP, OUT_OF_ORDER, STALE, CROSSED_BOOK, OUTLIER, RECONNECT, FEED_DISAGREEMENT, FEEDS_AGREE_AGAIN], description: "FEED_DISAGREEMENT: two sources differ on the price by more than the limit; the instrument's quotes are disputed from now on. FEEDS_AGREE_AGAIN: the dispute is over." }
         detected_at: { $ref: '#/components/schemas/Timestamp' }
         detail: { type: string }
 x-events:

@@ -135,10 +135,15 @@ class Feed(FaultyFeed):
     """The simulated price feed, with faults on request: ``then`` scripts whole calls, and
     an instrument in ``silent`` stops being quoted while the others go on."""
 
-    def __init__(self, inner: Any) -> None:
+    def __init__(self, inner: Any, moved: dict[str, Decimal] | None = None) -> None:
         super().__init__(inner)
         self.silent: set[str] = set()
-        self._moved: dict[str, Decimal] = {}
+        self._moved: dict[str, Decimal] = {} if moved is None else moved
+
+    @property
+    def moved(self) -> dict[str, Decimal]:
+        """The moves in force. Another source given this follows the same market."""
+        return self._moved
 
     def move(self, instrument_id: str, factor: Decimal) -> None:
         """From now on the price of an instrument is ``factor`` times what it would be."""
@@ -176,6 +181,7 @@ class _Route(httpx.AsyncBaseTransport):
 
 class Platform:
     feed: Feed
+    second_feed: Feed
     venue: PaperVenue
     oms: Oms
     passport_keys: dict[str, Any]
