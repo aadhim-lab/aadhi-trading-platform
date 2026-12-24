@@ -255,7 +255,7 @@ def test_no_wording_promises_a_result(guided: Guided) -> None:
         [plan["plain_reason"], plan["limits"]["statement"], *plan["notes"]]
         + [check["plain"] for c in plan["candidates"] for check in c["checks"]]
     ).lower()
-    for phrase in ("guarantee", "will make", "will be profitable", "assured", "safe"):
+    for phrase in ("guarantee", "will make", "be profitable", "assured", "safe"):
         assert phrase not in text.replace("not a guarantee", "").replace("does not mean a strategy will make money", ""), phrase  # fmt: skip
 
 

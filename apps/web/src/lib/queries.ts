@@ -1625,9 +1625,14 @@ export function useGuidedStart(planId: string | null) {
   });
 }
 
+export const GUIDED_NOTE = "Approved in the guided start.";
+export const GUIDED_PRACTICE_NOTE = "Practice run: these rules did not pass the research gate.";
+
 export interface GuidedBotSetup {
   /** The version the person read and agreed to, named by its hash. */
   version: { id: string; specHash: string };
+  /** True when the rules did not pass their test and the person chose to run them as practice. */
+  practice: boolean;
   mandate: Schemas["MandateCreate"];
   bot: Omit<Schemas["BotCreate"], "mandate_id">;
   /** One key for each step, so that asking again never does a step twice. */
@@ -1644,11 +1649,12 @@ export function useStartGuidedBot() {
   const api = useApi();
   const queries = useQueryClient();
   return useMutation({
-    mutationFn: async ({ version, mandate, bot, keys: use }: GuidedBotSetup): Promise<{ bot: Schemas["Bot"]; notStarted: unknown }> => {
+    mutationFn: async ({ version, practice, mandate, bot, keys: use }: GuidedBotSetup): Promise<{ bot: Schemas["Bot"]; notStarted: unknown }> => {
       unwrap(
         await api.POST("/v1/strategy-versions/{strategy_version_id}/decision", {
           params: { path: { strategy_version_id: version.id }, header: { "Idempotency-Key": use.decide } },
-          body: { spec_hash: version.specHash, decision: "APPROVE", note: "Approved in the guided start." },
+          // The approval record says what was approved: rules that passed, or rules run as practice although they did not.
+          body: { spec_hash: version.specHash, decision: "APPROVE", note: practice ? GUIDED_PRACTICE_NOTE : GUIDED_NOTE },
         }),
       );
       const proposed = unwrap(await api.POST("/v1/mandates", { params: { header: { "Idempotency-Key": use.propose } }, body: mandate }));

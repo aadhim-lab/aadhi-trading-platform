@@ -8,7 +8,7 @@ A person new to trading cannot pick a strategy, set a stop or size a mandate, an
 have to. They can say two things: how much simulated money a bot may use, and how much of it
 they accept to lose. Everything else must be decided for them, which is exactly where a
 product is tempted to pick whatever looked best in a backtest and call it a recommendation.
-Nobody can promise a profit, and version 3.0 forbids implying one (sections 8.2 and 25.1:
+No one can promise a profit, and version 3.0 forbids implying one (sections 8.2 and 25.1:
 same data, fees, budget and window for every candidate; all candidates reported; allocate
 nothing if nothing clears the gate).
 

@@ -307,10 +307,17 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
   const version = strategy.data?.versions.find((item) => item.strategy_version_id === candidate.strategy_version_id);
   const noLimits = policy.isSuccess && policy.data === null;
   const made = start.data;
+  // The person agrees to rules and evidence they can read, inside limits that are known. Until all three have loaded there is nothing to agree to.
+  const needed = [
+    { query: detail, what: "the rules in words" },
+    { query: strategy, what: "the evidence" },
+    { query: policy, what: "the risk limits" },
+  ];
+  const failed = needed.find((item) => item.query.isError);
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!agreed || noLimits) return;
+    if (!agreed || noLimits || !detail.data || !version) return;
     const mandate: Schemas["MandateCreate"] = {
       account_id: account.account_id,
       strategy_version_ids: [candidate.strategy_version_id],
@@ -332,6 +339,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
     const whole = { plan: plan.guided_start_id, mandate, bot };
     start.mutate(
       {
+        practice,
         version: { id: candidate.strategy_version_id, specHash: candidate.spec_hash },
         mandate,
         bot,
@@ -369,9 +377,27 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
     );
   }
 
+  if (failed) {
+    return (
+      <Card title={practice ? "Start the practice bot" : "Start the bot"}>
+        <Failure error={failed.query.error} onRetry={() => void failed.query.refetch()} what={failed.what} />
+        <p className="px-4 pb-4 text-sm text-fg-muted">The bot cannot be started until this has loaded. Nothing has been started.</p>
+      </Card>
+    );
+  }
+  if (needed.some((item) => item.query.isPending)) return <Loading rows={5} label="Loading the rules, the evidence and the risk limits" />;
+  if (!detail.data || !version) {
+    return (
+      <Card title={practice ? "Start the practice bot" : "Start the bot"}>
+        <Failure error={null} onRetry={() => void strategy.refetch()} what="the evidence" />
+        <p className="px-4 pb-4 text-sm text-fg-muted">The bot cannot be started until this has loaded. Nothing has been started.</p>
+      </Card>
+    );
+  }
+
   return (
     <>
-      {version ? <EvidenceCard strategyId={candidate.strategy_id} versions={[version]} /> : null}
+      <EvidenceCard strategyId={candidate.strategy_id} versions={[version]} />
       <form onSubmit={submit} noValidate>
         <Card title={practice ? "Start the practice bot" : "Start the bot"} aside={<SimulatedBadge />}>
           <div className="space-y-4 text-sm">
@@ -384,7 +410,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
               <p className="font-medium">
                 {candidate.title} on {candidate.symbol}
               </p>
-              <p className="mt-1">{detail.data?.summary ?? candidate.description}</p>
+              <p className="mt-1">{detail.data.summary}</p>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-fg-muted">
                 {candidate.risks.map((risk) => (
                   <li key={risk}>{risk}</li>

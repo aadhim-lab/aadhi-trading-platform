@@ -191,6 +191,27 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     await user.click(start);
     await waitFor(() => expect(api.state.bots[0]?.state).toBe("RUNNING"));
     expect(api.state.bots[0]).toMatchObject({ name: "Practice: Breakout on SIMINDEXETF", strategy_version_id: "stv_g2", schedule: { kind: "MARKET_HOURS" }, parameters: { capital: inr("10000") } });
+    expect(api.requests.find((item) => item.path.endsWith("/decision"))!.body).toMatchObject({ decision: "APPROVE", note: "Practice run: these rules did not pass the research gate." });
+  });
+
+  it.each([
+    ["the rules in words", "/v1/strategy-versions/stv_g1"],
+    ["the evidence", "/v1/strategies/stg_g1"],
+    ["the risk limits", `/v1/risk/policies/${IDS.paper}`],
+  ])("offers no confirmation until %s have loaded, and loads them again when asked", async (what, path) => {
+    const user = userEvent.setup();
+    const api = world(suggestedPlan());
+    api.failNext("GET", path, { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    expect(await screen.findByText(`Could not load ${what}`)).toBeInTheDocument();
+    expect(screen.getByText(/The bot cannot be started until this has loaded/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start the bot" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Evidence Card")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Start the bot" })).toBeDisabled();
+    expect(screen.getByText("Evidence Card")).toBeInTheDocument();
+    expect(api.requests.filter((item) => item.method !== "GET")).toHaveLength(0);
   });
 
   it("starts the suggested bot after one confirmation, through the person's own approval and limits", async () => {
@@ -198,7 +219,7 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(suggestedPlan()));
     expect(await screen.findByText("One strategy suggested")).toBeInTheDocument();
     expect(screen.queryByText("Practice run")).not.toBeInTheDocument();
-    expect(await within(screen.getByRole("region", { name: "The rules in words" })).findByText(/buys when the fast average crosses above the slow one/)).toBeInTheDocument();
+    expect(await within(await screen.findByRole("region", { name: "The rules in words" })).findByText(/buys when the fast average crosses above the slow one/)).toBeInTheDocument();
     expect(screen.getByText(/as your own review, not an independent one/)).toBeInTheDocument();
     await user.click(screen.getByLabelText(/I have read the rules and the evidence/));
     await user.click(screen.getByRole("button", { name: "Start the bot" }));
@@ -207,7 +228,7 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     expect(steps).toEqual(["/v1/strategy-versions/stv_g1/decision", "/v1/mandates", "/v1/mandates/mdt/approve", "/v1/bots", "/v1/bots/bot/start"]);
     const keys = api.requests.filter((item) => item.method === "POST").map((item) => item.headers.get("idempotency-key"));
     expect(new Set(keys).size).toBe(5);
-    expect(api.requests.find((item) => item.path.endsWith("/decision"))!.body).toMatchObject({ spec_hash: HASH, decision: "APPROVE" });
+    expect(api.requests.find((item) => item.path.endsWith("/decision"))!.body).toMatchObject({ spec_hash: HASH, decision: "APPROVE", note: "Approved in the guided start." });
     expect(api.state.strategies[0]!.versions[0]!.review).toMatchObject({ status: "APPROVED", independent: false });
     expect(api.state.mandates[0]).toMatchObject({
       status: "APPROVED",
