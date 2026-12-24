@@ -24,7 +24,7 @@ _POINTS = (
     "the app, to run and improve the test. Only you and the people who run AADHI Quant can see "
     "them. They are not sold or given to anyone.",
     "You can stop at any time. Ask the person who invited you, and your account and its data are "
-    "removed. Copies in backups are gone 14 days later.",
+    "removed. Copies in backups are gone at most 35 days later.",
     "This is a test: things can fail, and your simulated data can be lost.",
     "You are 18 or older.",
 )

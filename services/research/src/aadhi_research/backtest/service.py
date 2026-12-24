@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -42,7 +42,7 @@ from aadhi_research.strategy.service import StrategyService
 from aadhi_research.strategy.spec import StrategySpec
 from aadhi_research.strategy.store import IdempotencyMismatch, ResearchStore
 
-__all__ = ["MAX_ACTIVE_PER_TENANT", "BacktestService"]
+__all__ = ["MAX_ACTIVE_PER_TENANT", "BacktestService", "MonitoringRun"]
 
 log = logging.getLogger("aadhi.research.backtest")
 
@@ -59,6 +59,9 @@ _ACTIVE: Final = ("QUEUED", "RUNNING")
 # The work ceilings keep a run to minutes. A run still unfinished after this long was cut off,
 # for example by a restart of the service, and is closed as failed.
 STALE_AFTER: Final = timedelta(minutes=30)
+# A monitoring run is about the newest prices. Markets close for weekends and holidays, so
+# the last candle may be some days old; older than this and the history has stopped.
+NEWEST_WITHIN: Final = timedelta(days=7)
 
 
 def _utc_now() -> datetime:
@@ -99,6 +102,35 @@ class Adjusted:
     action_ids: list[str]
 
 
+@dataclass(frozen=True, slots=True)
+class MonitoringRun:
+    """A test repeated on the newest prices, to see whether an earlier result still holds.
+
+    It is deliberately not a backtest record. It is stored nowhere among a strategy's
+    backtests, so it cannot count as an attempt at tuning, cannot mark a version validated
+    and cannot be shown as evidence for an approval. Whoever asked keeps what they need of
+    it; the hashes make the run repeatable.
+    """
+
+    of_backtest_id: str
+    strategy_version_id: str
+    spec_hash: str
+    tested_from: datetime
+    tested_to: datetime
+    assessment: models.BacktestAssessment
+    in_sample: models.BacktestMetrics
+    out_of_sample: models.BacktestMetrics | None
+    dataset_hash: str
+    fingerprint: str
+    result_hash: str
+    data_source: models.DataSource
+    corporate_action_ids: list[str]
+    engine_version: str
+    cost_model_version: str
+    checked_at: datetime
+    simulated: bool = True
+
+
 class BacktestService:
     def __init__(
         self,
@@ -108,7 +140,10 @@ class BacktestService:
         *,
         clock: Callable[[], datetime] = _utc_now,
         workers: int = 2,
+        service_token: Callable[[str], Awaitable[str]] | None = None,
     ) -> None:
+        # This service's own token for a tenant. Only a monitoring run reads prices with it.
+        self._service_token = service_token
         self._store = store
         self._strategies = strategies
         self._market = market
@@ -219,7 +254,7 @@ class BacktestService:
         await self._store.put_backtest(tenant, backtest)
         curve = None
         try:
-            outcome, data_hash, print_, source, actions = await self._simulate(principal, token, backtest)  # fmt: skip
+            outcome, data_hash, print_, source, actions = await self._simulate(tenant, token, backtest)  # fmt: skip
         except (BacktestError, ApiError) as error:
             backtest.status = type(backtest.status)("FAILED")
             backtest.failure_reason = (error.detail or error.title) if isinstance(error, ApiError) else str(error)  # fmt: skip
@@ -254,15 +289,94 @@ class BacktestService:
             assert backtest.strategy_id is not None
             await self._strategies.mark_validated(tenant, backtest.strategy_id, backtest.request.strategy_version_id)  # fmt: skip
 
+    async def monitor(self, tenant_id: str, backtest_id: str) -> MonitoringRun:
+        """Repeat a finished backtest on the newest prices and return what it shows.
+
+        The same version, instruments, mode, folds, seed, cost model and length of period,
+        with the period ending at the last closed candle. Nobody is signed in when this
+        runs, so prices are read with this service's own identity; the data service decides
+        what that identity may see. Nothing is stored and no event is published: see
+        ``MonitoringRun``. Raises when the run cannot be made; the caller then knows
+        nothing new and must not read that as a pass or as a failure.
+        """
+        if self._service_token is None:
+            raise ApiError.dependency_unavailable("The research service's own identity")
+        source = await self._store.get_backtest(tenant_id, backtest_id)
+        if source is None:
+            raise ApiError.not_found("Backtest")
+        if source.status.value != "SUCCEEDED":
+            raise ApiError.conflict("Only a backtest that finished can be repeated.")
+        request = source.request
+        strategy, version, spec = await self._strategies.version_of(tenant_id, request.strategy_version_id)  # fmt: skip
+        cost = get_cost_model(request.cost_model_version)
+        if cost is None:
+            raise ApiError.conflict("The cost model of this backtest no longer exists.")
+        now = self._clock().astimezone(UTC)
+        seconds = _SECONDS[spec.interval.value]
+        end = datetime.fromtimestamp(int(now.timestamp()) // seconds * seconds, UTC)
+        start = end - (request.to - request.from_)
+        # The locked held-out period stays unread, by this run as by every other.
+        lock = strategy.holdout_from
+        if lock is not None and lock.astimezone(UTC) < end:
+            raise ApiError.conflict(
+                "The newest prices lie inside the locked held-out data of this strategy, "
+                "so the test cannot be repeated on them."
+            )
+        # Never written to the store: only the shape the simulation reads.
+        run = models.Backtest(
+            backtest_id=new_id("backtest"),
+            status="RUNNING",
+            request=request.model_copy(update={"from_": start, "to": end, "holdout_from": None}),
+            strategy_id=strategy.strategy_id,
+            spec_hash=version.spec_hash,
+            engine_version=ENGINE_VERSION,
+            interval=spec.interval,
+            effective_to=end,
+            cost_model=cost.to_contract(),
+            folds=[],
+            created_at=now,
+            simulated=True,
+        )
+        token = await self._service_token(tenant_id)
+        try:
+            outcome, data_hash, print_, data_source, actions = await self._simulate(
+                tenant_id, token, run, newest_within=max(NEWEST_WITHIN, timedelta(seconds=seconds * 5))
+            )  # fmt: skip
+        except BacktestError as error:
+            raise ApiError.conflict(str(error)) from None
+        return MonitoringRun(
+            of_backtest_id=backtest_id,
+            strategy_version_id=request.strategy_version_id,
+            spec_hash=version.spec_hash,
+            tested_from=start,
+            tested_to=end,
+            assessment=outcome.assessment,
+            in_sample=outcome.in_sample,
+            out_of_sample=outcome.out_of_sample,
+            dataset_hash=data_hash,
+            fingerprint=print_,
+            result_hash=outcome.result_hash(print_),
+            data_source=data_source,
+            corporate_action_ids=actions,
+            engine_version=ENGINE_VERSION,
+            cost_model_version=cost.version,
+            checked_at=now,
+        )
+
     async def _simulate(
-        self, principal: Principal, token: str, backtest: models.Backtest
-    ) -> tuple[Outcome, str, str, models.DataSource, list[str]]:
+        self, tenant_id: str, token: str, backtest: models.Backtest, *,
+        newest_within: timedelta | None = None,
+    ) -> tuple[Outcome, str, str, models.DataSource, list[str]]:  # fmt: skip
         request = backtest.request
-        _, version, spec = await self._strategies.version(principal, request.strategy_version_id)
+        _, version, spec = await self._strategies.version_of(tenant_id, request.strategy_version_id)  # fmt: skip
         cost = get_cost_model(request.cost_model_version)
         assert cost is not None and backtest.interval is not None and backtest.effective_to is not None  # fmt: skip
         start, end = request.from_.astimezone(UTC), backtest.effective_to.astimezone(UTC)
         rules, bars, sources, adjusted = await self.load(token, request.instrument_ids, backtest.interval, start, end)  # fmt: skip
+        if newest_within is not None and any(
+            series[-1].start < end - newest_within for series in bars.values()
+        ):
+            raise BacktestError("The price history of one of the instruments stops before the newest prices.")  # fmt: skip
         total = sum(len(series) for series in bars.values())
         if planned_work(spec, request.mode.value, request.walk_forward_folds, total) > MAX_WORK:
             raise BacktestError("The test is too large. Use larger candles, a shorter period, fewer folds or fewer tunable values.")  # fmt: skip

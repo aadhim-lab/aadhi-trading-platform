@@ -167,12 +167,21 @@ say "Creating a workspace"
 "$AADHI_REPO/platform/server/operator.sh" create-workspace --name "Stack check" --kind ORGANIZATION \
   --admin-email admin@example.com > /dev/null
 
+in_database() {
+  docker exec -i -u postgres "$(docker ps -q --filter label=com.docker.compose.project=aadhi-quant \
+    --filter label=com.docker.compose.service=postgres)" psql -X -A -t -q -U aadhi_admin -d aadhi_quant -c "$1"
+}
+
 say "TESTERS"
 # Two people are invited with one command, one of them is removed again, and nothing of that
 # person is left. The other one stays.
 "$AADHI_REPO/platform/server/operator.sh" invite-testers first@example.com second@example.com \
   > /tmp/testers.txt
 [ "$(grep -c "accept-invitation?token=inv1" /tmp/testers.txt)" -eq 2 ] || die "two links were expected"
+# Invited again: only the newest link works.
+"$AADHI_REPO/platform/server/operator.sh" invite-testers First@example.com > /tmp/testers.txt
+[ "$(in_database "SELECT count(*) FROM control.invitations
+  WHERE email = 'first@example.com' AND status = 'PENDING'")" = 1 ] || die "the earlier invitation still works"
 rm /tmp/testers.txt
 echo second@example.com | AADHI_REMOVE_WAIT=1 "$AADHI_REPO/platform/server/remove-person.sh" second@example.com
 AADHI_REMOVE_WAIT=1 "$AADHI_REPO/platform/server/remove-person.sh" --again
@@ -195,10 +204,6 @@ done
 say "THE LAST MINUTES"
 # The workspace above is newer than the full copy that the first deployment made, so it is
 # only in the change log.
-in_database() {
-  docker exec -i -u postgres "$(docker ps -q --filter label=com.docker.compose.project=aadhi-quant \
-    --filter label=com.docker.compose.service=postgres)" psql -X -A -t -q -U aadhi_admin -d aadhi_quant -c "$1"
-}
 ship_everything() {
   local piece
   piece="$(in_database "SELECT pg_walfile_name(pg_switch_wal())")"

@@ -44,3 +44,7 @@ scenarios:
     proves: "A portfolio manager works on the accounts given to them only, proposes a budget and an allocation, and cannot approve either or go past the limits"
     evidence: automated
     due: beta
+  - id: AT-01.11
+    proves: "An invited tester joins only after agreeing to the notice, places a simulated trade in a workspace of their own, and sees nothing of another tester"
+    evidence: automated
+    due: beta

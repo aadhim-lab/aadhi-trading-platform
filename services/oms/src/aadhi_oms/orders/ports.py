@@ -78,6 +78,11 @@ class PassportPort(Protocol):
 class MarketPort(Protocol):
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None: ...
 
+    async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
+        """The instrument's terms, or None when the data service does not list it. Raises
+        ``Unavailable`` when it cannot be asked."""
+        ...
+
 
 class ServiceClient:
     def __init__(
@@ -195,7 +200,16 @@ class HttpPassport(ServiceClient):
 
 
 class HttpMarket(ServiceClient):
-    """The data service: the latest quote of one instrument."""
+    """The data service: the latest quote of one instrument, and its terms."""
+
+    async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
+        try:
+            data = await self._call(tenant_id, "GET", f"/v1/markets/instruments/{instrument_id}")
+        except Refused as refused:
+            if refused.status == 404:
+                return None
+            raise Unavailable(f"instrument: {refused.status}") from refused
+        return _parse(models.Instrument, data)
 
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
         try:

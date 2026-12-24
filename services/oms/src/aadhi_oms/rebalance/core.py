@@ -17,6 +17,7 @@ from aadhi_sdk import canonical
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.errors import ApiError
 
+from aadhi_oms import pricing
 from aadhi_oms.orders.core import Oms
 from aadhi_oms.orders.ports import MarketPort, Refused, Unavailable
 from aadhi_oms.rebalance import plan as planning
@@ -55,14 +56,19 @@ class Rebalancer:
             raise ApiError.conflict("The mandate is not for paper trading.")
         return mandate
 
-    async def _terms(self, tenant: str, instrument_id: str, currency: str) -> planning.Terms | None:
-        """Terms with a fresh price in the capital's currency, or None."""
+    async def _terms(
+        self, tenant: str, instrument_id: str, currency: str, sources: list[dict[str, Any]]
+    ) -> planning.Terms | None:
+        """Terms with a fresh price in the capital's currency, or None. The price sources
+        that may not be shared are added to ``sources``."""
         assert self.terms is not None and self.market is not None
         try:
             instrument = await self.terms.instrument(tenant, instrument_id)
         except (Unavailable, Refused) as exc:
             raise ApiError.dependency_unavailable("The market data service") from exc
         quote = await self.market.quote(tenant, instrument_id)
+        if instrument is not None:
+            sources.extend(pricing.restricted_sources(instrument, quote))
         if instrument is None or instrument.status.value != "ACTIVE" or instrument.quote_currency != currency:  # fmt: skip
             return None
         if quote is None or quote.stale:
@@ -103,8 +109,9 @@ class Rebalancer:
         except (Unavailable, Refused) as exc:
             raise ApiError.dependency_unavailable("The ledger") from exc
         allowed = frozenset(mandate.terms.instrument_ids)
+        sources: list[dict[str, Any]] = []
         known = {
-            instrument_id: await self._terms(tenant, instrument_id, capital.currency)
+            instrument_id: await self._terms(tenant, instrument_id, capital.currency, sources)
             for instrument_id, _ in targets
             if instrument_id in allowed
         }
@@ -169,6 +176,7 @@ class Rebalancer:
                 "as_of": self.oms.clock(),
                 "mode": "PAPER",
                 "simulated": True,
+                "sharing_notice": pricing.notice(pricing.merged(sources)),
             }
         )
 

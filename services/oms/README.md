@@ -109,3 +109,29 @@ make contracts
 uv run uvicorn aadhi_oms.main:app --reload --port 8000
 uv run pytest services/oms
 ```
+
+## Whose price an order was made on
+
+Some providers let the platform use their prices but forbid showing them, or anything
+worked out from them, to third parties. For every record it starts, for an order placed by
+hand and for each order of a bot or a rebalance, the order manager asks the market data
+service whose price the instrument has and writes the sources that may not be shared into
+the candidate (`price_sources`, with the line `sharing_notice`). The Passport then marks
+every export of that record. See `aadhi_oms.pricing`.
+
+- The source comes from the market data service, never from the request.
+- A record on generated prices or on a person's own imported history carries neither field
+  and keeps the form and hash it always had.
+- It fails closed. A source that does not say it is open is recorded as not for sharing. If
+  the data service cannot say, an order placed by hand is recorded with an unknown source
+  that is not for sharing, and risk still decides it; a bot decides nothing on that pass.
+- A bot stores the sources with its plan, so a pass finished later records the same.
+- The answers people see carry the same line. The sources are stored with the order when
+  it is made (`orders.price_sources`), and an order, each of its fills and a preview have
+  `sharing_notice` when a figure in them comes from such a provider. It is absent
+  otherwise. The apps must show it beside the figures and keep it on every copy. It says
+  what was true when the order was made, so a later change of provider does not remove it.
+- A bot's own money and a rebalance proposal carry it too. A bot keeps every restricted
+  source it has ever decided on (`bots.price_sources`, a list that only grows), because its
+  value and result still rest on those prices. A proposal is marked from the instruments
+  it was priced on at that moment.

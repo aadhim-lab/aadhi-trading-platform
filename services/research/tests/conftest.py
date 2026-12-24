@@ -90,6 +90,7 @@ class Market:
         self.instruments: dict[str, models.Instrument] = {}
         self.history: dict[str, list[Bar]] = {}
         self.asked: list[tuple[str, datetime, datetime]] = []
+        self.tokens: list[str] = []
         self.down = False
         # Splits and bonus issues on record: instrument -> [(ex-date, factor)].
         self.splits: dict[str, list[tuple[datetime, D]]] = {}
@@ -120,6 +121,7 @@ class Market:
         if self.down:
             raise ApiError.dependency_unavailable("The market data service")
         self.asked.append((instrument_id, start, end))
+        self.tokens.append(token)
         found = [
             models.Candle(start=b.start, open=b.open, high=b.high, low=b.low, close=b.close, volume=b.volume)
             for b in self.history[instrument_id]
@@ -245,12 +247,15 @@ WorldFactory = Callable[..., World]
 
 @pytest.fixture
 def make_world() -> WorldFactory:
-    def build(*, bars: list[Bar] | None = None) -> World:
+    def build(*, bars: list[Bar] | None = None, **app_options: Any) -> World:
         market = Market()
         instrument = market.add("SIMBANK", bars if bars is not None else make_bars(900))
         store = InMemoryResearchStore()
         tokens = TokenFactory()
-        app = create_app(store=store, market=market, token_verifier=tokens.verifier(), clock=lambda: NOW)  # fmt: skip
+        app = create_app(
+            store=store, market=market, token_verifier=tokens.verifier(), clock=lambda: NOW,
+            **app_options,
+        )  # fmt: skip
         return World(
             TestClient(app), market, store, tokens, new_id("tenant"), new_id("tenant"),
             new_id("user"), instrument,

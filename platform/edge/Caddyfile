@@ -14,6 +14,19 @@
 # fills from packages/brand/brand.json. Nothing here names a domain.
 {
 	email {$AADHI_ACME_EMAIL}
+	# One format for everything written: the log of all requests and that of failed ones.
+	log {
+		# A ticket for the live connection works once and for 30 seconds. Still not logged.
+		# The token of an invitation is good for seven days, until it is used.
+		format filter {
+			request>uri query {
+				replace ticket hidden
+				replace token hidden
+			}
+			# The address of the page before this one can carry the same token.
+			request>headers>Referer delete
+		}
+	}
 	admin off
 	metrics
 	order rate_limit before handle
@@ -62,14 +75,7 @@
 	request_body {
 		max_size 10MB
 	}
-	log {
-		# A ticket for the live connection works once and for 30 seconds. Still not logged.
-		format filter {
-			request>uri query {
-				replace ticket hidden
-			}
-		}
-	}
+	log
 	header {
 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
 		X-Content-Type-Options nosniff

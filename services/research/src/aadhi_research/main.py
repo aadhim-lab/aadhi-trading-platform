@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
 
@@ -169,6 +169,7 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     clock: Callable[[], datetime] | None = None,
     guided_instruments: InstrumentFinder | None = None,
+    service_token: Callable[[str], Awaitable[str]] | None = None,
 ) -> FastAPI:
     """Build the app. Routers for the operations in ``packages/contracts/openapi/research.yaml``
     are added here by WP-10, WP-14.
@@ -267,7 +268,11 @@ def create_app(
             events = HttpEventFeed(os.environ.get(DATA_URL_ENV, "").strip() or DEFAULT_DATA_URL)
     options: dict[str, Any] = {"clock": clock} if clock is not None else {}
     strategies = StrategyService(research_store, **options)
-    backtests = BacktestService(research_store, strategies, market, **options)
+    if service_token is None:
+        # This service's own identity, when it has one. Only monitoring runs use it.
+        own = ServiceTokenClient.from_env(SERVICE)
+        service_token = own.token_for if own is not None else None
+    backtests = BacktestService(research_store, strategies, market, service_token=service_token, **options)  # fmt: skip
     evaluations = EvaluationService(research_store, strategies, backtests, **options)
     guided_plans = guided_store_for(research_store)
     app = create_service(

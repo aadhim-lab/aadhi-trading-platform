@@ -48,10 +48,17 @@ def test_each_tester_gets_a_workspace_of_their_own(world: World) -> None:
     assert tenants == [(2,)]
 
 
-def test_a_typing_error_in_one_address_invites_nobody(world: World) -> None:
+@pytest.mark.parametrize(
+    "wrong", ["not an address", "a@example.com,", "a@example.com;b@example.com"]
+)
+def test_a_typing_error_in_one_address_invites_nobody(world: World, wrong: str) -> None:
     with pytest.raises(ApiError):
-        invite(world, "careful@example.com", "not an address")
+        invite(world, "careful@example.com", wrong)
     assert world.admin_sql("SELECT 1 FROM invitations WHERE email = 'careful@example.com'") == []
+
+
+def test_addresses_of_every_script_are_accepted(world: World) -> None:
+    assert len(invite(world, "a@example.xn--h2brj9c", "b@example.भारत")) == 2
 
 
 def test_a_tester_joins_only_after_agreeing_to_the_current_notice(world: World) -> None:
