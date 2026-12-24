@@ -123,6 +123,11 @@ class VoroService:
         self._schedules = schedules or ScheduleBook()
         self._clock = clock
 
+    @property
+    def market(self) -> MarketPort | None:
+        """The market data service this VORO prices against, if it has one."""
+        return self._market
+
     # -- evaluate --------------------------------------------------------------------
 
     def _draft(self, tenant_id: str, sub: models.OpportunitySubmission) -> Record:
@@ -242,9 +247,18 @@ class VoroService:
         return [envelope.to_wire() for envelope in envelopes]
 
     async def submit(
-        self, principal: Principal, sub: models.OpportunitySubmission, idempotency_key: str
+        self,
+        principal: Principal,
+        sub: models.OpportunitySubmission,
+        idempotency_key: str,
+        *,
+        submitters: frozenset[str] = SUBMITTERS,
+        prepare: Callable[[models.OpportunitySubmission], models.OpportunitySubmission]
+        | None = None,
     ) -> Record:
-        if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(SUBMITTERS):
+        """``prepare`` completes the submission once the served quote is in it. The signal
+        route uses it to add the forecast derived from stored evidence (``signals.py``)."""
+        if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(submitters):
             raise ApiError.forbidden("Only the strategy runtime may submit an opportunity.")
         tenant_id = principal.tenant_id
         request_hash = sha256_hex(sub.model_dump(mode="json"))
@@ -257,6 +271,8 @@ class VoroService:
                 raise ApiError.dependency_unavailable("Market data") from None
             # No quote served means no quote: VORO then declines for incomplete evidence.
             sub = sub.model_copy(update={"quote": served})
+        if prepare is not None:
+            sub = prepare(sub)
         try:
             draft = await self._store.begin(
                 tenant_id,
