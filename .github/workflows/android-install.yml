@@ -66,12 +66,22 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
       - name: Release build for the brand's own server address, unsigned
         run: make -C apps/mobile build-android-release BUILD_NUMBER=${{ github.run_number }}
+      - name: Leave the unsigned file in a draft release, to be signed and then deleted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp apps/mobile/build/app/outputs/flutter-apk/app-release.apk unsigned.apk
+          sha256sum unsigned.apk
+          gh release create "android-build-${{ github.run_number }}" --draft --target "$GITHUB_SHA" \
+            --title "Unsigned Android build ${{ github.run_number }}" \
+            --notes "Not signed, so no phone installs it. Hand it on only if the run's last check passed. See apps/mobile/README.md." \
+            unsigned.apk
       - name: Let the emulator use the processor directly
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Install it on an emulator and see the sign-in screen
+      - name: Install it on an emulator, see the sign-in screen and reach the server
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -86,13 +96,3 @@ jobs:
           overwrite: true
           path: start-check/
           retention-days: 14
-      - name: Leave the unsigned file in a draft release, to be signed and then deleted
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp apps/mobile/build/app/outputs/flutter-apk/app-release.apk unsigned.apk
-          sha256sum unsigned.apk
-          gh release create "android-build-${{ github.run_number }}" --draft --target "$GITHUB_SHA" \
-            --title "Unsigned Android build ${{ github.run_number }}" \
-            --notes "Not signed, so no phone installs it. See apps/mobile/README.md." \
-            unsigned.apk start-check/screen.xml
