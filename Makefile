@@ -4,7 +4,7 @@ SHELL := /bin/bash
 UV := uv
 DART ?= dart
 
-.PHONY: decisions help bootstrap contracts contracts-check lint format typecheck test test-py test-ts test-dart guards conformance acceptance evidence tracker-sync check clean dev-up dev-down
+.PHONY: decisions help bootstrap contracts contracts-check lint format typecheck test test-py test-ts test-dart guards conformance acceptance evidence licences tracker-sync check clean dev-up dev-down
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -66,6 +66,9 @@ evidence: ## Run every Python, web and phone test and report what this build pro
 	@if command -v flutter >/dev/null; then cd apps/mobile && flutter test --machine > ../../.evidence/mobile.json; \
 	else rm -f .evidence/mobile.json; echo "Flutter is not installed: the phone tests are left out of the evidence"; fi
 	$(UV) run python -m aadhi_evidence report $(if $(shell command -v flutter),--strict) $(CLIENT_RESULTS)
+
+licences: ## Rebuild the licence register after a change of dependencies
+	$(UV) run python tools/licences.py write && $(UV) run python tools/licences.py check
 
 tracker-sync: evidence ## Set the status and evidence columns of docs/tracker from the tests
 	@command -v flutter >/dev/null || { echo "Install Flutter first: without the phone tests the tracker would lose what they prove"; exit 1; }
