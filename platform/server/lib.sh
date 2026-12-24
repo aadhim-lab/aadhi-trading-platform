@@ -42,3 +42,23 @@ compose() {
 admin_sql() {
   compose exec -T postgres psql -v ON_ERROR_STOP=1 -q -U aadhi_admin -d aadhi_quant
 }
+
+# The containers of the platform, running or (with -a) not.
+containers() { docker ps "$@" --filter label=com.docker.compose.project=aadhi-quant; }
+# The database as the release that is checked out names it.
+database_image() {
+  grep -oE 'timescale/timescaledb:[A-Za-z0-9._-]+' "$AADHI_REPO/platform/compose/docker-compose.server.yml" | head -n 1
+}
+# timers <start|stop|pause>: everything that systemd starts by the clock. A pause ends when
+# the server restarts.
+timers() {
+  local unit
+  for unit in /etc/systemd/system/aadhi-*.timer; do
+    [ -e "$unit" ] || continue
+    case "$1" in
+      start) systemctl enable --now "$(basename "$unit")" ;;
+      stop) systemctl disable --now "$(basename "$unit")" ;;
+      pause) systemctl stop "$(basename "$unit")" ;;
+    esac >/dev/null 2>&1
+  done
+}

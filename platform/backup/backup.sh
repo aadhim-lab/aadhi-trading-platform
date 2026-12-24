@@ -22,6 +22,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib.sh"
 umask 077
 
+# During a load test the database that runs is a throwaway one (load-window.sh).
+[ ! -e "$AADHI_STATE/load-window" ] || die "a load test is running: this is not the real database"
 KEEP_DAYS="${AADHI_BACKUP_KEEP_DAYS:-14}"
 [ -s "$RECIPIENTS" ] || die "$RECIPIENTS is missing: it must hold the owner's age public key (docs/runbooks/backups.md)"
 # Two readers: the server's restore-test key alone would leave the owner unable to open a
