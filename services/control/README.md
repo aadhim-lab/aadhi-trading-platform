@@ -8,7 +8,7 @@ Sign-in with MFA, tenants, memberships, roles, accounts, audit log and brand con
 | Lane | Platform |
 | Contract | [`packages/contracts/openapi/control.yaml`](../../packages/contracts/openapi/control.yaml) |
 | Database schema | `control` (own role `svc_control`; no other service reads or writes it) |
-| Tables it owns | users, mfa_totp, recovery_codes, attempt_throttle, tenants, memberships, invitations, sessions, accounts, membership_accounts, audit_events, audit_heads, outbox, alerts, alert_events_seen, price_notices, stream_tickets, usage_daily, usage_events_seen |
+| Tables it owns | users, mfa_totp, recovery_codes, attempt_throttle, tenants, memberships, invitations, sessions, accounts, membership_accounts, audit_events, audit_heads, outbox, alerts, alert_events_seen, price_notices, stream_tickets, usage_daily, usage_events_seen, product_consents, product_use |
 | Events it produces | audit.recorded/v1, account.opened/v1 |
 | Events it consumes | order.state/v1, trade.fill/v1, bot.state/v1, ledger.posted/v1, risk.decision/v1, risk.halt/v1, market.alert.triggered/v1, market.alert.expired/v1, backtest.completed/v1, import.applied/v1 |
 
@@ -18,12 +18,13 @@ Issues the access tokens every other service trusts. If it is down nobody can si
 
 ## Status
 
-Built: every beta operation in the contract (37 of 37). Sign-in by invitation with mandatory
+Built: every beta operation in the contract (40 of 40). Sign-in by invitation with mandatory
 authenticator MFA, rotating refresh tokens, sessions, step-up, workspaces, members, roles
 with separation of duties, account assignments, paper and import-only accounts, the
 hash-chained audit trail, service tokens and audit ingestion for other services, alerts
 ([0026](../../docs/adr/0026-alerts-from-events-in-the-control-service.md)) and live updates
-([0027](../../docs/adr/0027-live-updates-as-hints.md)).
+([0027](../../docs/adr/0027-live-updates-as-hints.md)), and counting opened screens for people
+who allow it ([0038](../../docs/adr/0038-product-analytics-by-consent.md)).
 Decisions: [`docs/adr/0012`](../../docs/adr/0012-sign-in-sessions-and-service-identity.md).
 
 Not built yet: open sign-up, email verification, password reset by email, passkeys, SSO.

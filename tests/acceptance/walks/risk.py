@@ -43,6 +43,8 @@ async def walk(ws: Workspace) -> None:
         json={"reason": "CANCELED", "evidence_ref": "reconciled"},
     )  # fmt: skip
     await p.call("listRiskEvents", who)
+    watched = await p.call("checkLossLimits", oms)
+    assert watched["simulated"] is True and watched["items"] == [], "no loss limit is reached"
 
     # Risk heard of the imported trades too, and counts each one once.
     ingress = await p.service("ingress", ws.tenant_id)

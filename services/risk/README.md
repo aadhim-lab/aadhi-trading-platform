@@ -18,7 +18,7 @@ Fails closed: if risk cannot decide, the answer is no. Holds its own identity; A
 
 ## Status
 
-Built (WP-12): all fourteen contract operations. Decision record:
+Built (WP-12): every contract operation. Decision record:
 [ADR 0018](../../docs/adr/0018-risk-engine-reservations-and-halts.md).
 
 - **Rules** (`engine.py`): one pure function. Simulated mode, intent hash and expiry, order
@@ -37,6 +37,10 @@ Built (WP-12): all fourteen contract operations. Decision record:
 - **Trades placed elsewhere** (`external.py`): imported trades arrive as `import.trade/v1`
   and count in the positions limits are checked on; one that cannot be valued is parked and
   stops new exposure in its account until it is counted.
+- **Loss limits watched after the trade** (`monitor.py`): a limit reached between orders,
+  through a fill or through prices alone, is stored and published once as `risk.limit/v1`,
+  and the order manager is told which resting orders would add exposure so that it cancels
+  them. Orders that reduce a position are left, and nothing is halted.
 - **The audit trail** (`audit.py`) and **the status a person reads** (`status.py`).
 - **What it asks others** (`ports.py`): prices and instrument terms from the data service,
   the account's equity from the ledger.
