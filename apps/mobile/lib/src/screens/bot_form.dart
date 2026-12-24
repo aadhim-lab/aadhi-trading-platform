@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/loader.dart';
 import '../orders/order_flow.dart';
 import '../risk/authority.dart';
+import '../risk/permitted.dart';
 import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
@@ -15,7 +16,7 @@ import 'emergency_stop.dart';
 import 'mandate_form.dart';
 import 'risk_forms.dart';
 
-/// One set of rules that an approved permission allows on this account.
+/// What a bot may be made from, and whether its markets never close.
 typedef _Permitted = ({api.Mandate mandate, api.StrategyVersionDetail strategy, bool alwaysOpen});
 
 /// Makes a bot from an approved permission: the rules and the instruments come from there, so
@@ -53,25 +54,10 @@ class _BotFormScreenState extends State<BotFormScreen> {
     super.dispose();
   }
 
-  Future<List<_Permitted>> _read() async {
-    final backend = widget.session.backend;
-    final mandates = await widget.session.forAccount(() => backend.mandates(widget.account.accountId));
-    final now = DateTime.now();
-    final permitted = <_Permitted>[];
-    for (final mandate in mandates) {
-      if (mandate.status != api.MandateStatusEnum.APPROVED || !mandate.terms.expiresAt.isAfter(now)) continue;
-      for (final version in mandate.terms.strategyVersionIds) {
-        final strategy = await backend.strategyVersion(version);
-        if (strategy.status == api.StrategyStatus.SUSPENDED || strategy.status == api.StrategyStatus.RETIRED) continue;
-        permitted.add((
-          mandate: mandate,
-          strategy: strategy,
-          alwaysOpen: await _alwaysOpen(mandate.terms.instrumentIds),
-        ));
-      }
-    }
-    return permitted;
-  }
+  Future<List<_Permitted>> _read() async => [
+    for (final p in await readPermitted(widget.session, widget.account.accountId))
+      (mandate: p.mandate, strategy: p.strategy, alwaysOpen: await _alwaysOpen(p.mandate.terms.instrumentIds)),
+  ];
 
   Future<bool> _alwaysOpen(List<String> instruments) async {
     for (final id in instruments) {
