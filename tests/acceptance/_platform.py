@@ -642,13 +642,18 @@ class Workspace:
         return self
 
     async def strategy_version(self, spec: dict[str, Any], kind: str, name: str) -> str:
-        """A saved strategy with one version, which a bot can run."""
+        """A saved strategy with one approved version, which a bot can run."""
         p, who = self.platform, self.manager
         made = await p.call("createStrategy", who, json={"name": name, "kind": kind, "spec": spec})
         version = await p.call(
             "createStrategyVersion", who, strategy_id=made["strategy_id"], json={"spec": spec}
         )
         self.own(made["strategy_id"], version["strategy_version_id"], account=False)
+        # A bot runs approved versions only, and the approver is a second person.
+        await p.call(
+            "decideStrategyVersion", self.officer, strategy_version_id=version["strategy_version_id"],
+            json={"spec_hash": version["spec_hash"], "decision": "APPROVE"},
+        )  # fmt: skip
         return str(version["strategy_version_id"])
 
     async def mandate(self, version: str, **terms: Any) -> str:

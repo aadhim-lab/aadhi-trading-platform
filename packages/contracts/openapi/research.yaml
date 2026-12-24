@@ -72,6 +72,26 @@ paths:
       parameters: [{ name: strategy_version_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Version., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersionDetail' } } } }
+  /v1/strategy-versions/{strategy_version_id}/decision:
+    post:
+      operationId: decideStrategyVersion
+      summary: 'Approve or reject one immutable version, named by its hash. In an organisation the reviewer is a second person. Bots run approved versions only.'
+      x-phase: beta
+      x-req: [V3-08.07]
+      parameters: [{ name: strategy_version_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersionDecision' } } } }
+      responses:
+        '200': { description: Decision recorded., content: { application/json: { schema: { $ref: '#/components/schemas/Strategy' } } } }
+  /v1/strategies/{strategy_id}/rollback:
+    post:
+      operationId: rollBackStrategy
+      summary: Make an earlier approved version the current one. A version that was not approved cannot be chosen.
+      x-phase: beta
+      x-req: [V3-08.07]
+      parameters: [{ name: strategy_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StrategyRollback' } } } }
+      responses:
+        '200': { description: Current version changed., content: { application/json: { schema: { $ref: '#/components/schemas/Strategy' } } } }
   /v1/strategies/{strategy_id}/versions/compare:
     get:
       operationId: compareStrategyVersions
@@ -376,6 +396,7 @@ components:
         summary: { type: string, description: The draft read back in plain language. }
         holdout_from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: Start of the locked held-out period. No backtest of this strategy reads data from here on. }
         versions: { type: array, items: { $ref: '#/components/schemas/StrategyVersion' } }
+        current_version_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: 'The approved version in force: the one approved last, or the approved one rolled back to. Empty until a version is approved.' }
     StrategyPage:
       type: object
       required: [items]
@@ -403,6 +424,33 @@ components:
         change_note: { type: string }
         created_by: { $ref: '#/components/schemas/Id' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
+        review: { allOf: [{ $ref: '#/components/schemas/StrategyVersionReview' }], nullable: true, description: Empty until the version is approved or rejected. A version without an approval is not run by a bot. }
+    StrategyVersionReview:
+      type: object
+      description: 'The one decision on a version. It covers exactly the specification with this hash; a changed specification is a new version and needs its own decision.'
+      required: [status, spec_hash, decided_by, decided_at, independent]
+      properties:
+        status: { type: string, enum: [APPROVED, REJECTED] }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        decided_by: { $ref: '#/components/schemas/Id' }
+        decided_at: { $ref: '#/components/schemas/Timestamp' }
+        independent: { type: boolean, description: 'True when the reviewer is a different person from the author. False in a personal workspace, where the one person reviews their own version; that is recorded as their own review and never shown as an independent one.' }
+        note: { type: string, maxLength: 1000 }
+    StrategyVersionDecision:
+      type: object
+      required: [spec_hash, decision]
+      additionalProperties: false
+      properties:
+        spec_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], description: The hash of the version the reviewer looked at. }
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        note: { type: string, maxLength: 1000 }
+    StrategyRollback:
+      type: object
+      required: [strategy_version_id, spec_hash]
+      additionalProperties: false
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
     StrategyVersionChange:
       type: object
       description: One value of the specification that differs between the two versions.
@@ -455,6 +503,7 @@ components:
         kind: { $ref: '#/components/schemas/StrategyKind' }
         status: { $ref: '#/components/schemas/StrategyStatus' }
         version: { $ref: '#/components/schemas/StrategyVersion' }
+        summary: { type: string, description: 'This version read back in plain language, for the person who reviews it. Made from the version itself, never from the draft.' }
     BacktestRequest:
       type: object
       required: [strategy_version_id, instrument_ids, from, to, initial_capital, cost_model_version, mode]

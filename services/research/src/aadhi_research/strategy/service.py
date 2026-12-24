@@ -36,6 +36,20 @@ __all__ = ["StrategyService"]
 
 S = models.StrategyStatus
 _SUSPENDERS = frozenset({models.Role.RISK_OFFICER, models.Role.TENANT_ADMIN})
+# Who reviews a strategy version in an organisation: the people who also set limits.
+_REVIEWERS = _SUSPENDERS
+NEEDS_SECOND_PERSON = (
+    "In an organisation a strategy version is approved by a second person: a risk officer or "
+    "workspace administrator who did not write it. Ask one of them to review this version, or "
+    "have a workspace administrator give that role to a colleague."
+)
+
+
+def _authors(strategy: models.Strategy, version: models.StrategyVersion) -> set[str]:
+    """Everyone who wrote this specification: the author of the version and of every other
+    version of the strategy with the same hash. Having a colleague save one's own rules again
+    does not make one an independent reviewer of them."""
+    return {v.created_by for v in strategy.versions if v.spec_hash == version.spec_hash} | {version.created_by}  # fmt: skip
 
 
 def _invalid(error: SpecError) -> ApiError:
@@ -165,13 +179,14 @@ class StrategyService:
 
     async def version_detail(self, principal: Principal, strategy_version_id: str) -> models.StrategyVersionDetail:  # fmt: skip
         require_read(principal)
-        strategy, version, _ = await self.version(principal, strategy_version_id)
+        strategy, version, spec = await self.version(principal, strategy_version_id)
         return models.StrategyVersionDetail(
             strategy_id=strategy.strategy_id,
             name=strategy.name,
             kind=strategy.kind,
             status=strategy.status,
             version=version,
+            summary=summarise(spec),
         )
 
     async def list(self, principal: Principal, cursor: str | None, limit: int) -> models.StrategyPage:  # fmt: skip
@@ -239,6 +254,81 @@ class StrategyService:
             return current
 
         changed = await self._store.change_strategy(principal.tenant_id, strategy_id, stop)
+        assert changed is not None
+        return changed
+
+    async def decide(
+        self, principal: Principal, strategy_version_id: str, body: models.StrategyVersionDecision
+    ) -> models.Strategy:
+        """Approve or reject one version (Version 3.0 section 8.1, step 7).
+
+        The decision names the hash the reviewer looked at and is made once. In an
+        organisation the reviewer is a second person. A personal workspace has one person,
+        who reviews their own version; the record says that it was not independent.
+        """
+        require_read(principal)
+        strategy, version, _ = await self.version(principal, strategy_version_id)
+        if principal.actor_type != "USER":
+            raise ApiError.forbidden("Only a person reviews a strategy version.")
+        personal = models.Role.RETAIL_TRADER in principal.roles
+        if personal:
+            require_write(principal)
+        elif not principal.has_any_role(_REVIEWERS) or principal.subject in _authors(strategy, version):  # fmt: skip
+            raise ApiError.forbidden(NEEDS_SECOND_PERSON)
+        if body.spec_hash != version.spec_hash:
+            raise ApiError.conflict("The hash does not belong to this version. Read the version again and review what it says now.")  # fmt: skip
+        approve = body.decision.value == "APPROVE"
+        wanted = "APPROVED" if approve else "REJECTED"
+        now = self._clock()
+
+        def record(current: models.Strategy) -> models.Strategy:
+            held = next(v for v in current.versions if v.strategy_version_id == strategy_version_id)  # fmt: skip
+            if held.review is not None:
+                if (
+                    held.review.status.value == wanted
+                    and held.review.decided_by == principal.subject
+                ):
+                    return current  # the same decision sent again
+                raise ApiError.conflict(
+                    f"This version was already {held.review.status.value.lower()}. A decision is made once; "
+                    "save a new version to have it reviewed again."
+                )
+            if approve and current.status in (S.SUSPENDED, S.RETIRED):
+                raise ApiError.conflict("A suspended strategy has no version approved.")
+            held.review = models.StrategyVersionReview.model_validate(
+                {"status": wanted, "spec_hash": held.spec_hash, "decided_by": principal.subject,
+                 "decided_at": now, "independent": principal.subject not in _authors(current, held), "note": body.note}
+            )  # fmt: skip
+            if approve:
+                current.current_version_id = held.strategy_version_id
+            return current
+
+        changed = await self._store.change_strategy(principal.tenant_id, strategy.strategy_id, record)  # fmt: skip
+        assert changed is not None
+        return changed
+
+    async def roll_back(
+        self, principal: Principal, strategy_id: str, body: models.StrategyRollback
+    ) -> models.Strategy:
+        """Make an approved version the current one. Nothing unapproved can be chosen."""
+        strategy = await self.get(principal, strategy_id)
+        if principal.actor_type != "USER" or not (
+            principal.subject == strategy.created_by or principal.has_any_role(_REVIEWERS)
+        ):
+            raise ApiError.forbidden("Only its author, a risk officer or an administrator rolls a strategy back.")  # fmt: skip
+
+        def choose(current: models.Strategy) -> models.Strategy:
+            held = next((v for v in current.versions if v.strategy_version_id == body.strategy_version_id), None)  # fmt: skip
+            if held is None:
+                raise ApiError.not_found("Strategy version")
+            if held.spec_hash != body.spec_hash:
+                raise ApiError.conflict("The hash does not belong to this version.")
+            if held.review is None or held.review.status.value != "APPROVED":
+                raise ApiError.conflict("Only an approved version can be made current. This one was not approved.")  # fmt: skip
+            current.current_version_id = held.strategy_version_id
+            return current
+
+        changed = await self._store.change_strategy(principal.tenant_id, strategy_id, choose)
         assert changed is not None
         return changed
 
