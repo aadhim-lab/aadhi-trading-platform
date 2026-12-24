@@ -55,5 +55,5 @@ nothing if nothing clears the gate).
 - A plan is kept with every candidate (`guided_starts`), also when nothing was named.
 - The tests of a plan run one after another in the service process and take seconds. A plan
   cut off by a restart reads as failed after 30 minutes; the person starts again.
-- Watching a running bot and pausing it when its reasons no longer hold is not part of this
-  record. Real exchange prices for the crypto market need a new rules version.
+- Watching a running bot and stopping it when its reasons no longer hold is record 0048.
+  Real exchange prices for the crypto market need a new rules version.

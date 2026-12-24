@@ -1353,6 +1353,20 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const plan = state.guidedStarts.find((item) => item.guided_start_id === found![1]);
         return plan ? json(plan) : problem(404, "NOT_FOUND", "Guided start not found");
       }
+      if ((found = match(/^\/v1\/guided-start\/plans\/([^/]+)\/watch$/)) && method === "POST") {
+        const plan = state.guidedStarts.find((item) => item.guided_start_id === found![1]);
+        const input = body as S["GuidedStartWatchRequest"];
+        const candidate = plan?.candidates.find((item) => item.candidate_id === input.candidate_id);
+        if (!plan || !candidate) return problem(404, "NOT_FOUND", "Guided start not found");
+        const practice = plan.suggested_candidate_id !== input.candidate_id;
+        plan.watch = {
+          bot_id: input.bot_id, candidate_id: input.candidate_id, strategy_version_id: candidate.strategy_version_id, spec_hash: candidate.spec_hash, practice,
+          status: practice ? "NOT_WATCHED" : "WATCHING",
+          plain: practice ? "This is a practice run. Its rules did not pass their test." : "The test is repeated on newer prices once a day.",
+          started_at: T0, simulated: true,
+        };
+        return remember(structuredClone(plan), 200);
+      }
       if (path === "/v1/mandates" && method === "GET") {
         const account = url.searchParams.get("account_id");
         return json({ items: state.mandates.filter((item) => !account || item.account_id === account) } satisfies S["MandatePage"]);

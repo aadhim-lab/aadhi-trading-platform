@@ -294,3 +294,15 @@ shows the state and, once every test has run, the outcome.
   person through those steps with the existing operations.
 
 A passed test is not a forecast, and a suggested strategy can lose money.
+
+### The daily check
+
+`POST /v1/guided-start/plans/{id}/watch` notes the bot a person started from a plan
+([ADR 0048](../../docs/adr/0048-the-daily-check-of-a-guided-bot.md)). A checker
+(`guided/worker.py`) then repeats the plan's own test on the newest prices once a day through
+`BacktestService.monitor`, which stores nothing. If the repeat no longer passes the research
+gate, or falls further than the person accepts, the plan and the event
+`guided.reasons_ended/v1` are stored together, once. Research controls no bot: the bots
+runtime consumes the event and stops the bot. A check that cannot be made ends nothing, and a
+practice run is not watched. This is advice on top of the mandate's loss limit and the risk
+checks, never instead of them.

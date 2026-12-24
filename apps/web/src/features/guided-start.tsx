@@ -125,9 +125,23 @@ function StartForm() {
   );
 }
 
+type Watch = Schemas["GuidedStartWatch"];
+const WATCH_TEXT: Record<Watch["status"], string> = { WATCHING: "Checked daily", NOT_WATCHED: "Practice, not checked", REASONS_ENDED: "Reasons ended" };
+const CHECK_TEXT: Record<NonNullable<Watch["last_check"]>, string> = {
+  HOLDS: "the test still passes.",
+  ENDED: "the test no longer passes.",
+  COULD_NOT_CHECK: "the test could not be repeated. Nothing was changed.",
+};
+
+function watchTone(watch: Watch): Tone {
+  return watch.status === "REASONS_ENDED" ? "negative" : watch.status === "WATCHING" ? "positive" : "neutral";
+}
+
 function PlanView({ planId, account, personal }: { planId: string; account: Account; personal: boolean }) {
   const plan = useGuidedStart(planId);
   const [practice, setPractice] = useState(false);
+  // A start begun in this visit keeps its confirmation on screen, so that one that finished halfway can be carried on.
+  const [begun, setBegun] = useState(false);
   if (plan.isPending) return <Loading rows={6} label="Loading the tests" />;
   if (plan.isError) return <Failure error={plan.error} onRetry={() => void plan.refetch()} what="the guided start" />;
   const data = plan.data;
@@ -184,7 +198,26 @@ function PlanView({ planId, account, personal }: { planId: string; account: Acco
           </ul>
         </Card>
       </div>
-      {data.status === "DONE" && !suggested && practiceCandidate && !practice ? (
+      {data.watch ? (
+        <div className="lg:col-span-2">
+          <Card title="The bot from this guided start" aside={<Badge tone={watchTone(data.watch)}>{WATCH_TEXT[data.watch.status]}</Badge>}>
+            <div role="status" aria-label="Daily check" className="space-y-3 text-sm">
+              <p>{data.watch.plain}</p>
+              {data.watch.last_checked_at ? (
+                <p className="text-fg-muted">
+                  Last check on {formatDay(data.watch.last_checked_at.slice(0, 10))}: {data.watch.last_check ? CHECK_TEXT[data.watch.last_check] : ""}
+                </p>
+              ) : data.watch.status === "WATCHING" ? (
+                <p className="text-fg-muted">The first check is one day after the bot was started.</p>
+              ) : null}
+              <Link href={`/bots/${data.watch.bot_id}`} className="inline-block font-medium text-accent-text hover:underline">
+                Open the bot
+              </Link>
+            </div>
+          </Card>
+        </div>
+      ) : null}
+      {data.status === "DONE" && !data.watch && !suggested && practiceCandidate && !practice ? (
         <div className="lg:col-span-2">
           <Card title="Practice run">
             <div className="space-y-3 text-sm">
@@ -197,9 +230,9 @@ function PlanView({ planId, account, personal }: { planId: string; account: Acco
           </Card>
         </div>
       ) : null}
-      {data.status === "DONE" && chosen ? (
+      {data.status === "DONE" && chosen && (!data.watch || begun) ? (
         <div className="space-y-4 lg:col-span-2">
-          <Confirm key={chosen.candidate_id} plan={data} candidate={chosen} account={account} personal={personal} practice={chosen !== suggested} />
+          <Confirm key={chosen.candidate_id} plan={data} candidate={chosen} account={account} personal={personal} practice={chosen !== suggested} onBegin={() => setBegun(true)} />
         </div>
       ) : null}
     </div>
@@ -292,7 +325,7 @@ function daysAhead(days: number): string {
 }
 
 /** The one confirmation: the rules in words, the evidence, the limits, then the person's own yes. */
-function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan; candidate: Candidate; account: Account; personal: boolean; practice: boolean }) {
+function Confirm({ plan, candidate, account, personal, practice, onBegin }: { plan: Plan; candidate: Candidate; account: Account; personal: boolean; practice: boolean; onBegin: () => void }) {
   const router = useRouter();
   const detail = useStrategyVersion(candidate.strategy_version_id);
   const strategy = useStrategy(candidate.strategy_id);
@@ -304,6 +337,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
   const approve = useIdempotencyKey();
   const create = useIdempotencyKey();
   const run = useIdempotencyKey();
+  const watch = useIdempotencyKey();
   const version = strategy.data?.versions.find((item) => item.strategy_version_id === candidate.strategy_version_id);
   const noLimits = policy.isSuccess && policy.data === null;
   const made = start.data;
@@ -319,6 +353,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!agreed || noLimits || !detail.data || !version) return;
+    onBegin();
     const mandate: Schemas["MandateCreate"] = {
       account_id: account.account_id,
       strategy_version_ids: [candidate.strategy_version_id],
@@ -342,17 +377,18 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
     start.mutate(
       {
         practice,
+        plan: { id: plan.guided_start_id, candidateId: candidate.candidate_id },
         version: { id: candidate.strategy_version_id, specHash: candidate.spec_hash },
         mandate,
         bot,
-        keys: { decide: decide.keyFor(whole), propose: propose.keyFor(whole), approve: approve.keyFor(whole), create: create.keyFor(whole), start: run.keyFor(whole) },
+        keys: { decide: decide.keyFor(whole), propose: propose.keyFor(whole), approve: approve.keyFor(whole), create: create.keyFor(whole), start: run.keyFor(whole), watch: watch.keyFor(whole) },
       },
       {
         onSuccess: (result) => {
-          if (result.notStarted === null) router.push(`/bots/${result.bot.bot_id}`);
+          if (result.notStarted === null && result.notWatched === null) router.push(`/bots/${result.bot.bot_id}`);
         },
         onError(error) {
-          if (isProblem(error) && error.status < 500) for (const key of [decide, propose, approve, create, run]) key.reset();
+          if (isProblem(error) && error.status < 500) for (const key of [decide, propose, approve, create, run, watch]) key.reset();
         },
       },
     );
@@ -447,6 +483,19 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
                 <Link href={`/bots/${made.bot.bot_id}`} className="font-medium text-accent-text hover:underline">
                   Open the bot
                 </Link>
+              </Notice>
+            ) : made && made.notWatched !== null ? (
+              <Notice>
+                <p>The bot is running inside its limits. Its daily check could not be set up, so nobody repeats the test for you yet.</p>
+                <FormError error={made.notWatched} />
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button type="submit" busy={start.isPending}>
+                    Set up the daily check
+                  </Button>
+                  <Link href={`/bots/${made.bot.bot_id}`} className="font-medium text-accent-text hover:underline">
+                    Open the bot
+                  </Link>
+                </div>
               </Notice>
             ) : (
               <Button type="submit" variant="primary" className="w-full" busy={start.isPending} disabled={!agreed || noLimits}>

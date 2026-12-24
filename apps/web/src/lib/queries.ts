@@ -1636,7 +1636,9 @@ export interface GuidedBotSetup {
   mandate: Schemas["MandateCreate"];
   bot: Omit<Schemas["BotCreate"], "mandate_id">;
   /** One key for each step, so that asking again never does a step twice. */
-  keys: { decide: string; propose: string; approve: string; create: string; start: string };
+  keys: { decide: string; propose: string; approve: string; create: string; start: string; watch: string };
+  /** The plan and its candidate, so that the daily check of the plan knows which bot to name. */
+  plan: { id: string; candidateId: string };
 }
 
 /**
@@ -1649,7 +1651,7 @@ export function useStartGuidedBot() {
   const api = useApi();
   const queries = useQueryClient();
   return useMutation({
-    mutationFn: async ({ version, practice, mandate, bot, keys: use }: GuidedBotSetup): Promise<{ bot: Schemas["Bot"]; notStarted: unknown }> => {
+    mutationFn: async ({ version, practice, mandate, bot, plan, keys: use }: GuidedBotSetup): Promise<{ bot: Schemas["Bot"]; notStarted: unknown; notWatched: unknown }> => {
       unwrap(
         await api.POST("/v1/strategy-versions/{strategy_version_id}/decision", {
           params: { path: { strategy_version_id: version.id }, header: { "Idempotency-Key": use.decide } },
@@ -1670,17 +1672,29 @@ export function useStartGuidedBot() {
         }
         throw error;
       }
+      // The plan learns which bot came from it. That only sets up its daily check, which is advice: a failure here stops nothing.
+      let notWatched: unknown = null;
+      try {
+        unwrap(
+          await api.POST("/v1/guided-start/plans/{guided_start_id}/watch", {
+            params: { path: { guided_start_id: plan.id }, header: { "Idempotency-Key": use.watch } },
+            body: { candidate_id: plan.candidateId, bot_id: made.bot_id },
+          }),
+        );
+      } catch (error) {
+        notWatched = error;
+      }
       try {
         const started = unwrap(
           await api.POST("/v1/bots/{bot_id}/{action}", { params: { path: { bot_id: made.bot_id, action: "start" }, header: { "Idempotency-Key": use.start } } }),
         );
-        return { bot: started, notStarted: null };
+        return { bot: started, notStarted: null, notWatched };
       } catch (error) {
-        return { bot: made, notStarted: error };
+        return { bot: made, notStarted: error, notWatched };
       }
     },
     onSettled: async () => {
-      await Promise.all([["bots"], ["mandates"], ["strategies"], ["strategy"], ["strategy-version"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
+      await Promise.all([["bots"], ["mandates"], ["strategies"], ["strategy"], ["strategy-version"], ["guided-start"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
     },
   });
 }
