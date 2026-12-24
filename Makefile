@@ -58,7 +58,9 @@ decisions: ## List the decision records
 	@head -qn 1 docs/adr/[0-9]*.md
 
 # The results of the web tests, and of the phone tests when they were run.
-CLIENT_RESULTS = --junit web=.evidence/web.xml $(if $(shell command -v flutter),--flutter mobile=.evidence/mobile.json)
+# The stack check runs in the pipeline only: here its script says what it would prove, and the
+# pipeline refuses a tracker that its real run does not bear out.
+CLIENT_RESULTS = --junit web=.evidence/web.xml --promised stack=platform/ci/stack-check.sh $(if $(shell command -v flutter),--flutter mobile=.evidence/mobile.json)
 
 evidence: ## Run every Python, web and phone test and report what this build proves (written to .evidence/)
 	$(UV) run pytest -q --evidence-out .evidence/pytest.json

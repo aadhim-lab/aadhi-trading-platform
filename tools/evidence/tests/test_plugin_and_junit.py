@@ -250,3 +250,19 @@ def test_a_phone_run_that_broke_off_or_names_an_unknown_id_is_refused(tmp_path: 
         path.write_text(events, encoding="utf-8")
         with pytest.raises(junit.JUnitError):
             junit.read_flutter(path, "mobile", tracker.load(), build)
+
+
+def test_what_the_pipeline_alone_can_run_is_only_a_promise_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build = records.Build("0" * 40, False, "main", "")
+    script = tracker.REPO / "platform" / "ci" / "stack-check.sh"
+    found = junit.read_promised(script, "stack", tracker.load(), build)
+    assert {s for r in found for s in r.scenarios} == {"AT-10.04", "AT-32.05"}
+    empty = tmp_path / "nothing.sh"
+    empty.write_text("echo proven\n", encoding="utf-8")
+    with pytest.raises(junit.JUnitError):
+        junit.read_promised(empty, "stack", tracker.load(), build)
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(SystemExit):
+        main(["report", "--promised", f"stack={script}"])

@@ -13,6 +13,9 @@
 # backup, deploy the next release, roll back, and recover from a lost database. Building an image does not show that it
 # starts; this does.
 #
+# With STACK_RESULTS=<file> it writes what it proved as test results for the evidence report
+# (docs/adr/0011-acceptance-evidence.md). It writes them only when everything worked.
+#
 # What differs from the server: bootstrap.sh is not run (it would harden this machine), and
 # the domain is a .localhost one, so the certificate is made locally and no request goes to
 # a certificate authority. Nothing here is secret: every key is made for this run.
@@ -32,6 +35,11 @@ REGISTRY_IMAGE="registry:2.8.3"
 export AADHI_REGISTRY="localhost:5000/aadhi"
 WORK="$(mktemp -d)"
 ORIGIN="$WORK/origin"
+
+PROVEN=""
+# proven "<IDs in brackets> what this run showed", for the requirement tracker. Plain text:
+# no quotes, ampersands or angle brackets.
+proven() { PROVEN+="<testcase classname=\"stack-check\" name=\"$1\"/>"; }
 
 git_check() { git -c user.name=stack-check -c user.email=stack-check@example.com -C "$ORIGIN" "$@"; }
 
@@ -202,12 +210,23 @@ export AADHI_RELEASE="$first"
 working
 [ "$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2-)" = "$first --rollback" ] \
   || die "the roll back was not recorded"
+proven "[AT-32.05] [V3-16.03] a release was rolled back on a running stack and every service answered again"
 
 say "THE DATABASE IS LOST"
 # As in docs/runbooks/backups.md: recover into a new volume and start the same release on it.
 "$AADHI_REPO/platform/server/operator.sh" create-workspace --name "Just before" --kind ORGANIZATION \
   --admin-email last@example.com > /dev/null
-ship_everything
+# How long until a change is safe? Nothing is hurried here: PostgreSQL closes the piece by
+# itself. The timer that ships the pieces belongs to systemd and does not run here, so it is
+# stood in for, and the minute it may wait is added.
+changed_at="$(date +%s)"
+piece="$(in_database "SELECT pg_walfile_name(pg_current_wal_lsn())")"
+until [ -s "/var/backups/aadhi/log/wal/$piece.gz.age" ]; do
+  [ "$(($(date +%s) - changed_at))" -lt 240 ] || die "a change was not safe within 5 minutes"
+  sleep 10
+  "$AADHI_REPO/platform/backup/ship-log.sh"
+done
+say "A change was safe after $(($(date +%s) - changed_at)) seconds, and up to 60 more for the timer."
 lost_at="$(date +%s)"
 docker ps -q --filter label=com.docker.compose.project=aadhi-quant | xargs docker rm -f >/dev/null
 docker volume rm aadhi-quant_pgdata >/dev/null
@@ -218,7 +237,13 @@ working
 [ "$(in_database "SELECT count(*) FROM control.tenants WHERE name IN ('Stack check', 'Just before')")" = 2 ] \
   || die "a workspace is missing after the recovery"
 "$AADHI_REPO/platform/backup/ship-log.sh" --base
-say "Back from a lost database in $(($(date +%s) - lost_at)) seconds."
+took="$(($(date +%s) - lost_at))"
+say "Back from a lost database in $took seconds."
+[ "$took" -le 3600 ] || die "the recovery took longer than the 60 minutes allowed"
+proven "[AT-10.04] [V3-17.10] [V3-16.04] a backup was restored and a lost database came back, nothing missing, within 60 minutes; a change was safe within 5 (small database, pipeline machine)"
 
 "$AADHI_REPO/platform/server/status.sh"
 say "Every image starts, and deploy, backup, restore, next release, roll back and recovery work."
+if [ -n "${STACK_RESULTS:-}" ]; then
+  printf '<testsuites><testsuite name="stack-check">%s</testsuite></testsuites>\n' "$PROVEN" > "$STACK_RESULTS"
+fi
