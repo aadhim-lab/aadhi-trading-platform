@@ -12,7 +12,7 @@ ledger never fills that gap with a number of its own.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
@@ -25,6 +25,7 @@ from aadhi_sdk.sharing import RESTRICTED_DATA_SOURCES, restricted_source
 __all__ = ["DataServiceMarket", "InstrumentTerms", "Market", "Price"]
 
 _QUOTE_BATCH = 100
+_SETTLEMENT_SPAN = timedelta(days=365)  # the data service answers at most 400 days
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +40,15 @@ class InstrumentTerms:
     price_source: str | None = None
     """Code of the provider whose terms forbid passing on this instrument's prices, or
     anything worked out from them (``aadhi_sdk.sharing``). None when there is none."""
+    expiry: datetime | None = None
+    """When a future or option ends. None for anything else."""
+    settles: bool = False
+    """True when the data service states settlement prices for it: a listed contract."""
+
+    @property
+    def margined(self) -> bool:
+        """A future is not paid for in full: only the differences in its price move money."""
+        return self.asset_class == "FUTURE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +76,12 @@ class Market(Protocol):
     async def prices(self, instrument_ids: set[str], *, authorization: str) -> dict[str, Price]:
         """A ``Price`` for every instrument asked for. Never raises: when prices cannot be
         fetched, each one is absent with ``NOT_YET_AVAILABLE``."""
+
+    async def settlement_prices(
+        self, instrument_id: str, first: date, last: date, *, authorization: str
+    ) -> list[models.SettlementPrice] | None:
+        """What the contract was settled at on each completed session from ``first`` to
+        ``last``, oldest first. Never raises: None when they cannot be fetched now."""
 
 
 def _absent(instrument_id: str, reason: models.AbsenceReason) -> Price:
@@ -139,6 +155,8 @@ class DataServiceMarket:
                 symbol=instrument.symbol,
                 calendar=instrument.calendar,
                 price_source=restricted_source(instrument.data_source.value, instrument.venue),
+                expiry=instrument.expiry,
+                settles=instrument.underlying_instrument_id is not None,
             )
             if not instrument.provisional:
                 self._terms[instrument_id] = terms
@@ -171,3 +189,24 @@ class DataServiceMarket:
                 if quote.instrument_id in result:
                     result[quote.instrument_id] = price_of(quote)
         return result
+
+    async def settlement_prices(
+        self, instrument_id: str, first: date, last: date, *, authorization: str
+    ) -> list[models.SettlementPrice] | None:
+        found: list[models.SettlementPrice] = []
+        start = first
+        while start <= last:
+            end = min(last, start + _SETTLEMENT_SPAN)
+            try:
+                response = await self._client.get(
+                    f"/v1/markets/instruments/{instrument_id}/settlement-prices",
+                    params={"from": start.isoformat(), "to": end.isoformat()},
+                    headers={"Authorization": authorization},
+                )
+                if response.status_code != 200:
+                    return None
+                found += models.SettlementPriceList.model_validate(response.json()).items
+            except (httpx.HTTPError, ValueError):
+                return None
+            start = end + timedelta(days=1)
+        return found
