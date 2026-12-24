@@ -6,6 +6,7 @@ import '../api/loader.dart';
 import '../session/session_controller.dart';
 import '../strings.dart';
 import 'candle_chart.dart';
+import 'form_parts.dart';
 import 'loader_card.dart';
 
 /// The price history of one instrument, with a choice of candle length.
@@ -97,7 +98,13 @@ class PriceHistoryState extends State<PriceHistory> {
                     const Text(Strings.noPriceHistoryDetail),
                   ],
                 )
-              : CandleChart(candles: page.items, symbol: widget.instrument.symbol),
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    CandleChart(candles: page.items, symbol: widget.instrument.symbol),
+                    SharingNotice(page.sharingNotice),
+                  ],
+                ),
         ),
       ],
     );

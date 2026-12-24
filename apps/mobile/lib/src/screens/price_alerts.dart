@@ -87,6 +87,8 @@ class _PriceAlertsScreenState extends State<PriceAlertsScreen> {
                         const Text(Strings.noPriceAlerts, style: TextStyle(fontWeight: FontWeight.w600)),
                         const Text(Strings.noPriceAlertsDetail),
                       ],
+                      for (final notice in {for (final alert in page.items) ?alert.sharingNotice})
+                        SharingNotice(notice),
                       for (final alert in page.items) _alert(context, alert),
                       if (page.nextCursor != null && _limit < 500)
                         TextButton(
