@@ -537,3 +537,47 @@ export const EVALUATION_METRIC: Record<string, string> = {
   NET_RETURN: "Return after costs",
   SHARPE: "Return for the risk taken (Sharpe)",
 };
+
+export const TREND: Record<"UP" | "DOWN" | "SIDEWAYS", string> = { UP: "Up", DOWN: "Down", SIDEWAYS: "Sideways" };
+
+export const VOLATILITY_REGIME: Record<"HIGH" | "NORMAL" | "LOW", string> = { HIGH: "Larger than usual", NORMAL: "As usual", LOW: "Smaller than usual" };
+
+export const INDICATOR: Record<Schemas["IndicatorValue"]["kind"], string> = {
+  SMA: "Simple moving average",
+  EMA: "Exponential moving average",
+  RSI: "Relative strength index, 0 to 100",
+  ROC: "Rate of change",
+  BOLLINGER_UPPER: "Upper Bollinger band",
+  BOLLINGER_LOWER: "Lower Bollinger band",
+};
+
+export const DRIFT: Record<"STABLE" | "DRIFT" | "NOT_ENOUGH_DATA", string> = {
+  STABLE: "No clear change",
+  DRIFT: "Yes, it changed",
+  NOT_ENOUGH_DATA: "Too few candles to say",
+};
+
+/** Why a figure is missing, or why it should be read with care. */
+export const CONTEXT_REASON: Record<Schemas["InstrumentRegime"]["reasons"][number] | Schemas["PairCorrelation"]["reasons"][number], string> = {
+  STALE_FEED: "The latest candle is too old to describe the present.",
+  NOT_ENOUGH_DATA: "There are too few candles to say.",
+  NO_VARIATION: "The price did not move.",
+  MISMATCHED_SOURCE: "The prices come from different kinds of source.",
+  MISALIGNED_FEEDS: "Too few candles fall at the same times.",
+};
+
+export const EVENT_FEED: Record<Schemas["EventFeedState"]["feed"], string> = { CORPORATE_ACTIONS: "Corporate actions", NEWS: "Headlines" };
+
+export const EVENT_ORIGIN: Record<Schemas["MarketEvent"]["origin"], string> = {
+  SCHEDULED: "Part of the simulated market",
+  USER_RECORDED: "Recorded by hand in your workspace",
+  PUBLISHER: "From a publisher",
+};
+
+export const FEED_REASON: Record<string, string> = {
+  OFF: "the source is switched off",
+  NO_NEWS_FOR_INSTRUMENT: "nobody writes about this instrument",
+  SOURCE_UNAVAILABLE: "the source did not answer",
+  STALE_FEED: "read too long ago",
+  NO_PROVENANCE: "no named source or reading time",
+};

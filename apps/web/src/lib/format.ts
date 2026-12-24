@@ -114,3 +114,13 @@ const DAY = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", y
 export function formatDay(day: string): string {
   return DAY.format(new Date(`${day}T00:00:00Z`));
 }
+
+/** Only a web address becomes a link. Anything else a third party sends stays text. */
+export function webAddress(url: string): string | null {
+  try {
+    const { protocol, href } = new URL(url);
+    return protocol === "https:" || protocol === "http:" ? href : null;
+  } catch {
+    return null;
+  }
+}

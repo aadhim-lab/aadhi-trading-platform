@@ -15,6 +15,7 @@ import { formatDateTime } from "@/lib/format";
 import { CHART_CANDLES, useCandleSeries } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 import { IntervalPicker } from "./interval-picker";
+import { TogetherCards } from "./market-context";
 import { InstrumentPicker } from "./order-ticket";
 
 /** The data service answers for this many instruments at once. */
@@ -96,6 +97,7 @@ export function CompareScreen({ initial }: { initial: readonly string[] }) {
             From <span className="num">{formatDateTime(axis[0]!)}</span> to <span className="num">{formatDateTime(axis[axis.length - 1]!)}</span>. Point at one chart to read the same moment in all of them.
           </p>
         ) : null}
+        {ids.length > 0 ? <TogetherCards instrumentIds={ids} interval={interval} /> : null}
       </div>
     </>
   );

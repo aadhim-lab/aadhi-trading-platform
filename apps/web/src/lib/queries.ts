@@ -1348,6 +1348,25 @@ export function useCandleSeries(ids: readonly string[], interval: Schemas["Candl
   });
 }
 
+/** Trend, indicators, how instruments move together and their events, over the latest finished candles. */
+export function useMarketContext(ids: readonly string[], interval: Schemas["CandleInterval"]) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["market-context", ids, interval] as const,
+    enabled: ids.length > 0,
+    // Only a finished candle changes the answer.
+    refetchInterval: Math.max(INTERVAL_SECONDS[interval] * 1000, 60_000),
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/market-context", {
+          params: { query: { instrument_ids: [...ids], interval } },
+          querySerializer: { array: { style: "form", explode: false } },
+          signal,
+        }),
+      ),
+  });
+}
+
 export function useNews(instrumentId: string | null) {
   const api = useApi();
   return useQuery({
