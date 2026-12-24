@@ -104,6 +104,7 @@ export interface FakeState {
   templates: S["StrategyTemplate"][];
   evaluations: S["ExperimentResult"][];
   comparison: S["StrategyVersionComparison"] | null;
+  rebalance: S["RebalanceLine"][];
   costModels: S["CostModel"][];
   backtests: S["Backtest"][];
   curves: Record<string, S["BacktestEquityCurve"]>;
@@ -313,6 +314,7 @@ export function seed(): FakeState {
     strategies: [],
     evaluations: [],
     comparison: null,
+    rebalance: [],
     opportunities: [],
     templates: [],
     costModels: [],
@@ -731,6 +733,19 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         };
       };
       if (path === "/v1/orders/preview" && method === "POST") return json(judge(body as S["OrderRequest"]));
+      if (path === "/v1/rebalances/proposal" && method === "POST") {
+        const input = body as S["RebalanceRequest"];
+        return json({
+          account_id: input.account_id,
+          mandate_id: input.mandate_id,
+          capital: input.capital ?? { amount: "50000", currency: "INR" },
+          unallocated_pct: "40",
+          lines: state.rebalance,
+          as_of: T0,
+          mode: "PAPER",
+          simulated: true,
+        } satisfies S["RebalanceProposal"]);
+      }
       if (path === "/v1/orders" && method === "POST") {
         const input = body as S["OrderRequest"];
         const placed = order(judge(input).would_be_accepted ? "WORKING" : "RISK_REJECTED", input.side, input.quantity, "0");
