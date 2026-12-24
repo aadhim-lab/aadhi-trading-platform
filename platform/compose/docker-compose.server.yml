@@ -268,7 +268,7 @@ services:
       control: { condition: service_healthy }
 
   postgres:
-    image: timescale/timescaledb:2.17.2-pg16
+    image: timescale/timescaledb:2.32.3-pg16
     restart: unless-stopped
     command:
       - postgres
@@ -313,7 +313,7 @@ services:
 
   redis:
     <<: *hardened
-    image: redis:7.4.1-alpine
+    image: redis:7.4.12-alpine
     # The password is read from its file at start, so it is in no command line or image.
     command: ["sh", "-c", "exec redis-server --save '' --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass \"$$(cat /run/secrets/redis_password)\""]
     user: "10001:10001"
@@ -327,7 +327,7 @@ services:
       retries: 20
 
   redpanda:
-    image: redpandadata/redpanda:v24.2.13
+    image: redpandadata/redpanda:v26.3.2
     restart: unless-stopped
     command:
       - redpanda

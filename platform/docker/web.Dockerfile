@@ -29,6 +29,8 @@ ARG COMMIT=unknown
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 AADHI_COMMIT=${COMMIT} \
     HOSTNAME=0.0.0.0 PORT=3000
 WORKDIR /app
+# The base image is only rebuilt now and then: take the fixes its system published since.
+RUN apt-get update -q && apt-get -y -q upgrade && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 10001 aadhi && useradd --system --uid 10001 --gid aadhi --no-create-home aadhi
 COPY --from=build /src/apps/web/.next/standalone ./
 COPY --from=build /src/apps/web/.next/static ./apps/web/.next/static
