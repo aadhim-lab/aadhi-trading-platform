@@ -1,0 +1,84 @@
+"""What needs attention about an account: a loss limit that was reached (ADR 0026).
+
+The risk engine decides when a limit is reached and when that ends. This only keeps what it
+said, for the people who may see the account.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from aadhi_contracts import models
+from aadhi_sdk.db import Connection
+from aadhi_sdk.ids import new_id
+
+__all__ = ["apply", "model"]
+
+_ENDED = {
+    "NEW_DAY": "a new trading day began",
+    "RECOVERED": "the account is back inside the limit",
+    "LIMIT_CHANGED": "the limit was changed",
+}
+
+
+def _words(breach: models.LimitBreach) -> tuple[str, str]:
+    unit = f" {breach.currency}" if breach.currency else "%"
+    seen, limit = f"{breach.observed:f}{unit}", f"{breach.limit_value:f}{unit}"
+    if breach.limit == "MAX_DAILY_LOSS":
+        title = "An account reached its daily loss limit"
+        detail = f"The loss today was {seen} and the limit is {limit}."
+    else:
+        title = "An account reached its drawdown limit"
+        detail = f"The fall from the highest value was {seen} and the limit is {limit}."
+    if breach.cleared_at is None:
+        detail += " Waiting orders that would add to a position are being cancelled."
+    else:
+        reason = _ENDED.get(str(breach.to_wire()["cleared_reason"]), "the risk engine cleared it")
+        detail += f" It ended because {reason}."
+    return title, detail
+
+
+async def apply(
+    conn: Connection, tenant_id: str, breach: models.LimitBreach
+) -> models.AlertStatus | None:
+    """Open or close the notice of a breach. None when the event is old or a repeat."""
+    title, detail = _words(breach)
+    row = await (
+        await conn.execute(
+            """
+            INSERT INTO account_notices (notice_id, tenant_id, account_id, subject_id,
+                                         source_sequence, kind, title, detail, first_at,
+                                         resolved_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, subject_id) DO UPDATE
+              SET source_sequence = excluded.source_sequence, detail = excluded.detail,
+                  resolved_at = excluded.resolved_at
+              WHERE account_notices.source_sequence < excluded.source_sequence
+            RETURNING resolved_at
+            """,
+            [
+                new_id("alert"),
+                tenant_id,
+                breach.account_id,
+                breach.breach_id,
+                breach.sequence,
+                str(breach.limit),
+                title,
+                detail,
+                breach.reached_at,
+                breach.cleared_at,
+            ],
+        )
+    ).fetchone()
+    return None if row is None else _status(row)
+
+
+def _status(row: dict[str, Any]) -> models.AlertStatus:
+    return models.AlertStatus.OPEN if row["resolved_at"] is None else models.AlertStatus.RESOLVED
+
+
+def model(row: dict[str, Any]) -> models.AccountNotice:
+    hidden = {"tenant_id", "subject_id", "source_sequence"}
+    fields = {name: value for name, value in row.items() if name not in hidden}
+    # Nothing in this build is live, so every notice is about simulated trading.
+    return models.AccountNotice.model_validate(fields | {"status": _status(row), "simulated": True})

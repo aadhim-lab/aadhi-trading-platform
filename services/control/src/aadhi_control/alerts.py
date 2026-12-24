@@ -21,7 +21,7 @@ from aadhi_sdk.events import parse_event
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.tokens import service_scope
 
-from aadhi_control import price_notices, stream, usage
+from aadhi_control import account_notices, price_notices, stream, usage
 
 __all__ = ["MOMENTS", "SOURCES", "apply", "check_delivery", "model"]
 
@@ -176,6 +176,15 @@ async def apply(
                 counts.raised += 1
             else:
                 counts.ignored += 1
+            continue
+        if isinstance(payload, models.LimitBreach):
+            changed = await account_notices.apply(conn, tenant_id, payload)
+            if changed is None:
+                counts.ignored += 1
+            else:
+                counts.raised += changed is models.AlertStatus.OPEN
+                counts.resolved += changed is models.AlertStatus.RESOLVED
+                counts.changed.append(stream.Hint(T.alerts, payload.account_id))
             continue
         finding = read(payload)
         if finding is None:

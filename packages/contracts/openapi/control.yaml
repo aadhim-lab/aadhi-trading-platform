@@ -296,6 +296,33 @@ paths:
       parameters: [{ name: notice_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: The notice., content: { application/json: { schema: { $ref: '#/components/schemas/PriceNotice' } } } }
+  /v1/account-notices:
+    get:
+      operationId: listAccountNotices
+      summary: What needs attention about an account, such as a loss limit that was reached. Newest first.
+      description: >-
+        The third part of the bell: a client shows these beside `listAlerts` and `listPriceNotices`
+        and adds the counts. A person sees notices about the accounts they may see. New kinds are
+        added here: a client shows `title` and `detail` whatever the kind is. The live hint is the
+        topic `alerts`.
+      x-phase: beta
+      x-req: [V3-06.10, V3-06.13]
+      parameters:
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/AlertStatus' } }
+        - { name: account_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Notices., content: { application/json: { schema: { $ref: '#/components/schemas/AccountNoticePage' } } } }
+  /v1/account-notices/{notice_id}/acknowledge:
+    post:
+      operationId: acknowledgeAccountNotice
+      summary: Record that a person has seen a notice. It stays open until what it is about ends.
+      x-phase: beta
+      x-req: [V3-06.10, V3-06.13]
+      parameters: [{ name: notice_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: The notice., content: { application/json: { schema: { $ref: '#/components/schemas/AccountNotice' } } } }
   /v1/stream/tickets:
     post:
       operationId: createStreamTicket
@@ -314,7 +341,7 @@ paths:
       summary: Deliver events that can raise or end an alert, that open apps should hear of, or that count as usage. Service callers only; the tenant comes from the token.
       description: >-
         Accepts `risk.decision/v1`, `risk.halt/v1`, `order.state/v1`, `trade.fill/v1`, `bot.state/v1`,
-        `ledger.posted/v1`, `market.alert.triggered/v1`, `market.alert.expired/v1`,
+        `ledger.posted/v1`, `market.alert.triggered/v1`, `market.alert.expired/v1`, `risk.limit/v1`,
         `backtest.completed/v1` and `import.applied/v1` envelopes, each from the service that owns the topic. Delivery is
         idempotent by event ID.
       x-internal: true
@@ -945,6 +972,29 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/PriceNotice' } }
         next_cursor: { type: string, nullable: true }
         unacknowledged_count: { type: integer, description: 'Notices the caller has not seen, whatever the filter. For a badge.' }
+    AccountNotice:
+      type: object
+      x-carries-results: true
+      required: [notice_id, account_id, kind, status, title, detail, first_at, simulated]
+      properties:
+        notice_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, example: MAX_DAILY_LOSS, description: 'For choosing an icon only. MAX_DAILY_LOSS or MAX_DRAWDOWN_PCT: the account reached that limit. Others will follow; treat an unknown one as a warning.' }
+        status: { allOf: [{ $ref: '#/components/schemas/AlertStatus' }], description: OPEN until what the notice is about has ended. }
+        title: { type: string }
+        detail: { type: string }
+        first_at: { $ref: '#/components/schemas/Timestamp' }
+        resolved_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        acknowledged_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        acknowledged_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        simulated: { type: boolean }
+    AccountNoticePage:
+      type: object
+      required: [items, unacknowledged_count]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AccountNotice' } }
+        next_cursor: { type: string, nullable: true }
+        unacknowledged_count: { type: integer, description: 'Open notices the caller may see that nobody has acknowledged, whatever the filters. For a badge.' }
     StreamTicket:
       type: object
       required: [ticket, expires_at]
