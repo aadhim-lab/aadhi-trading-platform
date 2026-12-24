@@ -8,7 +8,7 @@ Strategy SDK and builder, backtester with walk-forward, and VORO opportunity sco
 | Lane | Decisions, Trading |
 | Contract | [`packages/contracts/openapi/research.yaml`](../../packages/contracts/openapi/research.yaml) |
 | Database schema | `research` (own role `svc_research`; no other service reads or writes it) |
-| Tables it will own | strategies, strategy_versions, backtests, candidates, attestations, evaluations |
+| Tables it will own | strategies, strategy_versions, backtests, candidates, attestations, evaluations, guided_starts |
 | Events it produces | opportunity.candidate/v1, validation.attested/v1, decision.abstained/v1, signal.intent/v1, backtest.completed/v1 |
 | Events it consumes | market.quote/v1 |
 
@@ -149,7 +149,7 @@ backtest cost models are separate for now and should become one when the TCA ser
 
 ## Status
 
-All 15 beta operations of the contract are served. `make conformance` shows the Phase 2
+All beta operations of the contract are served. `make conformance` shows the Phase 2
 operations still to build.
 
 ## Run
@@ -272,3 +272,25 @@ signal.
 
 The answer is shown on the Opportunities screen. It never places, changes or cancels an
 order; bots keep to the bot-rules route. What a backtest showed is not a promise.
+
+## Guided start
+
+`POST /v1/guided-start/plans` takes an amount and the loss a person accepts, and optionally
+one market (`guided/`, rules `guided-start@1`,
+[ADR 0044](../../docs/adr/0044-guided-start-by-fixed-rules.md)). It answers at once with the
+limits and the candidates, and tests them afterwards; `GET /v1/guided-start/plans/{id}`
+shows the state and, once every test has run, the outcome.
+
+- **Limits**: the accepted loss in money; half of it as the stop of each position and half
+  as the mandate's limit on closed losses. An aim, never a guarantee, and the answer says so.
+- **Candidates**: trend, breakout and mean reversion from the templates, with only the stop
+  changed, on BTC/INR and on the broad market ETF of the simulated venue, as far as the
+  caller may see them. Each gets one walk-forward test with the person's amount.
+- **Outcome**: `SUGGESTED` names the candidate that passed the research gate, fell no
+  further in its test than the person accepts, and fell least. Returns are never compared.
+  `NONE_SUITABLE` is the answer otherwise, with every candidate and failed check shown, and
+  the tested candidate that fell least named for a practice run the person may choose.
+- It approves no version, proposes no mandate and creates no bot. The clients lead the
+  person through those steps with the existing operations.
+
+A passed test is not a forecast, and a suggested strategy can lose money.
