@@ -46,6 +46,11 @@ _INTERVALS: dict[models.CandleInterval, tuple[str, timedelta]] = {
     models.CandleInterval.field_1d: ("1d", timedelta(days=1)),
 }
 _PAGE = 1000  # the most candles the exchange returns for one request
+# Intervals the exchange refuses although it documents them (status 422 for 5m, seen from
+# the beta server on 2026-12-24). They are built here from a finer interval it does serve.
+_BUILT_FROM: dict[models.CandleInterval, models.CandleInterval] = {
+    models.CandleInterval.field_5m: models.CandleInterval.field_1m,
+}
 _MAX_WINDOWS = 8  # empty windows skipped before a page is returned as it is
 
 
@@ -326,9 +331,11 @@ class CoinDCXFeed:
         request asks for a window that can hold at most ``limit`` candles.
         """
         instrument = self._instrument(instrument_id)
-        code, step = _INTERVALS[interval]
+        _, step = _INTERVALS[interval]
+        code, asked_step = _INTERVALS[_BUILT_FROM.get(interval, interval)]
+        parts = step // asked_step  # finer candles in one candle of the interval asked for
         pair = await self._pair(instrument.symbol)
-        limit = max(1, min(limit, _PAGE))
+        limit = max(1, min(limit, _PAGE // parts))
         now = self._clock()
         end = min(end, now)
         for _ in range(_MAX_WINDOWS):
@@ -343,19 +350,25 @@ class CoinDCXFeed:
                     "interval": code,
                     "startTime": str(int(start.timestamp() * 1000)),
                     "endTime": str(int(window_end.timestamp() * 1000) - 1),
-                    "limit": str(limit),
+                    "limit": str(limit * parts),
                 },
             )
             if not isinstance(payload, list):
                 self._failed()
                 raise FeedUnavailable("candles are not a list")
-            found: dict[datetime, models.Candle] = {}
+            fine: dict[datetime, models.Candle] = {}
             for row in payload:
                 candle = _candle(row) if isinstance(row, dict) else None
-                if candle is None or not start <= candle.start < window_end:
+                if candle is not None:
+                    fine[candle.start] = candle
+            found: dict[datetime, models.Candle] = {}
+            for candle in fine.values() if parts == 1 else _joined(fine, step):
+                if not start <= candle.start < window_end:
                     continue
                 if candle.start + step > now:
                     continue  # still forming
+                if parts > 1 and candle.start + step > window_end:
+                    continue  # built from only part of its span: the range asked for ends in it
                 found[candle.start] = candle
             following = window_end if window_end < end else None
             if found or following is None:
@@ -373,6 +386,29 @@ def _refuse(_: str) -> Any:
 
 def _is_pair(pair: str) -> bool:
     return 0 < len(pair) <= 40 and all(c.isalnum() or c in "-_" for c in pair)
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _joined(fine: Mapping[datetime, models.Candle], step: timedelta) -> list[models.Candle]:
+    """Candles of ``step`` built from finer ones: first open, last close, the highest high,
+    the lowest low and the volumes added. A span in which nothing traded has no candle, as
+    on the exchange itself."""
+    groups: dict[datetime, list[models.Candle]] = {}
+    for start in sorted(fine):
+        groups.setdefault(start - (start - _EPOCH) % step, []).append(fine[start])
+    return [
+        models.Candle(
+            start=start,
+            open=group[0].open,
+            high=max(c.high for c in group),
+            low=min(c.low for c in group),
+            close=group[-1].close,
+            volume=sum((c.volume for c in group), Decimal(0)),
+        )
+        for start, group in groups.items()
+    ]
 
 
 def _candle(row: Mapping[str, Any]) -> models.Candle | None:

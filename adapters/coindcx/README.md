@@ -16,6 +16,8 @@ Crypto prices from public endpoints, for our own testers only until written perm
   seconds, so many requests from us become one request to the exchange.
 - **Candles** (1m, 5m, 15m, 1h, 1d) from the public candle history, oldest first, page by
   page. A candle that is still forming is never returned.
+  The exchange refuses its own 5m interval (status 422 in the live check of 2026-12-24),
+  so 5m candles are built here from its 1m candles and it is never asked for 5m.
 - **Exact numbers.** Prices and volumes are read from the response text as `Decimal`.
 - **Failure handling.** A timeout, an error status, a redirect, an oversized or malformed
   answer raises `FeedUnavailable`. The adapter then waits before calling again: 2 seconds,
