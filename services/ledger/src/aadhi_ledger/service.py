@@ -1120,9 +1120,25 @@ class LedgerService:
             before = int(cursor)
         async with self._store.transaction(principal.tenant_id) as tx:
             rows = await tx.list_entries(account_id, before, limit + 1)
+            # The provider of each instrument whose figures may not be passed on.
+            restricted = {
+                p.instrument_id: p.price_source
+                for p in await tx.positions(account_id)
+                if p.price_source
+            }
         page = rows[:limit]
+        items = [
+            entry.model_copy(
+                update={"price_source": source, "sharing_notice": sharing.notice([source])}
+            )
+            if (source := restricted.get(entry.instrument_id or ""))
+            else entry
+            for _, entry in page
+        ]
         return models.LedgerEntryPage(
-            items=[entry for _, entry in page],
+            items=items,
+            price_sources=sharing.sources(e.price_source for e in items),
+            sharing_notice=sharing.notice(e.price_source for e in items),
             next_cursor=str(page[-1][0]) if len(rows) > limit else None,
         )
 
@@ -1177,13 +1193,17 @@ class LedgerService:
                         "settlement_date": r.settlement_date, "settles_at": r.settles_at,
                         "cycle": r.settlement_cycle, "basis": r.settlement_basis,
                         "holidays_considered": r.holidays_considered, "status": state,
+                        "price_source": r.price_source,
+                        "sharing_notice": sharing.notice([r.price_source]),
                         "simulated": r.simulated,
                     }
                 )
             )  # fmt: skip
         return models.SettlementPage(
-            items=items, next_cursor=page[-1][0].trade_id if len(rows) > limit else None
-        )
+            items=items, next_cursor=page[-1][0].trade_id if len(rows) > limit else None,
+            price_sources=sharing.sources(i.price_source for i in items),
+            sharing_notice=sharing.notice(i.price_source for i in items),
+        )  # fmt: skip
 
     # -- venue statements ---------------------------------------------------------------
 

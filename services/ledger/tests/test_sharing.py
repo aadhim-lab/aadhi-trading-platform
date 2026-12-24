@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 
-from .conftest import DCXBTC, SIMBANK, T0, World
+from .conftest import ACCOUNT, DCXBTC, SIMBANK, T0, World
 from .test_service import make_report, open_account, read_csv
 
 pytestmark = pytest.mark.req("V3-14.05", "V3-13.12")
@@ -104,3 +104,28 @@ def test_a_position_booked_before_sources_were_kept_is_marked_from_its_quote(
     world.market.set_price(DCXBTC, "8200000", restricted=True)
     assert world.positions()[0]["sharing_notice"] == LINE
     assert world.portfolio()["sharing_notice"] == LINE
+
+
+def test_ledger_entries_and_settlement_dates_carry_the_line(world: World) -> None:
+    trade_both(world)
+    entries = world.get(f"/v1/accounts/{ACCOUNT}/ledger", params={"limit": 200})
+    assert entries["price_sources"] == ["COINDCX"] and entries["sharing_notice"] == LINE
+    marked = [e for e in entries["items"] if e["instrument_id"] == DCXBTC]
+    assert marked and all(
+        e["price_source"] == "COINDCX" and e["sharing_notice"] == LINE for e in marked
+    )
+    plain = [e for e in entries["items"] if e["instrument_id"] == SIMBANK]
+    assert plain and all(e["price_source"] is None and e["sharing_notice"] is None for e in plain)
+    settlements = world.get(f"/v1/accounts/{ACCOUNT}/settlements")
+    assert settlements["price_sources"] == ["COINDCX"] and settlements["sharing_notice"] == LINE
+    by_instrument = {s["instrument_id"]: s for s in settlements["items"]}
+    assert by_instrument[DCXBTC]["sharing_notice"] == LINE
+    assert by_instrument[SIMBANK]["sharing_notice"] is None
+
+
+def test_pages_without_such_figures_carry_no_line(world: World) -> None:
+    open_account(world)
+    world.apply(world.fill(SIMBANK, "BUY", "10", "1500"))
+    for path in ("ledger", "settlements"):
+        page = world.get(f"/v1/accounts/{ACCOUNT}/{path}")
+        assert page["items"] and page["price_sources"] == [] and page["sharing_notice"] is None
