@@ -48,6 +48,12 @@ from aadhi_research.voro.ports import (
     PassportPort,
     UnconfiguredPassport,
 )
+from aadhi_research.voro.releases import (
+    PostgresReleaseStore,
+    ReleaseService,
+    ReleaseStore,
+)
+from aadhi_research.voro.releases import build_router as build_release_router
 from aadhi_research.voro.service import VoroService
 from aadhi_research.voro.signals import SignalService, TradeEvidence
 from aadhi_research.voro.signals import build_router as build_signal_router
@@ -126,6 +132,7 @@ def create_app(
     voro: VoroService | None = None,
     calibrations: CalibrationService | None = None,
     trade_evidence: TradeEvidence | None = None,
+    releases: ReleaseService | None = None,
     store: ResearchStore | None = None,
     market: MarketData | None = None,
     events: EventFeed | None = None,
@@ -146,6 +153,10 @@ def create_app(
     same database as VORO's candidates and read instruments from the same market data
     service.
 
+    Governed model changes (``voro/releases.py``) are kept beside them and signed by the
+    same Passport service. VORO asks them which cost schedule version prices a candidate.
+    A ``voro`` given from outside is given its ``releases`` by the caller.
+
     Without a ``store`` strategies and backtests are kept where ``research_store_from_env``
     says. Without a ``market`` prices are read from the data service named by
     ``AADHI_DATA_SERVICE_URL`` (``backtest_market_from_env``).
@@ -164,9 +175,24 @@ def create_app(
         if candidate_store is None:
             passport = UnconfiguredPassport()
         voro_market, market_client = market_from_env()
+        if releases is None:
+            release_store: ReleaseStore | None = None
+            calibration_source: CalibrationStore | None = None
+            if isinstance(candidate_store, PostgresCandidateStore):
+                release_store = PostgresReleaseStore(candidate_store.database)
+                calibration_source = PostgresCalibrationStore(candidate_store.database)
+            releases = (
+                ReleaseService(release_store, calibration_source, passport, clock=clock)
+                if clock is not None
+                else ReleaseService(release_store, calibration_source, passport)
+            )
         voro = VoroService(
-            candidate_store or InMemoryCandidateStore(), passport, market=voro_market
-        )
+            candidate_store or InMemoryCandidateStore(), passport, market=voro_market,
+            releases=releases,
+        )  # fmt: skip
+    if releases is None:
+        # A VORO given from outside without its registry: nothing can be proposed.
+        releases = ReleaseService(None, None, UnconfiguredPassport())
     voro_service = voro
     if calibrations is None:
         # Kept beside VORO's candidates. A deployed service without a database keeps
@@ -203,6 +229,7 @@ def create_app(
         routers=[
             build_voro_router(voro_service),
             build_calibration_router(calibrations),
+            build_release_router(releases),
             build_signal_router(SignalService(voro_service, trade_evidence or backtests)),
             build_context_router(MarketContextService(market, events=events, **options)),
             strategy_api.build_router(strategies),

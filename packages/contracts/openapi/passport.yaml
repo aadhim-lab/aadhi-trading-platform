@@ -155,6 +155,24 @@ components:
       properties:
         reason: { type: string, minLength: 1, maxLength: 500 }
         payload: { type: object, additionalProperties: true }
+    PassportModelChangePayload:
+      type: object
+      description: 'One step in a governed change of a pricing model: PROPOSED with its held-out evidence, then PROMOTED to a canary by a second person, then COMPLETED, or REJECTED or ROLLED_BACK. Always a person''s act; never corrected.'
+      required: [model_change_id, action, model, venue_id, from_version, to_version, actor, simulated]
+      additionalProperties: false
+      properties:
+        model_change_id: { $ref: '#/components/schemas/Id' }
+        action: { type: string, enum: [PROPOSED, PROMOTED, COMPLETED, REJECTED, ROLLED_BACK] }
+        model: { type: string, enum: [COST_SCHEDULE] }
+        venue_id: { type: string }
+        from_version: { type: string }
+        to_version: { type: string }
+        actor: { allOf: [{ $ref: '#/components/schemas/Id' }], description: The person who took this step. }
+        calibration_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        holdout: { type: object, nullable: true, additionalProperties: true, description: The comparison on orders the calibration did not see. }
+        canary_percent: { type: integer, minimum: 1, maximum: 50, nullable: true }
+        note: { type: string, maxLength: 1000, nullable: true }
+        simulated: { type: boolean }
     PassportExportFormat:
       type: string
       enum: [JSON_MANIFEST, PDF, CSV]
@@ -168,7 +186,8 @@ components:
       enum: [OK, NO_TRADE, EXPIRED, INELIGIBLE, COST_EXCEEDS_EDGE, LOW_CONFIDENCE, STALE_DATA, RISK_LIMIT, UNKNOWN_ORDER, HALTED, INCOMPLETE_EVIDENCE, LIVE_TRADING_DISABLED, MANUAL_OVERRIDE]
     PassportEventType:
       type: string
-      enum: [CANDIDATE_ADMITTED, VALIDATION_ATTESTED, ELIGIBILITY_CHECKED, PROPOSED, RISK_DECIDED, DECISION_MADE, ORDER_STATE, FILL, RECONCILED, CORRECTION]
+      description: 'MODEL_CHANGE belongs to a chain of its own: the signed record of one governed change of a pricing model. It is never part of a trading decision''s chain.'
+      enum: [CANDIDATE_ADMITTED, VALIDATION_ATTESTED, ELIGIBILITY_CHECKED, PROPOSED, RISK_DECIDED, DECISION_MADE, ORDER_STATE, FILL, RECONCILED, CORRECTION, MODEL_CHANGE]
     PassportEvent:
       type: object
       description: One immutable, hash-chained, signed event. The signature covers the canonical JSON (RFC 8785) of every field except `event_hash` and `signature`.

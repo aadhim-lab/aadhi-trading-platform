@@ -214,6 +214,14 @@ def build_passport(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 def build_timeline(decision_id: str, events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Wire form of ``DecisionTimeline``. Complete once nothing more can be appended that
     changes the outcome: a final non-approval, or an approval that has been reconciled."""
+    if events and events[0]["event_type"] == T.MODEL_CHANGE.value:
+        return {
+            "decision_id": decision_id,
+            "events": [dict(event) for event in events],
+            # Nothing follows a rejection or a rollback.
+            "complete": events[-1]["payload"]["action"] in ("REJECTED", "ROLLED_BACK"),
+            "simulated": True,
+        }
     passport = build_passport(events)
     code = D(passport["decision_code"])
     complete = code in FINAL_DECISIONS and passport["reconciliation_status"] in (

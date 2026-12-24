@@ -112,3 +112,12 @@ make contracts
 uv run uvicorn aadhi_passport.main:app --reload --port 8000
 uv run pytest services/passport   # runs on memory and on a throwaway PostgreSQL
 ```
+
+## Model changes
+
+`MODEL_CHANGE` events are the signed record of a governed change of a pricing model
+(proposed, promoted to a canary, completed, rejected or rolled back; see the research
+service). They live in a chain of their own, which never holds a trading event, is never
+corrected, and is written only by the research service. The steps must follow in order and
+the person who proposed a change cannot promote it. Such a chain is read as a timeline by
+risk, compliance and the administrator; it has no Passport view and no export.

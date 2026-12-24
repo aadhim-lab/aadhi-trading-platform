@@ -879,3 +879,77 @@ def test_the_order_manager_admits_a_rule_bots_order_and_no_model_decision_dresse
     ).json()
     assert passport["model_version"] is None and passport["validator_attestation_ref"] is None
     assert verify_manifest(world.manifest(decision_id), world.keys)["valid"]
+
+
+# -- governed model changes ----------------------------------------------------------------
+
+
+def _step(action: str, change: str, actor: str, **more: Any) -> dict[str, Any]:
+    return {
+        "model_change_id": change, "action": action, "model": "COST_SCHEDULE",
+        "venue_id": "PAPER", "from_version": "paper-assumed@1", "to_version": "paper-assumed@2",
+        "actor": actor, "simulated": True, **more,
+    }  # fmt: skip
+
+
+@pytest.mark.req("V3-31.03")
+def test_a_model_change_is_signed_step_by_step_in_a_chain_of_its_own(world: Any) -> None:
+    record, change = new_id("decision"), new_id("model_change")
+    proposer, promoter = new_id("user"), new_id("user")
+    # Nothing starts with a promotion, and the proposer cannot promote their own change.
+    first = _step("PROMOTED", change, promoter, canary_percent=10)
+    assert world.append(record, "MODEL_CHANGE", first, token="research").status_code == 404
+    proposed = world.append(record, "MODEL_CHANGE", _step("PROPOSED", change, proposer), token="research")  # fmt: skip
+    assert proposed.status_code == 201, proposed.text
+    assert proposed.json()["signature"] and proposed.json()["sequence"] == 0
+    own = _step("PROMOTED", change, proposer, canary_percent=10)
+    assert world.append(record, "MODEL_CHANGE", own, token="research").status_code == 409
+    no_share = _step("PROMOTED", change, promoter)
+    assert world.append(record, "MODEL_CHANGE", no_share, token="research").status_code == 422
+    # Completion cannot skip the canary.
+    skipped = _step("COMPLETED", change, promoter)
+    assert world.append(record, "MODEL_CHANGE", skipped, token="research").status_code == 409
+    for action, extra in (("PROMOTED", {"canary_percent": 10}), ("COMPLETED", {}), ("ROLLED_BACK", {})):  # fmt: skip
+        step = _step(action, change, promoter, **extra)
+        assert world.append(record, "MODEL_CHANGE", step, token="research").status_code == 201
+    # Nothing follows a rollback, and no step may name another change or version.
+    again = _step("PROMOTED", change, promoter, canary_percent=10)
+    assert world.append(record, "MODEL_CHANGE", again, token="research").status_code == 409
+
+    timeline = get(world, f"/v1/decisions/{record}/timeline", "compliance").json()
+    assert [e["payload"]["action"] for e in timeline["events"]] == [
+        "PROPOSED", "PROMOTED", "COMPLETED", "ROLLED_BACK",
+    ]  # fmt: skip
+    assert timeline["complete"] is True and timeline["simulated"] is True
+    assert all(e["signature"] for e in timeline["events"])
+    assert [e["previous_hash"] for e in timeline["events"][1:]] == [
+        e["event_hash"] for e in timeline["events"][:-1]
+    ]
+    # It is a record for oversight: no trader reads it and it has no trading Passport.
+    assert get(world, f"/v1/decisions/{record}/timeline", "trader").status_code == 403
+    assert get(world, f"/v1/decisions/{record}/passport", "compliance").status_code == 404
+    assert get(world, f"/v1/decisions/{record}/timeline", "trader-other").status_code == 404
+
+
+@pytest.mark.req("V3-31.03")
+def test_a_model_change_and_a_trading_decision_never_share_a_chain(world: Any) -> None:
+    change, actor = new_id("model_change"), new_id("user")
+    decision = world.candidate()["decision_id"]
+    assert world.append(decision, "CANDIDATE_ADMITTED", world.candidate(decision)).status_code == 201  # fmt: skip
+    step = _step("PROPOSED", change, actor)
+    assert world.append(decision, "MODEL_CHANGE", step, token="research").status_code == 409
+    record = new_id("decision")
+    assert world.append(record, "MODEL_CHANGE", step, token="research").status_code == 201
+    assert world.append(record, "DECISION_MADE", NO_TRADE, token="research").status_code == 409
+    # Only the research service records one, it is never corrected, and it is simulated.
+    other = new_id("decision")
+    for token in ("risk", "oms", "ledger"):
+        assert world.append(other, "MODEL_CHANGE", step, token=token).status_code == 403
+    fix = {"reason": "typo", "payload": step}
+    assert world.append(record, "CORRECTION", fix, token="research", supersedes=0).status_code in (403, 409)  # fmt: skip
+    live = {**step, "simulated": False}
+    assert world.append(other, "MODEL_CHANGE", live, token="research").status_code == 403
+    same = {**step, "to_version": "paper-assumed@1"}
+    assert world.append(other, "MODEL_CHANGE", same, token="research").status_code == 422
+    drifted = _step("REJECTED", change, actor) | {"to_version": "paper-assumed@3"}
+    assert world.append(record, "MODEL_CHANGE", drifted, token="research").status_code == 409

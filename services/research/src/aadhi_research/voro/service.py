@@ -12,7 +12,7 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 from aadhi_contracts import format_decimal, models
 from aadhi_sdk.auth import Principal
@@ -102,6 +102,12 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class PricingVersions(Protocol):
+    """Which released cost schedule version prices a candidate (``releases.py``)."""
+
+    async def version_for(self, tenant_id: str, venue_id: str, key: str) -> str | None: ...
+
+
 class VoroService:
     def __init__(
         self,
@@ -112,10 +118,16 @@ class VoroService:
         schedules: ScheduleBook | None = None,
         clock: Callable[[], datetime] = _utc_now,
         market: MarketPort | None = None,
+        releases: PricingVersions | None = None,
     ) -> None:
         """With ``market``, VORO prices every candidate against the quote the market data
         service serves and ignores any quote the submitter sent. Without it, the
-        submitter's quote is used."""
+        submitter's quote is used.
+
+        With ``releases``, the cost schedule version that prices a candidate is the one a
+        person's signed promotion put in force for its venue; a candidate in a canary's
+        share gets the new version. Without it, the released default prices everything."""
+        self._releases = releases
         self._store = store
         self._passport = passport
         self._market = market
@@ -130,14 +142,35 @@ class VoroService:
 
     # -- evaluate --------------------------------------------------------------------
 
-    def _draft(self, tenant_id: str, sub: models.OpportunitySubmission) -> Record:
+    async def _book(self, tenant_id: str, venue_id: str, key: str) -> ScheduleBook:
+        if self._releases is None:
+            return self._schedules
+        try:
+            version = await self._releases.version_for(tenant_id, venue_id, key)
+        except ApiError:
+            raise
+        except Exception:
+            # Fail closed: without knowing which version is in force nothing is priced.
+            log.exception("the model change registry did not answer")
+            raise ApiError.dependency_unavailable("The model change registry") from None
+        if version is None:
+            return self._schedules
+        pinned = self._schedules.pinned(venue_id, version)
+        if pinned is None:
+            # A version in force that this build does not hold is never substituted.
+            raise ApiError.dependency_unavailable("The cost schedule in force")
+        return pinned
+
+    def _draft(
+        self, tenant_id: str, sub: models.OpportunitySubmission, schedules: ScheduleBook
+    ) -> Record:
         now = self._clock()
         policy = self._policies.for_strategy(sub.strategy_version)
         evaluation = evaluate(
             sub,
             tenant_id=tenant_id,
             policy=policy,
-            schedules=self._schedules,
+            schedules=schedules,
             now=now,
             candidate_id=new_id("candidate"),
             decision_id=new_id("decision"),
@@ -273,12 +306,13 @@ class VoroService:
             sub = sub.model_copy(update={"quote": served})
         if prepare is not None:
             sub = prepare(sub)
+        schedules = await self._book(tenant_id, sub.venue_id, idempotency_key)
         try:
             draft = await self._store.begin(
                 tenant_id,
                 idempotency_key,
                 request_hash,
-                self._draft(tenant_id, sub),
+                self._draft(tenant_id, sub, schedules),
                 signal_key=signal_key(sub),
             )
         except IdempotencyMismatch:

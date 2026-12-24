@@ -191,6 +191,30 @@ own token, so the market data service applies the caller's entitlements.
 
 It describes the past. It is not a forecast, and VORO's decisions do not read it.
 
+## Governed model changes
+
+VORO prices with the cost schedule versions released in code (`voro/costs.py`). Releasing a
+version does not make VORO use it. A version starts pricing a venue only through
+`voro/releases.py` (rules `model-change@1`), each step a person's act and a signed Passport
+event (`MODEL_CHANGE`, in a chain of its own) before it takes effect:
+
+1. `POST /v1/model-changes` proposes it on an approved calibration. Both versions are
+   compared on executed orders from after the calibration's window, which it never saw.
+   Fewer than 30 such orders with recorded costs, or a new version that is not closer to
+   what they cost, and the proposal is refused.
+2. `POST /v1/model-changes/{id}/transitions` with `PROMOTE` and a share of 1 to 50 percent
+   starts the canary. It needs a second person. That share of candidates, fixed by each
+   candidate's request key, is priced with the new version; the version used is on every
+   candidate (`assumptions_id`).
+3. `COMPLETE`, at the earliest 24 hours later, prices every candidate with it.
+4. `ROLL_BACK` works at once, by one person, and returns pricing to the version before.
+   `REJECT` closes a proposal.
+
+No service can take a step and nothing is promoted on a timer or a measurement. If the
+registry cannot answer, or names a version this build does not hold, VORO prices nothing.
+Only the cost schedule is governed this way so far; forecasts come from stored backtest
+trades and have no version to promote.
+
 ## Signals from running strategies
 
 The bot runtime sends what a running strategy decided at the close of a candle to

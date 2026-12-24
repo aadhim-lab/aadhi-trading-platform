@@ -78,14 +78,22 @@ class PassportService:
         if not events:
             # Also the answer for another tenant's decision: its existence is not revealed.
             raise ApiError.not_found("Decision")
-        account = projection.account_of(events)
-        allowed = (
-            principal.actor_type == "SERVICE"
-            or principal.has_any_role(_OVERSIGHT)
-            or principal.can_access_account(account)
-        )
-        if not allowed:
+        overseer = principal.actor_type == "SERVICE" or principal.has_any_role(_OVERSIGHT)
+        if rules.is_model_change(events):
+            # The record of a model change belongs to the workspace, not to an account.
+            if not overseer:
+                raise ApiError.forbidden("This record is for risk and compliance oversight.")
+            return events
+        if not (overseer or principal.can_access_account(projection.account_of(events))):
             raise ApiError.forbidden("This decision belongs to an account you cannot see.")
+        return events
+
+    async def _decision_chain(self, principal: Principal, decision_id: str) -> list[Event]:
+        """The chain of a trading decision. The record of a model change has no Passport and
+        no export; its signed events are read as a timeline."""
+        events = await self._chain(principal, decision_id)
+        if rules.is_model_change(events):
+            raise ApiError.not_found("Decision")
         return events
 
     # -- append ----------------------------------------------------------------------
@@ -169,7 +177,7 @@ class PassportService:
     # -- read ------------------------------------------------------------------------
 
     async def passport(self, principal: Principal, decision_id: str) -> dict[str, Any]:
-        return projection.build_passport(await self._chain(principal, decision_id))
+        return projection.build_passport(await self._decision_chain(principal, decision_id))
 
     async def timeline(self, principal: Principal, decision_id: str) -> dict[str, Any]:
         return projection.build_timeline(decision_id, await self._chain(principal, decision_id))
@@ -199,7 +207,7 @@ class PassportService:
     ) -> dict[str, Any]:
         wanted = [name for name in _FORMAT_ORDER if name in {f.value for f in formats}]
         request_hash = sha256_hex({"decision_id": decision_id, "formats": wanted})
-        events = await self._chain(principal, decision_id)
+        events = await self._decision_chain(principal, decision_id)
         try:
             existing = await self._store.find_export(
                 principal.tenant_id, idempotency_key=idempotency_key, request_hash=request_hash

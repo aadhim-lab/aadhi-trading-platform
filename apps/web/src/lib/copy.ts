@@ -323,6 +323,7 @@ export const RECORD_EVENT: Record<Schemas["PassportEventType"], string> = {
   FILL: "Order filled",
   RECONCILED: "Checked against the ledger",
   CORRECTION: "Correction added",
+  MODEL_CHANGE: "Pricing model change recorded",
 };
 
 export const RECORD_FORMAT: Record<Schemas["PassportExportFormat"], string> = {

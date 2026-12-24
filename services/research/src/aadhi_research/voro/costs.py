@@ -208,7 +208,15 @@ def basis_of(venue_id: str, version: str | None) -> str | None:
 class ScheduleBook:
     """Fee schedules by venue. A venue without a schedule has no cost estimate."""
 
-    def __init__(self, schedules: Mapping[str, Schedule] | None = None) -> None:
+    def __init__(
+        self,
+        schedules: Mapping[str, Schedule] | None = None,
+        *,
+        released: Mapping[tuple[str, str], Schedule] | None = None,
+    ) -> None:
+        """``released`` is every version that may be named, by venue and version. Left out,
+        it is ``SCHEDULES``."""
+        self._released = released if released is not None else SCHEDULES
         self._by_venue: dict[str, Schedule] = (
             dict(schedules)
             if schedules is not None
@@ -221,10 +229,14 @@ class ScheduleBook:
     def pinned(self, venue_id: str, version: str) -> ScheduleBook | None:
         """A book holding exactly the named version for the venue, for replaying an old
         decision. ``None`` when that version is not known: it is never substituted."""
-        schedule = SCHEDULES.get((venue_id, version))
+        schedule = self.known(venue_id, version)
         if schedule is None:
             return None
-        return ScheduleBook({venue_id: schedule})
+        return ScheduleBook({venue_id: schedule}, released=self._released)
+
+    def known(self, venue_id: str, version: str) -> Schedule | None:
+        """The released schedule of this venue and version, if there is one."""
+        return self._released.get((venue_id, version))
 
 
 @dataclass(frozen=True, slots=True)

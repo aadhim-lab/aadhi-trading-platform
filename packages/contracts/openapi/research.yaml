@@ -230,6 +230,41 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibrationDecision' } } } }
       responses:
         '200': { description: Decided., content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibration' } } } }
+  /v1/model-changes:
+    get:
+      operationId: listModelChanges
+      summary: Governed changes of the cost model VORO prices with, newest first.
+      x-phase: beta
+      x-req: [V3-31.03]
+      responses:
+        '200': { description: Model changes., content: { application/json: { schema: { $ref: '#/components/schemas/ModelChangeList' } } } }
+    post:
+      operationId: proposeModelChange
+      summary: Propose that a venue is priced with another released cost schedule version, with a comparison on held-out orders.
+      description: >-
+        The proposal rests on an approved calibration. Both versions are compared on executed orders from
+        after that calibration's window, which it never saw. It is refused unless there are enough of them
+        and the new version is closer to what they cost. Proposing changes no price. A signed Passport
+        event records the proposal.
+      x-phase: beta
+      x-req: [V3-31.03]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ModelChangeProposal' } } } }
+      responses:
+        '201': { description: Proposed., content: { application/json: { schema: { $ref: '#/components/schemas/ModelChange' } } } }
+  /v1/model-changes/{model_change_id}/transitions:
+    post:
+      operationId: transitionModelChange
+      summary: Promote a proposed model change to a canary, complete it, reject it or roll it back. A person's signed step; a service can never take it.
+      description: >-
+        PROMOTE needs a second person and names the canary's share of candidates. COMPLETE is refused until
+        the canary has run for 24 hours. ROLL_BACK works at once on the change that prices the venue and
+        returns pricing to the version before. Each step is a signed Passport event before it takes effect.
+      x-phase: beta
+      x-req: [V3-31.03]
+      parameters: [{ name: model_change_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ModelChangeTransition' } } } }
+      responses:
+        '200': { description: The change after the step., content: { application/json: { schema: { $ref: '#/components/schemas/ModelChange' } } } }
   /internal/v1/signals:
     post:
       operationId: submitSignal
@@ -893,6 +928,68 @@ components:
       properties:
         decision: { type: string, enum: [APPROVE, REJECT] }
         note: { type: string, maxLength: 1000 }
+    ModelChangeProposal:
+      type: object
+      required: [calibration_id, to_version]
+      additionalProperties: false
+      properties:
+        calibration_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'An approved calibration. It names the venue, instrument class and currency.' }
+        to_version: { type: string, minLength: 1, maxLength: 100, description: A released cost schedule version of that venue. }
+        note: { type: string, maxLength: 1000 }
+    ModelChangeTransition:
+      type: object
+      required: [action]
+      additionalProperties: false
+      properties:
+        action: { type: string, enum: [PROMOTE, COMPLETE, REJECT, ROLL_BACK] }
+        canary_percent: { type: integer, minimum: 1, maximum: 50, description: 'Needed for PROMOTE: the share of candidates priced with the new version during the canary.' }
+        note: { type: string, maxLength: 1000 }
+    ModelChangeHoldout:
+      type: object
+      description: 'Both versions against executed orders the calibration did not see. An error is what an order cost minus what the version expects, in basis points of turnover.'
+      required: [observations, passes, reasons, from, to]
+      properties:
+        observations: { type: integer, description: Held-out orders with recorded costs. }
+        current_error_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        target_error_bps: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        passes: { type: boolean }
+        reasons: { type: array, items: { type: string, enum: [HOLDOUT_TOO_SMALL, HOLDOUT_NOT_BETTER] } }
+        from: { $ref: '#/components/schemas/Timestamp' }
+        to: { $ref: '#/components/schemas/Timestamp' }
+    ModelChange:
+      type: object
+      required: [model_change_id, record_id, model, venue_id, asset_class, currency, from_version, to_version, calibration_id, holdout, status, created_by, created_at, rules_version, statement, simulated]
+      properties:
+        model_change_id: { $ref: '#/components/schemas/Id' }
+        record_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'The signed record of every step: read it as the timeline of this ID in the Passport service.' }
+        model: { type: string, enum: [COST_SCHEDULE] }
+        venue_id: { type: string }
+        asset_class: { $ref: '#/components/schemas/AssetClass' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        from_version: { type: string }
+        to_version: { type: string }
+        calibration_id: { $ref: '#/components/schemas/Id' }
+        holdout: { $ref: '#/components/schemas/ModelChangeHoldout' }
+        status: { type: string, enum: [PROPOSED, CANARY, ACTIVE, REJECTED, ROLLED_BACK], description: 'CANARY: the share named is priced with the new version. ACTIVE: every candidate is. Otherwise the change prices nothing.' }
+        canary_percent: { type: integer, nullable: true }
+        created_by: { $ref: '#/components/schemas/Id' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        promoted_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        promoted_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        completed_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        completed_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        closed_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: Who rejected it or rolled it back. }
+        closed_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        note: { type: string, nullable: true }
+        rules_version: { type: string }
+        statement: { type: string }
+        simulated: { type: boolean }
+    ModelChangeList:
+      type: object
+      required: [items, simulated]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ModelChange' } }
+        simulated: { type: boolean }
     SignalSubmission:
       type: object
       description: One decision of a running strategy. It carries no forecast, confidence or price.
