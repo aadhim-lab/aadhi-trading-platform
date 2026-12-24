@@ -12,7 +12,7 @@ from aadhi_contracts import models
 from aadhi_ledger.statement import Books, compare
 from aadhi_ledger.store import TradeRecord
 from aadhi_sdk.ids import new_id
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from .conftest import ACCOUNT, OTHER_ACCOUNT, RELIANCE, SIMBANK, T0, TCS, TENANT_B, World
@@ -204,6 +204,7 @@ SEEDS = ("drop", "add", "quantity", "price", "side", "fees", "time", "duplicate"
 
 @REQ
 @settings(max_examples=150, deadline=None)
+@example(count=1, seeds=[("duplicate", 0), ("add", 0), ("drop", 0), ("add", 0)])
 @given(
     count=st.integers(1, 12),
     seeds=st.lists(st.tuples(st.sampled_from(SEEDS), st.integers(0, 11)), max_size=8),
@@ -221,12 +222,16 @@ def test_every_seeded_break_is_found_and_nothing_else(
     expected: set[tuple[str, str | None, str | None]] = set()
     dropped: set[str] = set()
     extra: list[dict[str, Any]] = []
+    added = 0
     for seed, pick in seeds:
         target = trades[pick % count]
         key = target.natural_key or ""
         execution = key.split("|")[2]
         if seed == "add":
-            fresh = record(100 + len(extra))
+            # Numbered by how many were added, not by the length of ``extra``, which a
+            # later drop shortens: two added trades must never share an execution.
+            added += 1
+            fresh = record(100 + added)
             extra.append(row(fresh))
             expected.add(("TRADE_NOT_IN_LEDGER", None, extra[-1]["venue_execution_id"]))
         elif seed == "position":
