@@ -94,6 +94,7 @@ export interface FakeState {
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   news: S["NewsList"];
+  productAnalytics: S["ProductAnalytics"];
   /** What the market context answers, or null for one without anything unusual. */
   marketContext: Partial<S["MarketContext"]> | null;
   priceAlerts: S["PriceAlert"][];
@@ -310,6 +311,7 @@ export function seed(): FakeState {
     watchlists: [],
     news: { available: false, reason: "OFF", items: [] },
     marketContext: null,
+    productAnalytics: { allowed: false, notice_version: 1, notice: "We would count which screens you open.", decided_at: null },
     priceAlerts: [],
     corporateActions: [],
     reports: [],
@@ -1355,6 +1357,17 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         if (refused) return refused;
         state.members = state.members.filter((item) => item.user.user_id !== found![1]);
         return remember(null, 204);
+      }
+      if (path === "/v1/me/product-analytics") {
+        if (method === "PUT") {
+          const choice = body as S["ProductAnalyticsChoice"];
+          if (choice.notice_version !== state.productAnalytics.notice_version) return problem(409, "CONFLICT", "The notice has changed");
+          state.productAnalytics = { ...state.productAnalytics, allowed: choice.allowed, decided_at: T0 };
+        }
+        return json(state.productAnalytics);
+      }
+      if (path === "/v1/product-events" && method === "POST") {
+        return json({ counted: (body as S["ProductEvents"]).screens.length } satisfies S["ProductEventsResult"]);
       }
       if (path === "/v1/sessions" && method === "GET") return json({ items: state.sessions } satisfies S["SessionList"]);
       if ((found = match(/^\/v1\/sessions\/([^/]+)$/)) && method === "DELETE") {
