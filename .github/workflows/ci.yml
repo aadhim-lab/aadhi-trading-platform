@@ -84,6 +84,16 @@ jobs:
       - run: uv sync --all-packages --frozen
       - uses: ./.github/actions/platform-tools
       - run: uv run python packages/contracts/scripts/generate.py python
+      # The acceptance tests open the web app in the machine's own Chrome (tests/acceptance/_browser.py).
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: uv run python packages/contracts/scripts/generate.py ts
       - name: Lint and format
         run: make lint
       - name: Type check
@@ -117,10 +127,6 @@ jobs:
       - run: uv sync --all-packages --frozen
       - uses: ./.github/actions/platform-tools
       - run: uv run python packages/contracts/scripts/generate.py python
-      - name: Type check the evidence tool
-        run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py tools/evidence/src
-      - name: Run every Python test and record one result per test
-        run: uv run pytest -q --evidence-out .evidence/pytest.json
       - uses: pnpm/action-setup@v4
         with:
           version: ${{ env.PNPM_VERSION }}
@@ -130,6 +136,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: uv run python packages/contracts/scripts/generate.py ts
+      - name: Type check the evidence tool
+        run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py tools/evidence/src
+      - name: Run every Python test and record one result per test
+        run: uv run pytest -q --evidence-out .evidence/pytest.json
       - name: Run every web test and record one result per test
         run: pnpm --filter @aadhi/web run test --reporter=default --reporter=junit --outputFile.junit=../../.evidence/web.xml
       - name: Report what this build proves and refuse false claims

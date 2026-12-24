@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from aadhi_contracts import models
+from aadhi_data.corporate_actions import PostgresActionStore
 from aadhi_data.instruments import load_seed
 from aadhi_data.main import create_app
+from aadhi_data.personal_store import PostgresPersonalStore
 from aadhi_data.registry import PostgresRegistry
 from aadhi_data.synthetic import SyntheticFeed
 from aadhi_sdk.outbox import OutboxTable
@@ -19,6 +21,7 @@ async def start(kit: Kit) -> None:
     database = kit.db("data")
     p.apps["data"] = create_app(
         token_verifier=kit.verifier(), master=master, registry=PostgresRegistry(database),
+        personal_store=PostgresPersonalStore(database), action_store=PostgresActionStore(database),
         clock=p.market_clock, feeds={models.DataSource.SYNTHETIC: p.feed},
     )  # fmt: skip
     # Before the ledger's own relay: a corporate action a person recorded reaches the

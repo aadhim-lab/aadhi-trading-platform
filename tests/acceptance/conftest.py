@@ -19,6 +19,7 @@ from aadhi_sdk import testing
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from . import _browser
 from ._platform import Platform, Workspace, migrated, running
 
 SERVICES = sorted({operation.owner for operation in operations.OPERATIONS})
@@ -112,3 +113,16 @@ async def organisation(platform: Platform) -> Workspace:
 async def busy(platform: Platform) -> Workspace:
     """An organisation that has used every operation the services implement."""
     return await (await Workspace.create(platform)).exercise()
+
+
+@pytest.fixture(scope="session")
+def web_app() -> Path:
+    """The web app, built once for a run as its container image builds it."""
+    return _browser.web_build()
+
+
+@pytest.fixture
+async def site(platform: Platform, web_app: Path) -> AsyncIterator[_browser.Site]:
+    """The web app in a real browser, against the services of ``platform``."""
+    async with _browser.site(platform, web_app) as opened:
+        yield opened
