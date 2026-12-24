@@ -24,6 +24,14 @@ The Status and Evidence columns are set from the test results by `make tracker-s
 | FAILING | A linked test fails |
 | PASS | TESTED, and signed off by a named independent reviewer in `signoffs.csv` |
 
+## Moved out of the 30-day beta
+
+Moved, not dropped: each stays in the tracker, unbuilt and untested, until it is done.
+
+| ID | Moved on | Why | Must be done before |
+|---|---|---|---|
+| V3-06.22, the register of partner contracts and compliance approvals, with scenario AT-17.07 (a lapsed entitlement stops new exposure) | 24 December 2026 | The beta trades simulated money only and has no partner, so there is no contract, approval or entitlement to record. Decided by the project's coordinator, to whom the owner left it | The first real partner or the first real money, whichever comes first |
+
 ## How evidence is linked
 
 - A test names what it proves: `@pytest.mark.req("V3-13.01")`, `@pytest.mark.at("AT-06")`,
