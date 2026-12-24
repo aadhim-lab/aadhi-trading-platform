@@ -28,15 +28,17 @@ extension RiskAuthority on api.Me {
   bool canResume(api.Halt halt) =>
       halt.scope == api.HaltScope.PLATFORM ? membership.roles.contains(api.Role.PLATFORM_SUPPORT) : canSetLimits;
 
+  /// In a personal workspace the one person decides everything.
+  bool get decidesAlone => membership.roles.contains(api.Role.RETAIL_TRADER);
+
   /// A personal trader approves their own; an organisation needs a second person.
-  bool canApprove(api.Mandate mandate) =>
-      membership.roles.contains(api.Role.RETAIL_TRADER) || (canSetLimits && mandate.proposedBy != user.userId);
+  bool canApprove(api.Mandate mandate) => decidesAlone || (canSetLimits && mandate.proposedBy != user.userId);
 
   /// In a personal workspace the one person reviews their own; an organisation needs a second
   /// person, and whoever saved the same rules before is an author too. The research service
   /// enforces this.
   bool canReview(api.Strategy strategy, api.StrategyVersion version) =>
-      membership.roles.contains(api.Role.RETAIL_TRADER) ||
+      decidesAlone ||
       (canSetLimits && !strategy.versions.any((v) => v.specHash == version.specHash && v.createdBy == user.userId));
 }
 

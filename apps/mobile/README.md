@@ -25,11 +25,11 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 | `lib/src/api/backend.dart` | The one way to the backend: generated client, bearer token, contract errors |
 | `lib/src/api/live_feed.dart` | The live connection: hints of what to read again. Without it the screens ask on their own |
 | `lib/src/session/` | Sign-in steps, session renewal, Keystore and Keychain storage, app lock with biometrics |
-| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Trade, Portfolio and More (Accounts, Risk, Strategies, Bots, Opportunities, Costs, Assistant, Reports, People, Audit, Usage, What may be traded, Settings), order entry, the decision record behind an order and checking it again, writing strategies and testing them on past prices, making and steering bots, opportunities, costs, reports, people and the audit list, importing trades, splits and dividends of an instrument, the alerts behind the bell, the person's own lists and price alerts, the assistant's statements with their records, notes on an account or an order, rebalancing proposals, a finished order against the ledger's books, and the emergency stop |
+| `lib/src/screens/` | Sign-in, lock, and the signed-in workspace: Home, Markets, Trade, Portfolio and More (Accounts, Risk, Strategies, Bots, Opportunities, Costs, Assistant, Reports, People, Audit, Usage, What may be traded, Settings), order entry, the decision record behind an order and checking it again, writing strategies and testing them on past prices, making and steering bots, the guided start from two answers to a bot, opportunities, costs, reports, people and the audit list, importing trades, splits and dividends of an instrument, the alerts behind the bell, the person's own lists and price alerts, the assistant's statements with their records, notes on an account or an order, rebalancing proposals, a finished order against the ledger's books, and the emergency stop |
 | `lib/src/orders/` | Placing one order: review, confirm, and finding out what happened when no answer came |
 | `lib/src/risk/` | Who may do what (to avoid offering what the risk service would refuse) and the limit fields |
 | `lib/src/reports/` | Handing a finished report file to the phone's share panel |
-| `lib/src/strategies/` | The editable values of a strategy's rules |
+| `lib/src/strategies/` | The editable values of a strategy's rules, and the steps from a confirmed guided start to its running bot |
 | `lib/src/imports/` | Choosing a tradebook file and sending it to be read, then confirmed |
 | `lib/src/strings.dart` | Every word the app shows, shared with the web app's wording |
 | `tool/sync_brand.dart` | Copies the brand into the app and makes the launcher icons |
@@ -63,6 +63,8 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
   and never the result of another version. It is on the strategy and where a bot is set up.
 - A signed copy of a decision record is handed on byte for byte, and sent to be checked as it was
   received, because its signatures cover the exact text.
+- The guided start sends its limits on exactly as the server set them and shows every strategy that
+  was tested. The steps after the one confirmation can be repeated: each reads whether it was done.
 - A strategy version is reviewed on its own words, its saved rules and its evidence, and the
   decision names the hash of what was shown. A person's review of their own version is never
   shown as an independent one. A bot whose version nobody approved says so where it is started.

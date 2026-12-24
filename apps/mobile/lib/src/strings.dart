@@ -1662,6 +1662,113 @@ abstract final class Strings {
   static String approveVersion(int version) => 'Approve version $version';
   static String useVersion(int version) => 'Use version $version';
 
+  static const guidedStart = 'Guided start';
+  static const guidedStartIntro =
+      'Say how much to use and how much you can accept to lose. The system tests strategies, sets the limits and runs '
+      'the bot with simulated money.';
+  static const guidedQuestions = 'Two questions';
+  static const guidedAmount = 'Amount the bot may use (INR)';
+  static const guidedAmountHint = 'Simulated money. The bot cannot spend more than this.';
+  static const guidedLoss = 'Loss you can accept';
+  static const guidedLosses = {
+    '5': 'Small: up to 5% of the amount',
+    '10': 'Medium: up to 10% of the amount',
+    '20': 'Larger: up to 20% of the amount',
+  };
+  static const guidedLossHint = 'The next page shows this as an amount in rupees before anything starts.';
+  static const guidedPromises = [
+    'The system tests a fixed list of strategies on past prices with your amount, after costs, in crypto and in shares.',
+    'It suggests one only if it passed the checks. Often none does, and then it says so.',
+    'No bot or strategy can promise a profit. Nothing starts before you confirm.',
+  ];
+  static const guidedTest = 'Test strategies for me';
+  static const guidedNoLimits =
+      'No risk limits are set for this account, so every order of the bot would be refused. Set them first; the guided '
+      'start does not set them for you.';
+  static const guidedToRisk = 'Set limits on the Risk screen';
+  static const guidedOnlyRupees = 'A guided start needs a paper account in rupees.';
+  static const guidedLimits = 'Your limits';
+  static const guidedLossAccepted = 'Loss you accept';
+  static const guidedStop = 'Each position is sold at';
+  static String guidedBelowCost(String percent) => '$percent below its cost';
+  static const guidedLossLimit = 'No more buying after closed losses of';
+  static const guidedDecision = 'What the system decided';
+  static String guidedTesting(int done, int count) =>
+      'Testing $count strategies with your amount: $done of $count done. This takes under a minute.';
+  static const guidedSuggested = 'One strategy suggested';
+  static const guidedNone = 'No strategy passed';
+  static const guidedNoneDetail =
+      'Not trading is a decision too. A strategy that fails its test on past prices has given no reason to be trusted '
+      'with money.';
+  static const guidedStopped = 'Stopped';
+  static String guidedTried(int count) => 'Every strategy tested ($count)';
+  static String guidedOn(String title, String symbol) => '$title on $symbol';
+  static String guidedMarket(api.GuidedMarket market) => switch (market) {
+    api.GuidedMarket.CRYPTO_SPOT => 'Crypto',
+    api.GuidedMarket.SHARES => 'Shares and ETFs',
+  };
+  static const guidedWaiting = 'Waiting';
+  static const guidedNowTesting = 'Testing';
+  static const guidedNotTested = 'Could not be tested';
+  static const guidedPassedSuggested = 'Passed, suggested';
+  static const guidedPassed = 'Passed the checks';
+  static const guidedNotPassed = 'Did not pass';
+  static const guidedFigures = 'See the figures';
+  static const guidedEarlier = 'Earlier tests of these rules';
+  static const guidedContinue = 'Read it and decide';
+  static const guidedPractice = 'Practice run';
+  static String guidedPracticeDetail(String title, String symbol) =>
+      'No strategy passed, so none is suggested. If you want to see how a bot works, you can run “$title” on $symbol as '
+      'practice. It did not pass its test. It is the one that fell least in the test, and it runs with simulated money '
+      'inside your limits.';
+  static const guidedPracticeAsk = 'Set up a practice run';
+  static const guidedAgain = 'Start again with other numbers';
+  static const guidedAgainDetail =
+      'Each new start tests the same strategies again and is counted as a further attempt.';
+  static const guidedPracticeWarning =
+      'This is a practice run. These rules did not pass their test, so the system does not suggest them. The bot is '
+      'named “Practice” wherever it appears.';
+  static String _guidedPermission(int days, String capital, String loss) =>
+      'allow the bot to place simulated orders by itself for $days days: at most $capital in use, and no more buying '
+      'once closed trades have lost $loss. Every order still passes the risk check. You can pause or stop the bot, '
+      'withdraw this, or use the emergency stop at any time.';
+  static String guidedConfirmAlone(int days, String capital, String loss) =>
+      'By confirming you approve exactly these rules as your own review, not an independent one, and '
+      '${_guidedPermission(days, capital, loss)}';
+  static String guidedConfirmTogether(int days, String capital, String loss) =>
+      'By confirming you ask a second person to approve exactly these rules and to '
+      '${_guidedPermission(days, capital, loss)}';
+  static const guidedAgree =
+      'I have read the rules and the evidence, and allow the bot to trade simulated money inside these limits';
+  static const guidedAgreePractice =
+      'I understand this is practice with rules that did not pass, and allow the bot to trade simulated money inside '
+      'these limits';
+  static const guidedAgreeHint =
+      'It does not ask before each order. It can lose money, up to and beyond the loss you accept if a price jumps.';
+  static const guidedStartBot = 'Start the bot';
+  static const guidedStartPractice = 'Start the practice bot';
+  static const guidedAskSecond = 'Ask for approval';
+
+  /// The same name as on the web. The server takes at most 80 characters.
+  static String guidedBotName(String title, String symbol, {required bool practice}) {
+    final name = '${practice ? 'Practice' : 'Guided'}: ${title.split(':').first} on $symbol';
+    return name.length > 80 ? name.substring(0, 80) : name;
+  }
+
+  static const guidedSecondPerson = 'Waiting for a second person';
+  static const guidedSecondPersonDetail =
+      'In a workspace with several people, a second person approves the rules and the bot’s limits: a risk officer or '
+      'workspace administrator who did not write them. Nothing has been started. Check again here once they have, or '
+      'create the bot later from the approved version.';
+  static const guidedCheckAgain = 'Check again';
+  static const guidedRejected =
+      'The rules or the permission were rejected or withdrawn, so this bot cannot be started.';
+  static const guidedChanged = 'These rules are no longer the ones that were tested. Start again.';
+  static const guidedNote = 'Approved in the guided start.';
+  static const guidedPracticeNote = 'Practice run: these rules did not pass the research gate.';
+  static const guidedKept = 'Steps already done are kept. Press the button again to carry on from where it stopped.';
+  static const guidedMadeNotStarted = 'The bot was created with its limits, but it could not be started.';
+
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {
     final utc = time.toUtc().toIso8601String();
