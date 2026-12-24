@@ -5,6 +5,7 @@
 //
 // It starts in two ways: robot_test.dart here, on this machine, and
 // integration_test/robot_test.dart, inside the installed app on an emulator or a phone.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -96,9 +97,33 @@ class _Robot {
     // A page is often named like its button, and it is the button that is meant.
     final button = find.ancestor(of: find.text(name), matching: find.bySubtype<ButtonStyleButton>());
     final target = (button.evaluate().isEmpty ? _named(name) : button).last;
-    await tester.ensureVisible(target);
-    await _draw();
+    await _still(target);
     return target;
+  }
+
+  /// Brings [target] into view and waits until it stays where it is: a keyboard that slides in
+  /// moves the page under it for a while.
+  Future<void> _still(Finder target) async {
+    Rect? before;
+    var frames = 0;
+    await _until(() {
+      if (frames++ % 10 == 0) unawaited(tester.ensureVisible(target));
+      final now = tester.getRect(target);
+      final resting = now == before;
+      before = now;
+      return resting && frames > 8 && frames % 10 > 5;
+    }, 'the screen never came to rest');
+  }
+
+  /// Touches [target] as a person does: once it can be used, and only where it can be hit.
+  Future<void> _tap(Finder target) async {
+    final button = find.ancestor(of: target, matching: find.bySubtype<ButtonStyleButton>(), matchRoot: true);
+    await _until(
+      () => button.evaluate().isEmpty || tester.widget<ButtonStyleButton>(button.first).enabled,
+      'the button stays disabled',
+    );
+    await tester.tap(target);
+    await _calm();
   }
 
   /// The first [name] under [heading]: a list repeats the same button for each of its rows.
@@ -108,8 +133,7 @@ class _Robot {
     await _until(() => all.evaluate().isNotEmpty, 'there is no "$name"');
     for (var at = 0; at < all.evaluate().length; at++) {
       if (tester.getRect(all.at(at)).top < from) continue;
-      await tester.ensureVisible(all.at(at));
-      await _draw();
+      await _still(all.at(at));
       return all.at(at);
     }
     throw StateError('there is no "$name" under "$heading"');
@@ -120,8 +144,7 @@ class _Robot {
     switch (request['do']) {
       case 'tap':
         final after = request['value'] as String? ?? '';
-        await tester.tap(after.isEmpty ? await _reach(name) : await _below(after, name));
-        await _calm();
+        await _tap(after.isEmpty ? await _reach(name) : await _below(after, name));
       case 'touch':
         final area = tester.getRect(await _reach(name));
         final across = double.parse(request['value'] as String);
@@ -178,6 +201,7 @@ Future<void> serveRobot(
   required DeviceAuth deviceAuth,
 }) async {
   HttpOverrides.global = null; // the real network
+  WidgetController.hitTestWarningShouldBeFatal = true; // a touch that lands elsewhere is an error
   final robot = _Robot(tester);
   final session = SessionController(
     store: store,
