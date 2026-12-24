@@ -106,7 +106,8 @@ def test_a_small_holdout_or_one_without_recorded_costs_proves_nothing() -> None:
 
 
 def test_only_a_change_in_force_prices_and_a_canary_prices_its_share() -> None:
-    change = {"model_change_id": new_id("model_change"), "from_version": "a", "to_version": "b"}
+    # A fixed ID, so the share below is the same on every run and never fails by chance.
+    change = {"model_change_id": "mch_fixed", "from_version": "a", "to_version": "b"}
     keys = [f"key-{n}" for n in range(2000)]
     for status in ("PROPOSED", "REJECTED", "ROLLED_BACK"):
         assert {releases.priced_with({**change, "status": status}, k) for k in keys} == {None}
