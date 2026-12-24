@@ -11,6 +11,7 @@ from aadhi_contracts import models
 from aadhi_research.backtest.data import HttpMarketData
 from aadhi_research.main import create_app
 from aadhi_research.strategy.pgstore import PostgresResearchStore
+from aadhi_research.voro.arbitrage import ArbitrageService, HttpQuoteFeed
 from aadhi_research.voro.calibration import CalibrationService, PostgresCalibrationStore
 from aadhi_research.voro.context_api import HttpEventFeed
 from aadhi_research.voro.costs import PAPER_SCHEDULE, SCHEDULES, ScheduleBook
@@ -137,6 +138,10 @@ async def start(kit: Kit) -> None:
         ),
         calibrations=CalibrationService(orders, market, clock=p.market_clock),
         releases=releases,
+        arbitrage=ArbitrageService(
+            HttpQuoteFeed("http://data", transport=kit.route("data")), orders,
+            schedules=book, clock=p.market_clock,
+        ),
         store=PostgresResearchStore(database),
         market=HttpMarketData("http://data", transport=kit.route("data")),
         events=HttpEventFeed("http://data", transport=kit.route("data")),

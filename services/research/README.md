@@ -215,6 +215,28 @@ registry cannot answer, or names a version this build does not hold, VORO prices
 Only the cost schedule is governed this way so far; forecasts come from stored backtest
 trades and have no version to promote.
 
+## Arbitrage estimate
+
+`POST /v1/arbitrage/estimates` answers one question about the quotes served now: buying
+one instrument and selling another at once, what is left after costs, for how much of the
+size asked, and how often has a leg like each fallen short (`voro/arbitrage.py`, rules
+`arbitrage-estimate@1`). It is an estimate only. It places and reserves nothing, and the
+arbitrage bot that would act on it is not built.
+
+- Size: the quantity asked, cut to the size at the touch on each side and to the cash and
+  holding the caller states. Balances are the caller's statement and the answer says so.
+- Edge and costs: the gap between the two mid prices, less each leg's one-way costs from
+  the same schedules VORO prices with. A leg is costed at its own market's schedule when
+  there is one, a simulated instrument at the simulated venue's, otherwise not at all.
+- Failed leg: the share of the workspace's own executed orders on the leg's venue,
+  instrument class and currency over the last 30 days that filled short, with a 90 %
+  range. Fewer than 30 orders give no figure. The chance that either leg falls short
+  treats the legs as independent and says so.
+
+Nothing is estimated from a stale or incomplete quote, across currencies, or without a fee
+schedule; the answer then carries the reason and no figures. Quotes are read with the
+caller's own token.
+
 ## Signals from running strategies
 
 The bot runtime sends what a running strategy decided at the close of a candle to
