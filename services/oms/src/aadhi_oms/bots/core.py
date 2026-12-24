@@ -149,6 +149,17 @@ def _closed_bars(candles: list[models.Candle], interval: timedelta, now: datetim
     return out
 
 
+SHARES_CHANGED: Final = (
+    "A split or bonus issue changed the number of shares of an instrument this bot holds or "
+    "has orders in. Its own record is in the old shares, so it stopped and its resting orders "
+    "were cancelled. Stop this bot and set up a new one; the holding stays in the account."
+)
+NOT_YET_IN_EFFECT: Final = (
+    "The price history of an instrument is restated for a split or bonus issue that has not "
+    "taken effect yet, so it does not end in the price as it trades now. The bot decided "
+    "nothing and stopped."
+)
+
 # Telling research is never allowed to hold anything up, and a strategy version without a
 # tested forecast is not asked about again for a while.
 SIGNAL_TIMEOUT: Final = 3.0
@@ -635,8 +646,9 @@ class Bots:
 
     async def _recent_candles(
         self, tenant: str, instrument_id: str, name: str, interval: timedelta, lookback: int, now: datetime
-    ) -> list[models.Candle]:  # fmt: skip
-        """The newest ``lookback`` candles, read backwards from now.
+    ) -> tuple[list[models.Candle], str]:  # fmt: skip
+        """The newest ``lookback`` candles, read backwards from now, restated in today's
+        shares for splits and bonus issues, with the hash of the actions applied.
 
         A market open all day fills the first window. A market with nights, weekends and
         holidays needs older windows, each twice as long, until there are enough candles or
@@ -647,12 +659,17 @@ class Bots:
         furthest = now - interval * lookback * _SPARSEST - _CLOSED_DAYS
         found: dict[datetime, models.Candle] = {}
         end, window = now, interval * (lookback + 2)
+        basis: str | None = None
         while True:
             start = max(end - window, furthest)
-            for candle in await self.prices.candles(tenant, instrument_id, name, start, end):
+            candles, said = await self.prices.adjusted_candles(tenant, instrument_id, name, start, end)  # fmt: skip
+            if basis is not None and said != basis:
+                raise Unavailable("candles: the corporate actions changed while reading")
+            basis = said
+            for candle in candles:
                 found[candle.start] = candle
             if len(found) >= lookback or start <= furthest:
-                return [found[at] for at in sorted(found)]
+                return [found[at] for at in sorted(found)], basis
             end, window = start, window * 2
 
     async def _pass(self, row: Row, now: datetime) -> str:
@@ -695,11 +712,19 @@ class Bots:
         longest = max((s.period for s in strategy.indicators.values()), default=1)
         lookback = min(max(longest * 3 + 10, 60), 1000)
         bars: dict[str, list[Bar]] = {}
+        basis: dict[str, str] = {}
         for instrument_id in instrument_ids:
-            candles = await self._recent_candles(tenant, instrument_id, spec.interval.value, interval, lookback, now)  # fmt: skip
+            candles, basis[instrument_id] = await self._recent_candles(tenant, instrument_id, spec.interval.value, interval, lookback, now)  # fmt: skip
             series = _closed_bars(candles, interval, now)
             if series:
                 bars[instrument_id] = series
+        # A split or bonus issue since the bot last decided: what it holds and remembers is
+        # in the old shares. Checked before anything else is done with the new history.
+        for instrument_id in instrument_ids:
+            if book.basis.get(instrument_id, basis[instrument_id]) != basis[instrument_id] and book.exposed(instrument_id):  # fmt: skip
+                await self._stop_running(row, book, "HALTED", SHARES_CHANGED)
+                await self.cancel_resting(tenant, bot_id)
+                return "HALTED"
         if not bars:
             return await self._idle(row, book, fills, now)
         latest = max(series[-1].start for series in bars.values())
@@ -717,6 +742,16 @@ class Bots:
             if instrument is None:
                 raise Unavailable("an instrument of the bot is no longer listed")
             rules[instrument_id] = _rules(instrument)
+
+        # Orders are sized and priced on the price as it trades now. The restated history
+        # ends in that price unless it was restated for an action that has not taken effect;
+        # then the two are in different shares, and nothing is decided on them.
+        for instrument_id, series in bars.items():
+            traded = await self.prices.candles(tenant, instrument_id, spec.interval.value, series[-1].start, series[-1].start + interval)  # fmt: skip
+            last = series[-1]
+            if not any(c.start.astimezone(UTC) == last.start and (c.open, c.high, c.low, c.close) == (last.open, last.high, last.low, last.close) for c in traded):  # fmt: skip
+                return await self._stop_running(row, book, "HALTED", NOT_YET_IN_EFFECT)
+        book.basis = basis
 
         views: dict[str, View] = {}
         closes: dict[str, Decimal] = {}

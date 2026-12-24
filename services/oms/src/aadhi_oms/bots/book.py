@@ -71,6 +71,9 @@ class Book:
     holdings: dict[str, Holding] = field(default_factory=dict)
     working: dict[str, Working] = field(default_factory=dict)
     strategy_state: dict[str, Any] = field(default_factory=dict)
+    # Per instrument, the corporate actions its price history was last restated for. What
+    # the book holds and what the strategy remembers are in the shares of that moment.
+    basis: dict[str, str] = field(default_factory=dict)
     rejections: int = 0
     """Orders risk refused in a row."""
 
@@ -96,6 +99,13 @@ class Book:
             _ZERO,
         )  # fmt: skip
         return max(holding.quantity - promised, _ZERO)
+
+    def exposed(self, instrument_id: str) -> bool:
+        """True while the book holds the instrument or has an order in it that has not ended."""
+        held = self.holdings.get(instrument_id)
+        return (held is not None and held.quantity != 0) or any(
+            w.instrument_id == instrument_id for w in self.working.values()
+        )
 
     def equity(self, closes: dict[str, Decimal]) -> Decimal:
         return self.cash + sum(
@@ -179,6 +189,7 @@ class Book:
                 for w in self.working.values()
             },
             "strategy_state": self.strategy_state,
+            "basis": self.basis,
         }  # fmt: skip
 
     @classmethod
@@ -202,4 +213,5 @@ class Book:
                 for order_id, w in data.get("working", {}).items()
             },
             strategy_state=dict(data.get("strategy_state", {})),
+            basis=dict(data.get("basis", {})),
         )  # fmt: skip

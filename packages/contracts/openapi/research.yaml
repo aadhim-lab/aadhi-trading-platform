@@ -621,6 +621,8 @@ components:
         currency: { $ref: '#/components/schemas/Currency' }
         interval: { allOf: [{ $ref: '#/components/schemas/CandleInterval' }], nullable: true }
         dataset_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Version of the price data the run read. }
+        price_adjustment: { allOf: [{ $ref: '#/components/schemas/PriceAdjustmentMode' }], description: 'SPLITS: the run read history restated in today''s shares for splits and bonus issues, so that a split is not read as a fall in price. Runs of an engine before 1.2.0 read prices as they traded and carry no value here.' }
+        corporate_action_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: The splits and bonus issues the prices of this run were adjusted for. They are part of the dataset hash when there are any. }
         gate_version: { type: string, nullable: true }
         verdict: { allOf: [{ $ref: '#/components/schemas/BacktestVerdict' }], nullable: true }
         trades: { type: array, items: { $ref: '#/components/schemas/BacktestTrade' } }
@@ -702,6 +704,8 @@ components:
         status: { type: string, enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELED] }
         request: { $ref: '#/components/schemas/BacktestRequest' }
         dataset_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        price_adjustment: { allOf: [{ $ref: '#/components/schemas/PriceAdjustmentMode' }], description: 'SPLITS: the run read history restated in today''s shares for splits and bonus issues, so that a split is not read as a fall in price. Runs of an engine before 1.2.0 read prices as they traded and carry no value here.' }
+        corporate_action_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: The splits and bonus issues the prices of this run were adjusted for. They are part of the dataset hash when there are any. }
         result_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Hash of the full result. Equal inputs must give an equal hash. }
         in_sample: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true }
         out_of_sample: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true }
@@ -1211,6 +1215,8 @@ components:
         reasons: { type: array, items: { type: string }, description: 'Every criterion that was not met, as stable codes.' }
         plain_reason: { type: string, nullable: true }
         dataset_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        price_adjustment: { allOf: [{ $ref: '#/components/schemas/PriceAdjustmentMode' }], description: 'SPLITS: the run read history restated in today''s shares for splits and bonus issues, so that a split is not read as a fall in price. Runs of an engine before 1.2.0 read prices as they traded and carry no value here.' }
+        corporate_action_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: The splits and bonus issues the prices of this run were adjusted for. They are part of the dataset hash when there are any. }
         result_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
         engine_version: { type: string }
         data_source: { allOf: [{ $ref: '#/components/schemas/DataSource' }], nullable: true }

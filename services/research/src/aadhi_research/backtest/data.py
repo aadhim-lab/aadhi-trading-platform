@@ -8,6 +8,7 @@ prices.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Protocol
 
@@ -15,15 +16,33 @@ import httpx
 from aadhi_contracts import models
 from aadhi_sdk.errors import ApiError
 
-__all__ = ["HttpMarketData", "MarketData", "UnavailableMarketData"]
+__all__ = ["History", "HttpMarketData", "MarketData", "UnavailableMarketData"]
 
 _PAGE: Final = 500
 _MAX_PAGES: Final = 600
 _NAME: Final = "The market data service"
 
 
+@dataclass(frozen=True, slots=True)
+class History:
+    """Candles restated in today's shares, and the splits and bonus issues that were applied."""
+
+    source: models.DataSource
+    candles: list[models.Candle]
+    corporate_action_ids: tuple[str, ...]
+    adjustment_hash: str
+
+
 class MarketData(Protocol):
     async def instrument(self, token: str, instrument_id: str) -> models.Instrument: ...
+
+    async def adjusted_history(
+        self, token: str, instrument_id: str, interval: models.CandleInterval,
+        start: datetime, end: datetime,
+    ) -> History:  # fmt: skip
+        """Like ``candles``, with every candle before a split or bonus issue restated in
+        today's shares. A test of a strategy reads this, so that a split is not a crash."""
+        ...
 
     async def candles(
         self, token: str, instrument_id: str, interval: models.CandleInterval,
@@ -43,6 +62,12 @@ class UnavailableMarketData:
         self, token: str, instrument_id: str, interval: models.CandleInterval,
         start: datetime, end: datetime,
     ) -> tuple[models.DataSource, list[models.Candle]]:  # fmt: skip
+        raise ApiError.dependency_unavailable(_NAME)
+
+    async def adjusted_history(
+        self, token: str, instrument_id: str, interval: models.CandleInterval,
+        start: datetime, end: datetime,
+    ) -> History:  # fmt: skip
         raise ApiError.dependency_unavailable(_NAME)
 
 
@@ -80,20 +105,43 @@ class HttpMarketData:
         self, token: str, instrument_id: str, interval: models.CandleInterval,
         start: datetime, end: datetime,
     ) -> tuple[models.DataSource, list[models.Candle]]:  # fmt: skip
+        source, found, _ = await self._pages(token, instrument_id, interval, start, end, adjusted=False)  # fmt: skip
+        return source, found
+
+    async def adjusted_history(
+        self, token: str, instrument_id: str, interval: models.CandleInterval,
+        start: datetime, end: datetime,
+    ) -> History:  # fmt: skip
+        source, found, basis = await self._pages(token, instrument_id, interval, start, end, adjusted=True)  # fmt: skip
+        assert basis is not None
+        return History(source, found, tuple(basis.corporate_action_ids), basis.hash)
+
+    async def _pages(
+        self, token: str, instrument_id: str, interval: models.CandleInterval,
+        start: datetime, end: datetime, *, adjusted: bool,
+    ) -> tuple[models.DataSource, list[models.Candle], models.PriceAdjustment | None]:  # fmt: skip
         params: dict[str, Any] = {
             "instrument_id": instrument_id, "interval": interval.value,
             "from": start.isoformat(), "to": end.isoformat(), "limit": _PAGE,
         }  # fmt: skip
+        if adjusted:
+            params["adjustment"] = "SPLITS"
         found: list[models.Candle] = []
-        source: models.DataSource | None = None
+        basis: models.PriceAdjustment | None = None
         for _ in range(_MAX_PAGES):
             page = models.CandlePage.model_validate(
                 await self._get(token, "/v1/markets/candles", params)
             )
-            source = page.data_source
+            if adjusted:
+                # Asked for adjusted prices and not clearly given them: never run on a guess.
+                if page.adjustment is None or page.adjustment.value != "SPLITS" or page.adjusted_as_of is None:  # fmt: skip
+                    raise ApiError.dependency_unavailable(_NAME)
+                if basis is not None and page.adjusted_as_of.hash != basis.hash:
+                    # A corporate action was recorded between two pages: the pages disagree.
+                    raise ApiError.dependency_unavailable(_NAME)
+                basis = page.adjusted_as_of
             found.extend(page.items)
             if not page.next_cursor:
-                assert source is not None
-                return source, found
+                return page.data_source, found, basis
             params["cursor"] = page.next_cursor
         raise ApiError.validation("The period holds too many candles. Use a larger candle size.")

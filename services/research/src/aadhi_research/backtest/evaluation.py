@@ -218,7 +218,7 @@ class EvaluationService:
         )
         candle = timedelta(seconds=_SECONDS[spec.interval.value])
         history = start - candle * (slowest * 3 + 10) * 2 - timedelta(days=7)
-        rules, bars, sources = await self._backtests.load(
+        rules, bars, sources, adjusted = await self._backtests.load(
             token, evaluation.instrument_ids, spec.interval, history, end
         )
         inputs = Inputs(
@@ -239,7 +239,9 @@ class EvaluationService:
         evaluation.primary_value, evaluation.baseline_value = value, baseline
         evaluation.reasons = reasons
         evaluation.plain_reason = " ".join(_TEXT[r] for r in reasons) if reasons else _MET
-        evaluation.dataset_hash = dataset_hash(bars, spec.interval.value, sources)
+        evaluation.dataset_hash = dataset_hash(bars, spec.interval.value, sources, adjusted.hashes)
+        evaluation.price_adjustment = models.PriceAdjustmentMode.SPLITS
+        evaluation.corporate_action_ids = adjusted.action_ids
         evaluation.data_source = models.DataSource("SYNTHETIC" if "SYNTHETIC" in seen else seen[0])
         evaluation.result_hash = sha256_hex(
             {

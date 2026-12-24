@@ -10,7 +10,7 @@ import httpx
 import pytest
 from aadhi_oms.bots import schedule
 from aadhi_oms.bots.book import Book, Working
-from aadhi_oms.bots.ports import HttpSignals
+from aadhi_oms.bots.ports import HttpPrices, HttpSignals
 from aadhi_oms.orders.ports import Refused, Unavailable
 from aadhi_sdk.ids import new_id
 from hypothesis import given
@@ -170,3 +170,47 @@ async def test_the_signal_call_tells_no_tested_forecast_apart_from_a_failure() -
     answer.update(status=503, body={})
     with pytest.raises(Unavailable):
         await port.submit(tenant, signal, "bot-key-signal")
+
+
+@pytest.mark.req("V3-04.12")
+async def test_the_price_call_asks_for_split_adjusted_history_and_refuses_an_unclear_answer() -> None:  # fmt: skip
+    pages: list[dict[str, Any]] = []
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=pages[len(seen) - 1])
+
+    def page(following: str | None, **extra: Any) -> dict[str, Any]:
+        candle = {"start": "2026-12-01T09:15:00Z", "open": "100", "high": "101", "low": "99", "close": "100", "volume": "10"}  # fmt: skip
+        return {"instrument_id": new_id("instrument"), "interval": "1m", "data_source": "SYNTHETIC",
+                "items": [candle], "next_cursor": following} | extra  # fmt: skip
+
+    def basis(mark: str) -> dict[str, Any]:
+        return {"corporate_action_ids": [], "hash": mark * 64}
+
+    port = HttpPrices("http://data", _Tokens(), transport=httpx.MockTransport(respond))
+    tenant, start = new_id("tenant"), datetime(2026, 12, 1, tzinfo=UTC)
+    ask = (tenant, new_id("instrument"), "1m", start, start + timedelta(days=1))
+
+    pages[:] = [page("2", adjustment="SPLITS", adjusted_as_of=basis("a")), page(None, adjustment="SPLITS", adjusted_as_of=basis("a"))]  # fmt: skip
+    candles, said = await port.adjusted_candles(*ask)
+    assert len(candles) == 2 and said == "a" * 64
+    assert [r.url.params.get("adjustment") for r in seen] == ["SPLITS", "SPLITS"]
+
+    for unclear in (
+        [page(None)],  # a data service from before the change
+        [page(None, adjustment="NONE", adjusted_as_of=None)],
+        [page(None, adjustment="SPLITS", adjusted_as_of=None)],
+        # the corporate actions changed between two pages
+        [page("2", adjustment="SPLITS", adjusted_as_of=basis("a")), page(None, adjustment="SPLITS", adjusted_as_of=basis("b"))],
+    ):  # fmt: skip
+        seen.clear()
+        pages[:] = unclear
+        with pytest.raises(Unavailable):
+            await port.adjusted_candles(*ask)
+
+    # Prices as they traded are asked for as before.
+    seen.clear()
+    pages[:] = [page(None, adjustment="NONE", adjusted_as_of=None)]
+    assert len(await port.candles(*ask)) == 1 and "adjustment" not in seen[0].url.params

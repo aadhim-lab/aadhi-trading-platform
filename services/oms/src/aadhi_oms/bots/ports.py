@@ -30,7 +30,14 @@ class PricePort(Protocol):
     async def candles(
         self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime
     ) -> list[models.Candle]:
-        """Candles with ``start <= candle.start < end``."""
+        """Candles with ``start <= candle.start < end``, as they traded."""
+        ...
+
+    async def adjusted_candles(
+        self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime
+    ) -> tuple[list[models.Candle], str]:
+        """The same candles restated in today's shares for splits and bonus issues, and the
+        data service's hash of the corporate actions that were applied."""
         ...
 
 
@@ -83,20 +90,43 @@ class HttpPrices(_Client):
     async def candles(
         self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime
     ) -> list[models.Candle]:
+        return (await self._pages(tenant_id, instrument_id, interval, start, end, adjusted=False))[0]  # fmt: skip
+
+    async def adjusted_candles(
+        self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime
+    ) -> tuple[list[models.Candle], str]:
+        found, basis = await self._pages(tenant_id, instrument_id, interval, start, end, adjusted=True)  # fmt: skip
+        assert basis is not None
+        return found, basis
+
+    async def _pages(
+        self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime,
+        *, adjusted: bool,
+    ) -> tuple[list[models.Candle], str | None]:  # fmt: skip
         params = {
             "instrument_id": instrument_id, "interval": interval,
             "from": start.isoformat(), "to": end.isoformat(), "limit": str(_PAGE),
         }  # fmt: skip
+        if adjusted:
+            params["adjustment"] = "SPLITS"
         found: list[models.Candle] = []
+        basis: str | None = None
         for _ in range(_MAX_PAGES):
             try:
                 body = await self._call(tenant_id, "GET", "/v1/markets/candles", params=params)
             except Refused as refused:
                 raise Unavailable(f"candles: {refused.status}") from refused
             page = _parse(models.CandlePage, body)
+            if adjusted:
+                # Asked for adjusted prices and not clearly given them: never decide on a guess.
+                if page.adjustment is None or page.adjustment.value != "SPLITS" or page.adjusted_as_of is None:  # fmt: skip
+                    raise Unavailable("candles: the answer does not say it is split-adjusted")
+                if basis is not None and page.adjusted_as_of.hash != basis:
+                    raise Unavailable("candles: the corporate actions changed while reading")
+                basis = page.adjusted_as_of.hash
             found.extend(page.items)
             if not page.next_cursor:
-                return found
+                return found, basis
             params["cursor"] = page.next_cursor
         raise Unavailable("candles: too many pages")
 
