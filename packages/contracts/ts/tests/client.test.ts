@@ -54,6 +54,8 @@ describe("generated types", () => {
       // Sign-in operations are public because they are how a person gets a token (ADR 0012).
       "acceptInvitation",
       "confirmTotpEnrolment",
+      // What a person agrees to before they have an account (ADR 0045).
+      "getBetaNotice",
       "getBrand",
       "getJwks",
       "issueServiceToken",

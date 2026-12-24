@@ -71,8 +71,11 @@ turn live trading on.
 
    ```
    sudo /opt/aadhi/repo/platform/server/operator.sh create-workspace \
-     --name "<workspace>" --kind ORGANIZATION --admin-email <you>
+     --name "<workspace>" --kind INDIVIDUAL --admin-email <you>
    ```
+
+   `INDIVIDUAL` is for one person who trades in simulation themselves. `ORGANIZATION` is for a
+   team: its first person administers it, invites the others, and does not trade.
 
    It prints a one-time invitation. Open `https://<domain>/accept-invitation?token=<token>`.
 

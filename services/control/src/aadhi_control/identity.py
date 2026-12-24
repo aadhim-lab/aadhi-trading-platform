@@ -10,7 +10,7 @@ from aadhi_sdk.db import Connection
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 
-from aadhi_control import policy
+from aadhi_control import own_use, policy
 from aadhi_control.context import Control, new_token_id, now_utc
 from aadhi_control.security import new_opaque_token
 
@@ -32,12 +32,13 @@ INVALID_CREDENTIALS = "Email or password is not correct."
 class Member:
     """An active person in an active workspace, with what their tokens will carry."""
 
-    def __init__(self, user: dict[str, Any], tenant: dict[str, Any], membership: dict[str, Any], account_ids: list[str], mfa_enrolled: bool) -> None:  # fmt: skip
+    def __init__(self, user: dict[str, Any], tenant: dict[str, Any], membership: dict[str, Any], account_ids: list[str], mfa_enrolled: bool, scopes: list[str]) -> None:  # fmt: skip
         self.user = user
         self.tenant = tenant
         self.membership = membership
         self.account_ids = account_ids
         self.mfa_enrolled = mfa_enrolled
+        self.scopes = scopes
 
     @property
     def user_id(self) -> str:
@@ -96,7 +97,7 @@ async def load_member(conn: Connection, user_id: str) -> Member | None:
         return None
     tenant = dict(row["tenant"])
     tenant["created_at"] = row["tenant_created_at"]
-    return Member(dict(row["user"]), tenant, dict(row["membership"]), list(row["account_ids"]), bool(row["mfa_enrolled"]))  # fmt: skip
+    return Member(dict(row["user"]), tenant, dict(row["membership"]), list(row["account_ids"]), bool(row["mfa_enrolled"]), await own_use.scopes_of(conn))  # fmt: skip
 
 
 def tokens_for(
@@ -112,6 +113,7 @@ def tokens_for(
         roles=roles,
         # Accounts a session may act on. A person without a trading role acts on none.
         account_ids=member.account_ids if trading else [],
+        scopes=member.scopes,
         mode_ceiling=policy.mode_ceiling(roles),
     )
     return models.TokenPair(
