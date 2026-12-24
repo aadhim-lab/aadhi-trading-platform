@@ -53,6 +53,8 @@ x-service-env: &service-env
     "risk.decision/v1": ["http://control:8000/internal/v1/alerts/events"],
     "risk.halt/v1": ["http://control:8000/internal/v1/alerts/events"],
     "risk.limit/v1": ["http://control:8000/internal/v1/alerts/events"],
+    "reconcile.exception/v1": ["http://risk:8000/internal/v1/risk/events"],
+    "reconcile.resolved/v1": ["http://risk:8000/internal/v1/risk/events"],
     "tca.calculated/v1": ["http://research:8000/internal/v1/cost-observations"],
     "tca.revised/v1": ["http://research:8000/internal/v1/cost-observations"],
     "market.corporate_action.recorded/v1": ["http://ledger:8000/internal/v1/ledger/events", "http://risk:8000/internal/v1/risk/events"],
