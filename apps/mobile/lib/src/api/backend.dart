@@ -591,6 +591,41 @@ class Backend {
   Future<api.StrategyVersionDetail> strategyVersion(String versionId) =>
       _signedIn(() => _research.getStrategyVersion(versionId));
 
+  /// The one decision on a version. [specHash] is the hash of what the reviewer was shown.
+  Future<api.Strategy> decideStrategyVersion(
+    String versionId, {
+    required String specHash,
+    required bool approve,
+    required String note,
+    required String key,
+  }) => _signedIn(
+    () => _research.decideStrategyVersion(
+      versionId,
+      key,
+      api.StrategyVersionDecision(
+        specHash: specHash,
+        decision: approve
+            ? api.StrategyVersionDecisionDecisionEnum.APPROVE
+            : api.StrategyVersionDecisionDecisionEnum.REJECT,
+        note: note.isEmpty ? null : note,
+      ),
+    ),
+  );
+
+  /// Puts an earlier approved version in force again.
+  Future<api.Strategy> rollBackStrategy(
+    String strategyId, {
+    required String versionId,
+    required String specHash,
+    required String key,
+  }) => _signedIn(
+    () => _research.rollBackStrategy(
+      strategyId,
+      key,
+      api.StrategyRollback(strategyVersionId: versionId, specHash: specHash),
+    ),
+  );
+
   Future<List<api.CostModel>> costModels() async => (await _signedIn(_research.listCostModels)).items;
 
   Future<api.Backtest> createBacktest(api.BacktestRequest request, {required String key}) =>
