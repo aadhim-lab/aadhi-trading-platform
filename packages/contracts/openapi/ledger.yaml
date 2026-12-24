@@ -414,6 +414,8 @@ components:
         dividends: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Dividends received less dividends owed, gross. Tax withheld is not known and is not deducted.' }
         absences: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Reason for each figure that has no value. }
         as_of: { $ref: '#/components/schemas/Timestamp' }
+        price_source: { type: string, nullable: true, description: 'Code of the price provider whose terms forbid passing on the figures of this instrument, for example COINDCX. Absent when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported.' }
         simulated: { type: boolean }
     PositionAdjustment:
       type: object
@@ -476,6 +478,8 @@ components:
         absences: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Reason for each figure that has no value or is incomplete. }
         as_of: { $ref: '#/components/schemas/Timestamp' }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
+        price_sources: { type: array, items: { type: string }, description: 'Codes of the price providers whose terms forbid passing on the figures here, for example COINDCX. Empty when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a restricted provider.' }
         simulated: { type: boolean }
     SettlementStatus:
       type: string
@@ -788,6 +792,8 @@ components:
         generated_at: { $ref: '#/components/schemas/Timestamp' }
         cost_basis_method: { $ref: '#/components/schemas/CostBasisMethod' }
         notice: { type: string }
+        price_sources: { type: array, items: { type: string }, description: 'Codes of the price providers whose terms forbid passing on the figures here, for example COINDCX. Empty when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a restricted provider.' }
         columns: { type: array, items: { type: string } }
         rows: { type: array, items: { type: array, items: { type: string } } }
         simulated: { type: boolean }
@@ -809,6 +815,8 @@ components:
         download_url: { type: string, nullable: true }
         expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         created_at: { $ref: '#/components/schemas/Timestamp' }
+        price_sources: { type: array, items: { type: string }, description: 'Codes of the price providers whose terms forbid passing on the figures here, for example COINDCX. Empty when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a restricted provider.' }
         simulated: { type: boolean }
     ReportPage:
       type: object

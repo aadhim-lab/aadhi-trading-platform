@@ -199,3 +199,19 @@ def test_each_source_has_its_own_freshness_limit() -> None:
     assert monitor.latest(INSTRUMENT, now=at(10)).stale is False  # type: ignore[union-attr]
     assert monitor.latest(INSTRUMENT, now=at(20)).stale is True  # type: ignore[union-attr]
     assert [i.kind.value for i in monitor.recent_issues()] == ["STALE"]
+
+
+def test_a_step_or_two_on_a_cheap_instrument_is_not_an_outlier(
+    monitor: QualityMonitor, issues: list[models.DataQualityIssue]
+) -> None:
+    tick = Decimal("0.05")
+    cheap = {"bid": None, "ask": None}
+    assert monitor.observe(quote(1, "0.10", **cheap), now=at(1), tick=tick)
+    # One step is half the price, two steps as much again: both are ordinary trading.
+    assert monitor.observe(quote(2, "0.15", **cheap), now=at(2), tick=tick)
+    assert monitor.observe(quote(3, "0.05", **cheap), now=at(3), tick=tick)
+    assert issues == []
+    # Three steps at once is still held back, and so is any such move with no step known.
+    assert not monitor.observe(quote(4, "0.20", **cheap), now=at(4), tick=tick)
+    assert not monitor.observe(quote(5, "0.10", **cheap), now=at(5))
+    assert kinds(issues) == ["OUTLIER", "OUTLIER"]

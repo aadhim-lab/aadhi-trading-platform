@@ -154,6 +154,8 @@ components:
         calculated_at: { $ref: '#/components/schemas/Timestamp' }
         model_version: { type: string }
         supersedes_tca_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        price_source: { type: string, nullable: true, description: 'Code of the price provider whose terms forbid passing on the figures of this analysis, for example COINDCX. Absent when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported.' }
         simulated: { type: boolean }
     TcaCohort:
       type: object
@@ -192,6 +194,8 @@ components:
         totals: { type: array, items: { $ref: '#/components/schemas/TcaTotal' }, description: One per currency. Currencies are never added together. }
         fee_schedules: { type: array, items: { $ref: '#/components/schemas/FeeScheduleRef' } }
         notice: { type: string }
+        price_sources: { type: array, items: { type: string }, description: 'Codes of the price providers whose terms forbid passing on the figures here, for example COINDCX. Empty when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a restricted provider.' }
         simulated: { type: boolean }
 x-events:
   tca.calculated/v1:
