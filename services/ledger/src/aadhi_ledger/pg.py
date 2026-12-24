@@ -21,6 +21,9 @@ from aadhi_ledger.store import (
     AccountRecord,
     BookingRef,
     InboxRow,
+    NoteRecord,
+    NoteRevision,
+    OrderRecord,
     PositionRecord,
     ReportRecord,
     TradeRecord,
@@ -341,6 +344,132 @@ class _PgTx:
             )
         ).fetchall()
         return [ReportRecord.model_validate(row["record"]) for row in rows]
+
+    async def get_trade(self, account_id: str, trade_id: str) -> TradeRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.trades WHERE trade_id = %s AND account_id = %s",
+                [trade_id, account_id],
+            )
+        ).fetchone()
+        return TradeRecord.model_validate(row["record"]) if row else None
+
+    async def note_by_key(self, idempotency_key: str) -> NoteRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.journal_notes WHERE idempotency_key = %s",
+                [idempotency_key],
+            )
+        ).fetchone()
+        return NoteRecord.model_validate(row["record"]) if row else None
+
+    async def get_note(self, note_id: str) -> NoteRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.journal_notes WHERE note_id = %s", [note_id]
+            )
+        ).fetchone()
+        return NoteRecord.model_validate(row["record"]) if row else None
+
+    async def put_note(self, record: NoteRecord) -> None:
+        note = record.note
+        await self._c.execute(
+            "INSERT INTO ledger.journal_notes (tenant_id, note_id, account_id, idempotency_key, "
+            "trade_id, order_id, instrument_id, tags, version, deleted, record) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (tenant_id, note_id) DO UPDATE SET tags = EXCLUDED.tags, "
+            "version = EXCLUDED.version, deleted = EXCLUDED.deleted, record = EXCLUDED.record",
+            [self._t, note.note_id, note.account_id, record.idempotency_key, note.trade_id,
+             note.order_id, note.instrument_id, [str(getattr(t, "root", t)) for t in note.tags], note.version,
+             record.deleted_at is not None, Jsonb(record.model_dump(mode="json"))],
+        )  # fmt: skip
+
+    async def add_note_revision(self, revision: NoteRevision) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.journal_note_revisions (tenant_id, note_id, version, action, "
+            "actor_id, at, record) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            [self._t, revision.note_id, revision.version, revision.action, revision.actor_id,
+             revision.at, Jsonb(revision.model_dump(mode="json"))],
+        )  # fmt: skip
+
+    async def note_revisions(self, note_id: str) -> list[NoteRevision]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.journal_note_revisions WHERE note_id = %s "
+                "ORDER BY version",
+                [note_id],
+            )
+        ).fetchall()
+        return [NoteRevision.model_validate(row["record"]) for row in rows]
+
+    async def list_notes(
+        self, account_id: str, *, trade_id: str | None, order_id: str | None,
+        instrument_id: str | None, tag: str | None, before: str | None, limit: int,
+    ) -> list[NoteRecord]:  # fmt: skip
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.journal_notes WHERE NOT deleted AND account_id = %s "
+                "AND (%s::text IS NULL OR trade_id = %s) "
+                "AND (%s::text IS NULL OR order_id = %s) "
+                "AND (%s::text IS NULL OR instrument_id = %s) "
+                "AND (%s::text IS NULL OR tags @> ARRAY[%s::text]) "
+                "AND (%s::text IS NULL OR note_id < %s) ORDER BY note_id DESC LIMIT %s",
+                [account_id, trade_id, trade_id, order_id, order_id, instrument_id,
+                 instrument_id, tag, tag, before, before, limit],
+            )
+        ).fetchall()  # fmt: skip
+        return [NoteRecord.model_validate(row["record"]) for row in rows]
+
+    async def get_order(self, order_id: str) -> OrderRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.orders WHERE order_id = %s FOR UPDATE", [order_id]
+            )
+        ).fetchone()
+        return OrderRecord.model_validate(row["record"]) if row else None
+
+    async def put_order(self, order: OrderRecord) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.orders (tenant_id, order_id, account_id, decision_id, final, "
+            "outcome, record) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (tenant_id, order_id) DO UPDATE SET final = EXCLUDED.final, "
+            "outcome = EXCLUDED.outcome, record = EXCLUDED.record",
+            [self._t, order.order_id, order.account_id, order.decision_id,
+             order.final_since is not None, order.outcome, Jsonb(order.model_dump(mode="json"))],
+        )  # fmt: skip
+
+    async def unreconciled_orders(self, account_id: str) -> list[OrderRecord]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.orders WHERE account_id = %s AND final "
+                "AND decision_id IS NOT NULL AND outcome IS DISTINCT FROM 'RECONCILED' "
+                "ORDER BY order_id",
+                [account_id],
+            )
+        ).fetchall()
+        return [OrderRecord.model_validate(row["record"]) for row in rows]
+
+    async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
+        await self._c.execute(
+            "INSERT INTO ledger.order_reconciliations (tenant_id, reconciliation_id, account_id, "
+            "order_id, status, record) VALUES (%s, %s, %s, %s, %s, %s)",
+            [self._t, result.reconciliation_id, result.account_id, result.order_id,
+             result.status.value, Jsonb(result.to_wire())],
+        )  # fmt: skip
+
+    async def list_reconciliations(
+        self, account_id: str, *, order_id: str | None, before: str | None, limit: int
+    ) -> list[models.OrderReconciliation]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.order_reconciliations WHERE account_id = %s "
+                "AND (%s::text IS NULL OR order_id = %s) "
+                "AND (%s::text IS NULL OR reconciliation_id < %s) "
+                "ORDER BY reconciliation_id DESC LIMIT %s",
+                [account_id, order_id, order_id, before, before, limit],
+            )
+        ).fetchall()
+        return [models.OrderReconciliation.model_validate(row["record"]) for row in rows]
 
 
 class PostgresStore:

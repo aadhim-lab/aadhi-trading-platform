@@ -9,19 +9,21 @@ from aadhi_contracts.base import IdStr
 from aadhi_sdk.auth import CurrentPrincipal
 from fastapi import APIRouter, Header, Query, Request, Response
 
+from aadhi_ledger.journal import JournalService, etag
 from aadhi_ledger.service import LedgerService
 
 __all__ = ["build_router"]
 
 Cursor = Annotated[str | None, Query(max_length=512)]
 Limit = Annotated[int, Query(ge=1, le=500)]
+TAG = r"^[a-z0-9][a-z0-9_-]{0,23}$"
 
 
 def _authorization(request: Request) -> str:
     return request.headers.get("authorization", "")
 
 
-def build_router(service: LedgerService) -> APIRouter:
+def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
     router = APIRouter(tags=["ledger"])
 
     @router.get(
@@ -61,6 +63,22 @@ def build_router(service: LedgerService) -> APIRouter:
         principal: CurrentPrincipal, account_id: IdStr, cursor: Cursor = None, limit: Limit = 50
     ) -> models.LedgerEntryPage:
         return await service.entries(principal, account_id, cursor=cursor, limit=limit)
+
+    @router.get(
+        "/v1/accounts/{account_id}/reconciliations",
+        response_model=models.OrderReconciliationPage,
+        operation_id="listOrderReconciliations",
+    )
+    async def list_order_reconciliations(
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        order_id: Annotated[IdStr | None, Query()] = None,
+        cursor: Annotated[IdStr | None, Query()] = None,
+        limit: Limit = 50,
+    ) -> models.OrderReconciliationPage:
+        return await service.reconciliations(
+            principal, account_id, order_id=order_id, cursor=cursor, limit=limit
+        )
 
     @router.get("/v1/reports", response_model=models.ReportPage, operation_id="listReports")
     async def list_reports(
@@ -103,5 +121,76 @@ def build_router(service: LedgerService) -> APIRouter:
     ) -> models.LedgerEventResult:
         # Idempotent by event ID, so a repeated delivery needs no stored response.
         return await service.apply_events(principal, body, authorization=_authorization(request))
+
+    @router.get(
+        "/v1/journal/notes", response_model=models.JournalNotePage, operation_id="listJournalNotes"
+    )
+    async def list_journal_notes(
+        principal: CurrentPrincipal,
+        account_id: Annotated[IdStr, Query()],
+        trade_id: Annotated[IdStr | None, Query()] = None,
+        order_id: Annotated[IdStr | None, Query()] = None,
+        instrument_id: Annotated[IdStr | None, Query()] = None,
+        tag: Annotated[str | None, Query(pattern=TAG)] = None,
+        cursor: Annotated[IdStr | None, Query()] = None,
+        limit: Limit = 50,
+    ) -> models.JournalNotePage:
+        return await journal.list_notes(
+            principal, account_id, trade_id=trade_id, order_id=order_id,
+            instrument_id=instrument_id, tag=tag, cursor=cursor, limit=limit,
+        )  # fmt: skip
+
+    @router.post(
+        "/v1/journal/notes",
+        response_model=models.JournalNote,
+        status_code=201,
+        operation_id="createJournalNote",
+    )
+    async def create_journal_note(
+        response: Response,
+        principal: CurrentPrincipal,
+        body: models.JournalNoteDraft,
+        idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+    ) -> models.JournalNote:
+        note = await journal.create(principal, body, idempotency_key=idempotency_key)
+        response.headers["ETag"] = etag(note)
+        return note
+
+    @router.get(
+        "/v1/journal/notes/{note_id}",
+        response_model=models.JournalNote,
+        operation_id="getJournalNote",
+    )
+    async def get_journal_note(
+        response: Response, principal: CurrentPrincipal, note_id: IdStr
+    ) -> models.JournalNote:
+        note = await journal.get_note(principal, note_id)
+        response.headers["ETag"] = etag(note)
+        return note
+
+    @router.patch(
+        "/v1/journal/notes/{note_id}",
+        response_model=models.JournalNote,
+        operation_id="updateJournalNote",
+    )
+    async def update_journal_note(
+        response: Response,
+        principal: CurrentPrincipal,
+        note_id: IdStr,
+        body: models.JournalNoteChange,
+        if_match: Annotated[str, Header(max_length=128)],
+    ) -> models.JournalNote:
+        note = await journal.update(principal, note_id, body, if_match=if_match)
+        response.headers["ETag"] = etag(note)
+        return note
+
+    @router.delete("/v1/journal/notes/{note_id}", status_code=204, operation_id="deleteJournalNote")
+    async def delete_journal_note(
+        principal: CurrentPrincipal,
+        note_id: IdStr,
+        if_match: Annotated[str, Header(max_length=128)],
+    ) -> Response:
+        await journal.delete(principal, note_id, if_match=if_match)
+        return Response(status_code=204)
 
     return router

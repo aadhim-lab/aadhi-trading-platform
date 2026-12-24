@@ -55,9 +55,11 @@ from aadhi_data.synthetic.faults import FaultyFeed
 from aadhi_ingress import main as ingress_main
 from aadhi_ingress.pg import PostgresStore as ImportStore
 from aadhi_ingress.resolver import DataServiceResolver
+from aadhi_ledger.journal import ControlAudit
 from aadhi_ledger.main import create_app as ledger_app
 from aadhi_ledger.pg import PostgresStore as BookStore
 from aadhi_ledger.ports import DataServiceMarket
+from aadhi_ledger.reconcile import PassportDelivery
 from aadhi_oms.bots.core import Bots
 from aadhi_oms.bots.ports import HttpPrices, HttpStrategies
 from aadhi_oms.main import OUTBOX as ORDER_OUTBOX
@@ -500,7 +502,10 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
     )
     book = BookStore(database.service_dsn("ledger"))
     p.apps["ledger"] = ledger_app(
-        token_verifier=verifier(), store=book, market=DataServiceMarket(client("data"))
+        token_verifier=verifier(),
+        store=book,
+        market=DataServiceMarket(client("data")),
+        audit=ControlAudit(tokens("ledger"), client("control")),
     )
     evidence = PostgresPassportStore(db("passport"))
 
@@ -625,12 +630,23 @@ async def running(database: testing.TestDatabase, monkeypatch: Any) -> AsyncIter
         delivery = HttpDelivery(routes, tokens(service).token_for, intakes)
         return OutboxRelay(store, delivery, table=table, topics=delivery.topics)
 
+    to_passport = PassportDelivery(
+        HttpDelivery(routes, tokens("ledger").token_for, intakes),
+        tokens("ledger").token_for, client("passport"),
+    )  # fmt: skip
     p.relays = {
         "control": from_control,
         "ingress": relay("ingress", import_db, ingress_main.OUTBOX),
         "oms": relay("oms", order_db, ORDER_OUTBOX),
         "risk": relay("risk", risk_db, RISK_OUTBOX),
-        "ledger": relay("ledger", book.database, OutboxTable(order_by="seq")),
+        # After the order manager's, as on the server: the ledger compares an order with
+        # its books once it has the order's state and fills, and tells the Passport.
+        "ledger": OutboxRelay(
+            book.database,
+            to_passport,
+            table=OutboxTable(order_by="seq"),
+            topics=to_passport.topics,
+        ),
         # Cost analysis tells VORO's cost learning what each fill cost.
         "tca": relay("tca", costs.database, OutboxTable(order_by="seq")),
     }
@@ -1029,7 +1045,9 @@ class Workspace:
         again = await p.call("applyLedgerEvents", control, json=opened)
         assert again["duplicates"] == 1 and again["applied"] == 0
         for account in (self.account, self.imported):
-            for name in ("getPortfolio", "listPositions", "listLedgerEntries"):
+            for name in (
+                "getPortfolio", "listPositions", "listLedgerEntries", "listOrderReconciliations",
+            ):  # fmt: skip
                 await p.call(name, who, account_id=account)
         report = await p.call(
             "createReport", who,
@@ -1039,6 +1057,23 @@ class Workspace:
         await p.call("listReports", who)
         await p.call("getReport", who, report_id=report["report_id"])
         await p.call("downloadReport", who, report_id=report["report_id"])
+        note = await p.call(
+            "createJournalNote", who,
+            json={"account_id": self.imported, "text": "Why I took this trade.", "tags": ["plan"]},
+        )  # fmt: skip
+        self._own(note["note_id"])
+        current = {"If-Match": '"1"'}
+        await p.call("listJournalNotes", who, params={"account_id": self.imported})
+        await p.call("getJournalNote", who, note_id=note["note_id"])
+        await p.call(
+            "updateJournalNote", who, note_id=note["note_id"], headers=current,
+            json={"tags": ["plan", "review"]},
+        )  # fmt: skip
+        spare = await p.call(
+            "createJournalNote", who, json={"account_id": self.imported, "text": "A slip."}
+        )
+        self._own(spare["note_id"])
+        await p.call("deleteJournalNote", who, note_id=spare["note_id"], headers=current)
 
     async def _research(self) -> None:
         p, who = self.platform, self.manager
