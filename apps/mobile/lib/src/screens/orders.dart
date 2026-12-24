@@ -14,6 +14,8 @@ import '../widgets/form_parts.dart';
 import '../widgets/order_parts.dart';
 import 'decision.dart';
 import 'emergency_stop.dart';
+import 'journal.dart';
+import 'order_books.dart';
 
 /// One order, followed while it is open.
 class OrderScreen extends StatefulWidget {
@@ -206,6 +208,8 @@ class _OrderScreenState extends State<OrderScreen> {
           TextButton(onPressed: _cancel.busy ? null : _askToCancel, child: const Text(Strings.cancelOrder)),
         if (_cancel.busy) const LinearProgressIndicator(minHeight: 2),
       ],
+      if (!order.state.isOpen) OrderBooksCard(session: widget.session, order: order),
+      NotesCard(session: widget.session, accountId: order.accountId, order: order),
     ];
   }
 }
