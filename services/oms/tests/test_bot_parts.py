@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
+import httpx
 import pytest
 from aadhi_oms.bots import schedule
 from aadhi_oms.bots.book import Book, Working
+from aadhi_oms.bots.ports import HttpSignals
+from aadhi_oms.orders.ports import Refused, Unavailable
+from aadhi_sdk.ids import new_id
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -128,3 +133,40 @@ def test_the_book_always_adds_up(steps: list[tuple[bool, Decimal, Decimal, Decim
         assert all(h.quantity > 0 and h.cost >= -Decimal("1e-15") for h in book.holdings.values())
         again = Book.from_json(book.to_json())
         assert again == book
+
+
+class _Tokens:
+    async def token_for(self, tenant_id: str) -> str:
+        return "service-token"
+
+
+@pytest.mark.req("V3-09.16")
+async def test_the_signal_call_tells_no_tested_forecast_apart_from_a_failure() -> None:
+    answer: dict[str, Any] = {}
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(answer["status"], json=answer["body"])
+
+    port = HttpSignals("http://research", _Tokens(), transport=httpx.MockTransport(respond))
+    tenant, signal = new_id("tenant"), {"side": "BUY"}
+
+    answer.update(status=201, body={"duplicate": False})
+    assert await port.submit(tenant, signal, "bot-key-signal") is True
+    sent = seen[-1]
+    assert (sent.method, sent.url.path) == ("POST", "/internal/v1/signals")
+    assert sent.headers["Idempotency-Key"] == "bot-key-signal"
+    assert sent.headers["Authorization"] == "Bearer service-token"
+
+    answer.update(status=422, body={"code": "VALIDATION_FAILED", "reason_codes": ["NO_TESTED_FORECAST"]})  # fmt: skip
+    assert await port.submit(tenant, signal, "bot-key-signal") is False
+    answer.update(status=422, body={"code": "NO_TESTED_FORECAST"})
+    assert await port.submit(tenant, signal, "bot-key-signal") is False
+
+    answer.update(status=422, body={"code": "VALIDATION_FAILED"})
+    with pytest.raises(Refused):
+        await port.submit(tenant, signal, "bot-key-signal")
+    answer.update(status=503, body={})
+    with pytest.raises(Unavailable):
+        await port.submit(tenant, signal, "bot-key-signal")
