@@ -106,7 +106,8 @@ passes the risk service, and if risk cannot answer, the answer is no.
   refuses every order that would add exposure in that account. Orders that only reduce a
   position pass and the emergency stop is untouched. The loss limit watch names the
   account's resting orders that would add exposure, so the order manager cancels them.
-  Only the ledger resolving the case lifts the block. This is not a halt: a halt refuses
+  Only the ledger resolving the case (`reconcile.resolved/v1`) lifts the block; both
+  topics are routed to risk together, never one without the other. This is not a halt: a halt refuses
   every order, and a person lifts it.
 - **Splits and bonus issues** (V3-01.12). Risk takes the data service's
   `market.corporate_action.recorded/v1` and `removed/v1` and, from the start of the ex-date

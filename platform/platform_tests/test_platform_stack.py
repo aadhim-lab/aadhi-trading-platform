@@ -410,5 +410,9 @@ def test_event_routes_reach_an_internal_operation_of_a_service_in_the_stack(
                 "http://ledger:8000/internal/v1/ledger/events",
                 "http://risk:8000/internal/v1/risk/events",
             ], topic
+        # Risk hears when the ledger opens a reconciliation case and when it closes it: the
+        # block on new exposure must never be switched on without its way out (V3-12.02).
+        for topic in ("reconcile.exception/v1", "reconcile.resolved/v1"):
+            assert routes[topic] == ["http://risk:8000/internal/v1/risk/events"], topic
         assert set(routes) <= declared
         assert {url for urls in routes.values() for url in urls} <= intakes
