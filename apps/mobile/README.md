@@ -69,6 +69,9 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 - Which screens are opened is counted only while the person allows it in Settings, where the
   server's notice is shown. Only a name from the contract's closed list is sent. A count that does
   not arrive is dropped, never kept for later or shown as a problem.
+- An invited person reads the server's notice and agrees to it before the account is made. The text
+  is never kept in the app, and without it nobody goes on.
+- The server's "not for sharing" line stays with every portfolio, report and cost figure it covers.
 - A section is added to the navigation bar only when it shows real answers from the server.
 
 ## Brand and store identifiers

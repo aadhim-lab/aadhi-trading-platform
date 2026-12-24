@@ -101,6 +101,7 @@ class _AccountCostsState extends State<_AccountCosts> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (page.items.isEmpty) const Text(Strings.noOrderAnalysed),
+                for (final notice in {for (final r in page.items) ?r.sharingNotice}) SharingNotice(notice),
                 for (final report in page.items) _tile(context, report),
                 if (page.nextCursor != null && _limit < 500)
                   TextButton(
@@ -126,6 +127,7 @@ class _AccountCostsState extends State<_AccountCosts> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        SharingNotice(summary.sharingNotice),
         if (summary.totals.isEmpty) ...[
           const Text(Strings.noCosts, style: TextStyle(fontWeight: FontWeight.w600)),
           const Text(Strings.noCostsDetail),
@@ -274,6 +276,7 @@ class OrderCostScreen extends StatelessWidget {
                   padding: EdgeInsets.only(top: 8),
                   child: Align(alignment: AlignmentDirectional.centerStart, child: SimulatedBadge()),
                 ),
+              SharingNotice(report.sharingNotice),
               title(Strings.charges),
               ValueRow(Strings.chargesSource, Strings.costSource(report.costSource)),
               if (_known(report))
