@@ -135,6 +135,21 @@ def test_missing_stale_or_old_prices_refuse_the_order(quote: engine.QuoteFacts |
     assert models.ReasonCode.STALE_DATA in verdict.reason_codes
 
 
+@pytest.mark.req("V3-11.09", "V3-07.04")
+def test_a_price_two_sources_disagree_about_is_refused_and_the_cause_is_named() -> None:
+    """A disputed price is refused whether or not the data service also marked it stale,
+    and it is never used to value the order: buying and getting out are refused alike."""
+    for quote in (replace(QUOTE, disputed=True), replace(QUOTE, disputed=True, stale=True)):
+        for side in ("BUY", "SELL"):
+            verdict = engine.evaluate(inputs(intent(side=side), quote=quote))
+            assert not verdict.approved and "feeds_agree" in failed(verdict)
+            assert models.ReasonCode.STALE_DATA in verdict.reason_codes
+    assert "feeds_agree" not in failed(engine.evaluate(inputs(quote=QUOTE)))
+    assert "feeds_agree" not in failed(engine.evaluate(inputs(quote=None))), (
+        "no price is another check's refusal"
+    )
+
+
 @pytest.mark.req("V3-11.01")
 @pytest.mark.parametrize("missing", ["limits", "instrument", "account"])
 def test_a_missing_fact_is_a_refusal_never_an_assumption(missing: str) -> None:
