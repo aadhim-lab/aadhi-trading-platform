@@ -44,6 +44,16 @@ async def walk(ws: Workspace) -> None:
     )  # fmt: skip
     await p.call("listRiskEvents", who)
 
+    # Risk heard of the imported trades too, and counts each one once.
+    ingress = await p.service("ingress", ws.tenant_id)
+    imported = next(
+        body for _, body in p.deliveries["risk"]
+        if body["events"][0]["tenant_id"] == ws.tenant_id
+        and body["events"][0]["event_type"] == "import.trade/v1"
+    )  # fmt: skip
+    counted = await p.call("applyRiskEvents", ingress, json=imported)
+    assert counted["duplicates"] == 1 and counted["applied"] == 0, counted
+
     terms = {
         "account_id": ws.account, "strategy_version_ids": [new_id("strategy_version")],
         "instrument_ids": [ws.instrument], "mode": "PAPER",
@@ -73,7 +83,7 @@ WALK = Walk(
     run=walk,
     everyone={"listMandates", "listRiskEvents", "listHalts"},
     lacks={"updateRiskPolicy": R.TRADER_OPERATOR, "createMandate": R.RISK_OFFICER},
-    keeps_own_copy={"updateRiskPolicy", "createMandate", "createHalt"},
-    carries_tenant={"reserveRisk", "previewRisk"},
+    keeps_own_copy={"updateRiskPolicy", "createMandate", "createHalt", "applyRiskEvents"},
+    carries_tenant={"reserveRisk", "previewRisk", "applyRiskEvents"},
     risk_answers={"previewRisk", "reserveRisk"},
 )
