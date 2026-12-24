@@ -118,8 +118,14 @@ class SyntheticFeed:
         for instrument_id in instrument_ids:
             contract = self._master.find(instrument_id)
             priced_from = self._underlying(contract) if contract is not None else None
-            if contract is not None and priced_from is not None:
-                derived = self._contract_quote(contract, *priced_from, now=now)
+            if contract is not None and contract.underlying_instrument_id is not None:
+                # A contract this feed cannot price has no quote. It is not an error, and
+                # it must not cost the other instruments of the request theirs.
+                derived = (
+                    self._contract_quote(contract, *priced_from, now=now)
+                    if priced_from is not None
+                    else None
+                )
                 if derived is not None:
                     quotes.append(derived)
                 continue
@@ -156,7 +162,9 @@ class SyntheticFeed:
     ) -> tuple[list[models.Candle], datetime | None]:
         contract = self._master.find(instrument_id)
         priced_from = self._underlying(contract) if contract is not None else None
-        if contract is not None and priced_from is not None:
+        if contract is not None and contract.underlying_instrument_id is not None:
+            if priced_from is None:
+                return [], None
             return await asyncio.to_thread(
                 self._contract_candles, contract, *priced_from, interval, start, end, limit
             )

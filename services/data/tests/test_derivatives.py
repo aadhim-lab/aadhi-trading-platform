@@ -289,8 +289,11 @@ def test_the_underlying_has_no_recorded_action_the_prices_would_have_to_know(
         schedule={world.under.instrument_id: [action]},
     )  # fmt: skip
     future = world.get("SIMINDEX27JANFUT")
-    with pytest.raises(KeyError):
-        asyncio.run(feed.get_quotes([future.instrument_id]))
+    # No price, and no error that would cost the underlying its own quote.
+    both = asyncio.run(feed.get_quotes([future.instrument_id, world.under.instrument_id]))
+    assert [q.instrument_id for q in both] == [world.under.instrument_id]
+    span = (NOW - timedelta(days=5), NOW)
+    assert asyncio.run(feed.get_candles_page(future.instrument_id, Bar.field_1d, *span, limit=10)) == ([], None)  # fmt: skip
     assert A.FUTURE not in feed.manifest.asset_classes
 
 
