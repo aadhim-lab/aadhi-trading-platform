@@ -157,6 +157,35 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
             limit=limit,
         )  # fmt: skip
 
+    @router.get(
+        "/v1/accounts/{account_id}/fx-rates",
+        response_model=models.FxRatePage,
+        operation_id="listFxRates",
+    )
+    async def list_fx_rates(
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        cursor: Annotated[IdStr | None, Query()] = None,
+        limit: Limit = 50,
+    ) -> models.FxRatePage:
+        return await service.fx_rates(principal, account_id, cursor=cursor, limit=limit)
+
+    @router.post(
+        "/v1/accounts/{account_id}/fx-rates",
+        response_model=models.FxRate,
+        status_code=201,
+        operation_id="recordFxRate",
+    )
+    async def record_fx_rate(
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        body: models.FxRateDraft,
+        idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+    ) -> models.FxRate:
+        return await service.record_fx_rate(
+            principal, account_id, body, idempotency_key=idempotency_key
+        )
+
     @router.get("/v1/reports", response_model=models.ReportPage, operation_id="listReports")
     async def list_reports(
         principal: CurrentPrincipal, cursor: Cursor = None, limit: Limit = 50

@@ -37,7 +37,7 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import Rounding, divide
 from pydantic import ValidationError
 
-from aadhi_ledger import book, reconcile, reports, settlement
+from aadhi_ledger import book, fx, reconcile, reports, settlement
 from aadhi_ledger import statement as statements
 from aadhi_ledger.ports import InstrumentTerms, Market, Price
 from aadhi_ledger.store import (
@@ -46,6 +46,7 @@ from aadhi_ledger.store import (
     AdjustmentRecord,
     BookingRef,
     ExternalRecord,
+    FxRecord,
     InboxRow,
     LedgerStore,
     LotRecord,
@@ -934,7 +935,26 @@ class LedgerService:
             cases = await tx.open_cases(account_id)
             balances = await tx.balances(account_id)
             statement = await tx.list_statements(account_id, before=None, limit=1)
-        base = account.base_currency if account else DEFAULT_BASE_CURRENCY
+            base = account.base_currency if account else DEFAULT_BASE_CURRENCY
+            rates = fx.Rates(await tx.fx_rates(account_id), base)
+            method = book.CostBasis(
+                account.cost_basis_method if account else self._cost_basis.value
+            )
+            # Profit, loss and fees made in another currency, each part converted at the
+            # rate in force when it arose; None where a rate is missing.
+            abroad: dict[str, tuple[Decimal, Decimal] | None] = {}
+            for record in records:
+                if record.currency == base:
+                    continue
+                trades = [_to_trade(t) for t in await tx.trades(account_id, record.instrument_id)]
+                due = [
+                    a
+                    for a in (_to_action(r.action) for r in await tx.actions(record.instrument_id))
+                    if a.effective_at <= record.updated_at
+                ]
+                abroad[record.instrument_id] = fx.converted(
+                    book.replay(trades, method, due), trades, record.currency, rates
+                )
         positions = await self._priced(records, authorization)
         now = self._clock()
         absences: dict[str, models.AbsenceReason] = {}
@@ -942,19 +962,30 @@ class LedgerService:
         valued = 0
         oldest: datetime | None = None
         open_count = 0
+        used: dict[str, models.FxRate] = {}
         with book.exact():
             for record, position in zip(records, positions, strict=True):
+                factor = Decimal(1)
                 if record.currency != base:
-                    # No conversion rates are recorded yet, so another currency is left out
-                    # of the totals and named, not converted at a guessed rate.
-                    absences[f"fx:{record.currency}"] = Absent.NOT_YET_AVAILABLE
-                    continue
-                realized += record.realized_pnl
-                fees += record.fees
+                    current = rates.at(record.currency, now)
+                    earlier = abroad[record.instrument_id]
+                    if earlier is None or (current is None and record.quantity != 0):
+                        # Without a recorded rate another currency is left out of the
+                        # totals and named, not converted at a guessed rate.
+                        absences[f"fx:{record.currency}"] = Absent.NOT_YET_AVAILABLE
+                        continue
+                    realized += earlier[0]
+                    fees += earlier[1]
+                    if current is not None and record.quantity != 0:
+                        used[record.currency] = current
+                        factor = current.rate
+                else:
+                    realized += record.realized_pnl
+                    fees += record.fees
                 if record.quantity == 0:
                     continue
                 open_count += 1
-                cost += record.cost_basis
+                cost += record.cost_basis * factor
                 if position.market_value is None or position.unrealized_pnl is None:
                     reason = (
                         position.absences[0].reason
@@ -964,9 +995,9 @@ class LedgerService:
                     absences.setdefault(f"market_value:{record.instrument_id}", reason)
                     continue
                 valued += 1
-                value += position.market_value.amount
-                gross += abs(position.market_value.amount)
-                unrealized += position.unrealized_pnl.amount
+                value += position.market_value.amount * factor
+                gross += abs(position.market_value.amount) * factor
+                unrealized += position.unrealized_pnl.amount * factor
                 if position.price_as_of and (oldest is None or position.price_as_of < oldest):
                     oldest = position.price_as_of
             cash = {
@@ -974,10 +1005,16 @@ class LedgerService:
                 for name, amount in sorted(balances.items())
                 if name.startswith("cash:")
             }
-            for currency in cash:
-                if currency != base:
-                    absences[f"fx:{currency}"] = Absent.NOT_YET_AVAILABLE
             equity = cash.get(base, _ZERO) + value
+            for currency, amount in cash.items():
+                if currency == base:
+                    continue
+                current = rates.at(currency, now)
+                if current is None:
+                    absences[f"fx:{currency}"] = Absent.NOT_YET_AVAILABLE
+                    continue
+                used[currency] = current
+                equity += amount * current.rate
             waiting: dict[str, list[tuple[datetime, Decimal]]] = {}
             for record in records:
                 for p in record.pending:
@@ -1017,6 +1054,14 @@ class LedgerService:
                 "positions_cost": _money(cost, base), "net_pnl": _money(net, base),
                 "open_positions": open_count,
                 "cash_settlement": cash_settlement,
+                "fx_rates": [
+                    {
+                        "from_currency": currency, "to_currency": base, "rate": rate.rate,
+                        "as_of": rate.as_of, "origin": rate.origin,
+                        "stale": now - rate.as_of > fx.STALE_AFTER,
+                    }
+                    for currency, rate in sorted(used.items())
+                ],
                 "cash_tracked": bool(cash) or kind == "PAPER" or (kind is None and not records),
                 "valuation_complete": complete,
                 "cost_basis_method": account.cost_basis_method if account else self._cost_basis.value,
@@ -1349,6 +1394,68 @@ class LedgerService:
         return models.StatementReconciliationPage(
             items=page,
             next_cursor=page[-1].statement_reconciliation_id if len(rows) > limit else None,
+        )
+
+    # -- conversion rates ---------------------------------------------------------------
+
+    async def record_fx_rate(
+        self, principal: Principal, account_id: str, draft: models.FxRateDraft, *,
+        idempotency_key: str,
+    ) -> models.FxRate:  # fmt: skip
+        """Keep a rate into the account's base currency. People only: a rate is a person's
+        statement about their own account, and no platform service has a currency feed."""
+        if principal.actor_type == "SERVICE":
+            raise ApiError.forbidden()
+        if not principal.can_access_account(account_id):
+            raise ApiError.not_found("Account")
+        now = self._clock()
+        if draft.rate <= 0:
+            raise ApiError.validation("A conversion rate must be greater than zero.")
+        if draft.as_of > now:
+            raise ApiError.validation("A rate cannot apply from a time that has not come yet.")
+        request_hash = sha256_hex(
+            {"op": "recordFxRate", "account_id": account_id, "rate": draft.to_wire()}
+        )
+        async with self._store.transaction(principal.tenant_id) as tx:
+            earlier = await tx.fx_by_key(idempotency_key)
+            if earlier is not None:
+                if earlier.request_hash != request_hash or earlier.created_by != principal.subject:
+                    raise ApiError.idempotency_conflict()
+                return earlier.rate
+            account = await tx.get_account(account_id)
+            if account is None:
+                raise ApiError.not_found("Account")
+            if draft.from_currency == account.base_currency:
+                raise ApiError.validation(
+                    f"{account.base_currency} is the account's own currency and needs no rate."
+                )
+            rate = models.FxRate.model_validate(
+                {
+                    "fx_rate_id": new_id("fx_rate"), "account_id": account_id,
+                    "from_currency": draft.from_currency,
+                    "to_currency": account.base_currency, "rate": draft.rate,
+                    "as_of": draft.as_of, "origin": draft.origin, "recorded_at": now,
+                }
+            )  # fmt: skip
+            await tx.add_fx_rate(
+                FxRecord(
+                    rate=rate,
+                    idempotency_key=idempotency_key,
+                    request_hash=request_hash,
+                    created_by=principal.subject,
+                )
+            )
+        return rate
+
+    async def fx_rates(
+        self, principal: Principal, account_id: str, *, cursor: str | None, limit: int
+    ) -> models.FxRatePage:
+        self._may_read(principal, account_id)
+        async with self._store.transaction(principal.tenant_id) as tx:
+            rows = await tx.fx_rates(account_id, before=cursor, limit=limit + 1)
+        page = rows[:limit]
+        return models.FxRatePage(
+            items=page, next_cursor=page[-1].fx_rate_id if len(rows) > limit else None
         )
 
     # -- reports ------------------------------------------------------------------------

@@ -35,6 +35,7 @@ PREFIXES: dict[str, str] = {
     "assistant_run": "run",
     "limit_breach": "lbr",
     "external_activity": "xact",
+    "fx_rate": "fxr",
 }  # fmt: skip
 
 _lock = threading.Lock()

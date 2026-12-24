@@ -33,6 +33,7 @@ __all__ = [
     "AccountRecord",
     "BookingRef",
     "ExternalRecord",
+    "FxRecord",
     "InboxRow",
     "LedgerStore",
     "LotRecord",
@@ -228,6 +229,13 @@ class StatementRecord(BaseModel):
     statement: dict[str, Any]
 
 
+class FxRecord(BaseModel):
+    rate: models.FxRate
+    idempotency_key: str
+    request_hash: str
+    created_by: str
+
+
 class ExternalRecord(BaseModel):
     """Activity outside the platform, with the key that recognises it in a later statement."""
 
@@ -381,6 +389,14 @@ class Tx(Protocol):
         """Newest first."""
         ...
 
+    async def fx_by_key(self, idempotency_key: str) -> FxRecord | None: ...
+    async def add_fx_rate(self, record: FxRecord) -> None: ...
+    async def fx_rates(
+        self, account_id: str, *, before: str | None = None, limit: int | None = None
+    ) -> list[models.FxRate]:
+        """The account's recorded rates, newest record first."""
+        ...
+
 
 class LedgerStore(Protocol):
     def transaction(self, tenant_id: str) -> AbstractAsyncContextManager[Tx]: ...
@@ -409,6 +425,7 @@ class _Tenant:
     note_revisions: list[NoteRevision] = field(default_factory=list)
     statements: list[StatementRecord] = field(default_factory=list)
     external: dict[str, ExternalRecord] = field(default_factory=dict)
+    fx: list[FxRecord] = field(default_factory=list)
 
 
 class _MemoryTx:
@@ -692,6 +709,22 @@ class _MemoryTx:
             and (before is None or r.item.external_activity_id < before)
         ]
         return sorted(chosen, key=lambda r: r.item.external_activity_id, reverse=True)[:limit]
+
+    async def fx_by_key(self, idempotency_key: str) -> FxRecord | None:
+        return next((r for r in self._d.fx if r.idempotency_key == idempotency_key), None)
+
+    async def add_fx_rate(self, record: FxRecord) -> None:
+        self._d.fx.append(record)
+
+    async def fx_rates(
+        self, account_id: str, *, before: str | None = None, limit: int | None = None
+    ) -> list[models.FxRate]:
+        chosen = [
+            r.rate
+            for r in self._d.fx
+            if r.rate.account_id == account_id and (before is None or r.rate.fx_rate_id < before)
+        ]
+        return sorted(chosen, key=lambda r: r.fx_rate_id, reverse=True)[:limit]
 
     async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
         self._d.reconciliations.append(result)
