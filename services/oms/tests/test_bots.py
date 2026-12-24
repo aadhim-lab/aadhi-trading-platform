@@ -285,7 +285,11 @@ def _early_in_the_minute(harness: OmsHarness, second: float = 5) -> None:
 def world(database: testing.TestDatabase) -> Iterator[BotWorld]:
     harness = OmsHarness(database)
     _early_in_the_minute(harness)
-    yield BotWorld(harness)
+    made = BotWorld(harness)
+    yield made
+    # The tests share one database, and the scheduler visits every tenant's bots. A bot left
+    # behind with orders out would be visited by a later test, whose venue never saw them.
+    made.h.rows(made.tenant, "UPDATE bots SET state = 'STOPPED', book = jsonb_set(book, '{working}', '{}') RETURNING bot_id")  # fmt: skip
     harness.close()
 
 
@@ -1303,3 +1307,54 @@ def test_a_bot_that_loses_its_approval_also_takes_its_resting_orders_out_of_the_
     assert shown["state"] == "HALTED" and "has not been approved" in shown["state_reason"]
     assert shown["open_orders"] == 0
     assert {o["state"] for o in world.orders(bot["bot_id"])} == {"CANCELED"}
+
+
+GRID_5 = spec_of("GRID", {"lower": "90", "upper": "110", "levels": 5, "order_amount": "5000"})
+
+
+@pytest.mark.req("V3-13.18")
+def test_suspending_a_strategy_takes_its_bots_resting_orders_out_of_the_market(world: BotWorld) -> None:  # fmt: skip
+    """A resting buy that fills afterwards would add exposure for something just switched off."""
+    world.history("101", "101")
+    bot = world.started(GRID_5)
+    assert world.tick(bot["bot_id"]) == "ORDERED" and world.get(bot["bot_id"])["open_orders"] == 3
+    world.registry.versions[bot["strategy_version_id"]]["status"] = "SUSPENDED"
+    assert world.tick(bot["bot_id"]) == "HALTED"
+    assert world.get(bot["bot_id"])["open_orders"] == 0
+    assert {o["state"] for o in world.orders(bot["bot_id"])} == {"CANCELED"}
+
+
+@pytest.mark.req("V3-08.07")
+def test_a_cancel_that_fails_is_asked_for_again_until_the_orders_are_out(world: BotWorld, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    world.history("101", "101")
+    bot = world.started(GRID_5)
+    bot_id = bot["bot_id"]
+    assert world.tick(bot_id) == "ORDERED"
+    world.registry.versions[bot["strategy_version_id"]]["version"]["review"] = None
+    real, failed = world.h.oms.cancel, []
+
+    async def fails_once(tenant_id: str, order_id: str, *args: Any, **kwargs: Any) -> Any:
+        if not failed:
+            failed.append(order_id)
+            raise RuntimeError("the venue did not answer")
+        return await real(tenant_id, order_id, *args, **kwargs)
+
+    monkeypatch.setattr(world.h.oms, "cancel", fails_once)
+    assert world.tick(bot_id) == "HALTED"
+    left = world.get(bot_id)
+    assert left["state"] == "HALTED" and left["open_orders"] == 1  # one cancel did not get through
+    # The scheduler still visits a halted bot with orders out, and asks again.
+    world.h.clock.advance(minutes=1)
+    assert (world.tenant, bot_id) in asyncio.run(worker.due(world.bots))
+    assert world.tick(bot_id) == "SETTLED"
+    assert world.get(bot_id)["open_orders"] == 0
+    assert {o["state"] for o in world.orders(bot_id)} == {"CANCELED"}
+    # Switched on again by a person after the approval, it places its orders afresh.
+    held = world.registry.versions[bot["strategy_version_id"]]["version"]
+    held["review"] = {
+        "status": "APPROVED", "spec_hash": held["spec_hash"], "decided_by": new_id("user"),
+        "decided_at": datetime.now(UTC), "independent": True,
+    }  # fmt: skip
+    world.act(bot_id, "resume")
+    world.bar("101")
+    assert world.tick(bot_id) == "ORDERED" and world.get(bot_id)["open_orders"] == 3

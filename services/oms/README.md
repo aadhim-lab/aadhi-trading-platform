@@ -61,8 +61,10 @@ candle, whether or not any app is open.
 - **Only approved versions.** `start` and `resume` are refused unless the strategy version
   has an approval for exactly the specification it holds, and the refusal says what to do.
   Every pass checks again, also one that would only idle, and before a stored plan is sent.
-  A bot whose version has no valid approval halts, sends nothing and cancels its resting
-  orders. A bot can be created on an unapproved version; it does not start by itself.
+  A bot whose version has no valid approval, or whose strategy was suspended, halts, sends
+  nothing and cancels its resting orders. A cancel that fails is asked for again each time
+  the scheduler visits the halted or stopped bot, until no order is left. A bot can be
+  created on an unapproved version; it does not start by itself.
 - **Splits and bonus issues.** A bot reads its history restated in the shares that trade
   today (`adjustment=SPLITS`), so a split is not read as a fall, and sizes and prices its
   orders on the newest close of that history. As a guard it holds that close against the

@@ -525,6 +525,7 @@ class Bots:
                 if state in ("PAUSED", "HALTED"):
                     book = Book.from_json(row["book"])
                     book.rejections = 0
+                    book.withdrawn = False
                     row = await self._change_state(
                         conn, row, "RUNNING", "Resumed by a person.", next_run_at=now, failures=0,
                         book=Jsonb(book.to_json()),
@@ -627,7 +628,12 @@ class Bots:
             else:
                 row = await self._update(conn, row, next_run_at=now + LEASE, last_heartbeat_at=now)
         if row["state"] != "RUNNING":
-            await self.settle(tenant_id, bot_id)
+            waiting = Book.from_json(row["book"])
+            if waiting.working and (row["state"] == "STOPPED" or (row["state"] == "HALTED" and waiting.withdrawn)):  # fmt: skip
+                # Its orders were to leave the market and some are still there: ask again.
+                await self.cancel_resting(tenant_id, bot_id)
+            else:
+                await self.settle(tenant_id, bot_id)
             return "SETTLED"
         try:
             return await self._pass(row, now)
@@ -683,6 +689,14 @@ class Bots:
                 )  # fmt: skip
         await self._cancel_unprocessed(row)
         return state
+
+    async def _halt_and_withdraw(self, row: Row, book: Book, reason: str) -> str:
+        """Halt the bot and take its resting orders out of the market. The book remembers
+        that this was asked, so a cancel that fails is asked for again on every later visit."""
+        book.withdrawn = True
+        await self._stop_running(row, book, "HALTED", reason)
+        await self.cancel_resting(row["tenant_id"], row["bot_id"])
+        return "HALTED"
 
     async def _recent_candles(
         self, tenant: str, instrument_id: str, name: str, interval: timedelta, lookback: int, now: datetime
@@ -747,20 +761,16 @@ class Bots:
         except Unavailable:
             stopped = None
         if stopped is not None:
-            await self._stop_running(row, book, "HALTED", stopped)
-            if stopped == NOT_APPROVED:
-                # Orders resting at the venue could still fill for a version nobody approved.
-                await self.cancel_resting(tenant, bot_id)
-            return "HALTED"
+            # Orders resting at the venue could still fill for a version nobody approved or
+            # a strategy that was just switched off.
+            return await self._halt_and_withdraw(row, book, stopped)
 
         # A split or bonus issue since the bot last decided: what it holds, what it remembers
         # and any plan it stored are in the old shares. Checked before a stored plan is sent
         # and also when the market is closed.
         moved = await self._basis_moved(row, book, spec.interval.value, interval, now)
         if any(book.exposed(instrument_id) for instrument_id in moved):
-            await self._stop_running(row, book, "HALTED", SHARES_CHANGED)
-            await self.cancel_resting(tenant, bot_id)
-            return "HALTED"
+            return await self._halt_and_withdraw(row, book, SHARES_CHANGED)
 
         async with self.oms.db.tenant(tenant) as conn:
             pending = await (
@@ -801,9 +811,7 @@ class Bots:
         # in the old shares. Checked before anything else is done with the new history.
         for instrument_id in instrument_ids:
             if book.basis.get(instrument_id, basis[instrument_id]) != basis[instrument_id] and book.exposed(instrument_id):  # fmt: skip
-                await self._stop_running(row, book, "HALTED", SHARES_CHANGED)
-                await self.cancel_resting(tenant, bot_id)
-                return "HALTED"
+                return await self._halt_and_withdraw(row, book, SHARES_CHANGED)
         if not bars:
             return await self._idle(row, book, fills, now)
         latest = max(series[-1].start for series in bars.values())
