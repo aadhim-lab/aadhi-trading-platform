@@ -45,8 +45,13 @@ void main() {
     const token = FakeServer.invitation;
     expect(invitationToken(' https://quant.example/accept-invitation?token=$token \n'), token);
     expect(invitationToken(token), token);
-    // Broken over lines or wrapped by a mail program.
-    expect(invitationToken('<${token.substring(0, 12)}\n ${token.substring(12)}>'), token);
+    // Broken over lines or wrapped by a mail program, with words copied after it.
+    final whole = 'inv.ten_01jg2m4t6y8a0c2e4g6j8m0p2r.inv_01jg2m4t6y8a0c2e4g6j8m0p2r.${'aB3_-' * 8}xyz';
+    final broken = '${whole.substring(0, 30)}\n ${whole.substring(30)}';
+    for (final text in [whole, '<$broken>', 'https://x.test/accept-invitation?token=$broken\nSee you there']) {
+      expect(invitationToken(text), whole, reason: text);
+    }
+    expect(invitationToken('https://x.test/accept?token=$token\nSee you there'), isNull);
     for (final text in ['', 'https://quant.example/accept-invitation', 'https://quant.example/?token=', 'short']) {
       expect(invitationToken(text), isNull, reason: text);
     }

@@ -11,8 +11,13 @@ import 'gate_screens.dart';
 /// The secret in a pasted invitation: the whole link, or only the code from it. Null when
 /// there is none.
 String? invitationToken(String pasted) {
-  // What a mail program or a chat adds when a long code is copied is never part of a code.
-  final text = pasted.replaceAll(RegExp('[\\s\u200b-\u200d\u2060"\'<>]'), '');
+  // A mail program or a chat may break the code over lines or wrap it in quotes. A whole code
+  // has a known shape and length, so it is found among them, and words copied after it are not
+  // taken for a part of it.
+  final joined = pasted.replaceAll(RegExp('[\\s\u200b-\u200d\u2060"\'<>]'), '');
+  final whole = RegExp(r'inv\.\w+\.\w+\.[\w-]{43}').stringMatch(joined);
+  if (whole != null) return whole;
+  final text = pasted.trim();
   if (text.isEmpty) return null;
   final token = text.contains('?') ? Uri.tryParse(text)?.queryParameters['token'] : text;
   return token == null || token.length < 20 || token.contains(RegExp(r'[\s/]')) ? null : token;
