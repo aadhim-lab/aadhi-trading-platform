@@ -224,6 +224,7 @@ components:
         as_of: { $ref: '#/components/schemas/Timestamp' }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
         simulated: { type: boolean }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
     OrderPreview:
       type: object
       x-carries-results: true
@@ -237,6 +238,7 @@ components:
         quote_stale: { type: boolean }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
         simulated: { type: boolean }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
     Fill:
       type: object
       description: One execution. Unique by venue, account and venue_execution_id.
@@ -256,6 +258,7 @@ components:
         liquidity: { type: string, enum: [MAKER, TAKER, UNKNOWN] }
         executed_at: { $ref: '#/components/schemas/Timestamp' }
         simulated: { type: boolean }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
     Order:
       type: object
       description: Unique by account and client_order_id.
@@ -279,6 +282,7 @@ components:
         state_sequence: { type: integer, minimum: 0, description: Increases by one on every state change. }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
         simulated: { type: boolean }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
     OrderPage:
       type: object
       required: [items]
@@ -361,6 +365,7 @@ components:
         created_at: { $ref: '#/components/schemas/Timestamp' }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
         simulated: { type: boolean }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
     BotPage:
       type: object
       required: [items]

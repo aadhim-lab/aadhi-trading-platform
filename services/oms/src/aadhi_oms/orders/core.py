@@ -35,7 +35,7 @@ from typing import Any, Final
 
 from aadhi_adapter_paper.venue import VENUE, PaperVenue
 from aadhi_contracts import models
-from aadhi_sdk import canonical, safety
+from aadhi_sdk import canonical, safety, sharing
 from aadhi_sdk.auth import Principal, TokenVerifier
 from aadhi_sdk.db import Connection, Database
 from aadhi_sdk.errors import ApiError
@@ -44,7 +44,8 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
 from psycopg.types.json import Jsonb
 
-from aadhi_oms.orders.ports import PassportPort, Refused, RiskPort, Unavailable
+from aadhi_oms import pricing
+from aadhi_oms.orders.ports import MarketPort, PassportPort, Refused, RiskPort, Unavailable
 
 __all__ = ["FINAL", "MANUAL_STRATEGY", "Oms", "Origin", "order_model"]
 
@@ -78,6 +79,12 @@ class Origin:
             raise ValueError("an automated order names its bot, strategy version and mandate")
 
 
+def _notice(row: Row) -> str | None:
+    """The line that must stay with the order's figures, or None when they are open."""
+    sources = row.get("price_sources") or []
+    return sharing.record_notice([{"price_sources": sources}]) if sources else None
+
+
 def order_model(row: Row, fills: list[Row]) -> models.Order:
     filled, quantity = Decimal(row["filled_quantity"]), Decimal(row["quantity"])
     average = None
@@ -99,6 +106,7 @@ def order_model(row: Row, fills: list[Row]) -> models.Order:
             "venue": row["venue"],
             "venue_order_id": row["venue_order_id"],
             "fills": [f["fill"] for f in fills],
+            "sharing_notice": _notice(row),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "state_sequence": row["state_sequence"],
@@ -122,8 +130,10 @@ class Oms:
         verifier: TokenVerifier | None,
         clock: Callable[[], datetime] | None = None,
         intent_ttl: timedelta = timedelta(seconds=60),
+        market: MarketPort | None = None,
     ) -> None:
         self.database, self.venue, self.risk, self.passport = database, venue, risk, passport
+        self.market = market
         self.verifier = verifier
         self.clock = clock or (lambda: datetime.now(UTC))
         self.intent_ttl = intent_ttl
@@ -260,10 +270,17 @@ class Oms:
         )
         return draft.model_copy(update={"intent_hash": canonical.hash_excluding(draft, "intent_hash")})  # fmt: skip
 
-    async def create(self, tenant_id: str, request: models.OrderRequest, *, replaces: str | None = None, origin: Origin | None = None) -> tuple[Row, bool]:  # fmt: skip
+    async def create(
+        self, tenant_id: str, request: models.OrderRequest, *, replaces: str | None = None,
+        origin: Origin | None = None, price_sources: list[dict[str, Any]] | None = None,
+    ) -> tuple[Row, bool]:  # fmt: skip
         """Store the order as CREATED. Returns it and whether it is new: the same client
-        order ID with the same terms is the same order, with other terms it is refused."""
+        order ID with the same terms is the same order, with other terms it is refused.
+        ``price_sources`` are the sources that may not be shared, when the caller already
+        has them from the market data service; otherwise they are asked for here."""
         _check_terms(request)
+        if price_sources is None:
+            price_sources = await self.price_sources(tenant_id, request.instrument_id)
         terms: dict[str, Any] = request.to_wire()
         if origin is not None:
             terms["origin"] = [origin.source, origin.bot_id, origin.strategy_version_id, origin.mandate_id]  # fmt: skip
@@ -277,8 +294,8 @@ class Oms:
                     """
                     INSERT INTO orders (tenant_id, order_id, account_id, client_order_id, request_hash,
                                         state, intent, intent_hash, decision_id, quantity, venue,
-                                        replaces_order_id, created_at, updated_at)
-                    VALUES (%s, %s, %s, %s, %s, 'CREATED', %s, %s, %s, %s, %s, %s, %s, %s)
+                                        replaces_order_id, created_at, updated_at, price_sources)
+                    VALUES (%s, %s, %s, %s, %s, 'CREATED', %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (tenant_id, account_id, client_order_id) DO NOTHING
                     RETURNING *
                     """,
@@ -296,6 +313,7 @@ class Oms:
                         replaces,
                         now,
                         now,
+                        Jsonb(price_sources),
                     ],
                 )
             ).fetchone()
@@ -313,6 +331,21 @@ class Oms:
                 raise ApiError.conflict("This client order ID was already used for a different order.")  # fmt: skip
             return existing, False
 
+    async def price_sources(self, tenant_id: str, instrument_id: str) -> list[dict[str, Any]]:
+        """The instrument's price sources that may not be shared, as the market data service
+        states them. When the service cannot say, the answer is "unknown, not for sharing":
+        the order still gets its record, risk still decides it, and no copy of that record
+        is taken to be free to share."""
+        if self.market is None:
+            return [dict(pricing.UNKNOWN)]
+        try:
+            instrument = await self.market.instrument(tenant_id, instrument_id)
+        except Unavailable:
+            instrument = None
+        if instrument is None:
+            return [dict(pricing.UNKNOWN)]
+        return pricing.restricted_sources(instrument, await self.market.quote(tenant_id, instrument_id))  # fmt: skip
+
     async def process(self, tenant_id: str, order_id: str, *, manual: bool, candidate_strategy: str = MANUAL_STRATEGY) -> Row:  # fmt: skip
         """Take a CREATED order through risk, the record and the venue. With ``manual`` the
         order manager starts the record itself; ``candidate_strategy`` names what the
@@ -328,9 +361,12 @@ class Oms:
 
         if manual:  # an order placed by hand starts its own record
             try:
+                # Whose price the order is made on goes into the record.
+                sources = list(row["price_sources"])
                 await self.passport.append(
                     tenant_id, decision_id=row["decision_id"], event_type="CANDIDATE_ADMITTED",
-                    event_time=intent.decision_time, payload=_manual_candidate(intent, candidate_strategy),
+                    event_time=intent.decision_time,
+                    payload=_manual_candidate(intent, candidate_strategy, sources),
                     key=f"oms-{order_id}-candidate",
                 )  # fmt: skip
             except (Unavailable, Refused) as exc:
@@ -431,7 +467,8 @@ class Oms:
                 filled = Decimal(row["filled_quantity"])
                 if not fill.simulated or fill.quantity <= 0:
                     raise ValueError("the venue reported a fill the order cannot have")
-                stored = fill.model_copy(update={"fill_id": new_id("fill"), "order_id": order_id})
+                marks = {"fill_id": new_id("fill"), "order_id": order_id, "sharing_notice": _notice(row)}  # fmt: skip
+                stored = fill.model_copy(update=marks)
                 inserted = await (
                     await conn.execute(
                         """
@@ -670,9 +707,14 @@ def _check_terms(request: models.OrderRequest) -> None:
         raise ApiError.validation("A market order has no limit or stop price.")
 
 
-def _manual_candidate(intent: models.OrderIntent, strategy_version: str = MANUAL_STRATEGY) -> dict[str, Any]:  # fmt: skip
+def _manual_candidate(
+    intent: models.OrderIntent,
+    strategy_version: str = MANUAL_STRATEGY,
+    sources: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """The record's first event for an order a person placed by hand: what was asked, and
-    nothing a strategy or model would claim."""
+    nothing a strategy or model would claim. ``sources`` are the price sources that may not
+    be shared; with none the candidate has no such field."""
     body: dict[str, Any] = {
         "candidate_id": new_id("candidate"),
         "decision_id": intent.decision_id,
@@ -694,6 +736,5 @@ def _manual_candidate(intent: models.OrderIntent, strategy_version: str = MANUAL
         "mode": "PAPER",
         "simulated": True,
     }
-    draft = models.OpportunityCandidate.model_validate(body)
-    wire: dict[str, Any] = draft.model_copy(update={"candidate_hash": canonical.hash_excluding(draft, "candidate_hash")}).to_wire()  # fmt: skip
-    return wire
+    body = pricing.mark(body, sources or [])
+    return pricing.seal(models.OpportunityCandidate.model_validate(body))

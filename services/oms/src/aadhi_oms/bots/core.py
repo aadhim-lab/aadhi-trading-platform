@@ -54,6 +54,7 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import Rounding, quantize_to_step
 from psycopg.types.json import Jsonb
 
+from aadhi_oms import pricing
 from aadhi_oms.bots import BOT_RULES, schedule
 from aadhi_oms.bots.book import Book, Working
 from aadhi_oms.bots.ports import PricePort, SignalPort, StrategyPort
@@ -120,6 +121,7 @@ def bot_model(row: Row, runs: list[Row] | None = None) -> models.Bot:
              "order_ids": r["order_ids"], "alert": r["alert"], "simulated": True}
             for r in runs
         ]  # fmt: skip
+    data["sharing_notice"] = pricing.notice(row["price_sources"])
     return models.Bot.model_validate(data)
 
 
@@ -824,11 +826,20 @@ class Bots:
             return await self._stop_running(row, book, "HALTED", reason)
 
         rules: dict[str, InstrumentRules] = {}
+        sources: dict[str, list[dict[str, Any]]] = {}
         for instrument_id in instrument_ids:
             instrument = await self.prices.instrument(tenant, instrument_id)
             if instrument is None:
                 raise Unavailable("an instrument of the bot is no longer listed")
             rules[instrument_id] = _rules(instrument)
+            # Whose prices the bot decides on, for the record of every order it plans.
+            sources[instrument_id] = pricing.restricted_sources(instrument)
+        # The bot's own money is worked out from the same prices, so the bot keeps every
+        # restricted source it has ever decided on.
+        kept = pricing.merged(row["price_sources"], *sources.values())
+        if kept != row["price_sources"]:
+            async with self.oms.db.tenant(tenant) as conn:
+                row = await self._update(conn, row, price_sources=Jsonb(kept))
 
         # Orders are sized and priced on the newest close, which the data service gives in
         # the shares that trade today. As a guard that does not rest on the same service's
@@ -864,7 +875,9 @@ class Bots:
         decision = strategy.on_bar(context)
         book.step += 1
         book.strategy_state = strategy.snapshot()
-        plan = self._plan(row, book, decision.orders, decision.cancel, closes, rules, latest)
+        plan = self._plan(
+            row, book, decision.orders, decision.cancel, closes, rules, latest, sources
+        )
 
         async with self.oms.db.tenant(tenant) as conn:
             locked = await self._row(conn, bot_id, lock=True)
@@ -953,6 +966,7 @@ class Bots:
     def _plan(
         self, row: Row, book: Book, wanted: Any, cancel_tags: Any, closes: dict[str, Decimal],
         rules: dict[str, InstrumentRules], bar_at: datetime,
+        sources: dict[str, list[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:  # fmt: skip
         """Size every order on the bot's own book and give each its IDs. Nothing is sent
         here. What cannot be ordered is noted with the reason."""
@@ -1034,6 +1048,8 @@ class Bots:
                     "reason": request.reason,
                     "reserve": format(reserve, "f"),
                     "replaces": replaces,
+                    # Stored with the plan, so a pass finished later records the same.
+                    "price_sources": (sources or {}).get(request.instrument_id, []),
                 }
             )  # fmt: skip
         return {"cancel": cancels, "orders": orders, "notes": notes}
@@ -1064,9 +1080,8 @@ class Bots:
             "mode": "PAPER",
             "simulated": True,
         }
-        draft = models.OpportunityCandidate.model_validate(body)
-        wire: dict[str, Any] = draft.model_copy(update={"candidate_hash": canonical.hash_excluding(draft, "candidate_hash")}).to_wire()  # fmt: skip
-        return wire
+        body = pricing.mark(body, planned.get("price_sources") or [])
+        return pricing.seal(models.OpportunityCandidate.model_validate(body))
 
     async def _execute(self, row: Row, book: Book, run_id: int, plan: dict[str, Any], bar_at: datetime | None) -> str:  # fmt: skip
         tenant, bot_id = row["tenant_id"], row["bot_id"]
@@ -1114,7 +1129,9 @@ class Bots:
                 }
             )
             origin = Origin(origin_source, bot_id, row["strategy_version_id"], row["mandate_id"])
-            created, _ = await self.oms.create(tenant, request, origin=origin)
+            created, _ = await self.oms.create(
+                tenant, request, origin=origin, price_sources=planned.get("price_sources")
+            )
             order = await self.oms.process(tenant, created["order_id"], manual=False)
             order_ids.append(order["order_id"])
             if order["state"] in ("RISK_REJECTED", "REJECTED"):

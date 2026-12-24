@@ -10,6 +10,7 @@ from typing import Annotated
 
 from aadhi_adapter_paper.venue import estimate_fees
 from aadhi_contracts import models
+from aadhi_sdk import sharing
 from aadhi_sdk.auth import CurrentPrincipal
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import ID_PATTERN
@@ -69,6 +70,7 @@ async def preview_order(body: models.OrderRequest, principal: CurrentPrincipal, 
             "The risk service cannot assess this order, so no estimate can be given.",
         )
     notional = seen.estimated_notional
+    sources = await oms.price_sources(principal.tenant_id, body.instrument_id)
     return models.OrderPreview.model_validate(
         {
             "estimated_notional": notional,
@@ -79,6 +81,9 @@ async def preview_order(body: models.OrderRequest, principal: CurrentPrincipal, 
             "quote_stale": seen.quote_stale,
             "mode": "PAPER",
             "simulated": True,
+            "sharing_notice": sharing.record_notice([{"price_sources": sources}])
+            if sources
+            else None,
         }
     )
 
