@@ -6,13 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// The answers the backend's own money type gives, written by
 /// packages/sdk/testdata/generate_vectors.py. The app's tests run in its own folder.
-final Map<String, dynamic> _vectors = jsonDecode(
-  File('../../packages/sdk/testdata/money_vectors.json').readAsStringSync(),
-) as Map<String, dynamic>;
+final Map<String, dynamic> _vectors =
+    jsonDecode(File('../../packages/sdk/testdata/money_vectors.json').readAsStringSync()) as Map<String, dynamic>;
 
-List<List<dynamic>> _cases(String name) => [
-  for (final row in _vectors[name] as List<dynamic>) row as List<dynamic>,
-];
+List<List<dynamic>> _cases(String name) => [for (final row in _vectors[name] as List<dynamic>) row as List<dynamic>];
 
 Decimal _d(Object? text) => Decimal.parse(text! as String);
 
