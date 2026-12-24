@@ -90,6 +90,7 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         "listStrategyTemplates", "listCostModels", "previewStrategy", "listStrategies",
         "getStrategy", "getStrategyVersion", "listBacktests", "getBacktest",
         "getBacktestEquityCurve", "getBacktestTrades",
+        "listEvaluations", "getEvaluation",
         # Which assistants exist and whether an outside model is on: no record of anyone's.
         "listAssistantAgents",
         # Bots are listed for the accounts the person may see.
@@ -103,6 +104,7 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         "createAccount": trader, "updateRiskPolicy": trader, "createMandate": officer,
         "createStrategy": officer, "createStrategyVersion": officer,
         "createBacktest": officer,
+        "createEvaluation": officer,
         # Cost calibrations are for research, risk, compliance and the administrator.
         "listCostCalibrations": trader, "createCostCalibration": trader,
     }  # fmt: skip

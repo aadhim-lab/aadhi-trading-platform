@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from aadhi_research import __version__
 from aadhi_research.backtest import api as backtest_api
 from aadhi_research.backtest.data import HttpMarketData, MarketData, UnavailableMarketData
+from aadhi_research.backtest.evaluation import EvaluationService
 from aadhi_research.backtest.service import BacktestService
 from aadhi_research.strategy import api as strategy_api
 from aadhi_research.strategy.pgstore import PostgresResearchStore
@@ -180,6 +181,7 @@ def create_app(
     options: dict[str, Any] = {"clock": clock} if clock is not None else {}
     strategies = StrategyService(research_store, **options)
     backtests = BacktestService(research_store, strategies, market, **options)
+    evaluations = EvaluationService(research_store, strategies, backtests, **options)
     app = create_service(
         SERVICE,
         version=__version__,
@@ -187,7 +189,7 @@ def create_app(
             build_voro_router(voro_service),
             build_calibration_router(calibrations),
             strategy_api.build_router(strategies),
-            backtest_api.build_router(backtests),
+            backtest_api.build_router(backtests, evaluations),
         ],
         readiness_checks={"voro_store": voro_store_ready, "store": research_store.ping},
         token_verifier=token_verifier or verifier_from_env(),
@@ -197,6 +199,7 @@ def create_app(
     app.state.calibrations = calibrations
     app.state.strategies = strategies
     app.state.backtests = backtests
+    app.state.evaluations = evaluations
     for opened in (client, market_client):
         if opened is not None:
             app.router.on_shutdown.append(opened.aclose)

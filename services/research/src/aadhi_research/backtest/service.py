@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -250,17 +250,7 @@ class BacktestService:
         cost = get_cost_model(request.cost_model_version)
         assert cost is not None and backtest.interval is not None and backtest.effective_to is not None  # fmt: skip
         start, end = request.from_.astimezone(UTC), backtest.effective_to.astimezone(UTC)
-        rules: dict[str, InstrumentRules] = {}
-        bars: dict[str, list[Bar]] = {}
-        sources: dict[str, str] = {}
-        for instrument_id in request.instrument_ids:
-            rules[instrument_id] = _rules(await self._market.instrument(token, instrument_id))
-            source, candles = await self._market.candles(token, instrument_id, backtest.interval, start, end)  # fmt: skip
-            # Whatever the source sent, nothing outside the allowed period goes any further.
-            bars[instrument_id] = _bars([c for c in candles if start <= c.start.astimezone(UTC) < end])  # fmt: skip
-            sources[instrument_id] = source.value
-            if not bars[instrument_id]:
-                raise BacktestError("There is no price history for one of the instruments in this period.")  # fmt: skip
+        rules, bars, sources = await self.load(token, request.instrument_ids, backtest.interval, start, end)  # fmt: skip
         total = sum(len(series) for series in bars.values())
         if planned_work(spec, request.mode.value, request.walk_forward_folds, total) > MAX_WORK:
             raise BacktestError("The test is too large. Use larger candles, a shorter period, fewer folds or fewer tunable values.")  # fmt: skip
@@ -276,6 +266,28 @@ class BacktestService:
         seen = sorted(set(sources.values()))
         label = "SYNTHETIC" if "SYNTHETIC" in seen else seen[0]
         return outcome, data_hash, print_, models.DataSource(label)
+
+    async def load(
+        self, token: str, instrument_ids: Sequence[str], interval: models.CandleInterval,
+        start: datetime, end: datetime,
+    ) -> tuple[dict[str, InstrumentRules], dict[str, list[Bar]], dict[str, str]]:  # fmt: skip
+        """Trading rules, bars and the source of the bars, for each instrument."""
+        rules: dict[str, InstrumentRules] = {}
+        bars: dict[str, list[Bar]] = {}
+        sources: dict[str, str] = {}
+        for instrument_id in instrument_ids:
+            rules[instrument_id] = _rules(await self._market.instrument(token, instrument_id))
+            source, candles = await self._market.candles(token, instrument_id, interval, start, end)  # fmt: skip
+            # Whatever the source sent, nothing outside the allowed period goes any further.
+            bars[instrument_id] = _bars([c for c in candles if start <= c.start.astimezone(UTC) < end])  # fmt: skip
+            sources[instrument_id] = source.value
+            if not bars[instrument_id]:
+                raise BacktestError("There is no price history for one of the instruments in this period.")  # fmt: skip
+        return rules, bars, sources
+
+    async def in_pool[T](self, work: Callable[[], T]) -> T:
+        """Run ``work`` on the backtest workers, off the event loop."""
+        return await asyncio.get_running_loop().run_in_executor(self._pool, work)
 
     @staticmethod
     def _fingerprint(spec_digest: str, data_hash: str, backtest: models.Backtest, cost: CostModel, spec: StrategySpec) -> str:  # fmt: skip

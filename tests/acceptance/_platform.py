@@ -1119,6 +1119,23 @@ class Workspace:
         assert done["status"] == "SUCCEEDED", done
         await p.call("getBacktestEquityCurve", who, backtest_id=queued["backtest_id"])
         await p.call("getBacktestTrades", who, backtest_id=queued["backtest_id"])
+        # Two locked evaluations of the version, on months no backtest has read.
+        plan = {
+            "strategy_version_id": version["strategy_version_id"], "baseline": "BUY_AND_HOLD",
+            "primary_metric": "NET_RETURN", "holdout_from": "2025-06-20T00:00:00Z",
+            "holdout_to": "2025-09-20T00:00:00Z", "min_days": 30,
+        }  # fmt: skip
+        judged = [(await p.call("createEvaluation", who, json=plan))["evaluation_id"] for _ in range(2)]  # fmt: skip
+        self.twins[judged[0]] = judged[1]
+        self._own(*judged, account=False)
+        for evaluation_id in judged:
+            for _ in range(100):
+                seen = await p.call("getEvaluation", who, evaluation_id=evaluation_id)
+                if seen["status"] not in {"REGISTERED", "RUNNING"}:
+                    break
+                await asyncio.sleep(0.05)
+            assert seen["status"] in {"FAILED", "AWAITING_SIGN_OFF"}, seen
+        await p.call("listEvaluations", who)
         for name in ("listStrategies", "listBacktests"):
             await p.call(name, who)
         await p.call("getStrategy", who, strategy_id=strategies[0])
