@@ -14,14 +14,17 @@ these prices in their own simulation.
 - **Nobody has the scope by default.** The platform operator allows it for one workspace, on the
   server: `operator.sh allow-own-use-prices --email <person>`, and takes it back with
   `withdraw-own-use-prices`. No API does either. Both are in that workspace's audit trail.
-- **The workspace has one person, and stays that way.** The command refuses a workspace with a
-  second person or an open invitation. Afterwards nobody can be invited to it, also when the
-  permission has been withdrawn, because its simulated trades, reports and Passport records were
-  made with these prices and cannot be taken out again.
+- **Only a personal workspace can have them.** Nobody can be invited to one, so its simulated
+  trades, reports and Passport records, which are made with these prices, are never shown to a
+  second person, also not after the permission is withdrawn.
 - As a second line, every token is given the scope only while there is exactly one person.
 - Tokens already issued keep the scope until they end: ten minutes for a person, five for a
   service.
 - It carries simulated trading only. No venue that takes real orders is involved.
+
+- An organization with one person, whose first person is only an administrator and does not trade,
+  becomes a personal workspace with `operator.sh make-personal --email <person>`. The person keeps
+  their sign-in. A person belongs to one workspace, so this is simpler than a second sign-in.
 
 ## Consequences
 

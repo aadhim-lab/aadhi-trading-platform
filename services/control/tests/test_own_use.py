@@ -64,36 +64,23 @@ def test_nobody_has_own_use_prices_until_an_operator_allows_one_workspace(world:
     assert service_scopes(world, owner) == ["service:risk"]
 
 
-def invite(world: World, owner: Person) -> Any:
+def test_only_a_personal_workspace_can_have_them_and_nobody_can_join_it(world: World) -> None:
+    team, owner = world.new_workspace(), world.new_workspace("INDIVIDUAL")
+    answer, as_asked = set_prices(world, team, allowed=True)
+    assert answer.startswith("Refused") and not as_asked
+    assert set_prices(world, owner, allowed=True)[1]
     world.step_up(owner)
-    return world.client.post(
+    invited = world.client.post(
         "/v1/invitations",
         headers=owner.auth | key(),
         json={"email": "colleague@example.com", "roles": ["RESEARCHER"]},
     )
+    assert "one person" in invited.text and invited.status_code in (409, 422, 501), invited.text
 
 
-def test_a_workspace_that_has_or_had_own_use_prices_stays_with_one_person(world: World) -> None:
+def test_a_permission_in_the_database_reaches_no_token_of_a_shared_workspace(world: World) -> None:
     owner = world.new_workspace()
-    set_prices(world, owner, allowed=True)
-    refused = invite(world, owner)
-    assert refused.status_code == 409 and "only you may see" in refused.text
-    # Simulated trades made with these prices are still there after the permission is withdrawn.
-    set_prices(world, owner, allowed=False)
-    assert invite(world, owner).status_code == 409
-    # Another workspace invites as before.
-    assert invite(world, world.new_workspace()).status_code == 201
-
-
-def test_a_workspace_with_a_colleague_or_an_open_invitation_is_refused(world: World) -> None:
-    owner = world.new_workspace()
-    invited = invite(world, owner)
-    assert invited.status_code == 201, invited.text
-    answer, as_asked = set_prices(world, owner, allowed=True)
-    assert "open invitation" in answer and not as_asked
-    colleague = world.join(invited.json()["invitation_token"], "colleague@example.com")
-    assert set_prices(world, owner, allowed=True)[1] is False
-    # Even a permission that got into the database reaches no token of a shared workspace.
+    colleague = world.invite(owner, ["RESEARCHER"])
     world.admin_sql(
         "INSERT INTO workspace_permissions (tenant_id, scope) VALUES (%s, %s)",
         [owner.tenant_id, own_use.OWN_USE_SCOPE],
@@ -133,3 +120,40 @@ def test_each_change_is_audited_once_and_an_unknown_person_changes_nothing(world
 def test_control_and_data_mean_the_same_scope() -> None:
     entitlements = pytest.importorskip("aadhi_data.entitlements")
     assert entitlements.EXCHANGE_INTERNAL_SCOPE == own_use.OWN_USE_SCOPE
+
+
+@pytest.mark.req("V3-15.01", "V3-15.02")
+def test_an_organization_with_one_person_becomes_their_personal_workspace(world: World) -> None:
+    owner = world.new_workspace()
+    account = {"name": "First look", "kind": "PAPER", "base_currency": "INR"}
+    opened = world.client.post("/v1/accounts", headers=owner.auth | key(), json=account)
+    assert opened.status_code == 201, opened.text
+    assert not claims(owner.tokens.access_token)["account_ids"], "an administrator does not trade"
+
+    answer, as_asked = world.run(lambda db: cli.make_personal(db, email=owner.email))
+    assert as_asked and "Sign in again" in answer
+    assert world.client.get("/v1/me", headers=owner.auth).status_code == 401
+    world.sign_in(owner)  # the same password and the same authenticator
+    mine = claims(owner.tokens.access_token)
+    assert mine["tenant_id"] == owner.tenant_id and "RETAIL_TRADER" in mine["roles"]
+    assert mine["account_ids"] == [opened.json()["account_id"]] and mine["mode_ceiling"] == "PAPER"
+    me = world.client.get("/v1/me", headers=owner.auth).json()
+    assert me["tenant"]["kind"] == "INDIVIDUAL"
+    assert {s["surface"]: s["enabled"] for s in me["surfaces"]}["paper_trading"] is True
+
+    again = world.run(lambda db: cli.make_personal(db, email=owner.email))
+    assert again == ("This is a personal workspace already.", True)
+    changes = world.admin_sql(
+        "SELECT count(*) FROM audit_events WHERE tenant_id = %s AND action = 'tenant.made_personal'",
+        [owner.tenant_id],
+    )
+    assert changes == [(1,)]
+    assert set_prices(world, owner, allowed=True)[1] is True
+
+
+def test_an_organization_with_two_people_is_not_made_personal(world: World) -> None:
+    owner = world.new_workspace()
+    world.invite(owner, ["RESEARCHER"])
+    answer, as_asked = world.run(lambda db: cli.make_personal(db, email=owner.email))
+    assert answer.startswith("Refused") and not as_asked
+    assert world.client.get("/v1/me", headers=owner.auth).json()["tenant"]["kind"] == "ORGANIZATION"

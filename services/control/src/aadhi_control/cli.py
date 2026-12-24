@@ -3,6 +3,7 @@
     python -m aadhi_control.cli migrate
     python -m aadhi_control.cli create-workspace --name "Acme Capital" --kind ORGANIZATION --admin-email a@example.com
     python -m aadhi_control.cli reset-mfa --email a@example.com
+    python -m aadhi_control.cli make-personal --email a@example.com
     python -m aadhi_control.cli allow-own-use-prices --email a@example.com
     python -m aadhi_control.cli withdraw-own-use-prices --email a@example.com
 
@@ -28,6 +29,7 @@ from aadhi_control.routes.workspace import create_invitation_row
 from aadhi_control.settings import Settings
 
 OPERATOR = "operator-cli"
+UNKNOWN = "No such person in an active workspace."
 
 
 def migrations_directory() -> Path:
@@ -114,17 +116,16 @@ async def reset_mfa(db: Database, *, email: str) -> bool:
     return True
 
 
-async def set_own_use_prices(db: Database, *, email: str, allowed: bool) -> tuple[str, bool]:
-    """Allow or withdraw prices licensed for one person's own use (ADR 0044) for the workspace
-    of this person. Returns what to tell the operator, and whether it is now as asked."""
-    unknown = ("No such person in an active workspace.", False)
-    email = security.normalise_email(email)
+async def _person_and_tenant(db: Database, email: str) -> tuple[str, str] | None:
+    """The user and the workspace of the active member with this email address."""
     async with db.no_tenant() as conn:
         user = await (
-            await conn.execute("SELECT user_id FROM users WHERE email = %s", [email])
+            await conn.execute(
+                "SELECT user_id FROM users WHERE email = %s", [security.normalise_email(email)]
+            )
         ).fetchone()
         if user is None:
-            return unknown
+            return None
         await conn.execute("SELECT set_config('app.user_id', %s, true)", [user["user_id"]])
         membership = await (
             await conn.execute(
@@ -132,17 +133,69 @@ async def set_own_use_prices(db: Database, *, email: str, allowed: bool) -> tupl
                 [user["user_id"]],
             )
         ).fetchone()
-    if membership is None:
-        return unknown
-    tenant_id = membership["tenant_id"]
+    return None if membership is None else (user["user_id"], membership["tenant_id"])
+
+
+async def make_personal(db: Database, *, email: str) -> tuple[str, bool]:
+    """Turn an organization with one person into that person's own workspace, in which they
+    trade in simulation themselves. Returns what to tell the operator, and whether it is now a
+    personal workspace. The person signs in again, with the same password and authenticator."""
+    found = await _person_and_tenant(db, email)
+    if found is None:
+        return UNKNOWN, False
+    user_id, tenant_id = found
+    async with db.tenant(tenant_id) as conn:
+        # The same lock as an invitation takes, so the two cannot pass each other.
+        tenant = await (await conn.execute("SELECT kind FROM tenants FOR UPDATE")).fetchone()
+        if tenant is not None and tenant["kind"] == "INDIVIDUAL":
+            return "This is a personal workspace already.", True
+        if not await own_use.one_person_only(conn):
+            return "Refused: the workspace has more than one person or an open invitation.", False
+        before = await (
+            await conn.execute("SELECT roles FROM memberships WHERE user_id = %s", [user_id])
+        ).fetchone()
+        roles = [role.value for role in policy.INDIVIDUAL_OWNER_ROLES]
+        await conn.execute(
+            "UPDATE tenants SET kind = 'INDIVIDUAL' WHERE tenant_id = %s", [tenant_id]
+        )
+        await conn.execute("UPDATE memberships SET roles = %s WHERE user_id = %s", [roles, user_id])
+        # Accounts opened as an administrator belong to nobody yet.
+        await conn.execute(
+            "INSERT INTO membership_accounts (tenant_id, user_id, account_id) "
+            "SELECT tenant_id, %s, account_id FROM accounts WHERE tenant_id = %s "
+            "ON CONFLICT DO NOTHING",
+            [user_id, tenant_id],
+        )
+        await identity.revoke_sessions(conn, user_id, "ROLES_CHANGED")
+        await audit.append(
+            conn,
+            tenant_id=tenant_id,
+            actor_id=OPERATOR,
+            actor_type="SYSTEM",
+            action="tenant.made_personal",
+            resource_type="tenant",
+            resource_id=tenant_id,
+            before={"kind": "ORGANIZATION", "roles": list(before["roles"]) if before else []},
+            after={"kind": "INDIVIDUAL", "roles": roles},
+            correlation_id=OPERATOR,
+        )
+    return "This is a personal workspace now. Sign in again to use it.", True
+
+
+async def set_own_use_prices(db: Database, *, email: str, allowed: bool) -> tuple[str, bool]:
+    """Allow or withdraw prices licensed for one person's own use (ADR 0044) for the workspace
+    of this person. Returns what to tell the operator, and whether it is now as asked."""
+    found = await _person_and_tenant(db, email)
+    if found is None:
+        return UNKNOWN, False
+    _, tenant_id = found
     async with db.tenant(tenant_id) as conn:
         change = own_use.allow if allowed else own_use.withdraw
-        # The same lock as an invitation takes, so the two cannot pass each other.
-        await conn.execute("SELECT 1 FROM tenants FOR UPDATE")
-        if allowed and not await own_use.one_person_only(conn):
+        tenant = await (await conn.execute("SELECT kind FROM tenants")).fetchone()
+        if allowed and (tenant is None or tenant["kind"] != "INDIVIDUAL"):
             return (
-                "Refused: the workspace has more than one person or an open invitation, and "
-                "these prices are for one person's own use.",
+                "Refused: these prices are for one person's own use, and this workspace is an "
+                "organization. See make-personal.",
                 False,
             )
         changed = await change(conn, tenant_id)
@@ -163,8 +216,7 @@ async def set_own_use_prices(db: Database, *, email: str, allowed: bool) -> tupl
     if not allowed:
         return ("Withdrawn." if changed else "This workspace did not have them.", True)
     return (
-        "Allowed. It takes effect with the next access token, within ten minutes. From now on "
-        "nobody else can be invited to this workspace.",
+        "Allowed. It takes effect with the next access token, within ten minutes.",
         True,
     )
 
@@ -200,6 +252,10 @@ async def _main(args: argparse.Namespace) -> int:
             found = await reset_mfa(db, email=args.email)
             sys.stdout.write("Second factor reset.\n" if found else "No such person.\n")
             return 0 if found else 1
+        if args.command == "make-personal":
+            answer, as_asked = await make_personal(db, email=args.email)
+            sys.stdout.write(f"{answer}\n")
+            return 0 if as_asked else 1
         if args.command in ("allow-own-use-prices", "withdraw-own-use-prices"):
             answer, as_asked = await set_own_use_prices(
                 db, email=args.email, allowed=args.command == "allow-own-use-prices"
@@ -224,6 +280,7 @@ def main() -> int:
     reset = commands.add_parser("reset-mfa", help="remove a person's second factor")
     reset.add_argument("--email", required=True)
     for command, text in (
+        ("make-personal", "turn an organization with one person into their own workspace"),
         ("allow-own-use-prices", "allow prices licensed for one person's own use"),
         ("withdraw-own-use-prices", "withdraw prices licensed for one person's own use"),
     ):

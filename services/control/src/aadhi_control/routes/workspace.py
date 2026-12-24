@@ -15,7 +15,7 @@ from aadhi_sdk.ids import ID_PATTERN, new_id
 from aadhi_sdk.safety import LIVE_TRADING_ENABLED
 from fastapi import APIRouter, Query, Request, Response
 
-from aadhi_control import audit, identity, own_use, policy, product_analytics, security
+from aadhi_control import audit, identity, policy, product_analytics, security
 from aadhi_control.context import (
     Caller,
     ControlDep,
@@ -401,11 +401,6 @@ async def create_invitation(
             return replay.response()
         tenant = await (await conn.execute("SELECT kind FROM tenants FOR UPDATE")).fetchone()
         roles = policy.check_roles(tenant["kind"] if tenant else "", body.roles)
-        if await own_use.ever_allowed(conn):
-            raise ApiError.conflict(
-                "This workspace uses prices that only you may see, so nobody else can join it. "
-                "Ask the platform operator for a separate workspace for your colleagues."
-            )
         pending = await (
             await conn.execute(
                 "SELECT count(*) AS n FROM invitations WHERE status = 'PENDING' AND expires_at > now()"
