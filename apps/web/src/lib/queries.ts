@@ -1159,7 +1159,35 @@ export function useAcknowledgeNotice() {
   });
 }
 
-/** How many open alerts and reached prices wait to be seen. Without both answers there is no number. */
+/** What needs attention about an account, such as a reached loss limit. Kept under "alerts" for the same reason. */
+export function useAccountNotices(status: Schemas["AlertStatus"] | "") {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["alerts", "accounts", status] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["AccountNoticePage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/account-notices", {
+          params: { query: { limit: 25, ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useAcknowledgeAccountNotice() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ noticeId, key }: { noticeId: string; key: string }) =>
+      unwrap(await api.POST("/v1/account-notices/{notice_id}/acknowledge", { params: { path: { notice_id: noticeId }, header: { "Idempotency-Key": key } } })),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["alerts"] }),
+  });
+}
+
+/** How many open alerts, account notices and reached prices wait to be seen. Without all three answers there is no number. */
 export function useAlertCount() {
   const api = useApi();
   return useQuery({
@@ -1167,8 +1195,12 @@ export function useAlertCount() {
     refetchInterval: LIVE_MS,
     queryFn: async ({ signal }) => {
       const params = { query: { status: "OPEN" as const, limit: 1 } };
-      const [alerts, notices] = await Promise.all([api.GET("/v1/alerts", { params, signal }), api.GET("/v1/price-notices", { params, signal })]);
-      return unwrap(alerts).unacknowledged_count + unwrap(notices).unacknowledged_count;
+      const [alerts, prices, accounts] = await Promise.all([
+        api.GET("/v1/alerts", { params, signal }),
+        api.GET("/v1/price-notices", { params, signal }),
+        api.GET("/v1/account-notices", { params, signal }),
+      ]);
+      return unwrap(alerts).unacknowledged_count + unwrap(prices).unacknowledged_count + unwrap(accounts).unacknowledged_count;
     },
   });
 }
