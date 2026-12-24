@@ -156,6 +156,7 @@ void main() {
       },
       strategyPath: (_) => strategy ?? strategyJson(),
       '/v1/backtests': (_) => {'items': listed, 'simulated': true},
+      '/v1/research/evaluations': (_) => {'items': <Object>[], 'simulated': true},
       backtestPath: (_) => listed.first,
       '$backtestPath/equity-curve': (_) => curveJson(),
     });
@@ -201,11 +202,17 @@ void main() {
     expect(find.textContaining('may choose between values for: fast period.'), findsOneWidget);
     expect(find.textContaining('Version 2, saved 2026-12-22 09:31:00 UTC'), findsOneWidget);
     expect(find.textContaining('Prices from 2026-06-01 00:00:00 UTC on are held back'), findsOneWidget);
-    expect(server.calls('/v1/backtests').single.url.queryParameters['strategy_id'], strategyId);
+    // Both the list of tests and the Evidence Card ask for this strategy's own.
+    expect(
+      [for (final call in server.calls('/v1/backtests')) call.url.queryParameters['strategy_id']],
+      [strategyId, strategyId],
+    );
     // The figure shown is the one on data the rules had not seen, a loss, not the tuned gain.
     expect(find.text('Version 2, walk-forward'), findsOneWidget);
     expect(find.text('After costs: \u22123389.50 INR'), findsOneWidget);
-    expect(find.text('Buy and hold did as well or better'), findsOneWidget);
+    // On the test in the list, and on the Evidence Card.
+    expect(find.text('Buy and hold did as well or better'), findsNWidgets(2));
+    expect(find.text(Strings.evidenceFrom(2, check: false)), findsOneWidget);
   });
 
   testWidgets('a finished test keeps unseen and tuned results apart and says its prices are made up', (tester) async {

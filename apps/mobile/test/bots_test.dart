@@ -214,12 +214,18 @@ void main() {
         ];
         server.answers['POST /v1/bots'] = (_) => botJson(state: 'STOPPED');
         server.answers['GET $botPath'] = (_) => botJson(state: 'STOPPED');
+        for (final path in ['/v1/backtests', '/v1/research/evaluations']) {
+          server.answers[path] = (_) => {'items': <Object>[], 'simulated': true};
+        }
       },
     );
     await tap(tester, find.text(Strings.newBot));
     await tap(tester, find.text(Strings.botPermission));
     // Only the approved permission that has not ended is offered.
     await tap(tester, find.text('Slow trend · Version 2').last);
+    // What supports these rules is shown before anything is made from them.
+    expect(find.text(Strings.noEvidence(2)), findsOneWidget);
+    expect(find.text(Strings.noStopLoss), findsOneWidget);
     final create = find.widgetWithText(FilledButton, Strings.makeBot);
     await tester.enterText(find.widgetWithText(TextField, Strings.name), ' Morning buyer ');
     final capital = find.widgetWithText(TextField, '${Strings.capital} (INR)');
