@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from aadhi_adapter_paper.venue import PaperVenue
 from aadhi_oms.bots.core import Bots
-from aadhi_oms.bots.ports import HttpPrices, HttpStrategies
+from aadhi_oms.bots.ports import HttpPrices, HttpSignals, HttpStrategies
 from aadhi_oms.main import OUTBOX, create_app
 from aadhi_oms.orders import worker
 from aadhi_oms.orders.core import Oms
@@ -30,6 +30,7 @@ async def start(kit: Kit) -> None:
             p.oms,
             strategies=HttpStrategies("http://research", own, transport=kit.route("research")),
             prices=HttpPrices("http://data", own, transport=kit.route("data")),
+            signals=HttpSignals("http://research", own, transport=kit.route("research")),
         )
         p.apps["oms"] = create_app(p.oms, bots)
         await worker.recover(p.oms)
