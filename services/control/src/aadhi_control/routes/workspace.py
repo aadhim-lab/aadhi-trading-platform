@@ -346,6 +346,7 @@ async def create_invitation_row(
     created_by: str,
     ttl_seconds: int,
     actor_type: str = "USER",
+    notice_required: bool = False,
 ) -> models.InvitationIssued:
     """Create an invitation and its one-time token. An earlier pending invitation for the
     same email is withdrawn, so only the newest token works."""
@@ -359,8 +360,9 @@ async def create_invitation_row(
     row = await (
         await conn.execute(
             """
-            INSERT INTO invitations (invitation_id, tenant_id, email, roles, token_hash, created_by, expires_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *
+            INSERT INTO invitations (invitation_id, tenant_id, email, roles, token_hash, created_by,
+                                     notice_required, expires_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *
             """,
             [
                 invitation_id,
@@ -369,6 +371,7 @@ async def create_invitation_row(
                 [role.value for role in roles],
                 token_hash,
                 created_by,
+                notice_required,
                 now_utc() + timedelta(seconds=ttl_seconds),
             ],
         )

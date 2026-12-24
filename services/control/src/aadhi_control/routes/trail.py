@@ -16,7 +16,7 @@ from aadhi_sdk.errors import ApiError
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from aadhi_control import audit, policy
+from aadhi_control import audit, own_use, policy
 from aadhi_control.context import (
     ControlDep,
     CurrentCaller,
@@ -116,11 +116,13 @@ async def issue_service_token(
     matches = hmac.compare_digest(presented, expected or secrets.token_hex(32))
     key = throttle_key("service", body.service)
     tenant: dict[str, Any] | None = None
+    own_use_scopes: list[str] = []
     async with control.db.tenant(body.tenant_id) as conn:
         if expected is not None and matches:
             tenant = await (
                 await conn.execute("SELECT tenant_id FROM tenants WHERE status = 'ACTIVE'")
             ).fetchone()
+            own_use_scopes = await own_use.scopes_of(conn)
         else:
             await throttle_check(conn, key)
             await throttle_failure(conn, key, max_failures=control.settings.max_failed_attempts)
@@ -135,7 +137,7 @@ async def issue_service_token(
         token_id=f"svc.{secrets.token_hex(12)}",
         roles=[],
         account_ids=[],
-        scopes=[tokens.service_scope(body.service)],
+        scopes=[tokens.service_scope(body.service), *own_use_scopes],
         mode_ceiling=models.ExecutionMode.PAPER,
         actor_type="SERVICE",
         mfa=False,

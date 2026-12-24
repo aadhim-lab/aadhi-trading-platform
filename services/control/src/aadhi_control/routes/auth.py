@@ -21,7 +21,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import ID_PATTERN, new_id
 from fastapi import APIRouter, Request, Response
 
-from aadhi_control import audit, identity, security
+from aadhi_control import audit, beta_notice, identity, security
 from aadhi_control.context import (
     Control,
     ControlDep,
@@ -82,6 +82,11 @@ async def get_jwks(control: ControlDep) -> dict[str, Any]:
     return control.jwks()
 
 
+@router.get("/v1/auth/invitations/notice", response_model=models.BetaNotice)
+async def get_beta_notice() -> models.BetaNotice:
+    return beta_notice.notice()
+
+
 @router.post("/v1/auth/invitations/accept", status_code=201, response_model=models.User)
 async def accept_invitation(body: models.InvitationAccept, control: ControlDep) -> models.User:
     refused = ApiError.validation("This invitation is not valid any more. Ask for a new one.")
@@ -102,6 +107,16 @@ async def accept_invitation(body: models.InvitationAccept, control: ControlDep) 
         ).fetchone()
         if invitation is None or invitation["token_hash"] != parsed.secret_hash:
             raise refused
+        if body.notice_version is None and invitation["notice_required"]:
+            raise ApiError.validation("Read the notice about the test and agree to it first.")
+        if body.notice_version not in (None, beta_notice.VERSION):
+            raise ApiError(
+                models.ErrorCode.CONFLICT,
+                409,
+                "Conflict",
+                "The notice about the test has changed. Read it again.",
+                reason_codes=["NOTICE_CHANGED"],
+            )
         email = str(invitation["email"])
         display_name = body.display_name.strip()
         if not display_name:
@@ -136,7 +151,8 @@ async def accept_invitation(body: models.InvitationAccept, control: ControlDep) 
             action="member.joined",
             resource_type="membership",
             resource_id=user_id,
-            after={"roles": list(invitation["roles"]), "invitation_id": parsed.record_id},
+            after={"roles": list(invitation["roles"]), "invitation_id": parsed.record_id}
+            | ({"notice_version": body.notice_version} if body.notice_version else {}),
         )
     return models.User(user_id=user_id, display_name=display_name, email=email, mfa_enrolled=False)
 
