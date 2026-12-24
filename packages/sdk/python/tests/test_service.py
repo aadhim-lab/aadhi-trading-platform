@@ -209,6 +209,22 @@ def test_unhandled_errors_do_not_leak_details_and_carry_trace_ids() -> None:
     assert missing.status_code == 404 and problem(missing).code is models.ErrorCode.NOT_FOUND
 
 
+@pytest.mark.req("V3-15.01")
+def test_the_request_log_never_shows_what_a_caller_typed_into_an_address(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("INFO", logger="aadhi.risk")
+    client, order = build(), new_id("order")
+    typed = ["correct horse battery staple", "Zr8-Qm2_xV7tLk0pYw3sNd6aHc9uJf4bGe1i", "a" * 40]
+    client.get(f"/v1/orders/{order}/cancel")
+    for secret in typed:
+        client.get(f"/v1/orders/{secret}", params={"account_id": secret})
+    logged = str([vars(r) for r in caplog.records if r.name == "aadhi.risk"])
+    assert f"/v1/orders/{order}/cancel" in logged
+    assert logged.count("/v1/orders/[redacted]") == len(typed)
+    assert not [secret for secret in typed if secret in logged]
+
+
 def test_conformance_reports_missing_and_undeclared_routes() -> None:
     app = build().app
     missing = {op.operation_id for op in conformance.missing_operations(app, "risk")}  # type: ignore[arg-type]
