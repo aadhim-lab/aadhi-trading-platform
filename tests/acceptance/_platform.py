@@ -576,6 +576,33 @@ class Workspace:
             **fields,
         }  # fmt: skip
 
+    def venue_statement(self, fills: list[dict[str, Any]], cash: Decimal) -> dict[str, Any]:
+        """What the simulated venue would state about the practice account, which began with
+        ``cash``: the trades it reported to the order manager, and the holding and cash they
+        leave. The books of the ledger are not looked at."""
+        held = Decimal(0)
+        for fill in fills:
+            sign = 1 if fill["side"] == "BUY" else -1
+            held += sign * Decimal(fill["quantity"])
+            cash -= sign * Decimal(fill["quantity"]) * Decimal(fill["price"]["amount"])
+            cash -= Decimal(fill["fees"]["total"])
+        now = self.platform.market_clock()
+        return {
+            "venue": "PAPER", "origin": "SIMULATED",
+            "period_start": (now - timedelta(minutes=30)).isoformat(), "period_end": now.isoformat(),
+            "trades": [
+                {
+                    "venue_execution_id": f["venue_execution_id"], "instrument_id": f["instrument_id"],
+                    "side": f["side"], "quantity": f["quantity"], "price": f["price"],
+                    "fees": {"amount": f["fees"]["total"], "currency": "INR"},
+                    "executed_at": f["executed_at"],
+                }
+                for f in fills
+            ],
+            "positions": [{"instrument_id": self.instrument, "quantity": str(held)}],
+            "cash": [{"amount": str(cash), "currency": "INR"}],
+        }  # fmt: skip
+
     async def resting_order(self) -> dict[str, Any]:
         """An order below the market, which waits at the venue."""
         found = await self.platform.call(
