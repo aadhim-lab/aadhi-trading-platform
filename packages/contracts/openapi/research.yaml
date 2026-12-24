@@ -230,6 +230,21 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibrationDecision' } } } }
       responses:
         '200': { description: Decided., content: { application/json: { schema: { $ref: '#/components/schemas/CostCalibration' } } } }
+  /internal/v1/signals:
+    post:
+      operationId: submitSignal
+      summary: Send what a running strategy decided at the close of a candle. VORO adds the forecast from the strategy version's stored out-of-sample trades and evaluates it. Service callers only; the tenant comes from the token.
+      description: >-
+        The request carries no forecast and no confidence, and one that tries to is refused. Without a
+        walk-forward run that passed the research gate and at least 30 out-of-sample trades for the
+        instrument and side, the answer is 422 with reason NO_TESTED_FORECAST and no candidate is kept.
+        The answer is for a person to read. It never places, changes or cancels an order.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-09.16, V3-09.14]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SignalSubmission' } } } }
+      responses:
+        '201': { description: Evaluated and recorded., content: { application/json: { schema: { $ref: '#/components/schemas/DecisionEvidence' } } } }
   /v1/market-context:
     get:
       operationId: getMarketContext
@@ -876,6 +891,24 @@ components:
       properties:
         decision: { type: string, enum: [APPROVE, REJECT] }
         note: { type: string, maxLength: 1000 }
+    SignalSubmission:
+      type: object
+      description: One decision of a running strategy. It carries no forecast, confidence or price.
+      required: [account_id, strategy_version_id, instrument_id, venue_id, asset_class, side, quantity, currency, bar_time, expiry_time, mode]
+      additionalProperties: false
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        venue_id: { type: string, minLength: 1, maxLength: 40 }
+        asset_class: { $ref: '#/components/schemas/AssetClass' }
+        side: { $ref: '#/components/schemas/Side' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        bar_time: { $ref: '#/components/schemas/Timestamp', description: Close of the candle the strategy decided on. }
+        expiry_time: { $ref: '#/components/schemas/Timestamp' }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        signal_id: { type: string, minLength: 1, maxLength: 200, nullable: true, description: 'Left out, it is the strategy version, instrument, venue, side and candle. A repeat of a signal is answered with the first decision.' }
     MarketContext:
       type: object
       required: [model_version, interval, as_of, instruments, correlations, statement]

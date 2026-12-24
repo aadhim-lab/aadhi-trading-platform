@@ -869,6 +869,7 @@ abstract final class Strings {
   static String chartLabel(String from, String to, String value) =>
       'Account value over the test, against buy and hold, $from to $to. It ended at $value.';
 
+  /// A calendar day, as `2026-12-23`.
   ///
   /// A date without a time is read as midnight on the phone's own clock. Turned into UTC it would
   /// be the day before in India, so it keeps the day it says. Every moment arrives in UTC.
@@ -1444,6 +1445,76 @@ abstract final class Strings {
     api.UsageMeter.BACKTESTS => 'Finished tests on past prices',
     api.UsageMeter.IMPORTS => 'Trade files booked',
   };
+
+  // Notes on an account or an order.
+
+  static const notes = 'Notes';
+  static const note = 'Note';
+  static const writeNote = 'Write a note';
+  static const changeNote = 'Change the note';
+  static const removeNote = 'Remove this note?';
+  static const noNotes = 'No notes yet. Write down why you traded and what you learned.';
+  static const noNotesOnOrder = 'No notes on this order.';
+  static const noteReaders = 'Everyone with access to this account can read it. Only you can change or remove it.';
+  static const allNotes = 'Show all';
+  static const noteChanged = 'changed';
+  static const bySomeoneElse = 'by someone else';
+  static const seeOrder = 'See the order';
+  static const tags = 'Tags (optional)';
+  static const tagsHelp = 'Separate them with commas, for example: breakout, late entry.';
+  static const tooManyTags = 'At most 10 tags.';
+  static const noteChangedSince = 'The note has changed since you opened it. Go back to see how it stands now.';
+  static String notesTagged(String tag) => 'Notes tagged $tag';
+  static String notATag(String word) =>
+      '“$word” cannot be a tag. Use up to 24 letters, digits, hyphens or underscores.';
+
+  // A finished order against the ledger's books.
+
+  static const books = 'Check against the books';
+  static const ledgerAgrees = 'They agree';
+  static const ledgerDiffers = 'A difference was found';
+  static const booksNotCompared = 'The ledger has not compared this order yet.';
+  static const booksNotAdjusted = 'Nothing was changed to make them agree.';
+  static const agrees = 'Agrees';
+  static const differs = 'Differs';
+  static String bookCheck(api.ReconciliationCheckNameEnum check) => switch (check) {
+    api.ReconciliationCheckNameEnum.FILL => 'Quantity filled',
+    api.ReconciliationCheckNameEnum.POSITION => 'Position held',
+    api.ReconciliationCheckNameEnum.CASH => 'Cash moved, with charges',
+  };
+  static String expectedAndFound(String? expected, String? found) =>
+      'Expected ${amount(expected)}, found ${amount(found)}.';
+  static String comparedAt(DateTime at) => 'Compared ${moment(at)}';
+
+  // What splits, bonus shares and dividends did to an account.
+
+  static const adjustmentsImported =
+      'A trade file does not list these. Record them from your own statements on the instrument’s page in Markets, so '
+      'that quantities are right. They are not checked with the exchange.';
+  static const noAdjustments = 'None are counted in this account yet.';
+  static const dividendsBeforeTax = 'Dividends before tax';
+
+  /// `120.00 INR received` or `120.00 INR owed`. Null when nothing was paid or owed.
+  static String? dividendCash(api.Money cash) {
+    final value = Decimal.tryParse(cash.amount);
+    if (value == null || value.isZero) return null;
+    final size = api.Money(amount: cash.amount.replaceFirst('-', ''), currency: cash.currency);
+    return '${money(size)} ${value.isNegative ? 'owed' : 'received'}';
+  }
+
+  static String adjustment(api.PositionAdjustment a) {
+    final what = '${day(a.exDate)} ${corporateActionType(a.type)}';
+    if (a.cash case final cash?) {
+      return '$what: ${dividendCash(cash) ?? money(cash)} on ${amount(a.quantityBefore)} held';
+    }
+    final left = Decimal.tryParse(a.fractionNotCarried);
+    return [
+      '$what: quantity went from ${amount(a.quantityBefore)} to ${amount(a.quantityAfter)}.',
+      if (left == null || !left.isZero)
+        '${amount(a.fractionNotCarried)} of a share was left over. Companies pay cash for that, and the amount is not '
+            'known here.',
+    ].join(' ');
+  }
 
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {
