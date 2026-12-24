@@ -85,4 +85,5 @@ If the repository or its images become private, the server also needs a read-onl
 - `https://api.<domain>/v1/auth/jwks` returns the sign-in keys.
 - `https://api.<domain>/internal/v1/service-tokens` returns 404.
 - From another machine, only ports 22, 80 and 443 answer.
+- Actions, Outside, Run workflow looks at every TCP port and the addresses above from a machine of GitHub, and repeats it weekly.
 - `sudo platform/server/status.sh` lists every container as healthy.
