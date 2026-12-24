@@ -1040,6 +1040,10 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const wanted = url.searchParams.get("status");
         return json({ items: state.outsideActivity.filter((item) => !wanted || item.status === wanted) } satisfies S["ExternalActivityPage"]);
       }
+      if ((found = match(/^\/v1\/accounts\/([^/]+)\/statement-reconciliations\/([^/]+)$/)) && method === "GET") {
+        const one = state.statements.find((item) => item.statement_reconciliation_id === found![2]);
+        return one ? json(one) : problem(404, "NOT_FOUND", "Statement comparison not found");
+      }
       if (match(/^\/v1\/accounts\/([^/]+)\/statement-reconciliations$/) && method === "GET") {
         return json({ items: state.statements } satisfies S["StatementReconciliationPage"]);
       }

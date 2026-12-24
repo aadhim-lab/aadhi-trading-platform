@@ -21,9 +21,6 @@ const SIGNED = /^-?\d+(\.\d+)?$/;
 /**
  * What a person reads off a statement, entered by hand. Nothing is filled in from the books:
  * a statement that repeats the books proves nothing.
- *
- * Trades are asked for only on an imported account. The simulated venue hands out no statement,
- * and a trade typed there could never be booked, which would keep the account blocked.
  */
 export function StatementForm({ account, onDone }: { account: Schemas["Account"]; onDone: () => void }) {
   const imported = account.kind === "IMPORTED";
@@ -119,14 +116,12 @@ export function StatementForm({ account, onDone }: { account: Schemas["Account"]
           </div>
         ) : null}
 
-        {imported ? (
-          <CheckboxField
-            label="It lists trades"
-            hint="Every trade of the period must be entered. One that is left out counts as a difference."
-            checked={withTrades}
-            onChange={(event) => setWithTrades(event.target.checked)}
-          />
-        ) : null}
+        <CheckboxField
+          label="It lists trades"
+          hint="Every trade of the period must be entered. One that is left out counts as a difference."
+          checked={withTrades}
+          onChange={(event) => setWithTrades(event.target.checked)}
+        />
         {withTrades ? (
           <>
             <div className="sm:max-w-xs">
@@ -149,7 +144,7 @@ export function StatementForm({ account, onDone }: { account: Schemas["Account"]
                   , trade ID {row.venue_execution_id}
                 </Entry>
               ))}
-              <AddTrade taken={trades.map((row) => row.venue_execution_id)} onAdd={(row) => setTrades([...trades, row])} />
+              <AddTrade imported={imported} taken={trades.map((row) => row.venue_execution_id)} onAdd={(row) => setTrades([...trades, row])} />
             </Section>
           </>
         ) : null}
@@ -221,7 +216,7 @@ function AddHolding({ onAdd }: { onAdd: (row: Holding) => void }) {
   );
 }
 
-function AddTrade({ taken, onAdd }: { taken: string[]; onAdd: (row: Trade) => void }) {
+function AddTrade({ imported, taken, onAdd }: { imported: boolean; taken: string[]; onAdd: (row: Trade) => void }) {
   const [instrument, setInstrument] = useState<string | null>(null);
   const currency = useInstrument(instrument ?? "").data?.quote_currency;
   const [id, setId] = useState("");
@@ -237,7 +232,7 @@ function AddTrade({ taken, onAdd }: { taken: string[]; onAdd: (row: Trade) => vo
     <div className="space-y-3">
       <Chosen id={instrument} onClear={() => setInstrument(null)} />
       <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label="Trade ID" hint="As the statement prints it." maxLength={128} value={id} error={repeated ? "This trade is already entered." : undefined} onChange={(event) => setId(event.target.value)} />
+        <TextField label="Trade ID" hint={imported ? "As the statement prints it." : "The execution ID, shown with each fill of an order."} maxLength={128} value={id} error={repeated ? "This trade is already entered." : undefined} onChange={(event) => setId(event.target.value)} />
         <SelectField label="Bought or sold" value={side} onChange={(event) => setSide(event.target.value as Schemas["Side"])}>
           <option value="BUY">Bought</option>
           <option value="SELL">Sold</option>

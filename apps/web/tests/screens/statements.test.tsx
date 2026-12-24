@@ -83,13 +83,12 @@ describe("conversion rates (V3-12.04)", () => {
 });
 
 describe("comparing a statement (V3-12.02)", () => {
-  it("sends what the person entered for a simulated account, without trades, and shows the result", async () => {
+  it("sends what the person entered for a simulated account, without trades of a period, and shows the result", async () => {
     const user = userEvent.setup();
     const { api } = renderScreen(<StatementsScreen />);
     await user.click(await screen.findByRole("button", { name: "Compare a statement" }));
     const send = screen.getByRole("button", { name: "Compare" });
     expect(send).toBeDisabled();
-    expect(screen.queryByLabelText("It lists trades")).not.toBeInTheDocument();
     await user.click(screen.getByLabelText("It lists what is held"));
     await user.click((await within(await screen.findByRole("list", { name: "Matching instruments" })).findAllByRole("button"))[0]!);
     await user.type(screen.getByLabelText("Quantity held"), "68");
@@ -146,6 +145,23 @@ describe("comparing a statement (V3-12.02)", () => {
     expect(await screen.findByText("1 difference")).toBeInTheDocument();
     expect(screen.getByText("Cash differs")).toBeInTheDocument();
     expect(screen.getByText("Made-up statement")).toBeInTheDocument();
+  });
+
+  it("says which later statement withdrew a trade that an earlier one listed", async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi();
+    const later = "2026-12-25T10:00:00Z";
+    api.state.outsideActivity = [
+      { external_activity_id: "ext_1", account_id: IDS.paper, kind: "TRADE", venue: "PAPER", status: "RESOLVED", statement_reconciliation_id: "rec_1", case_id: "cas_1", as_of: T0, detected_at: T0, resolved_at: later, resolution: "NOT_IN_LATER_STATEMENT", resolved_by_statement_reconciliation_id: "rec_2", detail: "The statement lists an execution the platform did not make.", simulated: true },
+    ];
+    api.state.statements = [
+      { statement_reconciliation_id: "rec_2", account_id: IDS.paper, venue: "PAPER", origin: "SIMULATED", period_start: T0, period_end: later, statement_sha256: "a".repeat(64), status: "RECONCILED", compared: ["TRADES"], statement_trades: 0, ledger_trades: 0, matched_trades: 0, breaks: [], reconciled_at: later, simulated: true },
+    ];
+    renderScreen(<StatementsScreen />, api);
+    await user.click(await screen.findByRole("button", { name: "Show settled ones too" }));
+    const list = within(await screen.findByRole("list", { name: "Activity outside this platform" }));
+    expect(list.getByText("Settled")).toBeInTheDocument();
+    await waitFor(() => expect(list.getByText(/the earlier statement is taken to have been wrong/)).toHaveTextContent(/It was the statement as of 25 Dec 2026/));
   });
 
   it("reads a local time and gives the same moment back", () => {

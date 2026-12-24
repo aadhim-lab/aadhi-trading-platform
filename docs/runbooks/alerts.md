@@ -153,6 +153,14 @@ Running bots rest on a permission that has ended or ends within three days. Noth
 risk refuses the orders of a bot without a permission, and the bot stops. Tell the workspace, so that
 its owner renews the permission or stops the bot on purpose.
 
+## ReleaseNotRunning
+
+`platform/release` on `main` names one commit and the server runs another for over an hour.
+`journalctl -u aadhi-release.service -n 100` says why. Usual causes: the images of that commit
+were not built (Actions, Images), the release did not start and the server went back to the one
+before, or somebody rolled back by hand. Put the commit that should run into `platform/release`,
+through a pull request.
+
 ## MonitorsNotRunning
 
 The counts from the database are old. `journalctl -u aadhi-monitors.service -n 50`, then run
