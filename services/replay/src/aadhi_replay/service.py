@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from aadhi_contracts import models
+from aadhi_sdk import sharing
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
@@ -132,6 +133,8 @@ class ReplayService:
                 replayed_decision_code=outcome.replayed_decision_code,
                 unverifiable_reason=outcome.unverifiable_reason,
             ),
+            # A replay of figures that are not for sharing is not for sharing either.
+            "sharing_notice": sharing.record_notice(event.get("payload") for event in events),
             "created_at": _stamp(started),
             "finished_at": _stamp(self._clock()),
             "simulated": True,
@@ -163,11 +166,12 @@ class ReplayService:
             raise ApiError.forbidden("This decision belongs to an account you cannot see.")
         return self._public(job)
 
-    async def report(self, principal: Principal, replay_id: str) -> bytes:
-        """The replay as CSV: one labelled row for each of expected, actual and hypothetical."""
+    async def report(self, principal: Principal, replay_id: str) -> tuple[bytes, bool]:
+        """The replay as CSV: one labelled row for each of expected, actual and hypothetical,
+        and whether it is not for sharing."""
         job = await self.get(principal, replay_id)
         if "results" not in job:
             raise ApiError.conflict(
                 "This replay was made before reports existed. Replay the decision again."
             )
-        return results.render_csv(job)
+        return results.render_csv(job), job.get("sharing_notice") is not None

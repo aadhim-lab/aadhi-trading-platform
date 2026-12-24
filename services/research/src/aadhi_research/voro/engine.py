@@ -24,7 +24,7 @@ from decimal import Decimal
 from typing import Any, Final
 
 from aadhi_contracts import format_decimal, models
-from aadhi_sdk import safety
+from aadhi_sdk import safety, sharing
 from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.money import Money, Rounding, divide
@@ -278,9 +278,24 @@ def evaluate(
         "mode": sub.mode.value,
         "simulated": True,
     }
+    # Prices whose provider forbids sharing: the candidate names them and carries the line
+    # every copy of it must show. Both are part of what is hashed and signed.
+    restricted = [
+        source.to_wire()
+        for source in sub.price_sources or []
+        if sharing.is_restricted(source.to_wire())
+    ]
+    if restricted:
+        candidate["price_sources"] = restricted
+        candidate["sharing_notice"] = sharing.record_notice([{"price_sources": restricted}])
     # Through the contract model once, so the stored record is exactly its wire form.
     candidate["candidate_hash"] = "0" * 64
     candidate = models.OpportunityCandidate.model_validate(candidate).to_wire()
+    if not restricted:
+        # A candidate on prices that are open to share reads exactly as it always has, so
+        # records made before these fields existed still replay to the same hash.
+        for name in ("price_sources", "sharing_notice"):
+            candidate.pop(name, None)
     candidate["candidate_hash"] = candidate_hash(candidate)
     return Evaluation(candidate, cost, policy)
 

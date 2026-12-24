@@ -367,6 +367,8 @@ components:
         source_type: { $ref: '#/components/schemas/EntrySourceType' }
         source_id: { type: string }
         reverses_entry_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        price_source: { type: string, nullable: true, description: 'Code of the price provider whose terms forbid passing on the figures of this instrument, for example COINDCX. Absent when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported.' }
         simulated: { type: boolean }
     PostingGroup:
       type: object
@@ -386,6 +388,8 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/LedgerEntry' } }
+        price_sources: { type: array, items: { type: string }, description: 'Codes of the price providers whose terms forbid passing on figures on this page. Empty when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with the figures on this page wherever they are shown or exported. Absent when none of them comes from a restricted provider.' }
         next_cursor: { type: string, nullable: true }
     Position:
       type: object
@@ -516,12 +520,16 @@ components:
         basis: { allOf: [{ $ref: '#/components/schemas/SettlementBasis' }], nullable: true }
         holidays_considered: { type: boolean, description: False when no holiday list was loaded for the market and only weekends were skipped. }
         status: { $ref: '#/components/schemas/SettlementStatus' }
+        price_source: { type: string, nullable: true, description: 'Code of the price provider whose terms forbid passing on the figures of this instrument, for example COINDCX. Absent when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported.' }
         simulated: { type: boolean }
     SettlementPage:
       type: object
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Settlement' } }
+        price_sources: { type: array, items: { type: string }, description: 'Codes of the price providers whose terms forbid passing on figures on this page. Empty when there is none.' }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with the figures on this page wherever they are shown or exported. Absent when none of them comes from a restricted provider.' }
         next_cursor: { type: string, nullable: true }
     StatementOrigin:
       type: string

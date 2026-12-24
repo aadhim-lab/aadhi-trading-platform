@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Any, Final, Protocol
 
 from aadhi_contracts import format_decimal, models
+from aadhi_sdk import sharing
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
@@ -64,6 +65,8 @@ _REASON_TEXT: Final = {
 
 log = logging.getLogger("aadhi.research.voro")
 Record = dict[str, Any]
+# Printed when the market data service has no name for a restricted provider.
+UNNAMED_PROVIDER: Final = "exchange"
 
 
 def signal_key(sub: models.OpportunitySubmission) -> str | None:
@@ -84,6 +87,12 @@ def signal_key(sub: models.OpportunitySubmission) -> str | None:
             "source_signal_id": sub.source_signal_id,
         }
     )
+
+
+def _shown(record: Record) -> Record:
+    """The record as it is answered: with the line it must carry when its figures were
+    worked out from prices that are not for sharing."""
+    return {**record, "sharing_notice": sharing.record_notice([record.get("candidate")])}
 
 
 def plain_reason(candidate: Record) -> str:
@@ -160,6 +169,38 @@ class VoroService:
             # A version in force that this build does not hold is never substituted.
             raise ApiError.dependency_unavailable("The cost schedule in force")
         return pinned
+
+    async def _price_sources(
+        self, tenant_id: str, sub: models.OpportunitySubmission, served: models.QuoteSnapshot | None
+    ) -> list[models.PriceSource] | None:
+        """The provider of the served quote, when its prices are not open to share.
+
+        The market data service is the authority. Until it serves a ``price_source`` of its
+        own, the instrument's venue and the quote's kind of source say whose price it is."""
+        kind = served.data_source if served is not None else None
+        if kind is None or kind in sharing.OPEN_DATA_SOURCES:
+            return None
+        assert self._market is not None
+        try:
+            instrument = await self._market.instrument(tenant_id, sub.instrument_id)
+        except MarketUnavailable as exc:
+            # Fail closed: a record on restricted prices is not made without naming them.
+            log.warning("market data not available", extra={"fields": {"why": str(exc)}})
+            raise ApiError.dependency_unavailable("Market data") from None
+        named = getattr(instrument, "price_source", None)
+        if named is not None:
+            return [models.PriceSource.model_validate(named.to_wire())]
+        venue = instrument.venue if instrument is not None else sub.venue_id
+        return [
+            models.PriceSource.model_validate(
+                {
+                    "provider": sharing.PROVIDER_NAMES.get(venue, UNNAMED_PROVIDER),
+                    "venue": venue,
+                    "data_source": kind,
+                    "sharing": sharing.NOT_FOR_SHARING,
+                }
+            )
+        ]
 
     def _draft(
         self, tenant_id: str, sub: models.OpportunitySubmission, schedules: ScheduleBook
@@ -303,7 +344,14 @@ class VoroService:
                 log.warning("market data not available", extra={"fields": {"why": str(exc)}})
                 raise ApiError.dependency_unavailable("Market data") from None
             # No quote served means no quote: VORO then declines for incomplete evidence.
-            sub = sub.model_copy(update={"quote": served})
+            # Where the price came from is what the market data service says, never what
+            # the submitter says.
+            sub = sub.model_copy(
+                update={
+                    "quote": served,
+                    "price_sources": await self._price_sources(tenant_id, sub, served),
+                }
+            )
         if prepare is not None:
             sub = prepare(sub)
         schedules = await self._book(tenant_id, sub.venue_id, idempotency_key)
@@ -326,7 +374,7 @@ class VoroService:
             idempotency_key = str(owner)
             log.info("duplicate signal", extra={"fields": {"signal": sub.source_signal_id}})
         if draft["record"] is not None:
-            return {**draft["record"], "duplicate": duplicate}
+            return {**_shown(draft["record"]), "duplicate": duplicate}
         try:
             await self._record_in_passport(tenant_id, idempotency_key, draft)
         except PassportUnavailable as exc:
@@ -346,7 +394,7 @@ class VoroService:
         await self._store.complete(
             tenant_id, idempotency_key, record, self._envelopes(tenant_id, draft)
         )
-        return {**record, "duplicate": duplicate}
+        return {**_shown(record), "duplicate": duplicate}
 
     # -- read ------------------------------------------------------------------------
 
@@ -361,7 +409,7 @@ class VoroService:
         account = str(record["candidate"]["account_scope"])
         if not self._sees_every_account(principal) and not principal.can_access_account(account):
             raise ApiError.forbidden("This opportunity belongs to an account you cannot see.")
-        return record
+        return _shown(record)
 
     async def opportunities(
         self,

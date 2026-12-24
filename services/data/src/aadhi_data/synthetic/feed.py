@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 
 from aadhi_contracts import models
@@ -301,6 +301,70 @@ class SyntheticFeed:
                 )
             )
         return candles, following
+
+    async def get_settlement_prices(
+        self, instrument_id: str, first: date, last: date
+    ) -> list[models.SettlementPrice]:
+        """The price each completed session of a contract was settled at, oldest first.
+        Nothing for an instrument that is not a contract this feed can price."""
+        contract = self._master.find(instrument_id)
+        priced_from = self._underlying(contract) if contract is not None else None
+        if contract is None or priced_from is None:
+            return []
+        return await asyncio.to_thread(self._settlements, contract, *priced_from, first, last)
+
+    def _settlements(
+        self,
+        contract: models.Instrument,
+        under: models.Instrument,
+        profile: SyntheticProfile,
+        first: date,
+        last: date,
+    ) -> list[models.SettlementPrice]:
+        assert contract.expiry is not None and contract.listed_at is not None
+        calendar = get_calendar(under.calendar or "24x7")
+        now = self._clock()
+        sessions = []
+        day = max(first, calendar.local_date(contract.listed_at))
+        while day <= last:
+            session = calendar.session(day)
+            day += timedelta(days=1)
+            if session is None or session.close <= contract.listed_at:
+                continue
+            if session.close > now or session.close > contract.expiry:
+                break
+            sessions.append(session)
+        if not sessions:
+            return []
+        bars, _ = self._market.candles(
+            under, profile, models.CandleInterval.field_1d, sessions[0].open, sessions[-1].close,
+            now=now, limit=len(sessions) + 1,
+        )  # fmt: skip
+        closes = {bar.start: bar.close for bar in bars}
+        volatility = pricing.annual_volatility(profile.daily_volatility)
+        found = []
+        for session in sessions:
+            close = closes.get(session.open)
+            if close is None:  # pragma: no cover - a completed session has a candle
+                continue
+            final = session.close == contract.expiry
+            found.append(
+                models.SettlementPrice(
+                    instrument_id=contract.instrument_id,
+                    trading_date=session.trading_date,
+                    settled_at=session.close,
+                    kind="FINAL" if final else "DAILY",
+                    # The final value is exact, not rounded to the tick and not held up by
+                    # it: an option that expires worthless is settled at nothing.
+                    price=pricing.value(contract, close, volatility, Decimal(0))
+                    if final
+                    else self._price(contract, profile, close, session.close),
+                    currency=contract.quote_currency,
+                    underlying_price=close if final else None,
+                    data_source=models.DataSource.SYNTHETIC,
+                )
+            )
+        return found
 
     async def health(self) -> bool:
         return True

@@ -164,12 +164,26 @@ class FakeRecord:
         self.events: list[dict[str, Any]] = []
         self.fail = False
 
-    async def append(self, tenant_id: str, **event: Any) -> dict[str, Any]:
+    async def append(
+        self,
+        tenant_id: str,
+        *,
+        decision_id: str,
+        event_time: datetime,
+        events: Sequence[tuple[str, dict[str, Any]]],
+        idempotency_key: str,
+    ) -> list[dict[str, Any]]:
         if self.fail:
             raise Unavailable("the Passport is not answering")
-        event_hash = hashlib.sha256(repr(sorted(event.items())).encode()).hexdigest()
-        signed = {"tenant_id": tenant_id, **event, "event_hash": event_hash, "signature": "test"}
-        self.events.append(signed)
+        signed = []
+        for event_type, payload in events:
+            event = {
+                "decision_id": decision_id, "event_type": event_type, "event_time": event_time,
+                "payload": payload, "idempotency_key": idempotency_key,
+            }  # fmt: skip
+            event_hash = hashlib.sha256(repr(sorted(event.items())).encode()).hexdigest()
+            signed.append({"tenant_id": tenant_id, **event, "event_hash": event_hash, "signature": "test"})  # fmt: skip
+        self.events.extend(signed)
         return signed
 
     def of(self, decision_id: str) -> list[tuple[str, dict[str, Any]]]:

@@ -289,6 +289,8 @@ abstract final class Strings {
   static const passwordTooShort = 'Use at least 12 characters.';
   static const passwordAgain = 'Type the password again';
   static const passwordsDiffer = 'The two passwords do not match.';
+  static const noticeAgree = 'I have read this and agree';
+  static const acceptNoticeChanged = 'The text has changed since you read it. Please read it again.';
   static const createMyAccount = 'Create my account';
   static const acceptUnknown =
       'No answer came back, so your account may already be there. Try to sign in before you use the link again.';

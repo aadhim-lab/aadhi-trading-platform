@@ -22,7 +22,13 @@ from aadhi_sdk.ids import new_id
 from aadhi_passport import access, chain, exports, projection, rules
 from aadhi_passport.keys import KeyRing
 from aadhi_passport.signer import Signer
-from aadhi_passport.store import IdempotencyMismatch, PassportStore, StoredExport, StoreUnavailable
+from aadhi_passport.store import (
+    BuildEvent,
+    IdempotencyMismatch,
+    PassportStore,
+    StoredExport,
+    StoreUnavailable,
+)
 from aadhi_passport.verifier import verify_manifest
 
 __all__ = ["PRODUCER", "PassportService"]
@@ -98,17 +104,53 @@ class PassportService:
     async def append(
         self, principal: Principal, body: models.PassportEventAppend, idempotency_key: str
     ) -> Event:
+        return (await self._append(principal, body, [body], idempotency_key))[0]
+
+    async def append_batch(
+        self, principal: Principal, body: models.PassportEventBatchAppend, idempotency_key: str
+    ) -> dict[str, Any]:
+        """Several events of one decision: all are signed and stored, or none."""
+        if len({event.decision_id for event in body.events}) != 1:
+            raise ApiError.validation("The events of one request belong to one decision.")
+        events = await self._append(principal, body, body.events, idempotency_key)
+        return {"events": events, "simulated": True}
+
+    async def _append(
+        self,
+        principal: Principal,
+        request: models.PassportEventAppend | models.PassportEventBatchAppend,
+        bodies: Sequence[models.PassportEventAppend],
+        idempotency_key: str,
+    ) -> list[Event]:
         if not access.services_of(principal):
             raise ApiError.forbidden("Only a platform service may record Passport events.")
         signer = self._require_signer()
-        payload = dict(body.payload)
         try:
-            request_hash = sha256_hex(body.model_dump(mode="json"))
-            hashed_payload = chain.payload_hash(payload)
+            request_hash = sha256_hex(request.model_dump(mode="json"))
+            builds = [self._builder(principal, signer, body) for body in bodies]
         except (TypeError, ValueError) as exc:
             raise ApiError.validation(
                 f"The payload cannot be signed: {exc}. Send amounts as decimal strings."
             ) from None
+        try:
+            return await self._store.append_all(
+                principal.tenant_id,
+                bodies[0].decision_id,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                builds=builds,
+            )
+        except IdempotencyMismatch:
+            raise ApiError.idempotency_conflict() from None
+        except StoreUnavailable:
+            # Fail closed: nothing was stored, so nothing was signed as far as anyone can tell.
+            raise ApiError.dependency_unavailable("The Passport store") from None
+
+    def _builder(
+        self, principal: Principal, signer: Signer, body: models.PassportEventAppend
+    ) -> BuildEvent:
+        payload = dict(body.payload)
+        hashed_payload = chain.payload_hash(payload)
 
         def build(existing: Sequence[Event]) -> tuple[Event, dict[str, Any]]:
             now = self._clock()
@@ -161,19 +203,7 @@ class PassportService:
             )
             return event, envelope.to_wire()
 
-        try:
-            return await self._store.append(
-                principal.tenant_id,
-                body.decision_id,
-                idempotency_key=idempotency_key,
-                request_hash=request_hash,
-                build=build,
-            )
-        except IdempotencyMismatch:
-            raise ApiError.idempotency_conflict() from None
-        except StoreUnavailable:
-            # Fail closed: nothing was stored, so nothing was signed as far as anyone can tell.
-            raise ApiError.dependency_unavailable("The Passport store") from None
+        return build
 
     # -- model changes ---------------------------------------------------------------
 
@@ -225,13 +255,14 @@ class PassportService:
             return event, envelope.to_wire()
 
         try:
-            return await self._store.append(
+            events = await self._store.append_all(
                 principal.tenant_id,
                 body.record_id,
                 idempotency_key=idempotency_key,
                 request_hash=request_hash,
-                build=build,
+                builds=[build],
             )
+            return events[0]
         except IdempotencyMismatch:
             raise ApiError.idempotency_conflict() from None
         except StoreUnavailable:
@@ -310,6 +341,7 @@ class PassportService:
             raise ApiError.dependency_unavailable("The Passport store") from None
         now = self._clock()
         manifest = signer.sign_manifest(decision_id, events, now)
+        notice = projection.sharing_notice(events)
         export_id = new_id("export")
         files: dict[str, bytes] = {}
         failure: str | None = None
@@ -317,13 +349,14 @@ class PassportService:
             # The manifest is always made: the other formats are copies of it.
             files["JSON_MANIFEST"] = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
             if "CSV" in wanted:
-                files["CSV"] = exports.render_csv(events)
+                files["CSV"] = exports.render_csv(events, notice)
             if "PDF" in wanted:
                 files["PDF"] = exports.render_pdf(
                     projection.build_passport(events),
                     manifest,
                     product_name=str(self._brand.get("product_name") or ""),
                     legal_notice=str(self._brand.get("legal_notice") or ""),
+                    sharing_notice=notice,
                 )
         except Exception:
             # A rendering fault fails this export only. It touches no event and blocks nothing.
@@ -339,6 +372,8 @@ class PassportService:
             "created_at": chain.wire_time(now),
             "created_by": principal.subject,
             "failure_reason": failure,
+            # Every file of this export holds the record's figures, whatever its format.
+            "sharing_notice": notice,
         }
         export = StoredExport(
             tenant_id=principal.tenant_id,
@@ -385,7 +420,8 @@ class PassportService:
 
     async def export_file(
         self, principal: Principal, export_id: str, export_format: str
-    ) -> tuple[bytes, str]:
+    ) -> tuple[bytes, str, str | None]:
+        """The file, its media type, and the sharing notice of the record it was made from."""
         export = await self._export(principal, export_id)
         view = self._export_view(export)
         if view["status"] == "EXPIRED":
@@ -398,4 +434,8 @@ class PassportService:
             "passport export downloaded",
             extra={"fields": {"export_id": export_id, "format": export_format}},
         )
-        return export.files[export_format], export.media_types[export_format]
+        return (
+            export.files[export_format],
+            export.media_types[export_format],
+            export.record.get("sharing_notice"),
+        )

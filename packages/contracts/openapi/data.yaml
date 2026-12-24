@@ -59,6 +59,19 @@ paths:
         - { name: adjustment, in: query, required: false, schema: { $ref: '#/components/schemas/PriceAdjustmentMode' } }
       responses:
         '200': { description: Candles., content: { application/json: { schema: { $ref: '#/components/schemas/CandlePage' } } } }
+  /v1/markets/instruments/{instrument_id}/settlement-prices:
+    get:
+      operationId: listSettlementPrices
+      summary: The prices a future or option was settled at, day by day and at expiry.
+      description: "One price for every completed session of the contract between the two dates, oldest first. DAILY is the closing price of the session, at which an open future is marked. FINAL is the value the contract ended at on its expiry day, worked out from the closing price of the underlying; it can be zero for an option that expired worthless, and no day follows it. An instrument that is not a future or option, or one whose prices this service cannot state, has no items. The prices of the simulated exchange are generated."
+      x-phase: beta
+      x-req: [V3-02.03, V3-02.04]
+      parameters:
+        - { name: instrument_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: from, in: query, required: true, description: First trading date., schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, description: "Last trading date. At most 400 days after the first.", schema: { type: string, format: date } }
+      responses:
+        '200': { description: Settlement prices., content: { application/json: { schema: { $ref: '#/components/schemas/SettlementPriceList' } } } }
   /v1/markets/connectors:
     get:
       operationId: listConnectors
@@ -509,6 +522,26 @@ components:
         low: { $ref: '#/components/schemas/DecimalString' }
         close: { $ref: '#/components/schemas/DecimalString' }
         volume: { $ref: '#/components/schemas/DecimalString' }
+    SettlementPrice:
+      type: object
+      required: [instrument_id, trading_date, settled_at, kind, price, currency, data_source]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        trading_date: { type: string, format: date, description: "The session, in the time zone of the exchange." }
+        settled_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: The close of that session. }
+        kind: { type: string, enum: [DAILY, FINAL], description: 'DAILY: the closing price of a session before expiry. FINAL: what the contract ended at on its expiry day.' }
+        price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: "Per unit of the underlying, in the quote currency. Zero for an option that expired worthless." }
+        currency: { $ref: '#/components/schemas/Currency' }
+        underlying_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The closing price of the underlying that a FINAL price was worked out from. }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+    SettlementPriceList:
+      type: object
+      required: [instrument_id, data_source, simulated, items]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
+        items: { type: array, items: { $ref: '#/components/schemas/SettlementPrice' } }
     CandlePage:
       type: object
       required: [instrument_id, interval, data_source, items]

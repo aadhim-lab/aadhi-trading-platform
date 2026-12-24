@@ -10,6 +10,7 @@ import '../widgets/account_chooser.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/day_row.dart';
 import '../widgets/failure_view.dart';
+import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
 
 /// Files of an account's trades, gains and ledger. The server makes them; the phone hands
@@ -255,6 +256,7 @@ class _ReportsState extends State<_Reports> {
           Text(account),
           Text('${Strings.reportPeriod(report.from, report.to)}, ${Strings.reportLines(report.rowCount)}'),
           Text(Strings.moment(report.createdAt), style: small),
+          SharingNotice(report.sharingNotice),
           if (kept != null) Text(Strings.keptUntil(kept), style: small),
           if (ready && report.downloadUrl != null)
             Align(

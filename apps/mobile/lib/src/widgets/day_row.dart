@@ -41,15 +41,25 @@ class DayRow extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Row(
+  Widget build(BuildContext context) => Wrap(
+    // With large text the buttons go below the label.
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
     children: [
-      Expanded(child: Text(label)),
-      if (clearable && value != null)
-        TextButton(onPressed: onChanged == null ? null : () => onChanged!(null), child: const Text(Strings.clearDay)),
-      OutlinedButton(
-        key: ValueKey(label),
-        onPressed: onChanged == null ? null : () => _pick(context),
-        child: Text(value == null ? Strings.anyDay : Strings.day(value!)),
+      Text(label),
+      Wrap(
+        children: [
+          if (clearable && value != null)
+            TextButton(
+              onPressed: onChanged == null ? null : () => onChanged!(null),
+              child: const Text(Strings.clearDay),
+            ),
+          OutlinedButton(
+            key: ValueKey(label),
+            onPressed: onChanged == null ? null : () => _pick(context),
+            child: Text(value == null ? Strings.anyDay : Strings.day(value!)),
+          ),
+        ],
       ),
     ],
   );

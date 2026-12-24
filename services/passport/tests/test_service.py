@@ -571,10 +571,10 @@ class BrokenStore(InMemoryPassportStore):
             raise StoreUnavailable
         return await super().events(tenant_id, decision_id)
 
-    async def append(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    async def append_all(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         if self.broken:
             raise StoreUnavailable
-        return await super().append(*args, **kwargs)
+        return await super().append_all(*args, **kwargs)
 
 
 def test_when_the_store_fails_nothing_is_signed_and_the_answer_is_no(make_world: Any) -> None:
@@ -594,6 +594,41 @@ def test_when_the_store_fails_nothing_is_signed_and_the_answer_is_no(make_world:
     chain = get(world, f"/v1/decisions/{decision_id}/timeline").json()["events"]
     assert len(chain) == 1, "the failed append left nothing behind"
     world.must_append(decision_id, "DECISION_MADE", NO_TRADE)
+
+
+def test_events_sent_together_follow_the_same_rules_and_are_all_kept_or_none(world: Any) -> None:
+    """The risk service records its decision and the final decision this way."""
+    decision_id, _ = world.admitted()
+
+    def event(event_type: str, payload: dict[str, Any], decision: str = decision_id) -> dict[str, Any]:  # fmt: skip
+        return {"decision_id": decision, "event_type": event_type, "event_time": world.clock.now.isoformat(), "payload": payload}  # fmt: skip
+
+    def send(events: list[dict[str, Any]], *, token: str = "risk", key: str | None = None) -> Any:
+        headers = world.headers(token) | {"Idempotency-Key": key or world.key()}
+        return world.client.post(
+            "/internal/v1/passport/event-batches", json={"events": events}, headers=headers
+        )
+
+    def chain() -> list[Any]:
+        return get(world, f"/v1/decisions/{decision_id}/timeline").json()["events"]  # type: ignore[no-any-return]
+
+    risk = event("RISK_DECIDED", world.risk())
+    final = event("DECISION_MADE", {"decision_code": "APPROVED", "reason_codes": ["OK"], "decided_by": "risk"})  # fmt: skip
+    # An approval before its risk decision, somebody else's part, two decisions, none at all.
+    early = send([final, risk])
+    assert (early.status_code, early.json()["code"]) == (422, "RISK_REJECTED")
+    assert send([risk, final], token="trader").status_code == 403
+    assert send([risk, final | {"decision_id": new_id("decision")}]).status_code == 422
+    assert send([]).status_code == 422
+    assert len(chain()) == 1, "a refused request leaves nothing behind, not even its first event"
+
+    signed = send([risk, final], key="both-at-once-0001")
+    assert signed.status_code == 201, signed.text
+    assert signed.json()["simulated"] is True
+    assert [e["sequence"] for e in signed.json()["events"]] == [1, 2]
+    assert send([risk, final], key="both-at-once-0001").json() == signed.json()
+    assert send([risk], key="both-at-once-0001").status_code == 409
+    assert [e["event_type"] for e in chain()] == ["CANDIDATE_ADMITTED", "RISK_DECIDED", "DECISION_MADE"]  # fmt: skip
 
 
 def test_without_a_signing_key_the_service_refuses_to_sign(make_world: Any) -> None:
@@ -707,7 +742,11 @@ def test_an_export_is_a_signed_manifest_anyone_can_verify(world: Any) -> None:
     csv_file = get(world, export["download_urls"]["CSV"])
     assert csv_file.headers["content-type"].startswith("text/csv")
     rows = csv_file.text.strip().split("\r\n")
-    assert len(rows) == 7 and rows[0].startswith("sequence,event_type,event_time,knowledge_time")
+    assert len(rows) == 7 and rows[0].startswith(
+        "sharing_notice,sequence,event_type,event_time,knowledge_time"
+    )
+    # Nothing here is worked out from restricted prices, so no copy carries a notice.
+    assert all(row.startswith(",") for row in rows[1:]) and export["sharing_notice"] is None
     assert all(event["event_hash"] in csv_file.text for event in manifest["events"])
 
     pdf = get(world, export["download_urls"]["PDF"])
@@ -792,7 +831,7 @@ def test_a_spreadsheet_never_runs_an_exported_cell() -> None:
         "signature": "-abc", "payload": {"note": "=1+1"}, "simulated": True, "previous_hash": None,
     }  # fmt: skip
     row = exports.render_csv([event]).decode().split("\r\n")[1]
-    assert row.startswith("0,'=cmd(),'+1,'@x,")
+    assert row.startswith(",0,'=cmd(),'+1,'@x,")
     assert ",'-abc,true," in row and ",," in row
 
 

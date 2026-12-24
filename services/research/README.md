@@ -161,6 +161,25 @@ backtest cost models are separate for now and should become one when the TCA ser
 All beta operations of the contract are served. `make conformance` shows the Phase 2
 operations still to build.
 
+## Prices that are not for sharing
+
+Some providers let us use their prices but not show them, or anything worked out from them,
+to third parties (CoinDCX is one). The market data service says which, with a `price_source`
+(provider, venue, data_source, sharing) on what it serves. One rule, `aadhi_sdk.sharing`,
+reads a record and words the line its copies must carry:
+
+    Contains figures derived from CoinDCX prices. Not for sharing.
+
+It fails closed: a source is open only if it says so or is generated or the user's own
+history. A restricted source without a usable name gives "exchange prices".
+
+When VORO prices a candidate against the market data service and the quote is not open to
+share, it asks that service whose price it is and writes `price_sources` and `sharing_notice`
+into the candidate, inside what is hashed and signed. What a submitter says about the source
+is replaced. If the source cannot be learned, no record is made. A candidate on open prices
+has neither field, so earlier records replay to the same hash. `sharing_notice` is also on
+the evidence answer.
+
 ## Run
 
 ```

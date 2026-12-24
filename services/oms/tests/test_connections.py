@@ -48,7 +48,7 @@ class Other:
                 self.tokens.append(fields["authorization"].removeprefix("bearer "))
                 if self.silent:
                     break
-                body = json.dumps({"signature": "s", "event_hash": "h"}).encode()
+                body = json.dumps(SIGNED | {"events": [SIGNED]}).encode()
                 writer.write(b"HTTP/1.1 201 Created\r\ncontent-type: application/json\r\n")
                 writer.write(f"content-length: {len(body)}\r\n\r\n".encode() + body)
         except asyncio.IncompleteReadError:
@@ -68,11 +68,13 @@ async def other() -> AsyncIterator[Other]:
 
 
 EVENT: dict[str, Any] = {"decision_id": "d", "event_type": "FILL", "payload": {}}
+BATCH: dict[str, Any] = {"decision_id": "d", "events": [("RISK_DECIDED", {})]}
+SIGNED = {"decision_id": "d", "event_type": "RISK_DECIDED", "signature": "s", "event_hash": "h"}
 
 
 def as_risk(address: str) -> Any:
     port = risk_ports.HttpDecisionRecord(address, Tokens())  # type: ignore[arg-type]
-    return port, lambda now: port.append("t", **EVENT, event_time=now, idempotency_key="k")
+    return port, lambda now: port.append("t", **BATCH, event_time=now, idempotency_key="k")
 
 
 def as_order_manager(address: str) -> Any:

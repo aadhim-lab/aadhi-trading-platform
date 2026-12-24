@@ -10,6 +10,7 @@ import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
+import '../widgets/form_parts.dart';
 import '../widgets/price_history.dart';
 import 'corporate_actions.dart';
 import 'emergency_stop.dart';
@@ -191,11 +192,12 @@ class InstrumentCard extends StatelessWidget {
     final quote = this.quote;
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: ListTile(
+      child: FigureTile(
         onTap: onTap,
         title: Text(instrument.symbol),
         subtitle: Text([?instrument.name, instrument.venue, Strings.assetClass(instrument.assetClass)].join(' · ')),
-        trailing: Column(
+        figures: Column(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
@@ -223,8 +225,8 @@ class PriceSourceLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (stale) ...[
           Icon(Icons.schedule, size: 12, color: SemanticColors.of(context).warning),
@@ -309,10 +311,10 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
     final instrument = _instrument;
     final quote = _quote;
     final currency = quote?.currency ?? instrument.quoteCurrency;
-    Widget row(String label, String value) => ListTile(
+    Widget row(String label, String value) => FigureTile(
       dense: true,
       title: Text(label),
-      trailing: Text(
+      figures: Text(
         value,
         style: theme.textTheme.bodyMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
       ),

@@ -24,6 +24,7 @@ __all__ = [
     "StoreUnavailable",
     "StoredExport",
     "UnavailableStore",
+    "build_in_order",
 ]
 
 Event = dict[str, Any]
@@ -53,6 +54,22 @@ class StoredExport:
     media_types: dict[str, str] = field(default_factory=dict)
 
 
+def build_in_order(
+    chain: Sequence[Event], builds: Sequence[BuildEvent]
+) -> list[tuple[Event, dict[str, Any]]]:
+    """Every new event with its envelope, each built on the chain that ends with the one before."""
+    if not builds:
+        raise ValueError("there is no event to append")
+    so_far, built = list(chain), []
+    for build in builds:
+        event, envelope = build(tuple(so_far))
+        if event["sequence"] != len(so_far):
+            raise RuntimeError("an event must take the next sequence number")
+        so_far.append(event)
+        built.append((event, envelope))
+    return built
+
+
 class PassportStore(Protocol):
     async def ping(self) -> bool: ...
 
@@ -60,20 +77,20 @@ class PassportStore(Protocol):
         """The chain of one decision in order. Empty when the tenant has no such decision."""
         ...
 
-    async def append(
+    async def append_all(
         self,
         tenant_id: str,
         decision_id: str,
         *,
         idempotency_key: str,
         request_hash: str,
-        build: BuildEvent,
-    ) -> Event:
-        """Append one event atomically.
+        builds: Sequence[BuildEvent],
+    ) -> list[Event]:
+        """Append events to one decision, in order: all of them are stored, or none.
 
-        ``build`` receives the current chain and returns the signed event and its bus
-        envelope; both are stored together or not at all. A repeat of the same key and
-        request returns the event stored the first time without calling ``build``.
+        Each of ``builds`` receives the chain so far, with the events before it, and returns
+        the signed event and its bus envelope. A repeat of the same key and request returns
+        the events stored the first time without calling them.
         """
         ...
 
@@ -98,7 +115,7 @@ class InMemoryPassportStore:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._chains: dict[tuple[str, str], list[Event]] = {}
-        self._appends: dict[tuple[str, str], tuple[str, Event]] = {}
+        self._appends: dict[tuple[str, str], tuple[str, list[Event]]] = {}
         self._outbox: list[tuple[str, dict[str, Any]]] = []
         self._exports: dict[tuple[str, str], StoredExport] = {}
         self._export_keys: dict[tuple[str, str], tuple[str, str]] = {}
@@ -109,29 +126,28 @@ class InMemoryPassportStore:
     async def events(self, tenant_id: str, decision_id: str) -> list[Event]:
         return list(self._chains.get((tenant_id, decision_id), ()))
 
-    async def append(
+    async def append_all(
         self,
         tenant_id: str,
         decision_id: str,
         *,
         idempotency_key: str,
         request_hash: str,
-        build: BuildEvent,
-    ) -> Event:
+        builds: Sequence[BuildEvent],
+    ) -> list[Event]:
         async with self._lock:
             seen = self._appends.get((tenant_id, idempotency_key))
             if seen is not None:
                 if seen[0] != request_hash:
                     raise IdempotencyMismatch
-                return seen[1]
+                return list(seen[1])
             chain = self._chains.get((tenant_id, decision_id), [])
-            event, envelope = build(tuple(chain))
-            if event["sequence"] != len(chain):
-                raise RuntimeError("an event must take the next sequence number")
-            self._chains[(tenant_id, decision_id)] = [*chain, event]
-            self._appends[(tenant_id, idempotency_key)] = (request_hash, event)
-            self._outbox.append((tenant_id, envelope))
-            return event
+            built = build_in_order(chain, builds)
+            events = [event for event, _ in built]
+            self._chains[(tenant_id, decision_id)] = [*chain, *events]
+            self._appends[(tenant_id, idempotency_key)] = (request_hash, events)
+            self._outbox.extend((tenant_id, envelope) for _, envelope in built)
+            return events
 
     async def outbox(self, tenant_id: str) -> list[dict[str, Any]]:
         return [envelope for owner, envelope in self._outbox if owner == tenant_id]
@@ -174,15 +190,15 @@ class UnavailableStore:
     async def events(self, tenant_id: str, decision_id: str) -> list[Event]:
         raise StoreUnavailable
 
-    async def append(
+    async def append_all(
         self,
         tenant_id: str,
         decision_id: str,
         *,
         idempotency_key: str,
         request_hash: str,
-        build: BuildEvent,
-    ) -> Event:
+        builds: Sequence[BuildEvent],
+    ) -> list[Event]:
         raise StoreUnavailable
 
     async def outbox(self, tenant_id: str) -> list[dict[str, Any]]:

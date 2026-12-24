@@ -32,11 +32,12 @@ def build_router(service: ReplayService) -> APIRouter:
         responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}},
     )
     async def download_replay_report(replay_id: str, principal: CurrentPrincipal) -> Response:
-        content = await service.report(principal, replay_id)
+        content, restricted = await service.report(principal, replay_id)
+        name = f"replay-{replay_id}{'-NOT-FOR-SHARING' if restricted else ''}.csv"
         return Response(
             content,
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="replay-{replay_id}.csv"'},
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
         )
 
     return router

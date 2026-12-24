@@ -71,6 +71,7 @@ async def test_every_request_that_names_a_mode_or_venue_refuses_a_live_one(
         "applyAlertEvents",
         "appendModelChangeRecord",  # the venue it names is the one whose cost model changes
         "appendPassportEvent",
+        "appendPassportEventBatch",
         "applyLedgerEvents",
         "applyTcaEvents",
         "verifyPassportManifest",

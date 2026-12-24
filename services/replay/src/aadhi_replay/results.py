@@ -10,7 +10,8 @@ things, not one list with a flag:
 - HYPOTHETICAL is what the replay worked out. It did not happen.
 
 Each carries its kind, the fixed words to show beside it, and ``simulated``. ``render_csv``
-writes the same three as rows of a report, with the kind and the words on every row.
+writes the same three as rows of a report, with the kind and the words on every row, and
+the sharing notice first on every row when the record's prices are not for sharing.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ _FIGURES: Final = ("gross_edge", "net_edge", "conservative_net_edge")
 _AFTERWARDS: Final = ("ORDER_STATE", "FILL", "RECONCILED")
 _RECONCILIATION: Final = frozenset({"RECONCILED", "EXCEPTION"})
 REPORT_COLUMNS: Final = (
-    "replay_id", "decision_id", "replay_status", "result_kind", "label", "basis", "available",
+    "sharing_notice", "replay_id", "decision_id", "replay_status", "result_kind", "label", "basis", "available",
     "absence_reason", "decision_code", *_FIGURES, "order_refs", "order_state", "fill_refs",
     "reconciliation_status", "outcome_ref", "statement", "simulated",
 )  # fmt: skip
@@ -193,6 +194,8 @@ def render_csv(job: Mapping[str, Any]) -> bytes:
             "decision_id": job["decision_id"],
             "replay_status": job["status"],
             "result_kind": lane["kind"],
+            # On every row, and first, so no row can be passed on without it.
+            "sharing_notice": job.get("sharing_notice"),
         }
         writer.writerow([_cell(row.get(column)) for column in REPORT_COLUMNS])
     return out.getvalue().encode("utf-8")

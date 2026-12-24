@@ -141,10 +141,20 @@ class Backend {
     });
   }
 
-  /// Sets the name and password of an invited person. They sign in next.
-  Future<api.User> acceptInvitation({required String token, required String name, required String password}) => _call(
-    () =>
-        _control.acceptInvitation(api.InvitationAccept(invitationToken: token, displayName: name, password: password)),
+  /// What an invited person reads and agrees to first. Needs no sign-in.
+  Future<api.BetaNotice> betaNotice() => _call(_control.getBetaNotice);
+
+  /// Sets the name and password of an invited person, who agreed to this version of the
+  /// notice. They sign in next.
+  Future<api.User> acceptInvitation({
+    required String token,
+    required String name,
+    required String password,
+    required int noticeVersion,
+  }) => _call(
+    () => _control.acceptInvitation(
+      api.InvitationAccept(invitationToken: token, displayName: name, password: password, noticeVersion: noticeVersion),
+    ),
   );
 
   // Proving who is there. A 401 from these means a wrong code or password, which looks the
