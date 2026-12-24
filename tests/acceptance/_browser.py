@@ -215,6 +215,22 @@ async def _work(platform: Platform) -> None:
 
 
 @asynccontextmanager
+async def serving_api(platform: Platform) -> AsyncIterator[str]:
+    """The address of the API, without the web app, for a program outside this process."""
+    [port] = free_ports(1)
+    hub = platform.apps["control"].state.stream
+    async with _serving(_Gateway(platform), port):
+        await hub.start()
+        work = asyncio.create_task(_work(platform))
+        try:
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+            await hub.stop()
+
+
+@asynccontextmanager
 async def site(platform: Platform, server_js: Path) -> AsyncIterator[Site]:
     gateway, web, front = free_ports(3)
     node = shutil.which("node")
