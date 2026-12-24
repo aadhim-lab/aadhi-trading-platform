@@ -54,3 +54,15 @@ scenarios:
     proves: "A halt, a lost service, a restart or a revoked mandate never makes a bot order more, and only a person starts it again"
     evidence: automated
     due: beta
+  - id: AT-17.13
+    proves: "After a halt every signed-in client of a person is told the same stop, the same orders and the same refusal"
+    evidence: automated
+    due: beta
+  - id: AT-17.14
+    proves: "An order sent again after a lost connection, from the same or another client, makes no second order"
+    evidence: automated
+    due: beta
+  - id: AT-17.15
+    proves: "An order with an unknown outcome is unknown to every client and is never sent to the venue again"
+    evidence: automated
+    due: beta
