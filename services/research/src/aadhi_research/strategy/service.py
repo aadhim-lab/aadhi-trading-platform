@@ -357,7 +357,13 @@ class StrategyService:
     async def version(
         self, principal: Principal, strategy_version_id: str
     ) -> tuple[models.Strategy, models.StrategyVersion, StrategySpec]:
-        found = await self._store.find_version(principal.tenant_id, strategy_version_id)
+        return await self.version_of(principal.tenant_id, strategy_version_id)
+
+    async def version_of(
+        self, tenant_id: str, strategy_version_id: str
+    ) -> tuple[models.Strategy, models.StrategyVersion, StrategySpec]:
+        """A version by its tenant, for code inside this service that acts for nobody."""
+        found = await self._store.find_version(tenant_id, strategy_version_id)
         if found is None:
             raise ApiError.not_found("Strategy version")
         strategy, version = found
