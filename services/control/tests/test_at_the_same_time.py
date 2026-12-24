@@ -36,7 +36,8 @@ def test_a_change_that_waits_for_the_audit_trail_holds_up_nobody_who_has_it(
     try:
         with psycopg.connect(world.database.admin_dsn) as conn:
             conn.execute(
-                "SELECT 1 FROM control.audit_heads WHERE tenant_id = %s FOR UPDATE", [admin.tenant_id]
+                "SELECT 1 FROM control.audit_heads WHERE tenant_id = %s FOR UPDATE",
+                [admin.tenant_id],
             )
             asking.start()
             waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%audit_heads%' AND datname = current_database()"
