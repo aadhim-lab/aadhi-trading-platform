@@ -264,6 +264,16 @@ def test_the_live_connection_reaches_its_service_and_its_ticket_is_not_logged(
     assert "ticket=hidden" in text and ticket not in text
 
 
+def test_an_invitation_is_not_logged(edge: Edge) -> None:
+    page = "/accept-invitation?token=inv1.ten_x.inv_x.part-of-a-tester"
+    assert edge.call(edge.web, "GET", page)[0] == 200
+    assert edge.call(edge.web, "GET", "/after-it", {"Referer": f"http://127.0.0.1{page}"})[0] == 200
+    deadline = time.monotonic() + 10
+    while "/after-it" not in (text := edge.log.read_text()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert "/after-it" in text and "token=hidden" in text and "part-of-a-tester" not in text
+
+
 def test_what_a_client_says_about_itself_is_not_passed_on(edge: Edge) -> None:
     forged = {
         "X-Forwarded-For": "203.0.113.9",

@@ -25,6 +25,13 @@ AADHI_RELEASE="$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2)"
 export AADHI_DOMAIN AADHI_RELEASE
 if [ "$1" = invite-testers ]; then
   shift
+  # A new invitation replaces an earlier one that nobody has used, so only the newest link works.
+  for email in "$@"; do
+    compose exec -T postgres psql -v ON_ERROR_STOP=1 -q -U aadhi_admin -d aadhi_quant -v email="$email" <<'SQL'
+UPDATE control.invitations SET status = 'REVOKED'
+WHERE email = lower(:'email') AND status = 'PENDING' AND notice_required;
+SQL
+  done
   set -- invite-testers --web "https://$AADHI_DOMAIN" "$@"
 fi
 compose exec -T control python -m aadhi_control.cli "$@"

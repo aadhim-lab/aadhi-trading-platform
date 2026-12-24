@@ -64,10 +64,14 @@
 	}
 	log {
 		# A ticket for the live connection works once and for 30 seconds. Still not logged.
+		# The token of an invitation is good for seven days, until it is used.
 		format filter {
 			request>uri query {
 				replace ticket hidden
+				replace token hidden
 			}
+			# The address of the page before this one can carry the same token.
+			request>headers>Referer delete
 		}
 	}
 	header {

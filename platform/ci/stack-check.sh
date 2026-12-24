@@ -173,6 +173,10 @@ say "TESTERS"
 "$AADHI_REPO/platform/server/operator.sh" invite-testers first@example.com second@example.com \
   > /tmp/testers.txt
 [ "$(grep -c "accept-invitation?token=inv1" /tmp/testers.txt)" -eq 2 ] || die "two links were expected"
+# Invited again: only the newest link works.
+"$AADHI_REPO/platform/server/operator.sh" invite-testers First@example.com > /tmp/testers.txt
+[ "$(echo "SELECT count(*) FROM control.invitations WHERE email = 'first@example.com' AND status = 'PENDING'" \
+  | admin_sql | grep -cx ' *1')" -eq 1 ] || die "the earlier invitation still works"
 rm /tmp/testers.txt
 echo second@example.com | AADHI_REMOVE_WAIT=1 "$AADHI_REPO/platform/server/remove-person.sh" second@example.com
 AADHI_REMOVE_WAIT=1 "$AADHI_REPO/platform/server/remove-person.sh" --again
