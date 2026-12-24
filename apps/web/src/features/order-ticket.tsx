@@ -40,6 +40,80 @@ interface Review {
   at: number;
 }
 
+/**
+ * The one way an order leaves this app: preview, a person's confirmation, then the order
+ * under its own ID. When no answer comes back it is looked up, never entered again.
+ */
+export function useOrderReview({ account, onPlaced, onRefused }: { account: Account; onPlaced: (orderId: string, request: OrderRequest) => void; onRefused?: () => void }) {
+  const [review, setReview] = useState<Review | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<OrderRequest | null>(null);
+  const preview = usePreviewOrder();
+  const submit = useSubmitOrder();
+
+  function look(request: OrderRequest) {
+    preview.mutate(request, {
+      onSuccess: (data) => setReview({ request, preview: data, at: Date.now() }),
+    });
+  }
+
+  function finished(orderId: string, request: OrderRequest) {
+    submit.reset();
+    setReview(null);
+    setUnconfirmed(null);
+    onPlaced(orderId, request);
+  }
+
+  function place(request: OrderRequest) {
+    submit.mutate(request, {
+      onSuccess: (order) => finished(order.order_id, request),
+      onError(error) {
+        setReview(null);
+        if (outcomeUnknown(error)) {
+          setUnconfirmed(request);
+        } else {
+          // Refused outright: no order exists, so trying again is a new order.
+          setUnconfirmed(null);
+          onRefused?.();
+        }
+      },
+    });
+  }
+
+  return {
+    start(request: OrderRequest) {
+      submit.reset();
+      look(request);
+    },
+    checking: preview.isPending && !review,
+    error: review ? null : (preview.error ?? submit.error),
+    /** Shown in place of everything else until it is known whether the order exists. */
+    unconfirmed: unconfirmed ? (
+      <Unconfirmed
+        request={unconfirmed}
+        sending={submit.isPending}
+        onFound={(orderId) => finished(orderId, unconfirmed)}
+        onSendAgain={() => place(unconfirmed)}
+      />
+    ) : null,
+    dialog: (
+      <Dialog open={review !== null} onClose={() => setReview(null)} title="Review your order">
+        {review ? (
+          <ReviewOrder
+            review={review}
+            account={account}
+            checking={preview.isPending}
+            sending={submit.isPending}
+            error={preview.error}
+            onCheckAgain={() => look(review.request)}
+            onPlace={() => place(review.request)}
+            onBack={() => setReview(null)}
+          />
+        ) : null}
+      </Dialog>
+    ),
+  };
+}
+
 export function OrderTicket({
   account,
   initialInstrument,
@@ -56,16 +130,21 @@ export function OrderTicket({
   const [limitPrice, setLimitPrice] = useState("");
   const [stopPrice, setStopPrice] = useState("");
   const [timeInForce, setTimeInForce] = useState<Schemas["TimeInForce"]>("DAY");
-  const [review, setReview] = useState<Review | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState<OrderRequest | null>(null);
 
   const instrument = useInstrument(instrumentId ?? "");
   const rules = instrumentId ? instrument.data : undefined;
-  const preview = usePreviewOrder();
-  const submit = useSubmitOrder();
   // One ID per order the person means to place. Sending the same terms again keeps the ID,
   // so the order manager can only find the first order, never make a second.
   const { keyFor, reset } = useIdempotencyKey();
+  const order = useOrderReview({
+    account,
+    onPlaced(orderId) {
+      reset();
+      setQuantity("");
+      onOpenOrder(orderId);
+    },
+    onRefused: reset,
+  });
 
   const problemOf = (text: string, step: string | undefined, unit: string): string | undefined => {
     const value = plainDecimal(text);
@@ -87,12 +166,6 @@ export function OrderTicket({
     !limitError &&
     !stopError;
 
-  function look(request: OrderRequest) {
-    preview.mutate(request, {
-      onSuccess: (data) => setReview({ request, preview: data, at: Date.now() }),
-    });
-  }
-
   function openReview(event: FormEvent) {
     event.preventDefault();
     if (!ready || !instrumentId) return;
@@ -107,46 +180,10 @@ export function OrderTicket({
       ...(hasStop(type) ? { stop_price: plainDecimal(stopPrice) } : {}),
       time_in_force: timeInForce,
     };
-    submit.reset();
-    look({ ...terms, client_order_id: keyFor(terms) });
+    order.start({ ...terms, client_order_id: keyFor(terms) });
   }
 
-  function finished(orderId: string) {
-    reset();
-    submit.reset();
-    setReview(null);
-    setUnconfirmed(null);
-    setQuantity("");
-    onOpenOrder(orderId);
-  }
-
-  function place(request: OrderRequest) {
-    submit.mutate(request, {
-      onSuccess: (order) => finished(order.order_id),
-      onError(error) {
-        if (outcomeUnknown(error)) {
-          setReview(null);
-          setUnconfirmed(request);
-        } else {
-          // Refused outright: no order exists, so trying again is a new order.
-          reset();
-          setReview(null);
-          setUnconfirmed(null);
-        }
-      },
-    });
-  }
-
-  if (unconfirmed) {
-    return (
-      <Unconfirmed
-        request={unconfirmed}
-        sending={submit.isPending}
-        onFound={finished}
-        onSendAgain={() => place(unconfirmed)}
-      />
-    );
-  }
+  if (order.unconfirmed) return order.unconfirmed;
 
   return (
     <>
@@ -227,26 +264,13 @@ export function OrderTicket({
             </option>
           ))}
         </SelectField>
-        {review ? null : <FormError error={preview.error ?? submit.error} />}
-        <Button type="submit" variant="primary" className="w-full" busy={preview.isPending && !review} disabled={!ready}>
+        <FormError error={order.error} />
+        <Button type="submit" variant="primary" className="w-full" busy={order.checking} disabled={!ready}>
           Review order
         </Button>
         <p className="text-xs text-fg-muted">Nothing is sent until you confirm on the next step.</p>
       </form>
-      <Dialog open={review !== null} onClose={() => setReview(null)} title="Review your order">
-        {review ? (
-          <ReviewOrder
-            review={review}
-            account={account}
-            checking={preview.isPending}
-            sending={submit.isPending}
-            error={preview.error}
-            onCheckAgain={() => look(review.request)}
-            onPlace={() => place(review.request)}
-            onBack={() => setReview(null)}
-          />
-        ) : null}
-      </Dialog>
+      {order.dialog}
     </>
   );
 }

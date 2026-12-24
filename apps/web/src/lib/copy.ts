@@ -512,6 +512,13 @@ export const USAGE_METER: Record<Schemas["UsageMeter"], string> = {
   IMPORTS: "Files imported",
 };
 
+export const REBALANCE_ACTION: Record<Schemas["RebalanceLine"]["action"], string> = {
+  BUY: "Buy",
+  SELL: "Sell",
+  NONE: "Nothing to do",
+  BLOCKED: "Not possible now",
+};
+
 export const EVALUATION_STATUS: Record<Schemas["ExperimentResult"]["status"], string> = {
   REGISTERED: "Waiting to start",
   RUNNING: "Running",
