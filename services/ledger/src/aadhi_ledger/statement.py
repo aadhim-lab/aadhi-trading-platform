@@ -58,6 +58,11 @@ def _text(value: Decimal) -> str:
     return to_wire(value.normalize())
 
 
+def _plain(value: Decimal) -> Decimal:
+    """The same number without trailing zeros and without an exponent."""
+    return Decimal(_text(value))
+
+
 def _break(kind: str, detail: str, **fields: Any) -> dict[str, Any]:
     return {
         "kind": kind, "instrument_id": None, "venue_execution_id": None, "trade_id": None,
@@ -280,7 +285,7 @@ def outside(statement: models.VenueStatement, breaks: Sequence[Mapping[str, Any]
                 )
             )  # fmt: skip
         elif b["kind"] == "CASH_DIFFERS" and trades_agree:
-            change = Decimal(b["statement"]) - Decimal(b["ledger"])
+            change = _plain(Decimal(b["statement"]) - Decimal(b["ledger"]))
             kind = "DEPOSIT" if change > 0 else "WITHDRAWAL"
             currency = b["field"]
             found.append(
@@ -294,7 +299,7 @@ def outside(statement: models.VenueStatement, breaks: Sequence[Mapping[str, Any]
                 )
             )  # fmt: skip
         elif b["kind"] == "POSITION_DIFFERS" and trades_agree:
-            change = Decimal(b["statement"]) - Decimal(b["ledger"])
+            change = _plain(Decimal(b["statement"]) - Decimal(b["ledger"]))
             found.append(
                 Outside(
                     key=f"HOLDING_CHANGE|{statement.venue}|{b['instrument_id']}|{end}|{_text(change)}",

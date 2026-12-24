@@ -45,6 +45,7 @@ from aadhi_ledger.store import (
     ActionRecord,
     AdjustmentRecord,
     BookingRef,
+    ExternalRecord,
     InboxRow,
     LedgerStore,
     LotRecord,
@@ -931,6 +932,7 @@ class LedgerService:
             account = await tx.get_account(account_id)
             cases = await tx.open_cases(account_id)
             balances = await tx.balances(account_id)
+            statement = await tx.list_statements(account_id, before=None, limit=1)
         base = account.base_currency if account else DEFAULT_BASE_CURRENCY
         positions = await self._priced(records, authorization)
         now = self._clock()
@@ -998,6 +1000,10 @@ class LedgerService:
                 absences[name] = worst
         kind = account.kind if account else None
         paper = kind == "PAPER" or any(r.simulated for r in records)
+        differed = bool(statement) and statement[0].result.status.value == "EXCEPTION"
+        reconciliation_status = (
+            "EXCEPTION" if cases or differed else "RECONCILED" if statement else "NOT_APPLICABLE"
+        )
         return models.Portfolio.model_validate(
             {
                 "account_id": account_id, "base_currency": base,
@@ -1005,7 +1011,7 @@ class LedgerService:
                 "equity": _money(equity, base), "gross_exposure": _money(gross, base),
                 "net_exposure": _money(value, base), "realized_pnl": _money(realized, base),
                 "unrealized_pnl": _money(unrealized, base), "fees_paid": _money(fees, base),
-                "reconciliation_status": "EXCEPTION" if cases else "NOT_APPLICABLE",
+                "reconciliation_status": reconciliation_status,
                 "positions_value": _money(value, base) if valued else None,
                 "positions_cost": _money(cost, base), "net_pnl": _money(net, base),
                 "open_positions": open_count,
@@ -1182,19 +1188,27 @@ class LedgerService:
                 cash = found or None
             in_period = [r for r in counted if r.executed_at >= given.period_start]
             compared = statements.compare(given, statements.Books(in_period, held, cash))
+            simulated = (
+                given.origin is models.StatementOrigin.SIMULATED
+                or account.kind == "PAPER"
+                or any(r.simulated for r in in_period)
+            )
+            result_id = new_id("reconciliation")
+            have = {statements.execution_id(r) for r in counted}
+            outside_ids, cases = await self._outside(
+                tx, account_id, given, compared, have, result_id, simulated, now
+            )
             result = models.StatementReconciliation.model_validate(
                 {
-                    "statement_reconciliation_id": new_id("reconciliation"),
+                    "statement_reconciliation_id": result_id,
                     "account_id": account_id, "venue": given.venue, "origin": given.origin,
                     "period_start": given.period_start, "period_end": given.period_end,
                     "statement_sha256": sha256_hex(wire),
                     "status": "EXCEPTION" if compared.breaks else "RECONCILED",
                     "compared": compared.compared, "statement_trades": len(given.trades),
                     "ledger_trades": len(in_period), "matched_trades": compared.matched,
-                    "breaks": compared.breaks, "reconciled_at": now,
-                    "simulated": given.origin is models.StatementOrigin.SIMULATED
-                    or account.kind == "PAPER"
-                    or any(r.simulated for r in in_period),
+                    "breaks": compared.breaks, "external_activity_ids": outside_ids,
+                    "reconciled_at": now, "simulated": simulated,
                 }
             )  # fmt: skip
             await tx.add_statement(
@@ -1206,7 +1220,108 @@ class LedgerService:
                     statement=wire,
                 )
             )
+            first = await tx.reserve_sequences(account_id, len(cases))
+            await tx.add_events(
+                [
+                    new_event(
+                        topics.RECONCILE_EXCEPTION_V1, case, producer=PRODUCER,
+                        tenant_id=principal.tenant_id, correlation_id=result_id,
+                        sequence=first + n, event_time=now, simulated=simulated,
+                    )
+                    for n, case in enumerate(cases)
+                ]
+            )  # fmt: skip
         return result
+
+    @staticmethod
+    async def _outside(
+        tx: Tx, account_id: str, given: models.VenueStatement, compared: statements.Comparison,
+        have: set[str | None], result_id: str, simulated: bool, now: datetime,
+    ) -> tuple[list[str], list[models.ReconciliationCase]]:  # fmt: skip
+        """Record the activity outside the platform that this statement shows, once each,
+        and close what an agreeing statement has now cleared. Returns the items this
+        statement shows and the cases opened for the new ones."""
+        found = statements.outside(given, compared.breaks)
+        ids: list[str] = []
+        cases: list[models.ReconciliationCase] = []
+        for one in found:
+            known = await tx.external_by_key(account_id, one.key)
+            if known is not None and known.item.status is models.ExternalActivityStatus.OPEN:
+                ids.append(known.item.external_activity_id)
+                continue
+            item_id = known.item.external_activity_id if known else new_id("external_activity")
+            case = models.ReconciliationCase.model_validate(
+                {
+                    "case_id": new_id("reconciliation_case"), "account_id": account_id,
+                    "kind": one.case_kind, "status": "OPEN", "external_activity_id": item_id,
+                    "detail": one.detail, "opened_at": now,
+                }
+            )  # fmt: skip
+            item = models.ExternalActivity.model_validate(
+                {
+                    "external_activity_id": item_id, "account_id": account_id,
+                    "kind": one.kind, "venue": given.venue, "status": "OPEN",
+                    "statement_reconciliation_id": result_id, "case_id": case.case_id,
+                    "instrument_id": one.instrument_id,
+                    "venue_execution_id": one.venue_execution_id, "side": one.side,
+                    "quantity": one.quantity, "price": one.price, "amount": one.amount,
+                    "occurred_at": one.occurred_at, "as_of": given.period_end,
+                    "detected_at": now, "detail": one.detail, "simulated": simulated,
+                }
+            )  # fmt: skip
+            await tx.add_case(case)
+            await tx.put_external(ExternalRecord(item=item, key=one.key))
+            ids.append(item_id)
+            cases.append(case)
+
+        shown = {one.key for one in found}
+        differs = {(b["kind"], b["instrument_id"] or b["field"]) for b in compared.breaks}
+        kinds = models.ExternalActivityKind
+        for record in await tx.list_external(account_id, status="OPEN", before=None, limit=None):
+            item = record.item
+            if item.venue != given.venue or record.key in shown:
+                continue
+            if item.kind is kinds.TRADE:
+                cleared = item.venue_execution_id in have
+            elif item.as_of > given.period_end:
+                cleared = False
+            elif item.kind is kinds.HOLDING_CHANGE:
+                cleared = (
+                    "POSITIONS" in compared.compared
+                    and ("POSITION_DIFFERS", item.instrument_id) not in differs
+                )
+            else:
+                assert item.amount is not None
+                cleared = (
+                    "CASH" in compared.compared
+                    and ("CASH_DIFFERS", item.amount.currency) not in differs
+                )
+            if cleared:
+                await tx.put_external(
+                    ExternalRecord(
+                        item=item.model_copy(
+                            update={
+                                "status": models.ExternalActivityStatus.RESOLVED,
+                                "resolved_at": now,
+                            }
+                        ),
+                        key=record.key,
+                    )
+                )
+                await tx.resolve_case(item.case_id)
+        return ids, cases
+
+    async def external_activity(
+        self, principal: Principal, account_id: str, *, status: str | None,
+        cursor: str | None, limit: int,
+    ) -> models.ExternalActivityPage:  # fmt: skip
+        self._may_read(principal, account_id)
+        async with self._store.transaction(principal.tenant_id) as tx:
+            rows = await tx.list_external(account_id, status=status, before=cursor, limit=limit + 1)
+        page = [r.item for r in rows[:limit]]
+        return models.ExternalActivityPage(
+            items=page, next_cursor=page[-1].external_activity_id if len(rows) > limit else None
+        )
 
     async def statement_reconciliation(
         self, principal: Principal, account_id: str, statement_reconciliation_id: str
