@@ -129,7 +129,10 @@ async def test_every_decision_of_a_busy_workspace_has_a_complete_verifiable_reco
     recorded = {
         decision
         for (decision,) in platform.sql(
-            "SELECT DISTINCT decision_id FROM passport.passport_events WHERE tenant_id = %s",
+            # The signed record of a governed model change is kept in a chain of its own.
+            # It is not a decision, and its steps are checked in the model changes walk.
+            "SELECT DISTINCT decision_id FROM passport.passport_events "
+            "WHERE tenant_id = %s AND event_type <> 'MODEL_CHANGE'",
             [ws.tenant_id],
         )
     }

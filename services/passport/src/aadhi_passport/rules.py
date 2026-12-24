@@ -15,7 +15,16 @@ from aadhi_sdk import safety
 from aadhi_sdk.errors import ApiError
 from pydantic import ValidationError
 
-__all__ = ["CLOCK_SKEW", "FINAL_DECISIONS", "check_append", "effective_payloads", "parse_time"]
+__all__ = [
+    "CLOCK_SKEW",
+    "FINAL_DECISIONS",
+    "MODEL_CHANGE",
+    "check_append",
+    "check_model_change",
+    "effective_payloads",
+    "is_model_change",
+    "parse_time",
+]
 
 T = models.PassportEventType
 D = models.DecisionCode
@@ -24,6 +33,17 @@ CLOCK_SKEW: Final = timedelta(seconds=5)
 FINAL_DECISIONS: Final = frozenset({D.APPROVED, D.NO_TRADE, D.REJECTED, D.EXPIRED})
 _DECIDABLE: Final = FINAL_DECISIONS | {D.REVIEW}
 _NOT_CORRECTABLE: Final = frozenset({T.CANDIDATE_ADMITTED, T.DECISION_MADE, T.CORRECTION})
+MODEL_CHANGE: Final = "MODEL_CHANGE"
+"""The event type of a step in the record of a governed model change. Such a record is a
+chain of its own: it is not a Passport event type and never part of a decision's chain."""
+# What may follow what in the record of a governed model change. Nothing follows a
+# rejection or a rollback.
+_MODEL_CHANGE_NEXT: Final = {
+    "PROPOSED": frozenset({"PROMOTED", "REJECTED"}),
+    "PROMOTED": frozenset({"COMPLETED", "ROLLED_BACK"}),
+    "COMPLETED": frozenset({"ROLLED_BACK"}),
+}
+_MODEL_CHANGE_FIXED: Final = ("model_change_id", "model", "venue_id", "from_version", "to_version")
 
 PAYLOAD_MODELS: Final[dict[models.PassportEventType, type[ContractModel]]] = {
     T.CANDIDATE_ADMITTED: models.OpportunityCandidate,
@@ -95,6 +115,49 @@ def _check_candidate(tenant_id: str, decision_id: str, payload: Mapping[str, Any
         raise ApiError.live_trading_disabled("A candidate must be marked simulated.")
 
 
+def is_model_change(chain: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether this chain is the record of a governed model change, not a trading decision."""
+    return bool(chain) and chain[0]["event_type"] == MODEL_CHANGE
+
+
+def check_model_change(
+    *,
+    payload: Mapping[str, Any],
+    event_time: datetime,
+    now: datetime,
+    chain: Sequence[Mapping[str, Any]],
+) -> None:
+    """Raise ``ApiError`` unless this step may be signed and appended to the record.
+
+    A model change is proposed by one person and promoted by another, step by step, and
+    its record never shares a chain with a trading decision."""
+    if event_time > now + CLOCK_SKEW:
+        raise ApiError.validation("event_time is later than the time the event was received.")
+    if chain and not is_model_change(chain):
+        raise ApiError.conflict(
+            "A model change and a trading decision are never recorded in one chain."
+        )
+    if payload.get("simulated") is not True:
+        raise ApiError.live_trading_disabled("A model change must be marked simulated.")
+    action = str(payload["action"])
+    if not chain:
+        if action != "PROPOSED":
+            raise ApiError.not_found("Model change")
+        if payload["from_version"] == payload["to_version"]:
+            raise ApiError.validation("A model change must name a different version.")
+        return
+    first, last = chain[0]["payload"], chain[-1]["payload"]
+    if any(payload.get(name) != first.get(name) for name in _MODEL_CHANGE_FIXED):
+        raise ApiError.conflict("The step names a different model change.")
+    if action not in _MODEL_CHANGE_NEXT.get(str(last["action"]), frozenset()):
+        raise ApiError.conflict(f"{action} cannot follow {last['action']}.")
+    if action == "PROMOTED":
+        if payload.get("actor") == first.get("actor"):
+            raise ApiError.conflict("The person who proposed a model change cannot promote it.")
+        if payload.get("canary_percent") is None:
+            raise ApiError.validation("A promotion names the share of its canary.")
+
+
 def _check_approval(chain: Sequence[Mapping[str, Any]], now: datetime) -> None:
     """An approval is signed only over evidence that is complete and still current."""
     candidate = _latest(chain, T.CANDIDATE_ADMITTED) or {}
@@ -135,6 +198,10 @@ def check_append(
     if (event_type is T.CORRECTION) != (supersedes_sequence is not None):
         raise ApiError.validation(
             "supersedes_sequence is required for a correction and refused otherwise."
+        )
+    if is_model_change(chain):
+        raise ApiError.conflict(
+            "A model change and a trading decision are never recorded in one chain."
         )
     if not chain:
         if event_type is not T.CANDIDATE_ADMITTED:

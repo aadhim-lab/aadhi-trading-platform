@@ -10,6 +10,7 @@ from typing import Any, Final, Protocol
 
 import httpx
 from aadhi_contracts import models
+from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import is_valid_id
 
 __all__ = [
@@ -59,6 +60,9 @@ class UnconfiguredPassport:
     async def append(self, tenant_id: str, **_: Any) -> dict[str, Any]:
         raise PassportUnavailable("the Passport service is not configured")
 
+    async def append_model_change(self, tenant_id: str, **_: Any) -> dict[str, Any]:
+        raise PassportUnavailable("the Passport service is not configured")
+
 
 class HttpPassportPort:
     """Calls ``POST /internal/v1/passport/events`` with this service's own token."""
@@ -98,6 +102,41 @@ class HttpPassportPort:
         signed: dict[str, Any] = response.json()
         if not signed.get("signature") or signed.get("decision_id") != decision_id:
             raise PassportUnavailable("the Passport service did not return a signed event")
+        return signed
+
+    async def append_model_change(
+        self,
+        tenant_id: str,
+        *,
+        record_id: str,
+        event_time: datetime,
+        payload: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Have one step of a governed model change signed into its own record
+        (``POST /internal/v1/passport/model-changes``). Returns the signed step or raises
+        ``PassportUnavailable``; a step the Passport service refuses is an ``ApiError``."""
+        try:
+            token = await self._token_for_tenant(tenant_id)
+            response = await self._client.post(
+                "/internal/v1/passport/model-changes",
+                json={
+                    "record_id": record_id,
+                    "event_time": event_time.isoformat().replace("+00:00", "Z"),
+                    "payload": payload,
+                },
+                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": idempotency_key},
+            )
+        except httpx.HTTPError as exc:
+            raise PassportUnavailable(type(exc).__name__) from exc
+        if response.status_code in (409, 422):
+            # The Passport service enforces the order of steps and the second person too.
+            raise ApiError.conflict("The Passport service refused this step of the model change.")
+        if response.status_code != 201:
+            raise PassportUnavailable(f"the Passport service answered {response.status_code}")
+        signed: dict[str, Any] = response.json()
+        if not signed.get("signature") or signed.get("decision_id") != record_id:
+            raise PassportUnavailable("the Passport service did not return a signed step")
         return signed
 
 

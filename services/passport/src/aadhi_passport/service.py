@@ -29,6 +29,7 @@ __all__ = ["PRODUCER", "PassportService"]
 
 PRODUCER: Final = "passport"
 TOPIC: Final = "passport.event/v1"
+MODEL_CHANGE_TOPIC: Final = "passport.model_change/v1"
 EXPORT_TTL: Final = timedelta(hours=24)
 _OVERSIGHT: Final = frozenset(
     {models.Role.RISK_OFFICER, models.Role.COMPLIANCE_OFFICER, models.Role.TENANT_ADMIN}
@@ -78,6 +79,10 @@ class PassportService:
         if not events:
             # Also the answer for another tenant's decision: its existence is not revealed.
             raise ApiError.not_found("Decision")
+        if rules.is_model_change(events):
+            # The record of a model change is not a decision: it is read with its own
+            # operation, and here it does not exist.
+            raise ApiError.not_found("Decision")
         account = projection.account_of(events)
         allowed = (
             principal.actor_type == "SERVICE"
@@ -107,6 +112,10 @@ class PassportService:
 
         def build(existing: Sequence[Event]) -> tuple[Event, dict[str, Any]]:
             now = self._clock()
+            if rules.is_model_change(existing):
+                raise ApiError.conflict(
+                    "A model change and a trading decision are never recorded in one chain."
+                )
             access.check_writer(
                 principal, body.event_type, payload, body.supersedes_sequence, existing
             )
@@ -165,6 +174,86 @@ class PassportService:
         except StoreUnavailable:
             # Fail closed: nothing was stored, so nothing was signed as far as anyone can tell.
             raise ApiError.dependency_unavailable("The Passport store") from None
+
+    # -- model changes ---------------------------------------------------------------
+
+    async def append_model_change(
+        self, principal: Principal, body: models.ModelChangeRecordAppend, idempotency_key: str
+    ) -> Event:
+        """Sign one step of a governed model change into its own record. The research
+        service is the only writer; the steps and their order are checked in ``rules``."""
+        if "research" not in access.services_of(principal):
+            raise ApiError.forbidden("Only the research service records a model change.")
+        signer = self._require_signer()
+        payload = body.payload.model_dump(mode="json")
+        request_hash = sha256_hex(body.model_dump(mode="json"))
+
+        def build(existing: Sequence[Event]) -> tuple[Event, dict[str, Any]]:
+            now = self._clock()
+            rules.check_model_change(
+                payload=payload, event_time=body.event_time, now=now, chain=existing
+            )
+            event = signer.sign_event(
+                {
+                    "decision_id": body.record_id,
+                    "tenant_id": principal.tenant_id,
+                    "sequence": len(existing),
+                    "event_type": rules.MODEL_CHANGE,
+                    "event_time": chain.wire_time(body.event_time),
+                    "knowledge_time": chain.wire_time(now),
+                    "payload": payload,
+                    "payload_hash": chain.payload_hash(payload),
+                    "previous_hash": existing[-1]["event_hash"] if existing else None,
+                    "supersedes_sequence": None,
+                    "schema_version": chain.EVENT_SCHEMA_VERSION,
+                    "simulated": True,
+                }
+            )
+            model = models.ModelChangeRecordEvent.model_validate(event)
+            if model.to_wire() != event:
+                raise RuntimeError("the signed step does not survive a round trip")
+            envelope = new_event(
+                MODEL_CHANGE_TOPIC,
+                model,
+                producer=PRODUCER,
+                correlation_id=body.record_id,
+                sequence=model.sequence,
+                tenant_id=principal.tenant_id,
+                event_time=now,
+                simulated=True,
+            )
+            return event, envelope.to_wire()
+
+        try:
+            return await self._store.append(
+                principal.tenant_id,
+                body.record_id,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                build=build,
+            )
+        except IdempotencyMismatch:
+            raise ApiError.idempotency_conflict() from None
+        except StoreUnavailable:
+            raise ApiError.dependency_unavailable("The Passport store") from None
+
+    async def model_change_record(self, principal: Principal, record_id: str) -> dict[str, Any]:
+        try:
+            events = await self._store.events(principal.tenant_id, record_id)
+        except StoreUnavailable:
+            raise ApiError.dependency_unavailable("The Passport store") from None
+        if not rules.is_model_change(events):
+            # Also the answer for another tenant's record and for a trading decision.
+            raise ApiError.not_found("Model change record")
+        if not (principal.actor_type == "SERVICE" or principal.has_any_role(_OVERSIGHT)):
+            raise ApiError.forbidden("This record is for risk and compliance oversight.")
+        return {
+            "record_id": record_id,
+            "events": [dict(event) for event in events],
+            # Nothing follows a rejection or a rollback.
+            "complete": events[-1]["payload"]["action"] in ("REJECTED", "ROLLED_BACK"),
+            "simulated": True,
+        }
 
     # -- read ------------------------------------------------------------------------
 

@@ -112,3 +112,15 @@ make contracts
 uv run uvicorn aadhi_passport.main:app --reload --port 8000
 uv run pytest services/passport   # runs on memory and on a throwaway PostgreSQL
 ```
+
+## Model changes
+
+A governed change of a pricing model (proposed, promoted to a canary, completed, rejected
+or rolled back; see the research service) has a signed, hash-chained record of its own.
+The research service appends each step with `POST /internal/v1/passport/model-changes`,
+and risk, compliance and the administrator read it with
+`GET /v1/model-change-records/{record_id}`. A step is hashed and signed exactly as a
+Passport event is, so the published keys verify it. The steps must follow in order, the
+person who proposed a change cannot promote it, and no step is ever corrected. Such a
+record never holds a trading event and a decision's chain never holds a step; to the
+decision operations (Passport, timeline, export) the record does not exist.
