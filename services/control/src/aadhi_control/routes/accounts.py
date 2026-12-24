@@ -144,7 +144,10 @@ async def create_account(
         replay = await idempotency.begin(conn, caller.tenant_id, key, "createAccount", body)
         if replay is not None:
             return replay.response()
-        await conn.execute("SELECT 1 FROM tenants FOR UPDATE")
+        # One new account at a time. FOR NO KEY UPDATE, not FOR UPDATE: every insert for this
+        # workspace looks at this row through its foreign key, and one that already holds the
+        # audit trail would wait for us while we wait for the audit trail.
+        await conn.execute("SELECT 1 FROM tenants FOR NO KEY UPDATE")
         existing = await (
             await conn.execute(
                 "SELECT count(*) AS n, bool_or(lower(name) = lower(%s)) AS taken FROM accounts",

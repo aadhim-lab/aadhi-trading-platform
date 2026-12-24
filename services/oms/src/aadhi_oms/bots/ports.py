@@ -10,7 +10,7 @@ from typing import Any, Protocol
 from aadhi_contracts import models
 from aadhi_contracts.base import ContractModel
 
-from aadhi_oms.orders.ports import Refused, Unavailable, _Client
+from aadhi_oms.orders.ports import Refused, ServiceClient, Unavailable
 
 __all__ = ["HttpPrices", "HttpSignals", "HttpStrategies", "PricePort", "SignalPort", "StrategyPort"]
 
@@ -52,7 +52,7 @@ class SignalPort(Protocol):
         ...
 
 
-class HttpStrategies(_Client):
+class HttpStrategies(ServiceClient):
     """Research service: ``GET /v1/strategy-versions/{id}``."""
 
     async def version(self, tenant_id: str, strategy_version_id: str) -> models.StrategyVersionDetail | None:  # fmt: skip
@@ -65,7 +65,7 @@ class HttpStrategies(_Client):
         return _parse(models.StrategyVersionDetail, body)
 
 
-class HttpSignals(_Client):
+class HttpSignals(ServiceClient):
     """Research service: ``POST /internal/v1/signals``. The answer is for a person to read
     under Opportunities. The bot never waits for it and never acts on it."""
 
@@ -79,7 +79,7 @@ class HttpSignals(_Client):
         return True
 
 
-class HttpPrices(_Client):
+class HttpPrices(ServiceClient):
     """Data service: instruments and candles."""
 
     async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:

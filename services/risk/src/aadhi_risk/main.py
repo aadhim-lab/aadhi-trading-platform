@@ -68,11 +68,7 @@ def create_app(risk: Risk | None = None) -> FastAPI:
             # Loss limits are watched between orders, so prices alone can reach one.
             monitor.attach_monitor(app, state)
 
-    async def close_database() -> None:
-        if state.database is not None:
-            await state.database.close()
-
-    app.router.on_shutdown.append(close_database)
+    app.router.on_shutdown.append(state.close)
     return app
 
 

@@ -10,7 +10,7 @@ from typing import Protocol
 import httpx
 from aadhi_contracts import models
 
-from aadhi_oms.orders.ports import Refused, Unavailable, _Client, _parse
+from aadhi_oms.orders.ports import Refused, ServiceClient, Unavailable, _parse
 
 __all__ = ["Books", "HttpBooks", "HttpMandates", "HttpTerms", "InstrumentTerms", "Mandates"]
 
@@ -27,7 +27,7 @@ class InstrumentTerms(Protocol):
     async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None: ...
 
 
-class HttpMandates(_Client):
+class HttpMandates(ServiceClient):
     """Risk service: the mandates of one account, read with ``listMandates``."""
 
     async def mandate(self, tenant_id: str, account_id: str, mandate_id: str) -> models.Mandate | None:  # fmt: skip
@@ -82,7 +82,7 @@ class HttpBooks:
         return held
 
 
-class HttpTerms(_Client):
+class HttpTerms(ServiceClient):
     """Data service: the terms of one instrument."""
 
     async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:

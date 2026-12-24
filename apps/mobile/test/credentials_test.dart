@@ -72,6 +72,7 @@ void main() {
         'invitation_token': FakeServer.invitation,
         'display_name': 'Asha Rao',
         'password': chosen,
+        'notice_version': null,
       });
       expect(find.text(Strings.accountReady('Asha Rao')), findsOneWidget);
       await press(tester, Strings.signIn);

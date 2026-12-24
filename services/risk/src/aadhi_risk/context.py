@@ -39,6 +39,7 @@ from aadhi_risk.ports import (
     HttpPortfolioView,
     MarketView,
     PortfolioView,
+    ServiceClient,
 )
 from aadhi_risk.signing import HaltSigner
 
@@ -153,6 +154,14 @@ class Risk:
         if self.database is None:
             raise ApiError.dependency_unavailable("The database")
         return self.database
+
+    async def close(self) -> None:
+        """Let go of the connections to the other services and to the database."""
+        for port in (self.market, self.portfolio, self.record, self.audit):
+            if isinstance(port, ServiceClient):
+                await port.close()
+        if self.database is not None:
+            await self.database.close()
 
     async def ready(self) -> bool:
         if self.database is None or self.signer is None:
