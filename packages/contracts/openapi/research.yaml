@@ -265,6 +265,20 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ModelChangeTransition' } } } }
       responses:
         '200': { description: The change after the step., content: { application/json: { schema: { $ref: '#/components/schemas/ModelChange' } } } }
+  /v1/arbitrage/estimates:
+    post:
+      operationId: estimateArbitrage
+      summary: Estimate buying one instrument and selling another at the quotes served now, after costs, with the size that can be done and how often a leg has fallen short.
+      description: >-
+        An estimate only. It places and reserves nothing, and no bot acts on it. Quotes are read with the
+        caller's own market data access. The size is cut to what is shown at the touch and to the balances
+        the caller states. Costs come from the same schedules VORO prices with. The failed-leg likelihood
+        comes from the workspace's own executed orders and is left out when there are fewer than 30.
+      x-phase: beta
+      x-req: [V3-09.06]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ArbitrageEstimateRequest' } } } }
+      responses:
+        '200': { description: 'The estimate, or the reasons there is none.', content: { application/json: { schema: { $ref: '#/components/schemas/ArbitrageEstimate' } } } }
   /internal/v1/signals:
     post:
       operationId: submitSignal
@@ -989,6 +1003,71 @@ components:
       required: [items, simulated]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/ModelChange' } }
+        simulated: { type: boolean }
+    ArbitrageEstimateRequest:
+      type: object
+      required: [buy_instrument_id, sell_instrument_id, quantity]
+      additionalProperties: false
+      properties:
+        buy_instrument_id: { $ref: '#/components/schemas/Id' }
+        sell_instrument_id: { $ref: '#/components/schemas/Id' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        buy_cash: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Cash the caller says is free where the buying leg trades. It is the caller''s statement and is not checked.' }
+        sell_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'Quantity the caller says is held where the selling leg trades. Not checked.' }
+    ArbitrageFillShortfall:
+      type: object
+      description: 'How often the workspace''s executed orders on this leg''s venue, instrument class and currency filled less than was intended over the last 30 days.'
+      required: [observations, simulated]
+      properties:
+        observations: { type: integer }
+        likelihood: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        low: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Lower end of its 90% range. }
+        high: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        reason: { type: string, nullable: true, enum: [NOT_ENOUGH_DATA, null] }
+        simulated: { type: boolean, description: True when every order counted was a simulated fill. }
+    ArbitrageLeg:
+      type: object
+      required: [side, instrument_id, data_source, fill_shortfall]
+      properties:
+        side: { $ref: '#/components/schemas/Side' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        venue_id: { type: string, nullable: true, description: 'Where the leg is costed: its own market when that has a schedule, the simulated venue for a simulated instrument, otherwise null.' }
+        price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The ask of the buying leg or the bid of the selling leg. }
+        size_at_touch: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        quote_as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        stale: { type: boolean, nullable: true }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        fee_schedule_version: { type: string, nullable: true }
+        cost_basis: { type: string, nullable: true, description: Where the rates come from. }
+        costs: { allOf: [{ $ref: '#/components/schemas/CostBreakdown' }], nullable: true, description: 'One way, for the executable quantity.' }
+        fill_shortfall: { $ref: '#/components/schemas/ArbitrageFillShortfall' }
+    ArbitrageEstimate:
+      type: object
+      required: [rules_version, as_of, legs, currency, requested_quantity, limited_by, balance_source, executable, reasons, statement, simulated]
+      properties:
+        rules_version: { type: string }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        legs: { type: array, minItems: 2, maxItems: 2, items: { $ref: '#/components/schemas/ArbitrageLeg' } }
+        currency: { $ref: '#/components/schemas/Currency' }
+        requested_quantity: { $ref: '#/components/schemas/DecimalString' }
+        executable_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'The size asked, cut to the touch on both sides and to the stated balances.' }
+        limited_by: { type: array, items: { type: string, enum: [DEPTH_BUY, DEPTH_SELL, BUY_CASH, SELL_QUANTITY] } }
+        balance_source: { type: string, enum: [STATED_BY_CALLER, NOT_GIVEN] }
+        gross_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'Mid of the selling leg minus mid of the buying leg, for the executable quantity.' }
+        costs: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        net_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        failed_leg:
+          type: object
+          nullable: true
+          description: 'The chance that at least one leg fills short, treating the legs as independent. Null unless both legs have a likelihood.'
+          required: [likelihood, high, basis]
+          properties:
+            likelihood: { $ref: '#/components/schemas/DecimalString' }
+            high: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: From the upper end of each leg's range. }
+            basis: { type: string, enum: [INDEPENDENT_LEGS] }
+        executable: { type: boolean, description: 'True only when both legs are priced from current quotes, costed, and something is left after costs.' }
+        reasons: { type: array, items: { type: string, enum: [CURRENCY_MISMATCH, INSTRUMENT_MISMATCH, INELIGIBLE, INCOMPLETE_EVIDENCE, STALE_DATA, INSUFFICIENT_BALANCE, NO_FEE_SCHEDULE, COST_EXCEEDS_EDGE] } }
+        statement: { type: string }
         simulated: { type: boolean }
     SignalSubmission:
       type: object
