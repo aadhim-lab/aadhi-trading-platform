@@ -67,6 +67,18 @@ async def walk(ws: Workspace) -> None:
             await asyncio.sleep(0.05)
         assert seen["status"] in {"FAILED", "AWAITING_SIGN_OFF"}, seen
     await p.call("listEvaluations", who)
+    # A second version with another stop, set against the first for a reviewer.
+    changed = await p.call(
+        "createStrategyVersion", who, strategy_id=strategies[0],
+        json={"spec": {**spec, "risk": {"stop_loss_pct": "7.5"}}},
+    )  # fmt: skip
+    ws.own(changed["strategy_version_id"], account=False)
+    compared = await p.call(
+        "compareStrategyVersions", who, strategy_id=strategies[0],
+        params={"from_version_id": version["strategy_version_id"],
+                "to_version_id": changed["strategy_version_id"]},
+    )  # fmt: skip
+    assert compared["simulated"] is True and compared["changes"], compared
     for name in ("listStrategies", "listBacktests"):
         await p.call(name, who)
     await p.call("getStrategy", who, strategy_id=strategies[0])
@@ -90,6 +102,7 @@ WALK = Walk(
         "getBacktestTrades",
         "listEvaluations",
         "getEvaluation",
+        "compareStrategyVersions",
     },
     lacks={
         "createStrategy": R.RISK_OFFICER,
