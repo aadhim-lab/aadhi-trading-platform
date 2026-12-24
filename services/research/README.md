@@ -135,6 +135,15 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
 - **Jobs** (`backtest/service.py`): 202 then run; three waiting per tenant; every attempt
   kept and counted; `backtest.completed/v1` on finish. Prices come from the data service
   named by `AADHI_DATA_SERVICE_URL`, with the caller's token.
+- **Monitoring runs** (`BacktestService.monitor`): code inside this service can repeat a
+  finished backtest on the newest prices, with the same version, instruments, mode, folds,
+  seed, cost model and length of period, to see whether its result still holds. Nobody is
+  signed in then, so prices are read with the service's own token (`AADHI_CONTROL_URL`,
+  `AADHI_SERVICE_SECRET`); without that identity it refuses. A monitoring run is not a
+  backtest record: it is stored nowhere, publishes no event, is not counted as an attempt,
+  validates no version and is no evidence for an approval. It never reads locked held-out
+  data, and it refuses when the price history stopped more than a week before the newest
+  candle. There is no HTTP operation for it.
 
 - **Storage** (`strategy/pgstore.py`, `migrations/0003_strategy_backtest.sql`): strategies,
   versions, backtests, curves and idempotency keys in PostgreSQL under row-level security,
