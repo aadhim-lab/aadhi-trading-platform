@@ -77,6 +77,7 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/Limit' }
+        - { name: status, in: query, required: false, description: Only halts in this state. Left out for all of them., schema: { type: string, enum: [ACTIVE, RESUMED] } }
       responses:
         '200': { description: Halts., content: { application/json: { schema: { $ref: '#/components/schemas/HaltPage' } } } }
     post:
