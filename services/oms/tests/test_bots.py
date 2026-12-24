@@ -986,6 +986,9 @@ def test_a_bot_halted_by_the_kill_switch_is_still_halted_after_a_restart(world: 
 
 @pytest.mark.req("V3-04.12")
 def test_a_bot_on_one_minute_candles_of_a_market_open_all_day_reads_only_what_it_needs(world: BotWorld) -> None:  # fmt: skip
+    # Start with a new minute: if one ends while the long history is made, its newest candle is a
+    # minute older than the bot expects and the bot rightly reads once more.
+    world.h.clock.advance(seconds=60 - world.h.clock().second)
     world.history(*["100"] * (60 * 24 * 30))  # thirty days, every minute
     bot_id = world.started(DCA)["bot_id"]
     assert world.tick(bot_id) == "ORDERED"

@@ -18,6 +18,7 @@ dev = [
   "types-pyyaml>=6.0.12",
   "jsonschema>=4.23",
   "openapi-spec-validator>=0.7.1",
+  "playwright>=1.66.1",
 ]
 
 [tool.uv]

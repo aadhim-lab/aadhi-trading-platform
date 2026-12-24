@@ -48,6 +48,17 @@ network, the clock of the market and the simulated price feed are under the test
 | `organisation` | A workspace with an administrator, a risk officer and a portfolio manager with a funded paper account and limits |
 | `busy` | A workspace that has used every implemented operation once, with the requests kept in `sent` |
 
+## The web app in a browser
+
+The `site` fixture (`_browser.py`) builds the web app as its container image does, serves it
+against the services of `platform` and opens it in Chrome. `site.signed_in(person, path)`
+signs somebody in through the form and gives a Playwright page; `site.complaints` holds every
+script error and every script the content policy blocked, and should end empty. While it runs, the relays, the
+order worker and the price alerts run by themselves, as on the server. It needs `pnpm install`
+and Chrome or Chromium (`AADHI_CHROME` names one that is not on the path).
+
+## One file per service and area
+
 Nothing here is a shared list, so work on two services does not meet in one file:
 
 | Folder | One file per | Add one when |

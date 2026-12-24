@@ -37,3 +37,7 @@ scenarios:
     proves: "A crypto spot market trades around the clock at its own precision, while an exchange with hours is closed at the weekend"
     evidence: automated
     due: beta
+  - id: AT-03.09
+    proves: "A split, bonus issue or dividend a person records changes what was held before its ex-date and nothing else, only in their workspace, and removing it undoes it"
+    evidence: automated
+    due: beta
