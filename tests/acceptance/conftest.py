@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import os
 import shutil
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -19,10 +20,21 @@ from aadhi_sdk import testing
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from . import _browser
+from . import _browser, _phone
 from ._platform import Platform, Workspace, migrated, running
 
 SERVICES = sorted({operation.owner for operation in operations.OPERATIONS})
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Without Flutter on a developer's machine the tests that use the phone app are left out
+    of the run. The pipeline has Flutter and always runs them."""
+    if _phone.flutter() or os.environ.get("CI"):
+        return
+    left_out = [item for item in items if "phone" in getattr(item, "fixturenames", ())]
+    if left_out:
+        items[:] = [item for item in items if item not in left_out]
+        config.hook.pytest_deselected(items=left_out)
 
 
 @pytest.fixture(scope="session")
@@ -126,3 +138,10 @@ async def site(platform: Platform, web_app: Path) -> AsyncIterator[_browser.Site
     """The web app in a real browser, against the services of ``platform``."""
     async with _browser.site(platform, web_app) as opened:
         yield opened
+
+
+@pytest.fixture
+async def phone(site: _browser.Site) -> AsyncIterator[_phone.Phone]:
+    """The phone app, against the same services as the web app of ``site``."""
+    async with _phone.phone(site.platform, site.api) as started:
+        yield started

@@ -74,7 +74,7 @@ jobs:
   python:
     name: Python
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -97,6 +97,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: uv run python packages/contracts/scripts/generate.py ts
+      # AT-31 uses the phone app beside the web app (tests/acceptance/_phone.py).
+      - uses: ./.github/actions/phone-app
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
       - name: Lint and format
         run: make lint
       - name: Type check
@@ -133,22 +137,13 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
       - run: uv sync --all-packages --frozen
       - run: pnpm install --frozen-lockfile
-      - uses: ./.github/actions/openapi-generator
-      - run: uv run python packages/contracts/scripts/generate.py dart
+      - uses: ./.github/actions/phone-app
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
       - name: Run every phone test and record one result per test
         run: |
-          make -C apps/mobile brand
           mkdir -p .evidence
           cd apps/mobile
           flutter test --machine > ../../.evidence/mobile.json
@@ -165,7 +160,7 @@ jobs:
     # Every Python and web test, with one record per test. The report on them and on the phone
     # tests is the next job, so that the two run side by side.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -187,6 +182,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: uv run python packages/contracts/scripts/generate.py ts
+      # AT-31 uses the phone app beside the web app (tests/acceptance/_phone.py).
+      - uses: ./.github/actions/phone-app
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
       - name: Type check the evidence tool
         run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py tools/evidence/src
       - name: Run every Python test and record one result per test

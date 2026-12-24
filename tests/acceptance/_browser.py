@@ -81,6 +81,9 @@ class _Gateway:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope["path"].removeprefix("/api")
+        if scope["type"] == "websocket":  # the phone app connects here, the web app at the front
+            await self._platform.apps["control"]({**scope, "path": path}, receive, send)
+            return
         owner = next((who for route, who in self._routes if route.fullmatch(path)), None)
         if owner is None or owner in self._platform.down:
             await _answer(send, 503 if owner else 404)
@@ -159,8 +162,10 @@ async def _serving(app: Any, port: int) -> AsyncIterator[None]:
 class Site:
     """The running web app, and a browser to open it with."""
 
-    def __init__(self, platform: Platform, address: str, browser: Browser) -> None:
+    def __init__(self, platform: Platform, address: str, api: str, browser: Browser) -> None:
         self.platform, self.address, self._browser = platform, address, browser
+        self.api = api
+        """Where the phone app and other clients reach the same services."""
         self.contexts: list[BrowserContext] = []
         self.complaints: list[str] = []
         """What the browser reported as an error: a script that failed or was blocked."""
@@ -236,7 +241,9 @@ async def site(platform: Platform, server_js: Path) -> AsyncIterator[Site]:
                     browser = await playwright.chromium.launch(
                         executable_path=chrome(), args=["--no-sandbox"]
                     )
-                    opened = Site(platform, f"http://localhost:{front}", browser)
+                    opened = Site(
+                        platform, f"http://localhost:{front}", environment["AADHI_API_URL"], browser
+                    )
                     try:
                         yield opened
                     finally:

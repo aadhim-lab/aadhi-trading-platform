@@ -1,0 +1,25 @@
+# Everything needed to test the phone app: Flutter, the Dart contract client and the brand
+# files. Use it after `uv sync` and `pnpm install`. It runs no check itself.
+name: Phone app
+description: Install Flutter and prepare apps/mobile for its tests
+inputs:
+  flutter-version:
+    description: The Flutter version to install
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "21"
+    - uses: subosito/flutter-action@v2
+      with:
+        flutter-version: ${{ inputs.flutter-version }}
+        channel: stable
+        cache: true
+    - uses: ./.github/actions/openapi-generator
+    - shell: bash
+      run: |
+        uv run python packages/contracts/scripts/generate.py dart
+        make -C apps/mobile brand
