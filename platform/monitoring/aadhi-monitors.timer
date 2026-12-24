@@ -1,0 +1,9 @@
+[Unit]
+Description=Count what the monitoring of AADHI Quant AI watches
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
