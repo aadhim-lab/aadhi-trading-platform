@@ -1,4 +1,4 @@
-# 0044. A guided start chooses by fixed rules and approves nothing
+# 0047. A guided start chooses by fixed rules and approves nothing
 
 Status: Accepted
 

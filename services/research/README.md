@@ -277,7 +277,7 @@ order; bots keep to the bot-rules route. What a backtest showed is not a promise
 
 `POST /v1/guided-start/plans` takes an amount and the loss a person accepts, and optionally
 one market (`guided/`, rules `guided-start@1`,
-[ADR 0044](../../docs/adr/0044-guided-start-by-fixed-rules.md)). It answers at once with the
+[ADR 0047](../../docs/adr/0047-guided-start-by-fixed-rules.md)). It answers at once with the
 limits and the candidates, and tests them afterwards; `GET /v1/guided-start/plans/{id}`
 shows the state and, once every test has run, the outcome.
 
