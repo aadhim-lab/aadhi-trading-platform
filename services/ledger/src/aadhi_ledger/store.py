@@ -82,6 +82,9 @@ class TradeRecord(BaseModel):
     settlement_cycle: str | None = None
     settlement_basis: str | None = None
     holidays_considered: bool = False
+    price_source: str | None = None
+    """Code of the provider whose terms forbid passing on the figures of this instrument,
+    as the instrument's record said when the trade was written. None when there is none."""
 
 
 class LotRecord(BaseModel):
@@ -143,6 +146,7 @@ class PositionRecord(BaseModel):
     adjustments: list[AdjustmentRecord] = []
     dividends: DecimalStr = Decimal(0)
     next_action_at: datetime | None = None
+    price_source: str | None = None
     pending: list[PendingRecord] = []
     """Trades not settled when the position was booked. A reader leaves out those whose
     time has since come."""

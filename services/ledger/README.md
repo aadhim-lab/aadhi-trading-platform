@@ -121,6 +121,16 @@ Not built yet: exchange holidays in settlement dates, the optional same-day (T+0
 withdrawals beyond the paper opening balance, reading a real broker's statement file,
 PDF reports, publishing the outbox to the bus.
 
+**Figures that may not be passed on.** Some price providers allow their prices inside the
+workspace that receives them and forbid showing them, or anything worked out from them, to
+anyone else (decision record 0015; CoinDCX is the first). The market data service marks such
+an instrument `EXCHANGE_PUBLIC_INTERNAL`. The ledger keeps the provider's code on each trade
+and position of such an instrument (`price_source`), and every report file (CSV header line
+`# Sharing:`, JSON `sharing_notice`), report record, position and portfolio that contains
+such a figure carries the line "Contains figures derived from CoinDCX prices. Not for
+sharing." from `aadhi_sdk.sharing`. A report of a period with no such row carries no line.
+The line is a label; it does not stop a person copying a figure.
+
 ## Configuration
 
 | Variable | Meaning |

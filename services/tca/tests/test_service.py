@@ -16,6 +16,7 @@ from aadhi_tca.service import DENOMINATOR_POLICY, NOTICE
 from .conftest import (
     ACCOUNT,
     BTCUSDT,
+    DCXBTC,
     NIFTYFUT,
     OTHER_ACCOUNT,
     RELIANCE,
@@ -541,3 +542,37 @@ def test_fills_for_more_than_the_order_give_no_shortfall(world: World) -> None:
     report = world.tca(oid)
     assert report["coverage"] == "FILL_ONLY" and report["implementation_shortfall"] is None
     assert any("more than the order's quantity" in a for a in report["assumptions"])
+
+
+# -- figures a price provider forbids passing on ----------------------------------------------
+
+LINE = "Contains figures derived from CoinDCX prices. Not for sharing."
+
+
+@pytest.mark.req("V3-14.05", "V3-28.10")
+def test_an_analysis_of_a_restricted_instrument_carries_the_line(world: World) -> None:
+    world.market.set_price(DCXBTC, T0, "8000000")
+    restricted = world.order(DCXBTC, "BUY", "0.5", state="FILLED", filled="0.5", sequence=3)
+    plain = world.order(SIMBANK, "BUY", "10", state="FILLED", filled="10", sequence=3)
+    world.apply(
+        restricted,
+        world.fill(order_id(restricted), DCXBTC, "BUY", "0.5", "8001000"),
+        plain,
+        world.fill(order_id(plain), SIMBANK, "BUY", "10", "1500"),
+    )
+    report = world.tca(order_id(restricted))
+    assert report["price_source"] == "COINDCX" and report["sharing_notice"] == LINE
+    other = world.tca(order_id(plain))
+    assert other["price_source"] is None and other["sharing_notice"] is None
+    events = {e.payload["subject_id"]: e.payload for e in world.outbox()}
+    assert events[order_id(restricted)]["sharing_notice"] == LINE
+    summary = world.summary()
+    assert summary["price_sources"] == ["COINDCX"] and summary["sharing_notice"] == LINE
+
+
+@pytest.mark.req("V3-14.05")
+def test_a_summary_without_restricted_figures_carries_no_line(world: World) -> None:
+    plain = world.order(SIMBANK, "BUY", "10", state="FILLED", filled="10", sequence=3)
+    world.apply(plain, world.fill(order_id(plain), SIMBANK, "BUY", "10", "1500"))
+    summary = world.summary()
+    assert summary["price_sources"] == [] and summary["sharing_notice"] is None

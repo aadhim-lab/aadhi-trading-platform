@@ -30,7 +30,9 @@ from fastapi.testclient import TestClient
 T0 = datetime(2026, 12, 23, 4, 0, tzinfo=UTC)
 TENANT_A, TENANT_B = new_id("tenant"), new_id("tenant")
 ACCOUNT, OTHER_ACCOUNT = new_id("account"), new_id("account")
-RELIANCE, TCS, SENSEXETF, SIMBANK, NIFTYFUT, BTCUSDT = (new_id("instrument") for _ in range(6))
+RELIANCE, TCS, SENSEXETF, SIMBANK, NIFTYFUT, BTCUSDT, DCXBTC = (
+    new_id("instrument") for _ in range(7)
+)
 TABLES = ("inbox", "waiting", "executions", "orders", "analyses", "event_sequences", "outbox")
 
 
@@ -45,6 +47,10 @@ class FakeMarket:
             SIMBANK: InstrumentTerms(SIMBANK, "INR", Decimal(1), "EQUITY", "SIM", "SIMBANK"),
             NIFTYFUT: InstrumentTerms(NIFTYFUT, "INR", Decimal(50), "FUTURE", "SIM", "SIMNIFTYFUT"),
             BTCUSDT: InstrumentTerms(BTCUSDT, "USDT", Decimal(1), "CRYPTO_SPOT", "SIM", "BTCUSDT"),
+            # Prices from an exchange whose terms forbid passing them on.
+            DCXBTC: InstrumentTerms(
+                DCXBTC, "INR", Decimal(1), "CRYPTO_SPOT", "COINDCX", "BTCINR", "COINDCX"
+            ),
         }
         self.prices: dict[tuple[str, datetime], Decimal] = {}
         self.asked: list[tuple[str, datetime]] = []

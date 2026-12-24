@@ -32,7 +32,7 @@ from fastapi.testclient import TestClient
 T0 = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
 TENANT_A, TENANT_B = new_id("tenant"), new_id("tenant")
 ACCOUNT, OTHER_ACCOUNT, ACCOUNT_B = new_id("account"), new_id("account"), new_id("account")
-RELIANCE, TCS, SIMBANK, NIFTYFUT, BTCUSDT = (new_id("instrument") for _ in range(5))
+RELIANCE, TCS, SIMBANK, NIFTYFUT, BTCUSDT, DCXBTC = (new_id("instrument") for _ in range(6))
 TABLES = (
     "accounts, inbox, trades, ledger_entries, trade_bookings, positions, reconciliation_cases, "
     "event_sequences, outbox, reports, journal_notes, journal_note_revisions, orders, "
@@ -69,17 +69,21 @@ class FakeMarket:
             BTCUSDT: InstrumentTerms(
                 BTCUSDT, "USDT", Decimal(1), "CRYPTO_SPOT", "SIM", "BTCUSDT", "24x7"
             ),
+            # Prices from an exchange whose terms forbid passing them on.
+            DCXBTC: InstrumentTerms(
+                DCXBTC, "INR", Decimal(1), "CRYPTO_SPOT", "COINDCX", "BTCINR", "24x7", "COINDCX"
+            ),
         }
         self.quotes: dict[str, Price] = {}
         self.down = False
 
     def set_price(
         self, instrument_id: str, price: str, *, stale: bool = False, synthetic: bool = True,
-        as_of: datetime = T0,
+        as_of: datetime = T0, restricted: bool = False,
     ) -> None:  # fmt: skip
         currency = self.instruments[instrument_id].currency
         self.quotes[instrument_id] = Price(
-            instrument_id, Decimal(price), currency, as_of, stale, synthetic, None
+            instrument_id, Decimal(price), currency, as_of, stale, synthetic, None, restricted
         )
 
     async def terms(
