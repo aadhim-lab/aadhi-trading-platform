@@ -30,6 +30,7 @@ __all__ = [
     "PassportPort",
     "Refused",
     "RiskPort",
+    "ServiceClient",
     "TokenSource",
     "Unavailable",
 ]
@@ -78,7 +79,7 @@ class MarketPort(Protocol):
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None: ...
 
 
-class _Client:
+class ServiceClient:
     def __init__(
         self,
         base_url: str,
@@ -88,7 +89,16 @@ class _Client:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url, self._tokens = base_url.rstrip("/"), tokens
-        self._timeout, self._transport = timeout_seconds, transport
+        # One client for good: making one takes some ten milliseconds and opens a connection of
+        # its own. It lets go of an idle connection before the other service does (130 s), and
+        # nothing is ever sent a second time by itself: not sent and not answered look alike.
+        self._http = httpx.AsyncClient(
+            base_url=self._base_url, timeout=timeout_seconds, transport=transport,
+            limits=httpx.Limits(keepalive_expiry=60),
+        )  # fmt: skip
+
+    async def close(self) -> None:
+        await self._http.aclose()
 
     async def _call(
         self,
@@ -106,10 +116,7 @@ class _Client:
             headers = {"Authorization": f"Bearer {token}"}
             if key:
                 headers["Idempotency-Key"] = key
-            async with httpx.AsyncClient(
-                base_url=self._base_url, timeout=self._timeout, transport=self._transport
-            ) as client:
-                response = await client.request(method, path, json=json, params=params, headers=headers)  # fmt: skip
+            response = await self._http.request(method, path, json=json, params=params, headers=headers)  # fmt: skip
         except (httpx.HTTPError, ApiError, OSError) as exc:
             raise Unavailable(f"{path}: {type(exc).__name__}") from exc
         if response.status_code in ok:
@@ -131,7 +138,7 @@ class _Client:
         raise Unavailable(f"{path}: {response.status_code}")
 
 
-class HttpRisk(_Client):
+class HttpRisk(ServiceClient):
     """The risk service (``packages/contracts/openapi/risk.yaml``)."""
 
     async def reserve(self, intent: models.OrderIntent, key: str) -> models.RiskDecision:
@@ -171,7 +178,7 @@ class HttpRisk(_Client):
         return _parse(models.LossLimitCheck, data).items
 
 
-class HttpPassport(_Client):
+class HttpPassport(ServiceClient):
     """The Passport service: ``POST /internal/v1/passport/events``."""
 
     async def append(self, tenant_id: str, *, decision_id: str, event_type: str, event_time: datetime, payload: dict[str, Any], key: str) -> dict[str, Any]:  # fmt: skip
@@ -187,7 +194,7 @@ class HttpPassport(_Client):
         return signed
 
 
-class HttpMarket(_Client):
+class HttpMarket(ServiceClient):
     """The data service: the latest quote of one instrument."""
 
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:

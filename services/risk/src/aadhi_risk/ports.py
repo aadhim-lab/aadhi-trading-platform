@@ -34,6 +34,7 @@ __all__ = [
     "MarketView",
     "PortfolioView",
     "Refused",
+    "ServiceClient",
     "Unavailable",
 ]
 
@@ -88,7 +89,7 @@ class DecisionRecord(Protocol):
         ...
 
 
-class _ServiceClient:
+class ServiceClient:
     def __init__(
         self,
         base_url: str,
@@ -99,8 +100,16 @@ class _ServiceClient:
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._tokens = tokens
-        self._timeout = timeout_seconds
-        self._transport = transport
+        # One client for good: making one takes some ten milliseconds and opens a connection of
+        # its own, and a decision asks five times. It lets go of an idle connection before the
+        # other service does (130 s), and nothing is ever sent a second time by itself.
+        self._http = httpx.AsyncClient(
+            base_url=self._base_url, timeout=timeout_seconds, transport=transport,
+            limits=httpx.Limits(keepalive_expiry=60),
+        )  # fmt: skip
+
+    async def close(self) -> None:
+        await self._http.aclose()
 
     async def _get(
         self, tenant_id: str, path: str, params: dict[str, str] | None = None
@@ -108,12 +117,9 @@ class _ServiceClient:
         """The answer, or None for 404. Anything else that is not 200 is unavailable."""
         try:
             token = await self._tokens.token_for(tenant_id)
-            async with httpx.AsyncClient(
-                base_url=self._base_url, timeout=self._timeout, transport=self._transport
-            ) as client:
-                response = await client.get(
-                    path, params=params, headers={"Authorization": f"Bearer {token}"}
-                )
+            response = await self._http.get(
+                path, params=params, headers={"Authorization": f"Bearer {token}"}
+            )
         except (httpx.HTTPError, ApiError) as exc:
             raise Unavailable(path) from exc
         if response.status_code == 404:
@@ -123,7 +129,7 @@ class _ServiceClient:
         return response
 
 
-class HttpMarketView(_ServiceClient):
+class HttpMarketView(ServiceClient):
     """The data service (``packages/contracts/openapi/data.yaml``)."""
 
     async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
@@ -152,7 +158,7 @@ class HttpMarketView(_ServiceClient):
         return {quote.instrument_id: quote for quote in items}
 
 
-class HttpPortfolioView(_ServiceClient):
+class HttpPortfolioView(ServiceClient):
     """The ledger service (``packages/contracts/openapi/ledger.yaml``)."""
 
     async def account_value(self, tenant_id: str, account_id: str) -> AccountValue | None:
@@ -168,7 +174,7 @@ class HttpPortfolioView(_ServiceClient):
         return AccountValue(currency=portfolio.base_currency, equity=portfolio.equity.amount)
 
 
-class HttpDecisionRecord(_ServiceClient):
+class HttpDecisionRecord(ServiceClient):
     """Passport service: ``POST /internal/v1/passport/events`` with the risk service's token."""
 
     async def append(
@@ -184,22 +190,19 @@ class HttpDecisionRecord(_ServiceClient):
         path = "/internal/v1/passport/events"
         try:
             token = await self._tokens.token_for(tenant_id)
-            async with httpx.AsyncClient(
-                base_url=self._base_url, timeout=self._timeout, transport=self._transport
-            ) as client:
-                response = await client.post(
-                    path,
-                    json={
-                        "decision_id": decision_id,
-                        "event_type": event_type,
-                        "event_time": event_time.isoformat().replace("+00:00", "Z"),
-                        "payload": payload,
-                    },
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "Idempotency-Key": idempotency_key,
-                    },
-                )
+            response = await self._http.post(
+                path,
+                json={
+                    "decision_id": decision_id,
+                    "event_type": event_type,
+                    "event_time": event_time.isoformat().replace("+00:00", "Z"),
+                    "payload": payload,
+                },
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Idempotency-Key": idempotency_key,
+                },
+            )
         except (httpx.HTTPError, ApiError) as exc:
             raise Unavailable(path) from exc
         if response.status_code != 201:
@@ -217,21 +220,18 @@ class AuditTrail(Protocol):
         ...
 
 
-class HttpAuditTrail(_ServiceClient):
+class HttpAuditTrail(ServiceClient):
     """Control service: ``POST /internal/v1/audit/events`` with the risk service's token."""
 
     async def record(self, tenant_id: str, draft: dict[str, Any], *, key: str) -> None:
         path = "/internal/v1/audit/events"
         try:
             token = await self._tokens.token_for(tenant_id)
-            async with httpx.AsyncClient(
-                base_url=self._base_url, timeout=self._timeout, transport=self._transport
-            ) as client:
-                response = await client.post(
-                    path,
-                    json=draft,
-                    headers={"Authorization": f"Bearer {token}", "Idempotency-Key": key},
-                )
+            response = await self._http.post(
+                path,
+                json=draft,
+                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": key},
+            )
         except (httpx.HTTPError, ApiError) as exc:
             raise Unavailable(path) from exc
         if response.status_code in (200, 201):
