@@ -13,6 +13,7 @@ import '../widgets/order_parts.dart';
 import 'new_account.dart';
 import 'order_ticket.dart';
 import 'orders.dart';
+import 'rebalance.dart';
 
 /// Paper orders: place one, and see every one, including those that were refused.
 class TradeSection extends StatefulWidget {
@@ -288,8 +289,14 @@ class _AccountTradeState extends State<_AccountTrade> {
           ] else if (refusal != null) ...[
             WarningNote(refusal.$1),
             if (refusal.$2) OutlinedButton(onPressed: widget.onOpenRisk, child: const Text(Strings.openRisk)),
-          ] else
+          ] else ...[
             FilledButton.icon(onPressed: openTicket, icon: const Icon(Icons.add), label: const Text(Strings.newOrder)),
+            TextButton(
+              onPressed: () =>
+                  _open(RebalanceScreen(session: widget.session, flow: widget.flow, account: widget.account)),
+              child: const Text(Strings.rebalance),
+            ),
+          ],
           LoaderCard<api.OrderPage>(
             title: Strings.orders,
             simulated: widget.account.simulated,

@@ -24,12 +24,16 @@ class OrderTicketScreen extends StatefulWidget {
     required this.flow,
     required this.account,
     this.instrumentId,
+    this.proposed,
   });
 
   final SessionController session;
   final OrderFlow flow;
   final api.Account account;
   final String? instrumentId;
+
+  /// An order worked out elsewhere, to start from. The person still reviews and places it.
+  final api.OrderRequest? proposed;
 
   @override
   State<OrderTicketScreen> createState() => _OrderTicketScreenState();
@@ -39,13 +43,13 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
   /// After this long the preview must be read again before the order can be placed.
   static const _previewGoodFor = Duration(seconds: 30);
 
-  final _quantity = TextEditingController();
-  final _limit = TextEditingController();
-  final _stop = TextEditingController();
-  late String? _instrumentId = widget.instrumentId;
-  api.Side _side = api.Side.BUY;
-  api.OrderType _type = api.OrderType.LIMIT;
-  api.TimeInForce _timeInForce = api.TimeInForce.DAY;
+  late final _quantity = TextEditingController(text: widget.proposed?.quantity);
+  late final _limit = TextEditingController(text: widget.proposed?.limitPrice);
+  late final _stop = TextEditingController(text: widget.proposed?.stopPrice);
+  late String? _instrumentId = widget.proposed?.instrumentId ?? widget.instrumentId;
+  late api.Side _side = widget.proposed?.side ?? api.Side.BUY;
+  late api.OrderType _type = widget.proposed?.type ?? api.OrderType.LIMIT;
+  late api.TimeInForce _timeInForce = widget.proposed?.timeInForce ?? api.TimeInForce.DAY;
   Timer? _ageing;
   bool _old = false;
 
@@ -82,6 +86,8 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
         MaterialPageRoute<void>(
           builder: (_) => OrderScreen(session: widget.session, orderId: order.orderId),
         ),
+        // Tells the screen that opened the ticket that an order was placed.
+        result: order.orderId,
       ),
     );
   }

@@ -1,0 +1,13 @@
+[Unit]
+Description=Count what the monitoring of AADHI Quant AI watches
+After=docker.service
+Requires=docker.service
+# Nothing to count before the first deployment.
+ConditionPathExists=/var/lib/aadhi/releases.log
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/aadhi/server.env
+ExecStart=/opt/aadhi/repo/platform/monitoring/write-monitors.sh
+PrivateTmp=true
+ProtectHome=true

@@ -1517,6 +1517,34 @@ abstract final class Strings {
     ].join(' ');
   }
 
+  // Bringing an account to wanted shares.
+
+  static const rebalance = 'Rebalance';
+  static const rebalanceIntro =
+      'Say what percentage of the capital each instrument should be, and see which orders would get there. Nothing is placed '
+      'until you place each order yourself.';
+  static const rebalanceNeedsPermission =
+      'Rebalancing stays inside an approved bot permission. Propose one under Risk first.';
+  static const toSpread = 'Capital to spread';
+  static const sharesHelp =
+      'Leave a percentage empty to leave that instrument alone. Zero sells what is held. They may add up to less than '
+      '100%.';
+  static const shareWrong = 'Enter a number from 0 to 100.';
+  static const sharesOverHundred = 'The percentages add up to more than 100%.';
+  static const seeProposal = 'See the proposal';
+  static const proposal = 'Proposal';
+  static const notAllocated = 'Not allocated';
+  static const nothingToDo = 'nothing to do';
+  static const notProposed = 'no order proposed';
+  static const wantedShare = 'Wanted';
+  static const heldNow = 'Held now';
+  static const openInTicket = 'Open in the order ticket';
+  static const orderWasPlaced = 'An order was placed from this line.';
+  static const proposalNote =
+      'Prices move, so ask again if this is no longer fresh. Place sales first if a purchase needs their money. Each '
+      'order is checked again when you review it. This is arithmetic on your own percentages, not advice.';
+  static String shareOf(String symbol) => '$symbol, part of the capital';
+
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {
     final utc = time.toUtc().toIso8601String();

@@ -112,3 +112,48 @@ A new full copy (`ship-log.sh --base`) helps when a piece of the log is missing.
 No backup has been proven restorable for eight days. `journalctl -u aadhi-restore-test.service -n 100`
 and run `restore-test.sh` by hand. A backup that does not restore is not a backup: treat
 this as urgent even though nothing is visibly broken.
+
+## ApprovalWithoutSignature
+
+An order was approved in the last day and its signed record cannot be found. Risk has the record
+signed before it approves, so either rows were removed or a defect let an order through. Halt
+trading for every workspace, keep the database as it is, and follow "Data leak or stolen access"
+in [incidents.md](incidents.md) until you know which.
+
+## EventsNotTaken
+
+A service has published something that a subscriber has not taken for more than two minutes. The
+event is safe in the database and is sent again until it is taken. The log of the service named in
+the alert says which address refuses (`event not published`); then read that service's log. Until it
+is fixed, portfolios, costs and alerts are behind. Do not remove the waiting row.
+
+## RoleReachesTooFar
+
+A service's database role can use another service's data, or a table holds workspace data without
+row-level security. For replay it matters most: replay must never reach orders. Nothing in the
+releases grants this, so somebody changed it by hand or a migration is wrong. Find the grant with
+`\dn+` and `\du`, revoke it, and check in the audit trail who was at work.
+
+## CostModelOff
+
+Over the last 30 days and at least 50 trades, real costs were more than 1.5 times, or less than two
+thirds of, what the cost model expects. Opportunities are then judged with the wrong costs. Compare
+the fee schedule with the venue's current one first. Then have a researcher propose a new cost
+calibration; a risk officer approves it.
+
+## ApprovalOnEndedPermission
+
+An order was approved although the permission (mandate) it rests on had expired or been revoked. The
+risk engine checks this for every order, so this is a defect. Halt the affected workspace and keep
+the risk log.
+
+## BotPermissionEnding
+
+Running bots rest on a permission that has ended or ends within three days. Nothing unsafe happens:
+risk refuses the orders of a bot without a permission, and the bot stops. Tell the workspace, so that
+its owner renews the permission or stops the bot on purpose.
+
+## MonitorsNotRunning
+
+The counts from the database are old. `journalctl -u aadhi-monitors.service -n 50`, then run
+`sudo platform/monitoring/write-monitors.sh` to see the error. The usual cause is the database.

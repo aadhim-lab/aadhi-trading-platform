@@ -94,8 +94,10 @@ jobs:
     name: iPhone build
     needs: android
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
-    timeout-minutes: 30
+    # GitHub had no free Apple-silicon Mac in three tries, each after 15 minutes of waiting.
+    # Its Intel Macs are a separate pool.
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
