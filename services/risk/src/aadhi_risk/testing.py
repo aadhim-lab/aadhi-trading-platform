@@ -62,6 +62,7 @@ class FakeMarket:
         self.instruments: dict[str, models.Instrument] = {}
         self.prices: dict[str, tuple[Decimal, Decimal]] = {}
         self.stale: set[str] = set()
+        self.disputed: set[str] = set()
         self.liquidity: dict[str, dict[str, str]] = {}
         """Per instrument, any of ``bid_size``, ``ask_size`` and ``volume``. A feed that
         gives none of them is the default."""
@@ -131,6 +132,7 @@ class FakeMarket:
                     "as_of": as_of,
                     "received_at": as_of,
                     "stale": instrument_id in self.stale,
+                    "disputed": instrument_id in self.disputed,
                     "data_source": "SYNTHETIC",
                     "sequence": 1,
                 }
