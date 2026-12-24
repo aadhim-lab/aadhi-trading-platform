@@ -15,7 +15,8 @@ the Passport refuse every deletion by design.
   works once, for seven days, and the command never invites somebody who has an account.
 - **A tester reads and agrees to a notice before they join.** The text has one source,
   `aadhi_control.beta_notice`, for the web and the phone. A tester's invitation is refused without
-  the current version, and the version they agreed to is in their audit trail.
+  the current version, and the version they agreed to is in their audit trail. The text is public:
+  a person reads it before they have an account.
 - **One command removes a person and all their rows.** `remove-person.sh <email>` works on a
   personal workspace only, as the database administrator on the server. It is the one exception to
   "append-only": the services themselves still cannot delete a record. That is acceptable because
