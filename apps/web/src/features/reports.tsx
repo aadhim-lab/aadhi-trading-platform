@@ -1,14 +1,14 @@
 "use client";
 
 import type { Schemas } from "@aadhi/contracts";
-import { Download } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
-import { Button, buttonClass } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DataList, type Column } from "@/components/ui/data-list";
 import { SelectField, TextField } from "@/components/ui/field";
+import { FileLink } from "@/components/ui/file-link";
 import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
@@ -129,15 +129,9 @@ function File({ report }: { report: Report }) {
   if (report.status === "READY" && report.download_url) {
     const name = `${report.kind.toLowerCase()}-${report.report_id}.${report.format.toLowerCase()}`;
     return (
-      <a
-        href={`/api/v1/reports/${report.report_id}/content`}
-        download={name}
-        aria-label={`Download ${REPORT_KIND[report.kind]}, ${report.format}`}
-        className={buttonClass("secondary", "sm")}
-      >
-        <Download aria-hidden="true" className="size-4" />
+      <FileLink href={`/api/v1/reports/${report.report_id}/content`} name={name} label={`Download ${REPORT_KIND[report.kind]}, ${report.format}`}>
         {report.format}
-      </a>
+      </FileLink>
     );
   }
   return <span className="text-fg-muted">{report.status === "READY" ? "Expired" : REPORT_STATUS[report.status]}</span>;

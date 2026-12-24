@@ -1,12 +1,13 @@
 "use client";
 
 import type { Schemas } from "@aadhi/contracts";
-import { ArrowLeft, Download, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ShieldCheck, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
-import { Button, buttonClass } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { FileLink } from "@/components/ui/file-link";
 import { PageHeader } from "@/components/ui/page";
 import { Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
@@ -267,10 +268,9 @@ function SignedRecordCard({ decisionId }: { decisionId: string }) {
             <ul className="space-y-2">
               {FORMATS.filter((format) => file.data?.download_urls?.[format]).map((format) => (
                 <li key={format}>
-                  <a href={`/api/v1/exports/${exportId}/files/${format}`} download={fileName(decisionId, format)} className={buttonClass("secondary", "sm")}>
-                    <Download aria-hidden="true" className="size-4" />
+                  <FileLink href={`/api/v1/exports/${exportId}/files/${format}`} name={fileName(decisionId, format)}>
                     {RECORD_FORMAT[format]}
-                  </a>
+                  </FileLink>
                 </li>
               ))}
             </ul>

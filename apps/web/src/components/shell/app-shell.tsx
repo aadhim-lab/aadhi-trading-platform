@@ -87,7 +87,7 @@ export function Frame({ children }: { children: ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <SimulationBar />
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-bg/95 px-4 backdrop-blur lg:h-16 lg:px-6">
+        <header className="sticky top-[env(safe-area-inset-top)] z-20 flex h-14 items-center gap-3 border-b border-line bg-bg/95 px-4 backdrop-blur lg:h-16 lg:px-6">
           <Link href="/" className="lg:hidden" aria-label={copy.home}>
             <Logo variant="mark" className="size-8" />
           </Link>
@@ -100,14 +100,14 @@ export function Frame({ children }: { children: ReactNode }) {
         </header>
         <OfflineBanner />
         <HaltBanner />
-        <main id="main" tabIndex={-1} className="flex-1 px-4 pt-5 pb-24 outline-none lg:px-6 lg:pb-10">
+        <main id="main" tabIndex={-1} className="flex-1 px-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] outline-none lg:px-6 lg:pb-10">
           <div className="mx-auto w-full max-w-6xl">{children}</div>
         </main>
       </div>
 
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-20 flex border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 flex border-t border-line bg-bg/95 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur lg:hidden"
       >
         {tabs.map(({ href, label, icon: Icon }) => {
           const current = isCurrent(href, pathname);
@@ -192,7 +192,7 @@ function AccountSwitcher() {
       <select
         value={account.account_id}
         onChange={(event) => select(event.target.value)}
-        className="min-h-11 w-full min-w-0 max-w-[11rem] truncate rounded-lg border border-line-strong bg-raised px-2 text-sm font-medium sm:min-h-9 sm:max-w-xs"
+        className="min-h-11 w-full min-w-0 max-w-[11rem] truncate rounded-lg border border-line-strong bg-raised px-2 text-base font-medium sm:min-h-9 sm:max-w-xs sm:text-sm"
       >
         {open.map((item) => (
           <option key={item.account_id} value={item.account_id}>
