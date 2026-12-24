@@ -14,6 +14,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 
+from aadhi_replay import results
 from aadhi_replay.engine import ReplayOutcome, replay_decision
 from aadhi_replay.ports import (
     DecisionNotFound,
@@ -96,7 +97,8 @@ class ReplayService:
             raise ApiError.forbidden("This decision belongs to an account you cannot see.")
 
         outcome = replay_decision(events, body.seed or 0)
-        if not verification.get("valid"):
+        trusted = bool(verification.get("valid"))
+        if not trusted:
             # A record whose signatures do not hold proves nothing, whatever a re-run says.
             outcome = ReplayOutcome(
                 "UNVERIFIABLE",
@@ -121,6 +123,15 @@ class ReplayService:
             "detail": outcome.detail,
             # An evidence replay checks a decision. It has no result of its own to show.
             "hypothetical_outcome": None,
+            # Expected, actual and hypothetical are three separate things, each labelled.
+            "results": results.build(
+                events,
+                trusted=trusted,
+                original_decision_code=outcome.original_decision_code,
+                replayed=outcome.replayed,
+                replayed_decision_code=outcome.replayed_decision_code,
+                unverifiable_reason=outcome.unverifiable_reason,
+            ),
             "created_at": _stamp(started),
             "finished_at": _stamp(self._clock()),
             "simulated": True,
@@ -151,3 +162,12 @@ class ReplayService:
         if not self._may_see(principal, job.get("account_scope")):
             raise ApiError.forbidden("This decision belongs to an account you cannot see.")
         return self._public(job)
+
+    async def report(self, principal: Principal, replay_id: str) -> bytes:
+        """The replay as CSV: one labelled row for each of expected, actual and hypothetical."""
+        job = await self.get(principal, replay_id)
+        if "results" not in job:
+            raise ApiError.conflict(
+                "This replay was made before reports existed. Replay the decision again."
+            )
+        return results.render_csv(job)
