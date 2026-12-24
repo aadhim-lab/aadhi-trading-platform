@@ -312,8 +312,30 @@ abstract final class Strings {
   static const aPersonByHand = 'A person, by hand';
   static const model = 'Model';
   static const notRecorded = 'Not recorded';
+  static const signedRecord = 'Signed record';
   static const signedNote =
-      'Every event is signed and linked to the one before it, so a later change can be detected. The web app can make a copy and check the signatures.';
+      'Every event is signed and linked to the one before it, so a later change can be detected. You can keep a copy '
+      'and have it checked without this app.';
+  static const makeCopy = 'Make a copy';
+  static const checkSignatures = 'Check the signatures';
+  static const copyFailed = 'The copy could not be made. Try again.';
+  static const copyExpired = 'This copy has expired. Make a new one.';
+  static String recordFormat(api.PassportExportFormat format) => switch (format) {
+    api.PassportExportFormat.JSON_MANIFEST => 'Signed record (JSON)',
+    api.PassportExportFormat.PDF => 'PDF',
+    api.PassportExportFormat.CSV => 'CSV',
+  };
+  static String verification(api.PassportVerificationStatusEnum status) => switch (status) {
+    api.PassportVerificationStatusEnum.VALID => 'Every signature is valid and nothing is missing.',
+    api.PassportVerificationStatusEnum.TAMPERED => 'An event was altered after it was signed.',
+    api.PassportVerificationStatusEnum.EVENT_MISSING => 'An event is missing.',
+    api.PassportVerificationStatusEnum.REORDERED => 'The events are not in their original order.',
+    api.PassportVerificationStatusEnum.UNKNOWN_KEY => 'An event was signed with a key that is not known.',
+    api.PassportVerificationStatusEnum.REVOKED_KEY => 'An event was signed with a key that was withdrawn.',
+    api.PassportVerificationStatusEnum.BAD_SIGNATURE => 'A signature does not match.',
+    api.PassportVerificationStatusEnum.UNSUPPORTED_VERSION => 'This record has a version that cannot be checked.',
+  };
+  static String eventsChecked(int count) => '$count ${count == 1 ? 'event' : 'events'} checked.';
   static const accepted = 'Accepted';
   static const refused = 'Refused';
   static const booksAgree = 'The books agree.';

@@ -13,7 +13,6 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../imports/tradebook_picker.dart';
-import '../reports/file_sharer.dart';
 import '../risk/authority.dart';
 import 'alerts.dart';
 import 'assistant.dart';
@@ -40,9 +39,7 @@ import 'usage.dart';
 /// Sections are added here as each backend service lands. A section is only listed once it
 /// shows real answers from the server.
 class Workspace extends StatefulWidget {
-  const Workspace({super.key, required this.session, required this.picker, required this.sharer, required this.desk});
-
-  final FileSharer sharer;
+  const Workspace({super.key, required this.session, required this.picker, required this.desk});
 
   final SessionController session;
   final TradebookPicker picker;
@@ -173,7 +170,7 @@ class _WorkspaceState extends State<Workspace> {
               onOpportunities: () => _open(Strings.opportunities, OpportunitiesSection(session: session)),
               onCosts: () => _open(Strings.costs, CostsSection(session: session)),
               onAssistant: () => _open(Strings.assistant, AssistantSection(session: session)),
-              onReports: () => _open(Strings.reports, ReportsSection(session: session, sharer: widget.sharer)),
+              onReports: () => _open(Strings.reports, ReportsSection(session: session)),
               onPeople: (session.me?.managesPeople ?? false)
                   ? () => _open(Strings.people, PeopleSection(session: session))
                   : null,

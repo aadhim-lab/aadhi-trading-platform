@@ -619,6 +619,34 @@ class Backend {
   Future<api.DecisionTimeline> decisionTimeline(String decisionId) =>
       _signedIn(() => _passport.getDecisionTimeline(decisionId));
 
+  /// Asks for a signed copy of the record: the manifest, and a PDF and CSV of the same events.
+  Future<api.PassportExport> exportDecision(String decisionId, {required String key}) => _signedIn(
+    () => _passport.createPassportExport(
+      decisionId,
+      key,
+      api.PassportExportRequest(formats: api.PassportExportFormat.values),
+    ),
+  );
+
+  Future<api.PassportExport> decisionExport(String exportId) => _signedIn(() => _passport.getPassportExport(exportId));
+
+  /// One file of the copy exactly as the server made it, byte for byte.
+  Future<Uint8List> decisionExportFile(String exportId, api.PassportExportFormat format) => _signedIn(() async {
+    final response = await _passport.downloadPassportExportFileWithHttpInfo(exportId, format);
+    if (response.statusCode != HttpStatus.ok) throw api.ApiException(response.statusCode, response.body);
+    return response.bodyBytes;
+  }, limit: uploadTimeout);
+
+  /// Has a signed manifest's hashes, order and signatures checked. It is sent as it was received:
+  /// the generated model would write times differently, and what is signed is the exact text.
+  Future<api.PassportVerification> verifyManifest(Uint8List manifest) => _signedIn(() async {
+    final sent = jsonDecode(utf8.decode(manifest));
+    final response = await _client.invokeAPI('/v1/passport/verify', 'POST', [], sent, {}, {}, 'application/json');
+    final body = utf8.decode(response.bodyBytes);
+    if (response.statusCode != HttpStatus.ok) throw api.ApiException(response.statusCode, body);
+    return api.PassportVerification.fromJson(jsonDecode(body));
+  }, limit: uploadTimeout);
+
   /// Runs a recorded decision again on its recorded inputs and compares. Places nothing.
   Future<api.ScenarioJob> replayDecision(String decisionId, {required String key}) => _signedIn(
     () => _replay.createReplay(key, api.ReplayRequest(decisionId: decisionId, replayType: api.ReplayType.EVIDENCE)),
