@@ -1190,6 +1190,33 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         state.strategies.unshift(strategy);
         return remember(strategy, 201);
       }
+      if ((found = match(/^\/v1\/strategy-versions\/([^/]+)\/decision$/)) && method === "POST") {
+        const input = body as S["StrategyVersionDecision"];
+        const strategy = state.strategies.find((item) => item.versions.some((v) => v.strategy_version_id === found![1]));
+        const version = strategy?.versions.find((v) => v.strategy_version_id === found![1]);
+        if (!strategy || !version) return problem(404, "NOT_FOUND", "Strategy version not found");
+        const me = state.me.user.user_id;
+        if (!state.me.membership.roles.includes("RETAIL_TRADER") && version.created_by === me) return problem(403, "FORBIDDEN", "A second person approves it.");
+        if (input.spec_hash !== version.spec_hash) return problem(409, "CONFLICT", "The hash does not belong to this version.");
+        if (version.review) return problem(409, "CONFLICT", "This version was already decided.");
+        version.review = {
+          status: input.decision === "APPROVE" ? "APPROVED" : "REJECTED",
+          spec_hash: version.spec_hash,
+          decided_by: me,
+          decided_at: T0,
+          independent: version.created_by !== me,
+          ...(input.note ? { note: input.note } : {}),
+        };
+        if (input.decision === "APPROVE") strategy.current_version_id = version.strategy_version_id;
+        return remember(structuredClone(strategy), 200);
+      }
+      if ((found = match(/^\/v1\/strategies\/([^/]+)\/rollback$/)) && method === "POST") {
+        const strategy = state.strategies.find((item) => item.strategy_id === found![1])!;
+        const version = strategy.versions.find((v) => v.strategy_version_id === (body as S["StrategyRollback"]).strategy_version_id);
+        if (version?.review?.status !== "APPROVED") return problem(409, "CONFLICT", "Only an approved version can be made current. This one was not approved.");
+        strategy.current_version_id = version.strategy_version_id;
+        return remember(structuredClone(strategy), 200);
+      }
       if ((found = match(/^\/v1\/strategies\/([^/]+)(\/versions|\/suspend)?$/))) {
         const strategy = state.strategies.find((item) => item.strategy_id === found![1]);
         if (!strategy) return problem(404, "NOT_FOUND", "Strategy not found");

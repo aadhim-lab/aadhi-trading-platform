@@ -839,6 +839,37 @@ export function useSuspendStrategy(strategyId: string) {
   });
 }
 
+/** After a decision, every place that says which version bots may follow is asked again. */
+function useApprovalChanged(strategyId: string) {
+  const queries = useQueryClient();
+  return () => Promise.all([["strategy", strategyId], ["strategies"], ["strategy-version"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
+}
+
+export function useDecideVersion(strategyId: string) {
+  const api = useApi();
+  const onSettled = useApprovalChanged(strategyId);
+  return useMutation({
+    mutationFn: async ({ versionId, body, key }: { versionId: string; body: Schemas["StrategyVersionDecision"]; key: string }) =>
+      unwrap(
+        await api.POST("/v1/strategy-versions/{strategy_version_id}/decision", {
+          params: { path: { strategy_version_id: versionId }, header: { "Idempotency-Key": key } },
+          body,
+        }),
+      ),
+    onSettled,
+  });
+}
+
+export function useRollBack(strategyId: string) {
+  const api = useApi();
+  const onSettled = useApprovalChanged(strategyId);
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["StrategyRollback"]; key: string }) =>
+      unwrap(await api.POST("/v1/strategies/{strategy_id}/rollback", { params: { path: { strategy_id: strategyId }, header: { "Idempotency-Key": key } }, body })),
+    onSettled,
+  });
+}
+
 export function useCostModels() {
   const api = useApi();
   return useQuery({
