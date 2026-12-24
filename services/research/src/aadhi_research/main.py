@@ -36,6 +36,8 @@ from aadhi_research.voro.calibration import (
     PostgresCalibrationStore,
 )
 from aadhi_research.voro.calibration import build_router as build_calibration_router
+from aadhi_research.voro.context_api import MarketContextService
+from aadhi_research.voro.context_api import build_router as build_context_router
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import (
     CandidateStore,
@@ -47,6 +49,8 @@ from aadhi_research.voro.ports import (
     UnconfiguredPassport,
 )
 from aadhi_research.voro.service import VoroService
+from aadhi_research.voro.signals import SignalService, TradeEvidence
+from aadhi_research.voro.signals import build_router as build_signal_router
 
 SERVICE = "research"
 _LOCAL_ENVIRONMENTS = {"development", "test"}
@@ -121,6 +125,7 @@ def create_app(
     *,
     voro: VoroService | None = None,
     calibrations: CalibrationService | None = None,
+    trade_evidence: TradeEvidence | None = None,
     store: ResearchStore | None = None,
     market: MarketData | None = None,
     token_verifier: TokenVerifier | None = None,
@@ -132,6 +137,9 @@ def create_app(
     Without a ``voro`` argument VORO is configured from the environment
     (``store_from_env``, ``passport_from_env``). If it has no store or no Passport service
     it refuses every submission.
+
+    Signals (``voro/signals.py``) take their forecast from the stored trades of gate-passing
+    backtests, read from the backtest service here unless ``trade_evidence`` is given.
 
     Cost learning and the calibration registry (``voro/calibration.py``) are kept in the
     same database as VORO's candidates and read instruments from the same market data
@@ -188,6 +196,8 @@ def create_app(
         routers=[
             build_voro_router(voro_service),
             build_calibration_router(calibrations),
+            build_signal_router(SignalService(voro_service, trade_evidence or backtests)),
+            build_context_router(MarketContextService(market, **options)),
             strategy_api.build_router(strategies),
             backtest_api.build_router(backtests, evaluations),
         ],

@@ -164,3 +164,43 @@ administrator approves or rejects it once; a service never can.
 A calibration is evidence. It never changes a rate: VORO prices with the schedules in
 `voro/costs.py` and `aadhi_sdk.fees`, and new rates are a new schedule version in code,
 reviewed and released like any other change. The registry serves totals and averages only.
+
+## Market regimes and correlations
+
+`GET /v1/market-context?instrument_ids=a,b&interval=1h&bars=120` describes up to eight
+instruments from their latest closed bars (`voro/context.py`, rules `market-context@1`):
+
+- per instrument, the trend (UP, DOWN or SIDEWAYS, from the average return and its 90 %
+  range) and the volatility regime (recent volatility over the window's);
+- per pair, the correlation of returns over the bars both have at the same times, its 90 %
+  range, and its decay: the earlier half against the recent half, flagged DRIFT when the
+  two differ by more than chance allows.
+
+Every answer carries the rule version and, per instrument, the data source and a hash of
+exactly the bars used. A pair is blocked, with the reason and no figure, when a feed is
+stale, the two come from different kinds of source, or fewer than 80 % of their bars line
+up in time. Missing bars are left out, never filled in. Prices are read with the caller's
+own token, so the market data service applies the caller's entitlements.
+
+It describes the past. It is not a forecast, and VORO's decisions do not read it.
+
+## Signals from running strategies
+
+The bot runtime sends what a running strategy decided at the close of a candle to
+`POST /internal/v1/signals` (caller `service:oms`): account, strategy version, instrument,
+venue, side, size, candle time and expiry. It sends no forecast and no confidence, and a
+request that tries to is refused.
+
+VORO takes the forecast from the strategy version's newest walk-forward run that passed
+the research gate (`BacktestService.trade_evidence`), using only its out-of-sample trades
+for the instrument and side (`voro/forecast.py`, rules `backtest-evidence@1`): the average
+move before costs, its range over 2,000 seeded resamples, the median holding time, and as
+confidence the lower end of the 90 % range of the share of trades that made money after
+costs. The run's ID is the candidate's `calibration_ref`. Without such a run, a complete
+trade list and at least 30 such trades, the answer is 422 `NO_TESTED_FORECAST` and nothing
+is kept. Eligibility comes from the instrument master. Everything else is VORO's usual
+path: the served quote, costs, the decision, the Passport record, and one candidate per
+signal.
+
+The answer is shown on the Opportunities screen. It never places, changes or cancels an
+order; bots keep to the bot-rules route. What a backtest showed is not a promise.
