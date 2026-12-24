@@ -354,7 +354,7 @@ class ServiceTokenClient:
                     response = await client.post(self._url, json=grant.to_wire())
                     response.raise_for_status()
                     issued = models.ServiceToken.model_validate(response.json())
-            except (httpx.HTTPError, ValidationError) as exc:
+            except (httpx.HTTPError, ValueError) as exc:  # also an answer that is no token
                 raise ApiError.dependency_unavailable("Sign-in") from exc
             if len(self._cache) > 10_000:
                 self._cache.clear()

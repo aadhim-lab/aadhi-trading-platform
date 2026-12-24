@@ -20,8 +20,9 @@ computed is absent with its reason, and the totals say they are incomplete.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
@@ -55,6 +56,7 @@ from aadhi_ledger.store import (
     PendingRecord,
     PositionRecord,
     ReportRecord,
+    SettlementRecord,
     StatementRecord,
     TradeRecord,
     Tx,
@@ -108,6 +110,7 @@ def _to_trade(record: TradeRecord) -> book.Trade:
         ordinal=record.ordinal,
         fees=tuple((name, amount) for name, amount in record.fees),
         supersedes=record.supersedes,
+        margined=record.margined,
     )
 
 
@@ -123,6 +126,44 @@ def _to_action(action: models.CorporateAction) -> book.Action:
     )  # fmt: skip
 
 
+_SETTLEMENT_RECHECK: Final = timedelta(seconds=60)
+"""How long a contract's settlement prices are taken as up to date before the data service
+is asked again. A read inside this time is answered from what is recorded."""
+_CORPORATE: Final = (book.ActionType.SPLIT, book.ActionType.BONUS, book.ActionType.DIVIDEND)
+
+
+def _settlement_actions(
+    records: Sequence[SettlementRecord], margined: bool, now: datetime
+) -> list[book.Action]:
+    """The recorded settlement prices of a contract as steps of the booking replay: each
+    completed day's price for a future, and the final price at expiry for every contract.
+    A price takes effect at the session close it was settled at."""
+    found = []
+    for record in records:
+        if record.settled_at > now:
+            continue
+        if record.kind == "FINAL":
+            kind = book.ActionType.SETTLEMENT
+        elif margined and record.price > 0:
+            kind = book.ActionType.MARK
+        else:
+            continue
+        found.append(
+            book.Action(action_id=record.settlement_id, type=kind,
+                        effective_at=record.settled_at, price=record.price)
+        )  # fmt: skip
+    return found
+
+
+def _funding_moved(lines: Sequence[book.Line]) -> Decimal:
+    """Net money a booking moves in the funding account: in is positive."""
+    return sum(
+        (ln.amount if ln.direction is book.Direction.DEBIT else -ln.amount
+         for ln in lines if ln.ledger_account.startswith(reconcile.FUNDING_ACCOUNTS)),
+        _ZERO,
+    )  # fmt: skip
+
+
 def _settlement(terms: InstrumentTerms, executed_at: datetime) -> dict[str, Any]:
     """The settlement fields of a trade record, fixed when the trade is recorded."""
     found = settlement.settles(executed_at, terms.asset_class, terms.calendar)
@@ -133,16 +174,22 @@ def _settlement(terms: InstrumentTerms, executed_at: datetime) -> dict[str, Any]
     }  # fmt: skip
 
 
-def _trade_cash(record: TradeRecord) -> Decimal | None:
-    """What the trade moves in tracked cash; None when its cash is held at a broker."""
+def _trade_cash(record: TradeRecord, posted: Mapping[str, Decimal] | None = None) -> Decimal | None:
+    """What the trade moves in tracked cash; None when its cash is held at a broker. A
+    future's value is not paid: its trade moves its fees and, when it closes, the
+    difference in price, which is what the booking posted (``posted``, by trade)."""
     if record.source_type == "IMPORTED_TRADE":
         return None
+    if record.margined:
+        fees = -sum((amount for _, amount in record.fees), _ZERO)
+        return fees if posted is None else posted.get(record.trade_id, _ZERO)
     return reconcile.expected_cash([record])
 
 
 def _pending(
-    effective: Sequence[TradeRecord], actions: Sequence[book.Action], now: datetime
-) -> list[PendingRecord]:
+    effective: Sequence[TradeRecord], actions: Sequence[book.Action], now: datetime,
+    posted: Mapping[str, Decimal],
+) -> list[PendingRecord]:  # fmt: skip
     """The trades not settled at ``now``, with the quantity each will deliver. A split or
     bonus since the trade scales what is still to come, as it scales what is held."""
     found = []
@@ -152,7 +199,7 @@ def _pending(
         quantity = record.quantity
         for action in sorted(actions, key=lambda a: a.effective_at):
             if (
-                action.type is not book.ActionType.DIVIDEND
+                action.type in (book.ActionType.SPLIT, book.ActionType.BONUS)
                 and record.executed_at < action.effective_at <= now
             ):
                 quantity, _ = book.scaled(quantity, action)
@@ -160,7 +207,7 @@ def _pending(
             PendingRecord(
                 trade_id=record.trade_id, settles_at=record.settles_at,
                 quantity=quantity if record.side is models.Side.BUY else -quantity,
-                cash=_trade_cash(record),
+                cash=_trade_cash(record, posted),
             )
         )  # fmt: skip
     return found
@@ -301,7 +348,7 @@ class LedgerService:
     @staticmethod
     def _check_terms(
         instrument_id: str, currency: str, quantity: Decimal, price: Decimal,
-        terms: dict[str, InstrumentTerms],
+        terms: dict[str, InstrumentTerms], executed_at: datetime,
     ) -> str | None:  # fmt: skip
         found = terms.get(instrument_id)
         if found is None:
@@ -310,6 +357,8 @@ class LedgerService:
             return f"The trade is priced in {currency} but {found.symbol} is quoted in {found.currency}."
         if quantity <= 0 or price < 0:
             return "The trade has a quantity or price that cannot be booked."
+        if found.expiry is not None and executed_at >= found.expiry:
+            return f"The trade is timed at or after {found.symbol} ended ({found.expiry.isoformat()}); a contract cannot be traded after its expiry."  # fmt: skip
         return None
 
     def _from_import(
@@ -317,7 +366,7 @@ class LedgerService:
         terms: dict[str, InstrumentTerms], now: datetime,
     ) -> tuple[TradeRecord | None, str | None]:  # fmt: skip
         problem = self._check_terms(
-            t.instrument_id, t.price.currency, t.quantity, t.price.amount, terms
+            t.instrument_id, t.price.currency, t.quantity, t.price.amount, terms, t.executed_at
         )
         if problem:
             return None, problem
@@ -330,6 +379,8 @@ class LedgerService:
             ordinal=t.source_row, supersedes=t.supersedes, broker_trade_id=t.broker_trade_id,
             broker_order_id=t.broker_order_id, import_id=t.import_id, recorded_at=now,
             price_source=terms[t.instrument_id].price_source,
+            margined=terms[t.instrument_id].margined, expiry=terms[t.instrument_id].expiry,
+            settles=terms[t.instrument_id].settles,
             **_settlement(terms[t.instrument_id], t.executed_at),
         ), None  # fmt: skip
 
@@ -338,7 +389,7 @@ class LedgerService:
         terms: dict[str, InstrumentTerms], now: datetime,
     ) -> tuple[TradeRecord | None, str | None]:  # fmt: skip
         problem = self._check_terms(
-            f.instrument_id, f.price.currency, f.quantity, f.price.amount, terms
+            f.instrument_id, f.price.currency, f.quantity, f.price.amount, terms, f.executed_at
         )
         if problem:
             return None, problem
@@ -358,6 +409,8 @@ class LedgerService:
             simulated=f.simulated, fees=fees, order_id=f.order_id, venue=f.venue,
             natural_key=f"{f.venue}|{f.account_id}|{f.venue_execution_id}", recorded_at=now,
             price_source=terms[f.instrument_id].price_source,
+            margined=terms[f.instrument_id].margined, expiry=terms[f.instrument_id].expiry,
+            settles=terms[f.instrument_id].settles,
             **_settlement(terms[f.instrument_id], f.executed_at),
         ), None  # fmt: skip
 
@@ -582,7 +635,7 @@ class LedgerService:
             if row.event_type == topics.TRADE_FILL_V1.name and isinstance(payload, dict):
                 order_id = str(payload.get("order_id"))
                 parked[order_id] = parked.get(order_id, 0) + 1
-        positions = {p.instrument_id: p.quantity for p in await tx.positions(account_id)}
+        positions = {p.instrument_id: p for p in await tx.positions(account_id)}
         every = await tx.trades(account_id)
         outcomes: list[models.OrderReconciliation] = []
         for order in orders.values():
@@ -595,9 +648,33 @@ class LedgerService:
                 for a in (_to_action(r.action) for r in await tx.actions(order.instrument_id))
                 if a.effective_at <= now
             ]
+            held = positions.get(order.instrument_id)
+            if held is not None and held.settles:
+                acted += _settlement_actions(
+                    await tx.settlement_prices(order.instrument_id), held.margined, now
+                )
             posted: Decimal | None = _ZERO
+            expected: Decimal | None = None
             refs: dict[str, dict[str, BookingRef]] = {}
-            for fill in fills:
+            if held is not None and held.margined:
+                # A future's fill moves no cash for its value, so there is nothing to
+                # compare fill by fill: the whole instrument is compared instead.
+                total = _ZERO
+                for booked in (await tx.bookings(account_id, order.instrument_id)).values():
+                    for entry in await tx.group_entries(booked.posting_group_id):
+                        if entry.ledger_account.startswith(reconcile.FUNDING_ACCOUNTS):
+                            amount = entry.amount.amount
+                            total += amount if entry.direction.value == "DEBIT" else -amount
+                posted = total
+                mine = {t.trade_id for t in in_force}
+                traded = [t for t in every if t.trade_id in mine]
+                charged = sum((amount for t in traded for _, amount in t.fees), _ZERO)
+                expected = reconcile.expected_margined_cash(
+                    traded,
+                    held.cost_basis if held.quantity > 0 else -held.cost_basis,
+                    held.fees - charged,
+                )
+            for fill in [] if expected is not None else fills:
                 if fill.instrument_id not in refs:
                     refs[fill.instrument_id] = await tx.bookings(account_id, fill.instrument_id)
                 ref = refs[fill.instrument_id].get(fill.trade_id)
@@ -613,7 +690,8 @@ class LedgerService:
                     order=order, fills=fills, unbooked=parked.get(order.order_id, 0),
                     expected_position=reconcile.expected_position(in_force, acted),
                     traded=bool(in_force),
-                    position=positions.get(order.instrument_id), cash_posted=posted,
+                    position=None if held is None else held.quantity, cash_posted=posted,
+                    cash_expected=expected,
                 ),
                 now, grace=self._fill_grace,
             )  # fmt: skip
@@ -682,14 +760,35 @@ class LedgerService:
         return account, [group]
 
     async def _rebook(
-        self, tx: Tx, account: AccountRecord, instrument_id: str, now: datetime
-    ) -> list[models.PostingGroup]:
-        """Bring the postings of one instrument in line with its trades."""
+        self, tx: Tx, account: AccountRecord, instrument_id: str, now: datetime,
+        *, checked_at: datetime | None = None,
+    ) -> list[models.PostingGroup]:  # fmt: skip
+        """Bring the postings of one instrument in line with its trades, and for a future
+        or option with the settlement prices recorded for it. ``checked_at`` is given when
+        the data service has just been asked for those prices."""
         records = await tx.trades(account.account_id, instrument_id)
         by_id = {r.trade_id: r for r in records}
         superseded_by = {r.supersedes: r.trade_id for r in records if r.supersedes}
         actions = [_to_action(r.action) for r in await tx.actions(instrument_id)]
         due = {a.action_id: a for a in actions if a.effective_at <= now}
+        margined = any(r.margined for r in records)
+        settles = any(r.settles for r in records)
+        settled: dict[str, SettlementRecord] = {}
+        if settles:
+            settled = {
+                r.settlement_id: r
+                for r in await tx.settlement_prices(instrument_id)
+                if r.settled_at <= now
+            }
+            due |= {
+                a.action_id: a for a in _settlement_actions(list(settled.values()), margined, now)
+            }
+            if checked_at is None:
+                checked_at = next(
+                    (p.settlement_checked_at for p in await tx.positions(account.account_id)
+                     if p.instrument_id == instrument_id),
+                    None,
+                )  # fmt: skip
         result = book.replay(
             [_to_trade(r) for r in records], book.CostBasis(account.cost_basis_method),
             due.values(),
@@ -711,7 +810,11 @@ class LedgerService:
             elif trade_id in by_id:
                 reason = "An earlier trade or a corporate action was added or corrected, which changes what this trade closes."  # fmt: skip
             elif trade_id in due:
-                reason = "An earlier trade was added or corrected, which changes what this corporate action applies to."  # fmt: skip
+                reason = (
+                    "An earlier trade was added or corrected, which changes what this settlement pays."
+                    if trade_id in settled
+                    else "An earlier trade was added or corrected, which changes what this corporate action applies to."
+                )  # fmt: skip
             else:
                 reason = f"Corporate action {trade_id} was removed."
             old = await tx.group_entries(ref.posting_group_id)
@@ -780,7 +883,7 @@ class LedgerService:
                     posted_at=now, simulated=record.simulated if record else simulated,
                     reason="Booked again after a correction."
                     if ref_now is not None
-                    else (None if record else f"Corporate action {booking.trade_id}."),
+                    else (None if record else self._action_reason(booking.trade_id, settled)),
                 )
             )  # fmt: skip
             await tx.set_booking(
@@ -818,15 +921,145 @@ class LedgerService:
                         cash=a.cash if a.type is book.ActionType.DIVIDEND else None,
                     )
                     for a in result.adjustments
+                    if a.type in _CORPORATE
                 ],
                 dividends=result.income,
                 next_action_at=min(
                     (a.effective_at for a in actions if a.effective_at > now), default=None
                 ),
-                pending=_pending(effective, list(due.values()), now),
+                pending=_pending(
+                    effective, list(due.values()), now,
+                    {b.trade_id: _funding_moved(b.lines) for b in result.bookings},
+                ),
+                margined=margined, settles=settles,
+                expiry=next((r.expiry for r in effective if r.expiry is not None), None),
+                first_trade_at=min(r.executed_at for r in effective),
+                settled_through=max((r.trading_date for r in settled.values()), default=None),
+                settlements_booked=sorted(settled),
+                settlement_checked_at=checked_at,
+                final_settlement=next((r for r in settled.values() if r.kind == "FINAL"), None),
             )
         )  # fmt: skip
         return groups
+
+    @staticmethod
+    def _action_reason(action_id: str, settled: Mapping[str, SettlementRecord]) -> str:
+        record = settled.get(action_id)
+        if record is None:
+            return f"Corporate action {action_id}."
+        day, price = record.trading_date.isoformat(), f"{record.price} {record.currency}"
+        if record.kind == "FINAL":
+            return f"Final settlement at expiry on {day}, at {price}. The contract has ended."
+        return f"Daily settlement of {day}, at {price}."
+
+    async def _publish(
+        self, tx: Tx, tenant_id: str, account_id: str, groups: list[models.PostingGroup],
+        now: datetime,
+    ) -> None:  # fmt: skip
+        await tx.insert_groups(groups)
+        first = await tx.reserve_sequences(account_id, len(groups))
+        await tx.add_events(
+            [
+                new_event(
+                    topics.LEDGER_POSTED_V1, group, producer=PRODUCER, tenant_id=tenant_id,
+                    correlation_id=group.posting_group_id, sequence=first + n, event_time=now,
+                )
+                for n, group in enumerate(groups)
+            ]
+        )  # fmt: skip
+
+    async def _settle_contracts(self, tenant_id: str, account_id: str, authorization: str) -> None:
+        """Bring the account's futures and options up to the settlement prices the data
+        service states: each completed day's price for a future, the final price for any
+        contract that has ended. Done before positions are read, so that a contract past
+        its expiry is never shown as still open at a price nobody can trade.
+
+        The prices are asked for outside any transaction and recorded as facts before
+        anything is booked against them. When the data service cannot answer, nothing is
+        booked: the position stays as it was and its current price is simply absent."""
+        now = self._clock()
+        async with self._store.transaction(tenant_id) as tx:
+            wanted = {
+                r.instrument_id: r
+                for r in await tx.positions(account_id)
+                if r.settles
+                and r.first_trade_at is not None
+                and (
+                    r.settlement_checked_at is None
+                    or (
+                        now - r.settlement_checked_at >= _SETTLEMENT_RECHECK
+                        and (
+                            # Something was booked since the prices were last asked for. A
+                            # late fill can bring days before the first trade with it, also
+                            # when the contract is closed by now or has ended.
+                            r.settlement_checked_at < r.updated_at
+                            # Otherwise only a contract still held has days to come.
+                            or (r.quantity != 0 and r.final_settlement is None)
+                        )
+                    )
+                )
+            }
+        if not wanted:
+            return
+        ids = sorted(wanted)
+        day = timedelta(days=1)
+        answers = await asyncio.gather(
+            *(
+                self._market.settlement_prices(
+                    i, wanted[i].first_trade_at.astimezone(UTC).date() - day,  # type: ignore[union-attr]
+                    now.astimezone(UTC).date() + day, authorization=authorization,
+                )
+                for i in ids
+            )
+        )  # fmt: skip
+        stated: dict[str, list[SettlementRecord]] = {}
+        for instrument_id, answer in zip(ids, answers, strict=True):
+            if answer is None:
+                continue
+            # A price for another instrument or in another currency is not a fact about
+            # this contract: nothing is booked from an answer that holds one.
+            if any(
+                p.instrument_id != instrument_id or p.currency != wanted[instrument_id].currency
+                for p in answer
+            ):
+                continue
+            stated[instrument_id] = [
+                SettlementRecord(
+                    instrument_id=instrument_id, trading_date=p.trading_date,
+                    settled_at=p.settled_at, kind=p.kind.value, price=p.price,
+                    currency=p.currency, underlying_price=p.underlying_price,
+                    data_source=p.data_source.value, recorded_at=now,
+                )
+                for p in answer
+            ]  # fmt: skip
+        if not stated:
+            return
+        async with self._store.transaction(tenant_id) as tx:
+            account = await tx.get_account(account_id)
+            if account is None:
+                return
+            await tx.lock_account(account_id)
+            current = {r.instrument_id: r for r in await tx.positions(account_id)}
+            groups: list[models.PostingGroup] = []
+            for instrument_id, records in stated.items():
+                await tx.add_settlement_prices(records)
+                position = current.get(instrument_id)
+                if position is None:
+                    continue
+                # Compared by what was booked, not by the newest day: a fill that arrives
+                # late and is dated before the first trade brings earlier days with it.
+                recorded = sorted(
+                    r.settlement_id
+                    for r in await tx.settlement_prices(instrument_id)
+                    if r.settled_at <= now
+                )
+                if recorded == position.settlements_booked:
+                    await tx.put_position(
+                        position.model_copy(update={"settlement_checked_at": now})
+                    )
+                    continue
+                groups += await self._rebook(tx, account, instrument_id, now, checked_at=now)
+            await self._publish(tx, tenant_id, account_id, groups, now)
 
     # -- reading ------------------------------------------------------------------------
 
@@ -843,17 +1076,7 @@ class LedgerService:
         groups: list[models.PostingGroup] = []
         for record in late:
             groups += await self._rebook(tx, account, record.instrument_id, now)
-        await tx.insert_groups(groups)
-        first = await tx.reserve_sequences(account_id, len(groups))
-        await tx.add_events(
-            [
-                new_event(
-                    topics.LEDGER_POSTED_V1, group, producer=PRODUCER, tenant_id=tenant_id,
-                    correlation_id=group.posting_group_id, sequence=first + n, event_time=now,
-                )
-                for n, group in enumerate(groups)
-            ]
-        )  # fmt: skip
+        await self._publish(tx, tenant_id, account_id, groups, now)
         return await tx.positions(account_id)
 
     def _position(
@@ -875,6 +1098,11 @@ class LedgerService:
             "next_settlement_at": min((p.settles_at for p in pending), default=None),
             "price_source": record.price_source,
             "sharing_notice": sharing.notice([record.price_source]),
+            "margined": record.margined, "expiry": record.expiry,
+            "settled_through": record.settled_through,
+            "final_settlement_price": None
+            if record.final_settlement is None
+            else _money(record.final_settlement.price, record.final_settlement.currency),
             "adjustments": [
                 {
                     "corporate_action_id": a.corporate_action_id, "type": a.type,
@@ -900,14 +1128,18 @@ class LedgerService:
         if reason is not None or price is None or price.price is None:
             data["absences"] = [
                 {"field": name, "reason": reason}
-                for name in ("market_price", "market_value", "unrealized_pnl")
+                for name in ("market_price", "market_value", "notional_value", "unrealized_pnl")
             ]
             return models.Position.model_validate(data)
         value, unrealized = book.unrealized_pnl(
             record.quantity, record.cost_basis, price.price, record.multiplier
         )
+        # A future is not paid for, so it is not worth its full contract value: what it is
+        # worth to its holder is the difference since it was last settled.
         data |= {
-            "market_price": _money(price.price, cur), "market_value": _money(value, cur),
+            "market_price": _money(price.price, cur),
+            "market_value": _money(unrealized if record.margined else value, cur),
+            "notional_value": _money(value, cur),
             "unrealized_pnl": _money(unrealized, cur), "price_stale": price.stale,
             "price_as_of": price.as_of, "simulated": record.simulated or price.synthetic,
         }  # fmt: skip
@@ -947,6 +1179,7 @@ class LedgerService:
         include_closed: bool, authorization: str,
     ) -> models.PositionPage:  # fmt: skip
         self._may_read(principal, account_id)
+        await self._settle_contracts(principal.tenant_id, account_id, authorization)
         async with self._store.transaction(principal.tenant_id) as tx:
             records = await self._positions(tx, principal.tenant_id, account_id)
         chosen = [
@@ -963,6 +1196,7 @@ class LedgerService:
         self, principal: Principal, account_id: str, *, authorization: str
     ) -> models.Portfolio:
         self._may_read(principal, account_id)
+        await self._settle_contracts(principal.tenant_id, account_id, authorization)
         async with self._store.transaction(principal.tenant_id) as tx:
             records = await self._positions(tx, principal.tenant_id, account_id)
             account = await tx.get_account(account_id)
@@ -986,13 +1220,18 @@ class LedgerService:
                     for a in (_to_action(r.action) for r in await tx.actions(record.instrument_id))
                     if a.effective_at <= record.updated_at
                 ]
+                if record.settles:
+                    due += _settlement_actions(
+                        await tx.settlement_prices(record.instrument_id), record.margined,
+                        record.updated_at,
+                    )  # fmt: skip
                 abroad[record.instrument_id] = fx.converted(
                     book.replay(trades, method, due), trades, record.currency, rates
                 )
         positions = await self._priced(records, authorization)
         now = self._clock()
         absences: dict[str, models.AbsenceReason] = {}
-        value = unrealized = gross = cost = realized = fees = _ZERO
+        value = unrealized = gross = exposure = cost = realized = fees = _ZERO
         valued = 0
         oldest: datetime | None = None
         open_count = 0
@@ -1019,8 +1258,10 @@ class LedgerService:
                 if record.quantity == 0:
                     continue
                 open_count += 1
-                cost += record.cost_basis * factor
-                if position.market_value is None or position.unrealized_pnl is None:
+                if not record.margined:  # a future is not paid for: it has no cost
+                    cost += record.cost_basis * factor
+                notional = position.notional_value
+                if position.market_value is None or position.unrealized_pnl is None or notional is None:  # fmt: skip
                     reason = (
                         position.absences[0].reason
                         if position.absences
@@ -1030,7 +1271,9 @@ class LedgerService:
                     continue
                 valued += 1
                 value += position.market_value.amount * factor
-                gross += abs(position.market_value.amount) * factor
+                # Exposure is the full contract value, also where only a margin is put up.
+                exposure += notional.amount * factor
+                gross += abs(notional.amount) * factor
                 unrealized += position.unrealized_pnl.amount * factor
                 if position.price_as_of and (oldest is None or position.price_as_of < oldest):
                     oldest = position.price_as_of
@@ -1081,7 +1324,7 @@ class LedgerService:
                 "account_id": account_id, "base_currency": base,
                 "cash": [_money(amount, currency) for currency, amount in cash.items()],
                 "equity": _money(equity, base), "gross_exposure": _money(gross, base),
-                "net_exposure": _money(value, base), "realized_pnl": _money(realized, base),
+                "net_exposure": _money(exposure, base), "realized_pnl": _money(realized, base),
                 "unrealized_pnl": _money(unrealized, base), "fees_paid": _money(fees, base),
                 "reconciliation_status": reconciliation_status,
                 "positions_value": _money(value, base) if valued else None,
@@ -1179,9 +1422,21 @@ class LedgerService:
                 raise ApiError.validation("The cursor is not valid.")
             rows = rows[at + 1 :]
         page = rows[:limit]
+        # What a future's trade moved is what its booking posted, not its value.
+        posted: dict[str, Decimal] = {}
+        if any(r.margined for r, _ in page):
+            async with self._store.transaction(principal.tenant_id) as tx:
+                for instrument_id in sorted({r.instrument_id for r, _ in page if r.margined}):
+                    for trade_id, ref in (await tx.bookings(account_id, instrument_id)).items():
+                        posted[trade_id] = sum(
+                            (e.amount.amount if e.direction.value == "DEBIT" else -e.amount.amount
+                             for e in await tx.group_entries(ref.posting_group_id)
+                             if e.ledger_account.startswith(reconcile.FUNDING_ACCOUNTS)),
+                            _ZERO,
+                        )  # fmt: skip
         items = []
         for r, state in page:
-            cash = _trade_cash(r)
+            cash = _trade_cash(r, posted)
             items.append(
                 models.Settlement.model_validate(
                     {
@@ -1563,7 +1818,16 @@ class LedgerService:
                 closures: list[book.Closure] = []
                 for instrument_id in sorted({t.instrument_id for t in trades}):
                     mine = [_to_trade(t) for t in trades if t.instrument_id == instrument_id]
-                    closures += book.replay(mine, book.CostBasis(method)).closures
+                    # A contract's daily and final settlements are gains and losses too.
+                    settled = (
+                        _settlement_actions(
+                            await tx.settlement_prices(instrument_id),
+                            any(t.margined for t in mine), self._clock(),
+                        )
+                        if any(t.settles for t in trades if t.instrument_id == instrument_id)
+                        else []
+                    )  # fmt: skip
+                    closures += book.replay(mine, book.CostBasis(method), settled).closures
                 table = reports.pnl_table(closures, start, end)
             else:
                 entries = await tx.all_entries(account_id)

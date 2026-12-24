@@ -27,6 +27,7 @@ from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 
 from aadhi_data.clock import Clock, system_clock
+from aadhi_data.entitlements import OPEN_SOURCES, WorkspaceSources, workspace_sources
 from aadhi_data.market import MarketService
 from aadhi_data.personal_store import (
     LimitReached,
@@ -35,6 +36,7 @@ from aadhi_data.personal_store import (
     PersonalStore,
     VersionMismatch,
 )
+from aadhi_data.provenance import sharing_notice
 
 __all__ = ["AlertEvaluator", "PersonalService"]
 
@@ -219,6 +221,7 @@ class PersonalService:
             created_at=self._clock(),
             data_source=instrument.data_source,
             simulated=instrument.data_source is models.DataSource.SYNTHETIC,
+            sharing_notice=sharing_notice(instrument),
         )
         try:
             return await self._store.create_alert(principal.tenant_id, alert, key)
@@ -301,16 +304,23 @@ def reached(alert: models.PriceAlert, quote: models.Quote) -> bool:
 
 class AlertEvaluator:
     """Checks active alerts against fresh quotes. Safe to run in several processes: an
-    alert changes state in one conditional update, so it fires once."""
+    alert changes state in one conditional update, so it fires once.
+
+    Nobody is signed in here, so ``sources`` says which prices each workspace may see right
+    now. An alert on prices its workspace may not see waits: the exchange is not asked for
+    it, no price is stored and nobody is told. It goes on when the permission returns. The
+    default names only the open sources."""
 
     def __init__(
         self,
         market: MarketService,
         store: PersonalStore,
         *,
+        sources: WorkspaceSources | None = None,
         clock: Clock = system_clock,
         batch: int = 5000,
     ) -> None:
+        self._sources = sources or workspace_sources(None, None)
         self._market = market
         self._store = store
         self._clock = clock
@@ -329,8 +339,17 @@ class AlertEvaluator:
                 expired += await self._store.settle_alert(tenant_id, settled, make)
             else:
                 waiting.append((tenant_id, alert))
-        quotes = await self._quotes([alert for _, alert in waiting])
-        for tenant_id, alert in waiting:
+        # Open prices first: they never wait for an answer about a permission.
+        fired += await self._fire([w for w in waiting if w[1].data_source in OPEN_SOURCES], now)
+        closed = [w for w in waiting if w[1].data_source not in OPEN_SOURCES]
+        seen = {tenant_id: await self._sources(tenant_id) for tenant_id in {t for t, _ in closed}}
+        fired += await self._fire([(t, a) for t, a in closed if a.data_source in seen[t]], now)
+        return fired, expired
+
+    async def _fire(self, alerts: list[tuple[str, models.PriceAlert]], now: datetime) -> int:
+        fired = 0
+        quotes = await self._quotes([alert for _, alert in alerts])
+        for tenant_id, alert in alerts:
             quote = quotes.get(alert.instrument_id)
             if quote is None or quote.data_source is not alert.data_source:
                 continue
@@ -345,7 +364,7 @@ class AlertEvaluator:
             )
             make = _event(topics.MARKET_ALERT_TRIGGERED_V1, tenant_id, now)
             fired += await self._store.settle_alert(tenant_id, settled, make)
-        return fired, expired
+        return fired
 
     async def _quotes(self, alerts: Sequence[models.PriceAlert]) -> dict[str, models.Quote]:
         instruments = []

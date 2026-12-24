@@ -138,6 +138,7 @@ def test_an_imported_tradebook_becomes_positions_and_realized_pnl(world: World) 
     assert reliance["market_price"] is None and reliance["unrealized_pnl"] is None
     assert {a["field"]: a["reason"] for a in reliance["absences"]} == {
         "market_price": "NOT_LICENSED", "market_value": "NOT_LICENSED", "unrealized_pnl": "NOT_LICENSED",
+        "notional_value": "NOT_LICENSED",
     }  # fmt: skip
     assert reliance["source_confidence"] == "USER_IMPORTED" and reliance["simulated"] is False
 
@@ -326,7 +327,8 @@ def test_a_stale_price_is_marked_and_a_missing_one_is_never_guessed(world: World
 
     world.market.down = True  # the data service cannot be reached
     portfolio = world.portfolio()
-    assert portfolio["positions_value"] is None and money(portfolio["positions_cost"]) == D(1115000)
+    # The future is not paid for, so only the shares have a cost.
+    assert portfolio["positions_value"] is None and money(portfolio["positions_cost"]) == D(15000)
 
 
 @pytest.mark.req("V3-12.01")
@@ -338,8 +340,17 @@ def test_a_futures_position_uses_the_contract_multiplier(world: World) -> None:
     assert position["contract_multiplier"] == "50"
     assert money(position["average_cost"]) == D(22000)
     assert money(position["cost_basis"]) == D(2200000)
-    assert money(position["market_value"]) == D("2199050.00")
+    # A future is not paid for: it stands for its full contract value and is worth only
+    # the difference since it was bought or last settled.
+    assert position["margined"] is True
+    assert money(position["notional_value"]) == D("2199050.00")
+    assert money(position["market_value"]) == D("-950.00")
     assert money(position["unrealized_pnl"]) == D("-950.00")
+    portfolio = world.portfolio()
+    assert money(portfolio["cash"][0]) == D(1000000), "buying a future moves no cash for its value"
+    assert money(portfolio["equity"]) == D(1000000) - D(950)
+    assert money(portfolio["gross_exposure"]) == money(portfolio["net_exposure"]) == D("2199050.00")
+    assert money(portfolio["positions_cost"]) == D(0)
 
 
 @pytest.mark.req("V3-12.01")

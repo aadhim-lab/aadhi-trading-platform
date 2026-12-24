@@ -14,7 +14,7 @@ from aadhi_sdk.auth import TokenVerifier
 from aadhi_sdk.db import Database, database_from_env
 from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import ReadinessCheck, create_service
-from aadhi_sdk.tokens import verifier_from_env
+from aadhi_sdk.tokens import ServiceTokenClient, verifier_from_env
 from fastapi import FastAPI
 
 from aadhi_data import __version__
@@ -33,6 +33,7 @@ from aadhi_data.corporate_actions import (
     UnavailableActionStore,
 )
 from aadhi_data.derivatives import Listing
+from aadhi_data.entitlements import WorkspaceSources, workspace_sources
 from aadhi_data.events import EventSink, MarketEvents, MemoryEventSink
 from aadhi_data.instruments import InstrumentMaster, load_seed
 from aadhi_data.market import MarketService
@@ -63,6 +64,7 @@ def create_app(
     news_source: NewsSource | None = None,
     check_feeds: Mapping[models.DataSource, Any] | None = None,
     listing: Listing | None = None,
+    sources: WorkspaceSources | None = None,
     clock: Clock = system_clock,
 ) -> FastAPI:
     """Build the app.
@@ -120,7 +122,10 @@ def create_app(
         # written by third parties.
         news_source = own_news = GdeltNews(clock=clock)
     news = NewsService(service, news_source, clock=clock)
-    evaluator = AlertEvaluator(service, personal_store, clock=clock)
+    verifier = token_verifier or verifier_from_env()
+    if sources is None:
+        sources = workspace_sources(ServiceTokenClient.from_env(SERVICE), verifier)
+    evaluator = AlertEvaluator(service, personal_store, sources=sources, clock=clock)
 
     async def feeds_ready() -> bool:
         # An exchange being down must not take the simulated market out of service: its
@@ -137,7 +142,7 @@ def create_app(
             build_actions_router(actions),
             build_news_router(news),
         ],
-        token_verifier=token_verifier or verifier_from_env(),
+        token_verifier=verifier,
         readiness_checks={"instruments": _has(master), "feeds": feeds_ready},
     )
     if own_news is not None:

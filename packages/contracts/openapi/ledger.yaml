@@ -420,6 +420,11 @@ components:
         as_of: { $ref: '#/components/schemas/Timestamp' }
         price_source: { type: string, nullable: true, description: 'Code of the price provider whose terms forbid passing on the figures of this instrument, for example COINDCX. Absent when there is none.' }
         sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported.' }
+        margined: { type: boolean, description: 'True for a future. Its value is not paid: only the differences in its price move money, settled each day at the day''s settlement price. `cost_basis` and `average_cost` are then what the position has been carried at since the last settlement, `market_value` is the difference since then, and `notional_value` is the full contract value. A portfolio''s gross and net exposure count a future at that full value.' }
+        notional_value: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'Quantity times price times the contract multiplier: the full value the position stands for. Negative for a sold position. Equal to `market_value` except for a future.' }
+        expiry: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: 'When a future or option ends. Null for anything else.' }
+        settled_through: { type: string, format: date, nullable: true, description: 'The last day whose settlement price has been booked on this future or option.' }
+        final_settlement_price: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'What the contract was settled at when it ended. Whatever was open then was closed at this price.' }
         simulated: { type: boolean }
     PositionAdjustment:
       type: object
@@ -468,8 +473,8 @@ components:
         unrealized_pnl: { $ref: '#/components/schemas/Money' }
         fees_paid: { $ref: '#/components/schemas/Money' }
         reconciliation_status: { $ref: '#/components/schemas/ReconciliationStatus' }
-        positions_value: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Market value of the positions that have a price. }
-        positions_cost: { allOf: [{ $ref: '#/components/schemas/Money' }], description: Cost basis of all open positions. }
+        positions_value: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'Market value of the positions that have a price. A future counts with the difference since its last daily settlement, which is all it is worth to its holder.' }
+        positions_cost: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Cost basis of all open positions that were paid for. A future is not paid for and is left out.' }
         net_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Realized plus unrealized P&L, less recorded fees.' }
         open_positions: { type: integer }
         cash_tracked: { type: boolean, description: False when the account holds only imported trades. Its cash balance at the broker is not known and is not inferred. }
