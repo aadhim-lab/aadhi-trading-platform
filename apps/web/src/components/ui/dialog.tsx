@@ -58,7 +58,7 @@ export function Dialog({
               <X aria-hidden="true" className="size-4" />
             </button>
           </header>
-          <div className="max-h-[75dvh] overflow-y-auto px-5 py-4">{children}</div>
+          <div className="max-h-[75dvh] overflow-y-auto px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4">{children}</div>
         </>
       ) : null}
     </dialog>

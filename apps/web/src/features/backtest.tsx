@@ -209,7 +209,7 @@ export const MEASURES: ReadonlyArray<{ label: string; cell: (metrics: Metrics) =
 function MetricsCard({ inSample, outOfSample }: { inSample: Metrics; outOfSample: Metrics | null }) {
   return (
     <Card title="Results" flush>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full text-sm">
           <caption className="sr-only">Results</caption>
           <thead>
