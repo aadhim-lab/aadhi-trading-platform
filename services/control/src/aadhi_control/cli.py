@@ -2,6 +2,7 @@
 
     python -m aadhi_control.cli migrate
     python -m aadhi_control.cli create-workspace --name "Acme Capital" --kind ORGANIZATION --admin-email a@example.com
+    python -m aadhi_control.cli invite-testers --web https://app.example.com a@example.com b@example.com
     python -m aadhi_control.cli reset-mfa --email a@example.com
     python -m aadhi_control.cli make-personal --email a@example.com
     python -m aadhi_control.cli allow-own-use-prices --email a@example.com
@@ -40,7 +41,13 @@ def migrations_directory() -> Path:
 
 
 async def create_workspace(
-    db: Database, *, name: str, kind: str, admin_email: str, invitation_ttl_seconds: int
+    db: Database,
+    *,
+    name: str,
+    kind: str,
+    admin_email: str,
+    invitation_ttl_seconds: int,
+    tester: bool = False,
 ) -> models.InvitationIssued:
     """Create a workspace and the invitation for its first person."""
     email = security.normalise_email(admin_email)
@@ -75,7 +82,35 @@ async def create_workspace(
             created_by=OPERATOR,
             ttl_seconds=invitation_ttl_seconds,
             actor_type="SYSTEM",
+            notice_required=tester,
         )
+
+
+async def invite_testers(
+    db: Database, *, emails: list[str], invitation_ttl_seconds: int
+) -> list[tuple[str, models.InvitationIssued | None]]:
+    """A personal workspace and an invitation for each person (ADR 0045), in the order given.
+    None for somebody who already has an account. No email is sent."""
+    # All addresses are checked first, so a typing error creates nothing.
+    wanted = list(dict.fromkeys(security.normalise_email(email) for email in emails))
+    issued: list[tuple[str, models.InvitationIssued | None]] = []
+    for email in wanted:
+        async with db.no_tenant() as conn:
+            known = await (
+                await conn.execute("SELECT 1 FROM users WHERE email = %s", [email])
+            ).fetchone()
+        invitation = None
+        if known is None:
+            invitation = await create_workspace(
+                db,
+                name="My test workspace",
+                kind="INDIVIDUAL",
+                admin_email=email,
+                invitation_ttl_seconds=invitation_ttl_seconds,
+                tester=True,
+            )
+        issued.append((email, invitation))
+    return issued
 
 
 async def reset_mfa(db: Database, *, email: str) -> bool:
@@ -248,6 +283,22 @@ async def _main(args: argparse.Namespace) -> int:
                 f"{issued.invitation_token}\n"
             )
             return 0
+        if args.command == "invite-testers":
+            for email, invited in await invite_testers(
+                db, emails=args.emails, invitation_ttl_seconds=settings.invitation_ttl_seconds
+            ):
+                if invited is None:
+                    sys.stdout.write(f"{email}\n  has an account already\n\n")
+                    continue
+                until = invited.invitation.expires_at.strftime("%d %B %Y, %H:%M UTC")
+                sys.stdout.write(
+                    f"{email}  (until {until})\n"
+                    f"  {args.web}/accept-invitation?token={invited.invitation_token}\n\n"
+                )
+            sys.stdout.write(
+                "Send each person their own link privately. A link works once. No email was sent.\n"
+            )
+            return 0
         if args.command == "reset-mfa":
             found = await reset_mfa(db, email=args.email)
             sys.stdout.write("Second factor reset.\n" if found else "No such person.\n")
@@ -277,6 +328,11 @@ def main() -> int:
     workspace.add_argument("--name", required=True)
     workspace.add_argument("--kind", required=True, choices=["INDIVIDUAL", "ORGANIZATION"])
     workspace.add_argument("--admin-email", required=True)
+    testers = commands.add_parser(
+        "invite-testers", help="a personal workspace and a private link for each person"
+    )
+    testers.add_argument("--web", required=True, help="the address of the web app")
+    testers.add_argument("emails", nargs="+")
     reset = commands.add_parser("reset-mfa", help="remove a person's second factor")
     reset.add_argument("--email", required=True)
     for command, text in (

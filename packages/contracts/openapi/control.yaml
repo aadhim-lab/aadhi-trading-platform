@@ -18,6 +18,15 @@ paths:
       x-req: [V3-06.01]
       responses:
         '200': { description: Key set., content: { application/json: { schema: { $ref: '#/components/schemas/Jwks' } } } }
+  /v1/auth/invitations/notice:
+    get:
+      operationId: getBetaNotice
+      summary: What a person reads and agrees to before they accept an invitation to the closed beta.
+      security: []
+      x-phase: beta
+      x-req: [V3-15.02]
+      responses:
+        '200': { description: The current notice., content: { application/json: { schema: { $ref: '#/components/schemas/BetaNotice' } } } }
   /v1/auth/invitations/accept:
     post:
       operationId: acceptInvitation
@@ -521,6 +530,13 @@ components:
       required: [keys]
       properties:
         keys: { type: array, items: { $ref: '#/components/schemas/Jwk' } }
+    BetaNotice:
+      type: object
+      required: [version, title, points]
+      properties:
+        version: { type: integer, minimum: 1 }
+        title: { type: string }
+        points: { type: array, items: { type: string }, description: 'One statement each, in the order to show them.' }
     InvitationAccept:
       type: object
       required: [invitation_token, display_name, password]
@@ -529,6 +545,7 @@ components:
         invitation_token: { type: string, minLength: 20, maxLength: 200 }
         display_name: { type: string, minLength: 1, maxLength: 80 }
         password: { type: string, minLength: 12, maxLength: 128, description: 'At least 12 characters. Common passwords and the email address are refused.' }
+        notice_version: { type: integer, minimum: 1, description: 'The version of the beta notice this person was shown and agreed to. Required for a tester. An old version is refused: show the current notice again.' }
     SignInRequest:
       type: object
       required: [email, password]

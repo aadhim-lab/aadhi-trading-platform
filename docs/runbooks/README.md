@@ -6,6 +6,7 @@ pull request as the thing it operates.
 | Runbook | When |
 |---|---|
 | [first-deploy.md](first-deploy.md) | Setting up the new beta server, once |
+| [testers.md](testers.md) | Inviting people to the closed beta, and removing them with their data |
 | [deploy-and-rollback.md](deploy-and-rollback.md) | Every release, and going back to the previous one |
 | [backups.md](backups.md) | What is backed up, the nightly restore test, restoring, rebuilding on a new server |
 | [move-to-another-server.md](move-to-another-server.md) | Changing the provider or the server, with one command |
