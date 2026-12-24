@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -33,10 +33,14 @@ T0 = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
 TENANT_A, TENANT_B = new_id("tenant"), new_id("tenant")
 ACCOUNT, OTHER_ACCOUNT, ACCOUNT_B = new_id("account"), new_id("account"), new_id("account")
 RELIANCE, TCS, SIMBANK, NIFTYFUT, BTCUSDT, DCXBTC = (new_id("instrument") for _ in range(6))
+SIMFUT, SIMCALL, SIMPUT = (new_id("instrument") for _ in range(3))
+EXPIRY = datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
+"""The close of the last Thursday of the month, when the simulated contracts end."""
 TABLES = (
     "accounts, inbox, trades, ledger_entries, trade_bookings, positions, reconciliation_cases, "
     "event_sequences, outbox, reports, journal_notes, journal_note_revisions, orders, "
-    "order_reconciliations, corporate_actions, statement_reconciliations, external_activity, fx_rates"
+    "order_reconciliations, corporate_actions, statement_reconciliations, external_activity, fx_rates, "
+    "settlement_prices"
 )
 
 
@@ -69,6 +73,40 @@ class FakeMarket:
             BTCUSDT: InstrumentTerms(
                 BTCUSDT, "USDT", Decimal(1), "CRYPTO_SPOT", "SIM", "BTCUSDT", "24x7"
             ),
+            # Listed contracts on a simulated underlying: quantity in units, a lot of 500.
+            SIMFUT: InstrumentTerms(
+                SIMFUT,
+                "INR",
+                Decimal(1),
+                "FUTURE",
+                "SIM",
+                "SIMINDEX26DECFUT",
+                "XSIM",
+                expiry=EXPIRY,
+                settles=True,
+            ),
+            SIMCALL: InstrumentTerms(
+                SIMCALL,
+                "INR",
+                Decimal(1),
+                "OPTION",
+                "SIM",
+                "SIMINDEX26DEC310CE",
+                "XSIM",
+                expiry=EXPIRY,
+                settles=True,
+            ),
+            SIMPUT: InstrumentTerms(
+                SIMPUT,
+                "INR",
+                Decimal(1),
+                "OPTION",
+                "SIM",
+                "SIMINDEX26DEC310PE",
+                "XSIM",
+                expiry=EXPIRY,
+                settles=True,
+            ),
             # Prices from an exchange whose terms forbid passing them on.
             DCXBTC: InstrumentTerms(
                 DCXBTC, "INR", Decimal(1), "CRYPTO_SPOT", "COINDCX", "BTCINR", "24x7", "COINDCX"
@@ -76,6 +114,8 @@ class FakeMarket:
         }
         self.quotes: dict[str, Price] = {}
         self.down = False
+        self.settlements: dict[str, list[models.SettlementPrice]] = {}
+        self.settlement_calls: list[tuple[str, date, date]] = []
 
     def set_price(
         self, instrument_id: str, price: str, *, stale: bool = False, synthetic: bool = True,
@@ -86,11 +126,39 @@ class FakeMarket:
             instrument_id, Decimal(price), currency, as_of, stale, synthetic, None, restricted
         )
 
+    def settle(
+        self, instrument_id: str, day: date, price: str, *, final: bool = False,
+        currency: str = "INR", stated_for: str | None = None,
+    ) -> None:  # fmt: skip
+        """The data service states what the contract was settled at on ``day``."""
+        self.settlements.setdefault(instrument_id, []).append(
+            models.SettlementPrice.model_validate(
+                {
+                    "instrument_id": stated_for or instrument_id, "trading_date": day,
+                    "settled_at": datetime.combine(day, EXPIRY.timetz()),
+                    "kind": "FINAL" if final else "DAILY",
+                    "price": price, "currency": currency,
+                    "data_source": "SYNTHETIC",
+                }
+            )
+        )  # fmt: skip
+
     async def terms(
         self, instrument_ids: set[str], *, authorization: str
     ) -> dict[str, InstrumentTerms]:
         assert authorization.startswith("Bearer ")
         return {i: self.instruments[i] for i in instrument_ids if i in self.instruments}
+
+    async def settlement_prices(
+        self, instrument_id: str, first: date, last: date, *, authorization: str
+    ) -> list[models.SettlementPrice] | None:
+        assert authorization.startswith("Bearer ")
+        self.settlement_calls.append((instrument_id, first, last))
+        if self.down:
+            return None
+        return [
+            p for p in self.settlements.get(instrument_id, []) if first <= p.trading_date <= last
+        ]
 
     async def prices(self, instrument_ids: set[str], *, authorization: str) -> dict[str, Price]:
         result = {}

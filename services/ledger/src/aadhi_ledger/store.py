@@ -41,6 +41,7 @@ __all__ = [
     "PendingRecord",
     "PositionRecord",
     "ReportRecord",
+    "SettlementRecord",
     "StatementRecord",
     "TradeRecord",
     "Tx",
@@ -85,6 +86,32 @@ class TradeRecord(BaseModel):
     price_source: str | None = None
     """Code of the provider whose terms forbid passing on the figures of this instrument,
     as the instrument's record said when the trade was written. None when there is none."""
+    margined: bool = False
+    """True for a future: its value is not paid, only the differences in its price."""
+    expiry: datetime | None = None
+    """When the contract ends. None for anything that is not a future or an option."""
+    settles: bool = False
+    """True when the data service states settlement prices for the instrument."""
+
+
+class SettlementRecord(BaseModel):
+    """What a contract was settled at on one day, as the data service stated it. Kept for
+    the workspace and never changed: the ledger books against it and never against a quote."""
+
+    instrument_id: str
+    trading_date: date
+    settled_at: datetime
+    kind: str  # DAILY or FINAL
+    price: DecimalStr
+    currency: str
+    underlying_price: DecimalStr | None = None
+    data_source: str
+    recorded_at: datetime
+
+    @property
+    def settlement_id(self) -> str:
+        """Names the fact in a booking: the same on every booking of the same day."""
+        return f"{self.kind.lower()}:{self.instrument_id}:{self.trading_date.isoformat()}"
 
 
 class LotRecord(BaseModel):
@@ -152,6 +179,20 @@ class PositionRecord(BaseModel):
     time has since come."""
     """When the next recorded corporate action takes effect; the position is booked again
     when it is read on or after that time."""
+    margined: bool = False
+    expiry: datetime | None = None
+    settles: bool = False
+    first_trade_at: datetime | None = None
+    """When the first trade in force executed. None on a record written before it was kept."""
+    settled_through: date | None = None
+    """The last day whose settlement price this position was booked with."""
+    settlements_booked: list[str] = []
+    """The settlement prices this position was booked with, by ``settlement_id``. A price
+    recorded later for an earlier day is not in it, and is booked at the next read."""
+    settlement_checked_at: datetime | None = None
+    """When the data service was last asked for settlement prices of this position."""
+    final_settlement: SettlementRecord | None = None
+    """The settlement that ended the contract, once it was booked."""
 
 
 class AccountRecord(BaseModel):
@@ -356,6 +397,14 @@ class Tx(Protocol):
         """Accounts of the workspace with a trade in the instrument."""
         ...
 
+    async def settlement_prices(self, instrument_id: str) -> list[SettlementRecord]:
+        """The settlement prices recorded for the instrument, oldest first."""
+        ...
+
+    async def add_settlement_prices(self, records: Sequence[SettlementRecord]) -> None:
+        """Keep the prices not yet recorded. A day already recorded stays as it is."""
+        ...
+
     async def get_order(self, order_id: str) -> OrderRecord | None: ...
     async def put_order(self, order: OrderRecord) -> None: ...
     async def unreconciled_orders(self, account_id: str) -> list[OrderRecord]:
@@ -425,6 +474,7 @@ class _Tenant:
     notes: dict[str, NoteRecord] = field(default_factory=dict)
     orders: dict[str, OrderRecord] = field(default_factory=dict)
     actions: dict[str, ActionRecord] = field(default_factory=dict)
+    settlements: dict[tuple[str, date], SettlementRecord] = field(default_factory=dict)
     reconciliations: list[models.OrderReconciliation] = field(default_factory=list)
     note_revisions: list[NoteRevision] = field(default_factory=list)
     statements: list[StatementRecord] = field(default_factory=list)
@@ -636,6 +686,14 @@ class _MemoryTx:
 
     async def accounts_trading(self, instrument_id: str) -> list[str]:
         return sorted({t.account_id for t in self._d.trades if t.instrument_id == instrument_id})
+
+    async def settlement_prices(self, instrument_id: str) -> list[SettlementRecord]:
+        found = [r for (i, _), r in self._d.settlements.items() if i == instrument_id]
+        return sorted(found, key=lambda r: r.trading_date)
+
+    async def add_settlement_prices(self, records: Sequence[SettlementRecord]) -> None:
+        for record in records:
+            self._d.settlements.setdefault((record.instrument_id, record.trading_date), record)
 
     async def get_order(self, order_id: str) -> OrderRecord | None:
         return self._d.orders.get(order_id)

@@ -30,6 +30,7 @@ from aadhi_ledger.store import (
     OrderRecord,
     PositionRecord,
     ReportRecord,
+    SettlementRecord,
     StatementRecord,
     TradeRecord,
     Tx,
@@ -459,6 +460,26 @@ class _PgTx:
             )
         ).fetchall()
         return [ActionRecord.model_validate(row["record"]) for row in rows]
+
+    async def settlement_prices(self, instrument_id: str) -> list[SettlementRecord]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.settlement_prices WHERE instrument_id = %s "
+                "ORDER BY trading_date",
+                [instrument_id],
+            )
+        ).fetchall()
+        return [SettlementRecord.model_validate(row["record"]) for row in rows]
+
+    async def add_settlement_prices(self, records: Sequence[SettlementRecord]) -> None:
+        for record in records:
+            await self._c.execute(
+                "INSERT INTO ledger.settlement_prices (tenant_id, instrument_id, trading_date, "
+                "kind, record) VALUES (%s, %s, %s, %s, %s) "
+                "ON CONFLICT (tenant_id, instrument_id, trading_date) DO NOTHING",
+                [self._t, record.instrument_id, record.trading_date, record.kind,
+                 Jsonb(record.model_dump(mode="json"))],
+            )  # fmt: skip
 
     async def accounts_trading(self, instrument_id: str) -> list[str]:
         rows = await (
