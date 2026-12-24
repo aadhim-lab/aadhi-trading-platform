@@ -816,6 +816,40 @@
    "data_source": "SYNTHETIC",
    "simulated": true,
    "recorded_at": null
+  },
+  {
+   "corporate_action_id": "cact_01mak8ts34e0nak684trhent89",
+   "instrument_id": "ins_01mak8ts33ev6a38hz8esx4qb5",
+   "type": "SPLIT",
+   "ex_date": "2024-07-15",
+   "ratio_new": 2,
+   "ratio_old": 1,
+   "factor_numerator": 2,
+   "factor_denominator": 1,
+   "cash_per_share": null,
+   "currency": "INR",
+   "note": "Simulated two-for-one split of SIMRETAIL",
+   "origin": "SCHEDULED",
+   "data_source": "SYNTHETIC",
+   "simulated": true,
+   "recorded_at": null
+  },
+  {
+   "corporate_action_id": "cact_01mak8ts34e0nak684trhent8j",
+   "instrument_id": "ins_01mak8ts33ev6a38hz8esx4qb5",
+   "type": "BONUS",
+   "ex_date": "2025-09-15",
+   "ratio_new": 1,
+   "ratio_old": 2,
+   "factor_numerator": 3,
+   "factor_denominator": 2,
+   "cash_per_share": null,
+   "currency": "INR",
+   "note": "Simulated bonus issue of SIMRETAIL, one for two",
+   "origin": "SCHEDULED",
+   "data_source": "SYNTHETIC",
+   "simulated": true,
+   "recorded_at": null
   }
  ]
 }
