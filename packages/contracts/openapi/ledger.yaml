@@ -127,6 +127,34 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
       responses:
         '200': { description: External activity., content: { application/json: { schema: { $ref: '#/components/schemas/ExternalActivityPage' } } } }
+  /v1/accounts/{account_id}/fx-rates:
+    get:
+      operationId: listFxRates
+      summary: The currency conversion rates recorded for valuing this account, newest first.
+      x-phase: beta
+      x-req: [V3-12.04]
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Rates., content: { application/json: { schema: { $ref: '#/components/schemas/FxRatePage' } } } }
+    post:
+      operationId: recordFxRate
+      summary: Record a conversion rate into the account's base currency, as of a time.
+      description: >-
+        The platform has no licensed currency feed, so a rate is recorded by a person with the
+        account and says where it came from. It is used only to value this account: profit and
+        loss made in another currency is converted at the rate in force when it was made, and
+        what is held now at the newest rate. A rate is never changed; a later record for the same
+        time replaces it. Without a rate nothing is converted and the portfolio says which figure
+        is missing.
+      x-phase: beta
+      x-req: [V3-12.04]
+      parameters: [{ $ref: '#/components/parameters/AccountIdPath' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/FxRateDraft' } } } }
+      responses:
+        '201': { description: The rate., content: { application/json: { schema: { $ref: '#/components/schemas/FxRate' } } } }
   /v1/reports:
     get:
       operationId: listReports
@@ -438,7 +466,8 @@ components:
         net_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Realized plus unrealized P&L, less recorded fees.' }
         open_positions: { type: integer }
         cash_tracked: { type: boolean, description: False when the account holds only imported trades. Its cash balance at the broker is not known and is not inferred. }
-        valuation_complete: { type: boolean, description: False when any open position has no usable price or is in a currency that cannot be converted. Totals then cover only what could be valued. }
+        valuation_complete: { type: boolean, description: False when any open position has no usable price or a currency has no recorded conversion rate. Totals then cover only what could be valued. }
+        fx_rates: { type: array, items: { $ref: '#/components/schemas/FxRateUsed' }, description: 'The rates that converted cash, positions and unrealized P&L held in other currencies. Realized P&L and fees were converted at the rate in force at each trade.' }
         cash_settlement: { type: array, items: { $ref: '#/components/schemas/CashSettlement' }, description: 'For each currency of `cash`, how much has settled. Empty when cash is not tracked.' }
         cost_basis_method: { $ref: '#/components/schemas/CostBasisMethod' }
         source_confidence: { $ref: '#/components/schemas/SourceConfidence' }
@@ -620,6 +649,48 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/ExternalActivity' } }
         next_cursor: { type: string, nullable: true }
+    FxRateOrigin:
+      type: string
+      description: SIMULATED for a made-up rate used in simulation and tests; USER_PROVIDED for one a person took from their own source. Neither is licensed market data.
+      enum: [SIMULATED, USER_PROVIDED]
+    FxRateDraft:
+      type: object
+      required: [from_currency, rate, as_of, origin]
+      additionalProperties: false
+      properties:
+        from_currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], description: The currency converted from. The rate converts into the account base currency. }
+        rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'Units of the base currency for one unit of `from_currency`. Greater than zero.' }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When the rate applies from. Not in the future. }
+        origin: { $ref: '#/components/schemas/FxRateOrigin' }
+    FxRate:
+      type: object
+      required: [fx_rate_id, account_id, from_currency, to_currency, rate, as_of, origin, recorded_at]
+      properties:
+        fx_rate_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        from_currency: { $ref: '#/components/schemas/Currency' }
+        to_currency: { $ref: '#/components/schemas/Currency' }
+        rate: { $ref: '#/components/schemas/DecimalString' }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        origin: { $ref: '#/components/schemas/FxRateOrigin' }
+        recorded_at: { $ref: '#/components/schemas/Timestamp' }
+    FxRatePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/FxRate' } }
+        next_cursor: { type: string, nullable: true }
+    FxRateUsed:
+      type: object
+      description: The rate that converted what is held now in one currency.
+      required: [from_currency, to_currency, rate, as_of, origin, stale]
+      properties:
+        from_currency: { $ref: '#/components/schemas/Currency' }
+        to_currency: { $ref: '#/components/schemas/Currency' }
+        rate: { $ref: '#/components/schemas/DecimalString' }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        origin: { $ref: '#/components/schemas/FxRateOrigin' }
+        stale: { type: boolean, description: True when the rate is more than four days old. }
     ReconciliationCase:
       type: object
       required: [case_id, account_id, kind, status, opened_at]

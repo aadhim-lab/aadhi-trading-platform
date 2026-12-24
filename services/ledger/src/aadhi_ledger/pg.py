@@ -23,6 +23,7 @@ from aadhi_ledger.store import (
     ActionRecord,
     BookingRef,
     ExternalRecord,
+    FxRecord,
     InboxRow,
     NoteRecord,
     NoteRevision,
@@ -585,6 +586,37 @@ class _PgTx:
             )
         ).fetchall()
         return [ExternalRecord.model_validate(row["record"]) for row in rows]
+
+    async def fx_by_key(self, idempotency_key: str) -> FxRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.fx_rates WHERE idempotency_key = %s",
+                [idempotency_key],
+            )
+        ).fetchone()
+        return FxRecord.model_validate(row["record"]) if row else None
+
+    async def add_fx_rate(self, record: FxRecord) -> None:
+        rate = record.rate
+        await self._c.execute(
+            "INSERT INTO ledger.fx_rates (tenant_id, fx_rate_id, account_id, from_currency, "
+            "to_currency, as_of, idempotency_key, record) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            [self._t, rate.fx_rate_id, rate.account_id, rate.from_currency, rate.to_currency,
+             rate.as_of, record.idempotency_key,
+             Jsonb(record.model_dump(mode="json", by_alias=True))],
+        )  # fmt: skip
+
+    async def fx_rates(
+        self, account_id: str, *, before: str | None = None, limit: int | None = None
+    ) -> list[models.FxRate]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.fx_rates WHERE account_id = %s "
+                "AND (%s::text IS NULL OR fx_rate_id < %s) ORDER BY fx_rate_id DESC LIMIT %s",
+                [account_id, before, before, limit],
+            )
+        ).fetchall()
+        return [FxRecord.model_validate(row["record"]).rate for row in rows]
 
     async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
         await self._c.execute(
