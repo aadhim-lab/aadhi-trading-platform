@@ -373,3 +373,51 @@ def test_the_stream_sends_each_new_quote_once_and_survives_an_outage(exchange: E
         return seen
 
     assert run(take()) == [STAMP * 1000, (STAMP + 2) * 1000]
+
+
+# -- the live check (run by hand on a server; here against the documented shapes) -------
+
+
+async def test_the_live_check_reports_without_prices_and_only_reads(exchange: Exchange) -> None:
+    from aadhi_adapter_coindcx import check
+
+    exchange.candles = lambda request: json.dumps(
+        [
+            {"open": 100, "high": 101, "low": 99, "close": 100.5, "volume": 3, "time": int(start.timestamp() * 1000)}
+            for start in (
+                NOW.replace(second=0, microsecond=0) - timedelta(minutes=m) for m in (1, 2, 3)
+            )
+        ]
+        if request.url.params["interval"] == "1m"
+        else []
+    )  # fmt: skip
+    feed = exchange.feed(BTC, ETH)
+    pauses = 0
+
+    async def pause() -> None:
+        nonlocal pauses
+        pauses += 1
+        exchange.now += timedelta(seconds=2)
+
+    report = await check.run(feed, [BTC, ETH], clock=exchange.clock, pause=pause)
+    by_name = {c["check"]: c for c in report["checks"]}
+    assert pauses == len(report["checks"]) == 7, "one pause after every check"
+    assert {r.method for r in exchange.requests} == {"GET"}
+    assert all(not r.content and "authorization" not in r.headers for r in exchange.requests)
+    quoted = by_name["quotes for every seeded market"]
+    assert quoted["markets_asked"] == 2 and quoted["markets_quoted"] >= 1
+    assert by_name["5m candles for BTCINR"] == {
+        "check": "5m candles for BTCINR", "passed": False, "candles": 0,
+        "problem": "no candles came back",
+    }  # fmt: skip
+    assert report["passed"] is False  # one failed check fails the report
+    text = json.dumps(report)
+    for price in ("100.5", "5800000", "5801000", "5799000"):
+        assert price not in text, "the report carries no market data"
+
+    exchange.ticker = httpx.Response(503)
+    down = await check.run(exchange.feed(BTC), [BTC], clock=exchange.clock, pause=pause)
+    assert down["passed"] is False
+    assert all("no usable answer" in c["problem"] for c in down["checks"][:2])
+    assert not any(c["passed"] for c in down["checks"])
+    assert len(check.MARKETS) == 6 and len(check._instruments()) == 6
