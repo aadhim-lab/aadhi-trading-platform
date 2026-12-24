@@ -34,6 +34,11 @@ Built (WP-04 and decision record 0016): all 21 contract operations. WP-06: the C
   three times in a row. No connector has a second source in the beta (decision record 0039).
 - **Entitlement** (`entitlements.py`): exchange prices only for callers with the scope
   `marketdata:exchange-internal`.
+- **Whose price it is** (`provenance.py`): instruments, quotes, charts and settlement prices
+  carry `price_source` (provider, venue, kind of source, `OPEN` or `NOT_FOR_SHARING`) and
+  `sharing_notice`, the line that must stay with them wherever they are shown or exported.
+  A price alert carries the line too. The line is absent when the prices may be shared.
+  Other services copy the source into their records and never work it out themselves.
 - **Registered instruments** (`registry.py`, `migrations/`): `POST /v1/markets/instruments`
   records an NSE or BSE security named in a user's own tradebook, by venue and ISIN, for
   that user's tenant only. The result is marked `provisional`, has no price and is hidden
@@ -52,7 +57,10 @@ Built (WP-04 and decision record 0016): all 21 contract operations. WP-06: the C
 - **Price alerts**: `ABOVE` or `BELOW` a level, checked on the server every few seconds
   against fresh quotes only, never a stale price or a closed market. An alert fires once,
   writes `market.alert.triggered/v1` to the outbox and waits to be re-armed. It informs
-  only. See decision record 0028.
+  only. See decision record 0028. An alert on exchange prices waits, without a request to
+  the exchange, while its workspace has no permission to see them; the permission is read
+  from the token the control service issues for that workspace, so a withdrawal is noticed
+  within about four minutes. If that cannot be read, the alert waits.
 - **Corporate actions** (`corporate_actions.py`, `seed/corporate_actions.json`): the
   simulated market's dividend schedule, and splits, bonus issues and dividends that people
   record from their own statements for NSE and BSE securities. The effect on shares is an
@@ -92,6 +100,7 @@ Check `stale` on every quote: a stale quote must block a new order. Check `data_
 | Variable | Meaning |
 |---|---|
 | `AADHI_DATA_COINDCX_ENABLED` | `true` switches on the CoinDCX price feed for internal testers. Off by default. |
+| `AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET` | How this service asks which prices a workspace may see when it checks price alerts. Without them alerts on exchange prices wait. |
 | `AADHI_EVENT_ROUTES` | Where the outbox relay delivers alert events (decision record 0023). Without it events wait in the outbox. |
 | `AADHI_DATABASE_URL` | PostgreSQL for registered instruments, watchlists, price alerts and the outbox. Without it, development keeps them in memory and production refuses registration with 503 while prices keep working. |
 

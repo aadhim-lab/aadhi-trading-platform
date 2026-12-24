@@ -19,6 +19,7 @@ from aadhi_data.clock import Clock, system_clock
 from aadhi_data.connectors import CapabilityTable
 from aadhi_data.entitlements import visible_sources
 from aadhi_data.instruments import InstrumentMaster
+from aadhi_data.provenance import marked, marks
 from aadhi_data.quality import QualityMonitor
 from aadhi_data.registry import MemoryRegistry, Registry, check_item
 
@@ -106,7 +107,7 @@ class MarketService:
         if instrument is None or instrument.data_source not in visible_sources(principal):
             # The same answer for "does not exist" and "not yours to see".
             raise ApiError.not_found("Instrument")
-        return instrument
+        return marked(instrument)
 
     @property
     def capabilities(self) -> CapabilityTable:
@@ -167,7 +168,7 @@ class MarketService:
             )  # fmt: skip
         except ValueError:
             raise ApiError.validation("The cursor is not valid.") from None
-        return models.InstrumentPage(items=items, next_cursor=next_cursor)
+        return models.InstrumentPage(items=[marked(i) for i in items], next_cursor=next_cursor)
 
     async def get_instrument(self, principal: Principal, instrument_id: str) -> models.Instrument:
         return await self._visible(principal, instrument_id)
@@ -207,7 +208,7 @@ class MarketService:
                     venue=venue,
                     symbol=symbol,
                     isin=isin,
-                    instrument=instrument,
+                    instrument=marked(instrument) if instrument is not None else None,
                     refused=None if instrument is not None else reason,
                 )
             )
@@ -239,6 +240,7 @@ class MarketService:
             data_source=instrument.data_source,
             simulated=instrument.data_source is models.DataSource.SYNTHETIC,
             items=items,
+            **marks(instrument),
         )
 
     # -- quotes -----------------------------------------------------------------------
@@ -319,7 +321,8 @@ class MarketService:
         for instrument in instruments:
             market_open = get_calendar(instrument.calendar or "24x7").is_open(now)
             quote = self._monitor.latest(instrument.instrument_id, now=now, market_open=market_open)
-            items.append(quote if quote is not None else self._no_price(instrument, now))
+            quote = quote if quote is not None else self._no_price(instrument, now)
+            items.append(quote.model_copy(update=marks(instrument)))
         return models.QuoteList(items=items)
 
     @staticmethod
@@ -381,6 +384,7 @@ class MarketService:
                 items=[c for c in page.items if cut is None or c.start < cut],
                 adjustment=page.adjustment,
                 adjusted_as_of=page.adjusted_as_of,
+                **marks(instrument),
             )
             for instrument, page in zip(instruments, pages, strict=True)
         ]
@@ -469,6 +473,7 @@ class MarketService:
                 "next_cursor": _encode_time(following) if following is not None else None,
                 "adjustment": adjustment,
                 "adjusted_as_of": basis,
+                **marks(instrument),
             }
         )
 

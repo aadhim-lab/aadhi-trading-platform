@@ -30,7 +30,10 @@ these prices in their own simulation.
 
 - The owner's colleagues need another workspace, which does not see these prices.
 - An export that the owner downloads and passes on is outside what the platform can prevent.
-- The feed itself has its own switch in the data service, which stays off until the check against
-  the exchange has passed from the server.
+- The feed itself has its own switch in the data service. It was off until the check against the
+  exchange had passed from the server (24 December 2026) and the services' answers with such
+  prices, and with orders, ledger entries and reports made from them, carried the line that they
+  are not for sharing. It is on since. It shows the prices to nobody: the scope above does. The
+  screens for quotes, charts and price alerts still have to show the line.
 - This is our reading of the exchange's terms, not legal advice, and it is not a licence to show
   the prices to customers. That needs a data licence (V3-07.01).
