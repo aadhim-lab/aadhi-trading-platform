@@ -140,6 +140,23 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
             principal, account_id, statement_reconciliation_id
         )
 
+    @router.get(
+        "/v1/accounts/{account_id}/external-activity",
+        response_model=models.ExternalActivityPage,
+        operation_id="listExternalActivity",
+    )
+    async def list_external_activity(
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        status: Annotated[models.ExternalActivityStatus | None, Query()] = None,
+        cursor: Annotated[IdStr | None, Query()] = None,
+        limit: Limit = 50,
+    ) -> models.ExternalActivityPage:
+        return await service.external_activity(
+            principal, account_id, status=status.value if status else None, cursor=cursor,
+            limit=limit,
+        )  # fmt: skip
+
     @router.get("/v1/reports", response_model=models.ReportPage, operation_id="listReports")
     async def list_reports(
         principal: CurrentPrincipal, cursor: Cursor = None, limit: Limit = 50

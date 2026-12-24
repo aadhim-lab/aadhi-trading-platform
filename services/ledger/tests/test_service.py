@@ -424,6 +424,12 @@ def test_a_parked_event_is_booked_when_it_is_delivered_again_and_can_be(world: W
     }
     assert world.portfolio()["reconciliation_status"] == "NOT_APPLICABLE"
     assert world.apply(event)["duplicates"] == 1
+    # The case that was announced open is announced closed, once.
+    told = {e.event_type: e.payload for e in world.outbox() if e.event_type.startswith("reconcile.")}  # fmt: skip
+    opened, closed = told["reconcile.exception/v1"], told["reconcile.resolved/v1"]
+    assert (closed["case_id"], closed["status"]) == (opened["case_id"], "RESOLVED")
+    assert closed["resolved_at"] is not None
+    assert [e.event_type for e in world.outbox()].count("reconcile.resolved/v1") == 1
 
 
 @pytest.mark.req("V3-12.02")

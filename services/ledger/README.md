@@ -82,6 +82,20 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   the two sides agree. The statement shape is the platform's own: no broker file format
   has been confirmed, and reading one is the import service's work. A person with the
   account, the import service or the order manager may hand one in.
+- **Activity outside the platform** (V3-12.02): when a statement lists an execution the
+  books do not have, the ledger records it as an external trade. When every trade agrees
+  and cash or a holding still differs, it records a deposit, a withdrawal or a holding
+  change; with a trade difference present, the same gap stays an ordinary break, because
+  it may simply follow from that difference. Each item is recorded once however many
+  statements show it, opens a reconciliation case, is announced as
+  `reconcile.exception/v1` and is listed by `GET /v1/accounts/{id}/external-activity`.
+  The ledger does not book it. It is cleared when a later statement shows that the books
+  have the trade, or that cash or the holding agree again. The portfolio's
+  `reconciliation_status` is EXCEPTION while a case is open or the newest statement
+  differed, RECONCILED when the newest statement agreed, and NOT_APPLICABLE before any
+  statement. When a case closes, the same case (same `case_id`, status RESOLVED) is
+  published on `reconcile.resolved/v1`, so that a service that blocked on it can let go.
+  Blocking new exposure on an account with an open case is the risk service's decision.
 - **Events in**: `POST /internal/v1/ledger/events` (`applyLedgerEvents`), from the service
   that owns each topic.
 - **Storage** (`pg.py`, `migrations/`): PostgreSQL with forced row-level security,

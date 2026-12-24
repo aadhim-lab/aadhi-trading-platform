@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -32,6 +32,7 @@ from pydantic import BaseModel
 __all__ = [
     "AccountRecord",
     "BookingRef",
+    "ExternalRecord",
     "InboxRow",
     "LedgerStore",
     "LotRecord",
@@ -227,6 +228,13 @@ class StatementRecord(BaseModel):
     statement: dict[str, Any]
 
 
+class ExternalRecord(BaseModel):
+    """Activity outside the platform, with the key that recognises it in a later statement."""
+
+    item: models.ExternalActivity
+    key: str
+
+
 @dataclass(frozen=True, slots=True)
 class BookingRef:
     posting_group_id: str
@@ -285,8 +293,12 @@ class Tx(Protocol):
 
     async def add_case(self, case: models.ReconciliationCase) -> None: ...
     async def open_cases(self, account_id: str) -> list[models.ReconciliationCase]: ...
-    async def resolve_cases(self, source_event_id: str) -> None:
-        """Close the cases opened for an event that has now been booked."""
+    async def resolve_cases(
+        self, source_event_id: str, now: datetime
+    ) -> list[models.ReconciliationCase]:
+        """Close the cases opened for an event that has now been booked. Returns the cases
+        this call closed."""
+        ...
 
     async def balances(self, account_id: str) -> dict[str, Decimal]:
         """Debits less credits for each ledger account of the trading account."""
@@ -354,6 +366,21 @@ class Tx(Protocol):
         """Newest first."""
         ...
 
+    async def resolve_case(self, case_id: str, now: datetime) -> models.ReconciliationCase | None:
+        """Close one open case. Returns it as closed, or None when it was not open."""
+        ...
+
+    async def external_by_key(self, account_id: str, key: str) -> ExternalRecord | None: ...
+    async def put_external(self, record: ExternalRecord) -> None:
+        """Insert the item, or replace it when its status changes."""
+        ...
+
+    async def list_external(
+        self, account_id: str, *, status: str | None, before: str | None, limit: int | None
+    ) -> list[ExternalRecord]:
+        """Newest first."""
+        ...
+
 
 class LedgerStore(Protocol):
     def transaction(self, tenant_id: str) -> AbstractAsyncContextManager[Tx]: ...
@@ -381,6 +408,7 @@ class _Tenant:
     reconciliations: list[models.OrderReconciliation] = field(default_factory=list)
     note_revisions: list[NoteRevision] = field(default_factory=list)
     statements: list[StatementRecord] = field(default_factory=list)
+    external: dict[str, ExternalRecord] = field(default_factory=dict)
 
 
 class _MemoryTx:
@@ -480,13 +508,22 @@ class _MemoryTx:
     async def open_cases(self, account_id: str) -> list[models.ReconciliationCase]:
         return [c for c in self._d.cases if c.account_id == account_id and c.status.value == "OPEN"]
 
-    async def resolve_cases(self, source_event_id: str) -> None:
-        self._d.cases = [
-            c.model_copy(update={"status": models.ReconciliationCaseStatus.RESOLVED})
-            if c.source_event_id == source_event_id
-            else c
-            for c in self._d.cases
-        ]
+    def _close(self, chosen: Callable[[models.ReconciliationCase], bool], now: datetime) -> list[models.ReconciliationCase]:  # fmt: skip
+        closed = []
+        for n, case in enumerate(self._d.cases):
+            if case.status.value == "OPEN" and chosen(case):
+                self._d.cases[n] = case.model_copy(
+                    update={
+                        "status": models.ReconciliationCaseStatus.RESOLVED, "resolved_at": now
+                    }
+                )  # fmt: skip
+                closed.append(self._d.cases[n])
+        return closed
+
+    async def resolve_cases(
+        self, source_event_id: str, now: datetime
+    ) -> list[models.ReconciliationCase]:
+        return self._close(lambda c: c.source_event_id == source_event_id, now)
 
     async def balances(self, account_id: str) -> dict[str, Decimal]:
         totals: dict[str, Decimal] = {}
@@ -626,6 +663,35 @@ class _MemoryTx:
         return sorted(chosen, key=lambda s: s.result.statement_reconciliation_id, reverse=True)[
             :limit
         ]
+
+    async def resolve_case(self, case_id: str, now: datetime) -> models.ReconciliationCase | None:
+        closed = self._close(lambda c: c.case_id == case_id, now)
+        return closed[0] if closed else None
+
+    async def external_by_key(self, account_id: str, key: str) -> ExternalRecord | None:
+        return next(
+            (
+                r
+                for r in self._d.external.values()
+                if r.item.account_id == account_id and r.key == key
+            ),
+            None,
+        )
+
+    async def put_external(self, record: ExternalRecord) -> None:
+        self._d.external[record.item.external_activity_id] = record
+
+    async def list_external(
+        self, account_id: str, *, status: str | None, before: str | None, limit: int | None
+    ) -> list[ExternalRecord]:
+        chosen = [
+            r
+            for r in self._d.external.values()
+            if r.item.account_id == account_id
+            and (status is None or r.item.status.value == status)
+            and (before is None or r.item.external_activity_id < before)
+        ]
+        return sorted(chosen, key=lambda r: r.item.external_activity_id, reverse=True)[:limit]
 
     async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
         self._d.reconciliations.append(result)

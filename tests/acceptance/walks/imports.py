@@ -63,6 +63,7 @@ async def walk(ws: Workspace) -> None:
     )  # fmt: skip
     ws.own(finding["statement_reconciliation_id"])
     await p.call("listStatementReconciliations", who, account_id=ws.imported)
+    await p.call("listExternalActivity", who, account_id=ws.imported)
     await p.call(
         "getStatementReconciliation", who, account_id=ws.imported,
         statement_reconciliation_id=finding["statement_reconciliation_id"],
@@ -113,5 +114,6 @@ WALK = Walk(
         "listOrderReconciliations",
         "listSettlements",
         "listStatementReconciliations",
+        "listExternalActivity",
     },
 )
