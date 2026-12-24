@@ -32,9 +32,27 @@ export function absenceSentences(absences: readonly Absence[] | undefined): stri
   }
   if (unpriced.size > 0) out.push(`${positions(unpriced.size)} no price yet.`);
   if (currencies.size > 0) {
-    out.push(`Amounts in ${[...currencies].sort().join(", ")} cannot be converted to the account currency yet.`);
+    out.push(`Amounts in ${[...currencies].sort().join(", ")} have no conversion rate yet, so they are not in the totals.`);
   }
   return out;
+}
+
+/** The part of the cash that belongs to trades which have not settled. The dates are not confirmed by a broker. */
+function Unsettled({ rows }: { rows: ReadonlyArray<Schemas["CashSettlement"]> }) {
+  return rows.map(({ currency, settled, unsettled }) => (
+    <span key={currency} className="block">
+      <MoneyText value={settled} /> settled,{" "}
+      {unsettled.amount.startsWith("-") ? (
+        <>
+          <MoneyText value={{ ...unsettled, amount: unsettled.amount.slice(1) }} /> still to be paid
+        </>
+      ) : (
+        <>
+          <MoneyText value={unsettled} /> still to come in
+        </>
+      )}
+    </span>
+  ));
 }
 
 function CashStat({ data }: { data: Portfolio }) {
@@ -45,8 +63,9 @@ function CashStat({ data }: { data: Portfolio }) {
       </Stat>
     );
   }
+  const unsettled = (data.cash_settlement ?? []).filter((row) => !/^-?0*\.?0*$/.test(row.unsettled.amount));
   return (
-    <Stat label="Cash">
+    <Stat label="Cash" hint={unsettled.length > 0 ? <Unsettled rows={unsettled} /> : undefined}>
       {data.cash.length === 0 ? (
         "None"
       ) : (
@@ -68,6 +87,9 @@ function CashStat({ data }: { data: Portfolio }) {
 export function PortfolioSummary({ data }: { data: Portfolio }) {
   const complete = data.valuation_complete !== false;
   const reasons = absenceSentences(data.absences);
+  // A total that leaves a currency out says so beside the figure, not only in the note below.
+  const left = [...new Set((data.absences ?? []).filter((item) => item.field.startsWith("fx:")).map((item) => item.field.slice(3)))].sort();
+  const without = left.length > 0 ? `Without anything in ${left.join(", ")}` : undefined;
   return (
     <>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-5 md:grid-cols-4">
@@ -96,20 +118,20 @@ export function PortfolioSummary({ data }: { data: Portfolio }) {
         ) : (
           <>
             {data.positions_cost ? (
-              <Stat label="Cost of open positions" hint="What they cost to buy, without fees.">
+              <Stat label="Cost of open positions" hint={without ?? "What they cost to buy, without fees."}>
                 <MoneyText value={data.positions_cost} />
               </Stat>
             ) : null}
-            <Stat label="Realised profit or loss">
+            <Stat label="Realised profit or loss" hint={without}>
               <PnlText value={data.realized_pnl} />
             </Stat>
-            <Stat label="Fees recorded">
+            <Stat label="Fees recorded" hint={without}>
               <MoneyText value={data.fees_paid} />
             </Stat>
             <CashStat data={data} />
           </>
         )}
-        {data.open_positions !== undefined ? <Stat label="Open positions">{data.open_positions}</Stat> : null}
+        {data.open_positions !== undefined ? <Stat label="Open positions" hint={without}>{data.open_positions}</Stat> : null}
       </dl>
       {complete ? null : (
         <div role="note" className="mt-4 flex gap-2 rounded-lg bg-muted p-3 text-sm">

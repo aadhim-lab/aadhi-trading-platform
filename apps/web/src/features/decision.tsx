@@ -21,11 +21,11 @@ import {
   copy,
   humanize,
   reasonText,
-  riskCheckText,
 } from "@/lib/copy";
-import { formatDateTime, formatFact, formatQuantity, shorten } from "@/lib/format";
+import { formatDateTime, formatQuantity, shorten } from "@/lib/format";
 import { useCreateExport, useCreateReplay, useDecisionPassport, useDecisionTimeline, useExport, useReplay, useStrategyVersion, useVerifyExport } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
+import { FailedChecks } from "./risk-checks";
 
 type Event = Schemas["PassportEvent"];
 type DecisionCode = Schemas["DecisionCode"];
@@ -192,18 +192,9 @@ function EventFacts({ event }: { event: Event }) {
             {payload.outcome === "APPROVED" ? "Accepted" : "Refused"}. {checks.length - failed.length} of {checks.length} checks passed.
           </p>
           {failed.length > 0 ? (
-            <ul className="mt-1 space-y-1">
-              {failed.map((check) => (
-                <li key={check.check} className="rounded-lg bg-negative-soft px-3 py-2 text-negative">
-                  <span className="font-medium">{riskCheckText(check.check ?? "")}</span>
-                  {check.limit ? (
-                    <span className="num block text-xs">
-                      Limit {formatFact(check.limit)}, this order {formatFact(check.observed)}
-                    </span>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
+            <div className="mt-1">
+              <FailedChecks checks={failed} />
+            </div>
           ) : null}
         </>
       );

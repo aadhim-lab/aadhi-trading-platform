@@ -435,6 +435,99 @@ export function useLedgerEntries(accountId: string | null) {
   });
 }
 
+/** When each trade of the account settles, newest trade first. */
+export function useSettlements(accountId: string, status: Schemas["SettlementStatus"] | "") {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["settlements", accountId, status] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["SettlementPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/settlements", {
+          params: { path: { account_id: accountId }, query: { limit: 20, ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useStatementComparisons(accountId: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["statements", accountId] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["StatementReconciliationPage"]) => page.next_cursor ?? null,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/statement-reconciliations", {
+          params: { path: { account_id: accountId }, query: { limit: 20, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+/** What a statement shows that this platform did not do. */
+export function useOutsideActivity(accountId: string, status: Schemas["ExternalActivityStatus"] | "") {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["outside-activity", accountId, status] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["ExternalActivityPage"]) => page.next_cursor ?? null,
+    refetchInterval: LIVE_MS,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/external-activity", {
+          params: { path: { account_id: accountId }, query: { limit: 20, ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useCompareStatement(accountId: string) {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["VenueStatement"]; key: string }) =>
+      unwrap(
+        await api.POST("/v1/accounts/{account_id}/statement-reconciliations", {
+          params: { path: { account_id: accountId }, header: { "Idempotency-Key": key } },
+          body,
+        }),
+      ),
+    onSettled: () => Promise.all([["statements", accountId], ["outside-activity", accountId], ["portfolio", accountId]].map((queryKey) => queries.invalidateQueries({ queryKey }))),
+  });
+}
+
+export function useFxRates(accountId: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["fx-rates", accountId] as const,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["FxRatePage"]) => page.next_cursor ?? null,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/fx-rates", {
+          params: { path: { account_id: accountId }, query: { limit: 20, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useRecordFxRate(accountId: string) {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["FxRateDraft"]; key: string }) =>
+      unwrap(await api.POST("/v1/accounts/{account_id}/fx-rates", { params: { path: { account_id: accountId }, header: { "Idempotency-Key": key } }, body })),
+    onSettled: () => Promise.all([["fx-rates", accountId], ["portfolio", accountId]].map((queryKey) => queries.invalidateQueries({ queryKey }))),
+  });
+}
+
 export interface ImportUpload {
   accountId: string;
   source: Schemas["ImportSource"];
