@@ -147,7 +147,7 @@ async def _account(
     """One account, inside its own transaction and under the lock a decision takes."""
     async with risk.db.tenant(tenant) as conn:
         now = risk.clock()
-        book = await lock_account(conn, tenant, account_id)
+        book = await lock_account(conn, tenant, account_id, now)
         policy = await latest_policy(conn, account_id)
         if policy is None or value is None:
             return None  # nothing can be said, so nothing is changed

@@ -118,8 +118,10 @@ paths:
       description: >-
         Accepts `reconcile.exception/v1` and `reconcile.resolved/v1` envelopes from the ledger
         service: while an account has an open case, new exposure in it is refused, and orders that
-        only reduce a position still pass. The resolved event lifts the block for that case. One
-        service's events per delivery.
+        only reduce a position still pass. The resolved event lifts the block for that case.
+        Accepts `market.corporate_action.recorded/v1` and `market.corporate_action.removed/v1`
+        envelopes from the data service: from the start of the ex-date a split or bonus issue changes
+        the number of shares risk counts, by the ledger's rules. One service's events per delivery.
         Accepts `import.trade/v1` envelopes from the ingress service. A trade placed outside the
         platform then counts in the positions that limits are checked on. Delivery is idempotent
         by event ID and by trade ID. A trade whose instrument terms are not known is kept and
@@ -239,7 +241,7 @@ components:
       required: [received, applied, duplicates, parked]
       properties:
         received: { type: integer }
-        applied: { type: integer, description: 'Trades now counted in a position, including trades parked earlier that could be counted now. For reconciliation cases, the cases opened or resolved.' }
+        applied: { type: integer, description: 'Trades now counted in a position, including trades parked earlier that could be counted now. For reconciliation cases, the cases opened or resolved. For corporate actions, the deliveries taken.' }
         duplicates: { type: integer, description: Events or trades already delivered before. }
         parked: { type: integer, description: Trades kept but not counted yet. New exposure in their accounts is refused meanwhile. }
     RiskStatus:

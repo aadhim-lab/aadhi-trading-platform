@@ -34,12 +34,12 @@ from aadhi_sdk.eligibility import has_real_prices
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
-from aadhi_sdk.money import Money, Rounding, divide
+from aadhi_sdk.money import Money, Rounding
 from aadhi_sdk.tokens import require_service
 from fastapi import APIRouter, Depends, Query, Request, Response
 from psycopg.types.json import Jsonb
 
-from aadhi_risk import engine, halts, mandates, policies
+from aadhi_risk import engine, halts, mandates, policies, shares
 from aadhi_risk.context import (
     OVERSEERS,
     RISK_DAY_ZONE,
@@ -85,8 +85,12 @@ def reservation_model(row: dict[str, Any]) -> models.RiskReservation:
 # Locking and loading -------------------------------------------------------------------
 
 
-async def lock_account(conn: Connection, tenant_id: str, account_id: str) -> dict[str, Any]:
-    """Take the account's lock for the rest of the transaction and return its book."""
+async def lock_account(
+    conn: Connection, tenant_id: str, account_id: str, now: datetime | None = None
+) -> dict[str, Any]:
+    """Take the account's lock for the rest of the transaction and return its book. With
+    ``now``, positions are first brought across any split or bonus issue whose ex-date has
+    been reached, so whatever is decided under the lock counts today's shares."""
     await conn.execute(
         "INSERT INTO account_books (tenant_id, account_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
         [tenant_id, account_id],
@@ -98,6 +102,8 @@ async def lock_account(conn: Connection, tenant_id: str, account_id: str) -> dic
     ).fetchone()
     if row is None:
         raise RuntimeError("account book is not visible; the transaction has the wrong tenant")
+    if now is not None:
+        await shares.restate(conn, account_id, now)
     return row
 
 
@@ -124,7 +130,7 @@ async def _locked_reservation(
     ).fetchone()
     if found is None:
         raise ApiError.not_found("Reservation")
-    await lock_account(conn, tenant_id, found["account_id"])
+    await lock_account(conn, tenant_id, found["account_id"], now)
     row = await (
         await conn.execute(
             "SELECT * FROM reservations WHERE reservation_id = %s FOR UPDATE", [reservation_id]
@@ -472,7 +478,7 @@ async def preview_risk(
     facts = await _outside_facts(risk, intent, held)
     async with risk.db.tenant(tenant) as conn:
         now = risk.clock()
-        book = await lock_account(conn, tenant, intent.account_id)
+        book = await lock_account(conn, tenant, intent.account_id, now)
         await _expire_unconfirmed(conn, intent.account_id, now)
         verdict, policy = await _evaluate(conn, intent, book, facts, now, risk.settings)
         await conn.rollback()
@@ -515,11 +521,11 @@ async def reserve_risk(
         replay = await idempotency.begin(conn, tenant, key, "reserveRisk", intent)
         if replay is not None:
             return replay.response()
-        book = await lock_account(conn, tenant, intent.account_id)
+        now = risk.clock()
+        book = await lock_account(conn, tenant, intent.account_id, now)
         earlier = await _stored(conn, intent)
         if earlier is not None:
             return await idempotency.complete(conn, tenant, key, 200, earlier)
-        now = risk.clock()
         await _expire_unconfirmed(conn, intent.account_id, now)
 
         verdict, policy = await _evaluate(conn, intent, book, facts, now, risk.settings)
@@ -755,18 +761,8 @@ async def apply_fill(
     ).fetchone()
     held: Decimal = position["quantity"] if position else _ZERO
     cost: Decimal = position["average_cost"] if position else _ZERO
-    realized = _ZERO
-    if held == 0 or (held > 0) == (signed > 0):
-        total = abs(held) + quantity
-        cost = divide(abs(held) * cost + quantity * price, total, 12, Rounding.HALF_EVEN)
-    else:
-        closing = min(quantity, abs(held))
-        direction = 1 if held > 0 else -1
-        realized = closing * (price - cost) * direction * row["multiplier"]
-        if quantity > abs(held):
-            cost = price  # the rest opens a position the other way
-        elif quantity == abs(held):
-            cost = _ZERO
+    after, cost, per_unit = shares.move(held, cost, signed, price)
+    realized = per_unit * row["multiplier"]
     await conn.execute(
         """
         INSERT INTO positions (tenant_id, account_id, instrument_id, currency, quantity,
@@ -778,7 +774,7 @@ async def apply_fill(
             realized_pnl = positions.realized_pnl + EXCLUDED.realized_pnl
         """,
         [row["tenant_id"], row["account_id"], row["instrument_id"], row["currency"],
-         held + signed, cost, row["multiplier"], price, realized, now],
+         after, cost, row["multiplier"], price, realized, now],
     )  # fmt: skip
     if realized != 0 and row["mandate_id"] is not None:
         await conn.execute(
@@ -834,6 +830,7 @@ async def release_risk_reservation(
         # A fill is a fact, whatever state the reservation is in: a late fill after a cancel
         # or an expiry still moves the position.
         await apply_fill(conn, row, quantity, price, now)
+        await shares.restate(conn, row["account_id"], now)
         if not live:
             log.warning("fill for a settled reservation", extra={"fields": {"reservation_id": reservation_id}})  # fmt: skip
             return reservation_model(row)

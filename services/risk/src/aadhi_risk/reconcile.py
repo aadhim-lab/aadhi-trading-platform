@@ -53,7 +53,7 @@ async def apply(
 ) -> tuple[int, int]:
     """Record the cases. Returns how many changed something and how many were known already."""
     for account_id in sorted({c.account_id for _, c in cases}):
-        await lock_account(conn, tenant, account_id)  # a decision in flight sees it or waits
+        await lock_account(conn, tenant, account_id, now)  # a decision in flight sees it or waits
     applied = duplicates = 0
     for event_id, case in cases:
         resolved = case.status.value == "RESOLVED"
