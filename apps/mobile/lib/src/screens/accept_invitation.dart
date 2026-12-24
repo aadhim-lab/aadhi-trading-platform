@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/backend.dart';
 import '../strings.dart';
+import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/new_password_fields.dart';
 import 'gate_screens.dart';
@@ -10,7 +11,8 @@ import 'gate_screens.dart';
 /// The secret in a pasted invitation: the whole link, or only the code from it. Null when
 /// there is none.
 String? invitationToken(String pasted) {
-  final text = pasted.trim();
+  // What a mail program or a chat adds when a long code is copied is never part of a code.
+  final text = pasted.replaceAll(RegExp('[\\s\u200b-\u200d\u2060"\'<>]'), '');
   if (text.isEmpty) return null;
   final token = text.contains('?') ? Uri.tryParse(text)?.queryParameters['token'] : text;
   return token == null || token.length < 20 || token.contains(RegExp(r'[\s/]')) ? null : token;
@@ -36,6 +38,38 @@ class _AcceptInvitationScreenState extends State<AcceptInvitationScreen> {
   api.User? _created;
   bool _busy = false;
 
+  /// The text comes from the server, and nobody goes on without having seen it.
+  api.BetaNotice? _notice;
+  ApiFailure? _noticeFailure;
+  bool _agreed = false;
+  bool _changed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _readNotice();
+  }
+
+  Future<void> _readNotice() async {
+    setState(() {
+      _notice = null;
+      _noticeFailure = null;
+      _agreed = false;
+    });
+    api.BetaNotice? notice;
+    ApiFailure? failure;
+    try {
+      notice = await widget.backend.betaNotice();
+    } on ApiFailure catch (error) {
+      failure = error;
+    }
+    if (!mounted) return;
+    setState(() {
+      _notice = notice;
+      _noticeFailure = failure;
+    });
+  }
+
   @override
   void dispose() {
     for (final field in [_link, _name, _password, _again]) {
@@ -44,24 +78,33 @@ class _AcceptInvitationScreenState extends State<AcceptInvitationScreen> {
     super.dispose();
   }
 
-  Future<void> _accept(String token) async {
+  Future<void> _accept(String token, api.BetaNotice notice) async {
     setState(() {
       _busy = true;
+      _changed = false;
       _failure = null;
     });
     ApiFailure? failure;
     api.User? created;
     try {
-      created = await widget.backend.acceptInvitation(token: token, name: _name.text.trim(), password: _password.text);
+      created = await widget.backend.acceptInvitation(
+        token: token,
+        name: _name.text.trim(),
+        password: _password.text,
+        noticeVersion: notice.version,
+      );
     } on ApiFailure catch (error) {
       failure = error;
     }
     if (!mounted) return;
+    final changed = failure != null && failure.reasonCodes.contains('NOTICE_CHANGED');
     setState(() {
       _busy = false;
-      _failure = failure;
+      _failure = changed ? null : failure;
+      _changed = changed;
       _created = created;
     });
+    if (changed) await _readNotice();
   }
 
   @override
@@ -93,7 +136,13 @@ class _AcceptInvitationScreenState extends State<AcceptInvitationScreen> {
     final theme = Theme.of(context);
     final failure = _failure;
     final token = invitationToken(_link.text);
-    final ready = token != null && _name.text.trim().isNotEmpty && NewPasswordFields.ready(_password, _again);
+    final notice = _notice;
+    final ready =
+        token != null &&
+        notice != null &&
+        _agreed &&
+        _name.text.trim().isNotEmpty &&
+        NewPasswordFields.ready(_password, _again);
     return AutofillGroup(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -128,6 +177,23 @@ class _AcceptInvitationScreenState extends State<AcceptInvitationScreen> {
           ),
           const SizedBox(height: 12),
           NewPasswordFields(password: _password, again: _again, label: Strings.choosePassword, enabled: !_busy),
+          const SizedBox(height: 16),
+          if (_changed) const WarningNote(Strings.acceptNoticeChanged),
+          if (notice != null) ...[
+            Text(notice.title, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            for (final point in notice.points) BulletLine(point),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _agreed,
+              onChanged: _busy ? null : (agreed) => setState(() => _agreed = agreed ?? false),
+              title: const Text(Strings.noticeAgree),
+            ),
+          ] else if (_noticeFailure != null)
+            FailureView(failure: _noticeFailure!, onRetry: _readNotice, compact: true)
+          else
+            const LinearProgressIndicator(minHeight: 2),
           if (failure != null) ...[
             const SizedBox(height: 16),
             if (failure.isOutcomeUnknown)
@@ -140,7 +206,7 @@ class _AcceptInvitationScreenState extends State<AcceptInvitationScreen> {
           ],
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: _busy || !ready ? null : () => _accept(token),
+            onPressed: _busy || !ready ? null : () => _accept(token, notice),
             child: const Text(Strings.createMyAccount),
           ),
           if (_busy) const LinearProgressIndicator(minHeight: 2),

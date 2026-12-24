@@ -162,6 +162,14 @@ class FakeServer {
   /// Paths that answer 503.
   Set<String> failing = {};
 
+  /// What an invited person agrees to.
+  Map<String, dynamic> betaNotice = {
+    'version': 3,
+    'title': 'Before you join',
+    'points': ['All money is simulated.', 'No result is promised.'],
+  };
+  bool emailTaken = false;
+
   /// Paths whose next answer is lost after the server has done the work.
   final loseAnswerOnce = <String>{};
 
@@ -247,7 +255,13 @@ class FakeServer {
           'tokens': _issue(),
           'recovery_codes': ['rc-aaaa-bbbb', 'rc-cccc-dddd'],
         });
+      case '/v1/auth/invitations/notice':
+        return _json(200, betaNotice);
       case '/v1/auth/invitations/accept':
+        if (body['notice_version'] != betaNotice['version']) {
+          return _problem(409, code: 'CONFLICT', detail: 'The notice has changed.', reasons: ['NOTICE_CHANGED']);
+        }
+        if (emailTaken) return _problem(409, code: 'CONFLICT', detail: 'This email already has an account.');
         if (body['invitation_token'] != invitation) {
           return _problem(
             422,
@@ -588,20 +602,26 @@ class FakeServer {
   static http.Response _json(int status, Object body) =>
       http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
 
-  static http.Response _problem(int status, {String? detail, String? code, List<Map<String, String>>? errors}) =>
-      http.Response(
-        jsonEncode({
-          'type': 'about:blank',
-          'title': status == 401 ? 'Sign in again' : 'Request failed',
-          'status': status,
-          'detail': ?detail,
-          'code': code ?? (status == 401 ? 'UNAUTHENTICATED' : 'INTERNAL'),
-          'trace_id': 'trace-123',
-          'errors': ?errors,
-        }),
-        status,
-        headers: {'content-type': 'application/problem+json'},
-      );
+  static http.Response _problem(
+    int status, {
+    String? detail,
+    String? code,
+    List<Map<String, String>>? errors,
+    List<String>? reasons,
+  }) => http.Response(
+    jsonEncode({
+      'type': 'about:blank',
+      'title': status == 401 ? 'Sign in again' : 'Request failed',
+      'status': status,
+      'detail': ?detail,
+      'code': code ?? (status == 401 ? 'UNAUTHENTICATED' : 'INTERNAL'),
+      'trace_id': 'trace-123',
+      'errors': ?errors,
+      'reason_codes': ?reasons,
+    }),
+    status,
+    headers: {'content-type': 'application/problem+json'},
+  );
 }
 
 const testBaseUrl = 'https://api.test';

@@ -45,12 +45,19 @@ void main() {
     const token = FakeServer.invitation;
     expect(invitationToken(' https://quant.example/accept-invitation?token=$token \n'), token);
     expect(invitationToken(token), token);
+    // Broken over lines or wrapped by a mail program.
+    expect(invitationToken('<${token.substring(0, 12)}\n ${token.substring(12)}>'), token);
     for (final text in ['', 'https://quant.example/accept-invitation', 'https://quant.example/?token=', 'short']) {
       expect(invitationToken(text), isNull, reason: text);
     }
   });
 
   group('invitation', () {
+    Future<void> agree(WidgetTester tester) async {
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+    }
+
     Future<void> fill(
       WidgetTester tester, {
       String link = 'https://x.test/accept?token=${FakeServer.invitation}',
@@ -62,6 +69,7 @@ void main() {
         Strings.choosePassword: chosen,
         Strings.passwordAgain: chosen,
       });
+      await agree(tester);
     }
 
     testWidgets('V3-06.01: an invited person sets a name and password, then signs in', (tester) async {
@@ -72,11 +80,60 @@ void main() {
         'invitation_token': FakeServer.invitation,
         'display_name': 'Asha Rao',
         'password': chosen,
-        'notice_version': null,
+        'notice_version': 3,
       });
       expect(find.text(Strings.accountReady('Asha Rao')), findsOneWidget);
       await press(tester, Strings.signIn);
       expect(find.text(Strings.haveInvitation), findsOneWidget);
+    });
+
+    testWidgets('V3-15.02: the whole notice is shown, and nobody goes on without agreeing to it', (tester) async {
+      await open(tester, signedIn: false);
+      await fill(tester);
+      for (final text in ['Before you join', 'All money is simulated.', 'No result is promised.']) {
+        expect(find.text(text), findsOneWidget);
+      }
+      expect(enabled(tester, Strings.createMyAccount), isTrue);
+      await agree(tester);
+      expect(enabled(tester, Strings.createMyAccount), isFalse);
+    });
+
+    testWidgets('a notice that cannot be read stops the person until it can', (tester) async {
+      final t = await open(tester, signedIn: false);
+      t.server.failing = {'/v1/auth/invitations/notice'};
+      await press(tester, Strings.haveInvitation);
+      expect(find.byType(Checkbox), findsNothing);
+      expect(enabled(tester, Strings.createMyAccount), isFalse);
+      t.server.failing = {};
+      await press(tester, Strings.retry);
+      expect(find.text('Before you join'), findsOneWidget);
+    });
+
+    testWidgets('a notice that changed meanwhile is shown again and must be agreed to again', (tester) async {
+      final t = await open(tester, signedIn: false);
+      await fill(tester);
+      t.server.betaNotice = {
+        'version': 4,
+        'title': 'Before you join',
+        'points': ['A new point.'],
+      };
+      await press(tester, Strings.createMyAccount);
+      expect(find.text(Strings.acceptNoticeChanged), findsOneWidget);
+      expect(find.text('A new point.'), findsOneWidget);
+      expect(enabled(tester, Strings.createMyAccount), isFalse);
+      await agree(tester);
+      await press(tester, Strings.createMyAccount);
+      expect(find.text(Strings.accountReady('Asha Rao')), findsOneWidget);
+    });
+
+    testWidgets('any other conflict is said in the server’s words and keeps the agreement', (tester) async {
+      final t = await open(tester, signedIn: false);
+      t.server.emailTaken = true;
+      await fill(tester);
+      await press(tester, Strings.createMyAccount);
+      expect(find.text('This email already has an account.'), findsOneWidget);
+      expect(find.text(Strings.acceptNoticeChanged), findsNothing);
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
     });
 
     testWidgets('a short or mistyped password, or half a link, is not sent', (tester) async {

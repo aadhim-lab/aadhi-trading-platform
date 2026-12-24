@@ -159,6 +159,7 @@ class _PortfolioSectionState extends State<PortfolioSection> {
               child: Text(Strings.openPositions, style: theme.textTheme.titleSmall),
             ),
             if (_positions.isEmpty) const Padding(padding: EdgeInsets.all(4), child: Text(Strings.noPositions)),
+            for (final notice in {for (final p in _positions) ?p.sharingNotice}) SharingNotice(notice),
             for (final position in _positions)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -293,6 +294,7 @@ class _Totals extends StatelessWidget {
                 ),
               ),
             const SizedBox(height: 8),
+            SharingNotice(p.sharingNotice),
             Text(
               '${Strings.asOf} ${Strings.moment(p.asOf)}',
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
