@@ -173,7 +173,7 @@ ask() { # ask <request>: the answer of the old server, as it comes
 }
 opened() { ask "$1" | age --decrypt -i "$MOVE/age"; }
 
-FROZEN=0
+MET=0 # the old server answered, and gave us its permission
 VOLUME=""
 # shellcheck disable=SC2317  # the trap in receive calls it
 give_up() {
@@ -188,11 +188,11 @@ give_up() {
       find "$AADHI_ETC" -mindepth 1 -delete
       cp -a "$MOVE/before/." "$AADHI_ETC/"
     fi
-    if [ "$FROZEN" = 1 ]; then
+    if [ "$MET" = 1 ]; then
       if ask carry-on; then
         say "The old server carries on as before. Nothing was lost."
       else
-        say "THE OLD SERVER COULD NOT BE REACHED AND IS STOPPED. Run there:  $SELF stay"
+        say "THE OLD SERVER COULD NOT BE REACHED AND MAY BE STOPPED. Run there:  $SELF stay"
       fi
     fi
   fi
@@ -230,6 +230,7 @@ receive() {
     || die "that is not the code of the server that answers at $OLD"
 
   commit="$(ask release)"
+  MET=1
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "the old server did not say which release it runs"
   say "The old server runs $commit. Fetching it. The platform stays online meanwhile."
   git -C "$AADHI_REPO" fetch --quiet origin main
@@ -249,7 +250,6 @@ receive() {
   image="$(database_image)"
 
   say "STOPPING THE PLATFORM on the old server. It is offline from here on."
-  FROZEN=1
   ask freeze
   docker volume create --label com.docker.compose.project=aadhi-quant \
     --label com.docker.compose.volume=edge-data "$CERTIFICATES" >/dev/null

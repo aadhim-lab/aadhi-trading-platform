@@ -39,6 +39,32 @@ the server. And the 60 minutes hold once a new server exists: buying and prepari
 as long as your provider takes. The pipeline recovers a lost database with these scripts on
 every change and prints how long it took, but with a small database.
 
+## The second location
+
+A backup that exists only on the server does not survive losing the server. Two ways:
+
+**A storage bucket**, or anything else `rclone` reaches: configure `/etc/aadhi/rclone.conf` and set
+`AADHI_BACKUP_REMOTE` in `/etc/aadhi/server.env`. Every backup and every piece of the change log
+goes there at once. Only this meets the target of 5 minutes when a server is lost.
+
+**Another server that has its own work to do.** It gets the newest backup once a night, between
+22:00 and 04:00 UTC, so a lost server costs up to a day of data.
+
+1. On this server, as root: `/opt/aadhi/repo/platform/offsite/copy-offsite.sh setup <its address>`.
+   It prints two lines.
+2. On the other server, as root: paste them. They add one account that can only hand over a backup,
+   limit it to half a processor core, 512 MB of memory and 20 GB of disk, and print a code. No SSH
+   setting changes and nothing restarts.
+3. Paste the code on this server.
+
+The other server refuses while it has less than 4 GB of memory free, also half way through, and the
+next hour is tried. It keeps 14 nights. This server can add one copy a night and cannot read or
+delete any. After this server gets a new address, run step 1 again. To undo it on the other server:
+`bash /usr/local/lib/aadhi-copies/receiver.sh remove`.
+
+To use a copy, fetch the newest `/var/lib/aadhi-copies/copies/<time>.tar` as root of that server and
+unpack it: it holds one backup folder as described above.
+
 ## The nightly restore test
 
 `platform/backup/restore-test.sh` checks the checksums, decrypts the newest backup, restores

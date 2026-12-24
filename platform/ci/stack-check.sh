@@ -273,13 +273,14 @@ say "Back from a lost database in $took seconds."
 [ "$took" -le 3600 ] || die "the recovery took longer than the 60 minutes allowed"
 proven "[AT-10.04] [V3-17.10] [V3-16.04] a backup was restored and a lost database came back, nothing missing, within 60 minutes; a change was safe within 5 (small database, pipeline machine)"
 
-say "MOVE TO ANOTHER SERVER"
-# docs/runbooks/move-to-another-server.md, between two machines that share nothing: this one,
-# and one with its own disk and its own Docker. They reach each other over SSH only.
+say "A SECOND MACHINE"
+# With its own disk and its own Docker. The two reach each other over SSH only.
 docker builder prune -af >/dev/null # the second machine needs the room
 docker build -q -t stack-check-second "$SOURCE/platform/ci/second-server" >/dev/null
+mkdir -p "$WORK/raw/$first/platform"
+cp -r "$SOURCE/platform/offsite" "$WORK/raw/$first/platform/"
 docker run -d --privileged --name second-server --add-host old-server:host-gateway \
-  -e AADHI_REGISTRY -v "$ORIGIN:$ORIGIN:ro" stack-check-second \
+  -e AADHI_REGISTRY -v "$ORIGIN:/srv/origin:ro" -v "$WORK/raw:/srv/raw:ro" stack-check-second \
   dockerd --host=unix:///var/run/docker.sock >/dev/null
 second() { docker exec -i second-server "$@"; }
 for _ in $(seq 1 60); do ! second docker info >/dev/null 2>&1 || break; sleep 1; done
@@ -297,8 +298,43 @@ install -d -m 0711 $AADHI_ETC/secrets
 install -d -m 0755 $AADHI_ETC/alertmanager $AADHI_STATE $AADHI_STATE/metrics $AADHI_STATE/prometheus-targets
 date -u > $AADHI_STATE/bootstrapped
 git config --global --add safe.directory '*'
-git clone -q $ORIGIN $AADHI_REPO
+git clone -q /srv/origin $AADHI_REPO
 PREPARE
+
+say "THE NIGHTLY COPY ON ANOTHER SERVER"
+# What the owner does: start it here, paste two lines there, bring the code back.
+second install -d -m 0755 /run/sshd
+second /usr/sbin/sshd -p 2222 -o PermitRootLogin=no -o PasswordAuthentication=no
+others="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' second-server)"
+offsite="$AADHI_REPO/platform/offsite/copy-offsite.sh"
+mkfifo "$WORK/code"
+AADHI_RAW="file:///srv/raw" "$offsite" setup "$others:2222" < "$WORK/code" > "$WORK/offsite.log" &
+setting_up=$!
+exec 4> "$WORK/code"
+for _ in $(seq 1 30); do ! grep -q "^Then paste" "$WORK/offsite.log" || break; sleep 1; done
+grep -E "^(curl|bash) " "$WORK/offsite.log" > "$WORK/paste" || die "it did not say what to paste"
+second bash -e < "$WORK/paste" | tee /dev/stderr | tail -n 1 >&4
+wait "$setting_up" || { cat "$WORK/offsite.log"; die "the second location was not set up"; }
+exec 4>&-
+"$offsite"
+stored="$(second sh -c 'ls /var/lib/aadhi-copies/copies/*.tar')"
+newest="$(find /var/backups/aadhi -maxdepth 1 -name '20*Z' | sort | tail -n 1)"
+second cat "$stored" | tar -xf - -C "$WORK"
+diff -r "$newest" "$WORK/$(basename "$newest")" || die "the copy is not the backup"
+"$AADHI_REPO/platform/backup/restore-test.sh" "$WORK/$(basename "$newest")"
+"$offsite" | grep -q "made already" || die "a second copy was sent the same night"
+# The key opens nothing but that one script: no shell, no files, no tunnel.
+as_sender() {
+  timeout 20 "$@" -o BatchMode=yes -o UserKnownHostsFile="$AADHI_ETC/offsite/known_hosts" -i "$AADHI_ETC/offsite/ssh"
+}
+! as_sender ssh -p 2222 "aadhi-copies@$others" cat /etc/passwd < /dev/null 2>/dev/null | grep -q root || die "the key opens a shell"
+! as_sender scp -P 2222 "aadhi-copies@$others:$stored" "$WORK/stolen" < /dev/null 2>/dev/null || die "the key reads files"
+second bash /usr/local/lib/aadhi-copies/receiver.sh remove
+second test -s "$stored" || die "removing it took the copies along"
+sed -i '/^AADHI_OFFSITE=/d' "$AADHI_ETC/server.env"
+
+say "MOVE TO ANOTHER SERVER"
+# docs/runbooks/move-to-another-server.md.
 # This machine takes SSH the way bootstrap.sh leaves it: the operator, with a key.
 id aadhi >/dev/null 2>&1 || useradd --create-home --shell /bin/bash aadhi
 install -d -m 0700 -o aadhi -g aadhi /home/aadhi/.ssh

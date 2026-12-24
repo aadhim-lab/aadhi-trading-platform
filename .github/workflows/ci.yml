@@ -426,7 +426,7 @@ jobs:
       - run: uv run python packages/contracts/scripts/generate.py ts
       - run: make edge-routes
       - name: Lint the server scripts
-        run: shellcheck -x -P . platform/server/*.sh platform/backup/*.sh platform/ci/*.sh .github/actions/*/*.sh
+        run: shellcheck -x -P . platform/server/*.sh platform/backup/*.sh platform/ci/*.sh platform/offsite/*.sh .github/actions/*/*.sh
       - name: The stack file is valid
         working-directory: platform/compose
         env:

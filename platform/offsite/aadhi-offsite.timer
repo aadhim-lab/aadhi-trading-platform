@@ -1,0 +1,10 @@
+[Unit]
+Description=Send the newest backup of AADHI Quant AI to the other server, at night
+
+# Every hour of the night, so that a "not now" of the other server is followed by another
+# try. After one copy arrived, the other starts of that night do nothing.
+[Timer]
+OnCalendar=*-*-* 22,23,00,01,02,03:15:00
+
+[Install]
+WantedBy=timers.target
