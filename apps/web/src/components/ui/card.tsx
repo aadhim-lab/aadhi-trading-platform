@@ -21,7 +21,7 @@ export function Card({
       {title ? (
         <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-3">
           <h2 className="text-sm font-semibold">{title}</h2>
-          {aside ? <div className="flex items-center gap-2 text-xs text-fg-muted">{aside}</div> : null}
+          {aside ? <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">{aside}</div> : null}
         </header>
       ) : null}
       <div className={flush ? undefined : "p-4"}>{children}</div>

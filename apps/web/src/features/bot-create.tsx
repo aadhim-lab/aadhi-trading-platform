@@ -18,6 +18,7 @@ import { useBacktests, useInstrument, useMe, useRiskPolicy, useSetUpBot, useStra
 import { canTrade } from "@/lib/roles";
 import { parameterName, readPath, readWeights, readableSummary, tunableChoices, type Spec } from "@/lib/spec";
 import { BackToBots } from "./bots";
+import { EvidenceCard } from "./evidence-card";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
 import { Notice } from "./trade";
@@ -330,6 +331,9 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
           </p>
         </div>
       </Card>
+      <div className="lg:col-span-2">
+        <EvidenceCard key={version.strategy_version_id} strategyId={strategy.strategy_id} versions={[version]} />
+      </div>
     </form>
   );
 }
