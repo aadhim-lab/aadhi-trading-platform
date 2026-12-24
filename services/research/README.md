@@ -101,6 +101,12 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   and after costs, its walk-forward step and whether it was out of sample; `GET
   /v1/backtests/{id}/trades` serves them. `BacktestService.trade_evidence` gives code inside
   this service the trades of the newest walk-forward run that passed the gate, or nothing.
+- **Splits and bonus issues** (`backtest/data.py`): backtests and locked evaluations read
+  history restated in today's shares (`adjustment=SPLITS` at the data service), so a split is
+  not read as a fall in price. A run records `price_adjustment` and the corporate actions
+  applied; their hash is part of the dataset hash when there are any, so a share without
+  corporate actions keeps the fingerprint it had. Engine version 1.2.0. An answer that does
+  not clearly say it is adjusted fails the run.
 - **Version comparison** (`strategy/compare.py`): `GET
   /v1/strategies/{id}/versions/compare` lists the specification values that differ between
   two versions, shows each version's newest successful backtest (a walk-forward one when

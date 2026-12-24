@@ -13,6 +13,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Final
@@ -87,6 +88,15 @@ def _bars(candles: list[models.Candle]) -> list[Bar]:
             raise BacktestError("The price history holds a candle whose prices contradict each other.")  # fmt: skip
         out.append(Bar(start, candle.open, candle.high, candle.low, candle.close, candle.volume))
     return out
+
+
+@dataclass(slots=True)
+class Adjusted:
+    """The splits and bonus issues a run's prices were restated for."""
+
+    hashes: dict[str, str]
+    """Per instrument that has any: the data service's hash of the actions applied."""
+    action_ids: list[str]
 
 
 class BacktestService:
@@ -209,7 +219,7 @@ class BacktestService:
         await self._store.put_backtest(tenant, backtest)
         curve = None
         try:
-            outcome, data_hash, print_, source = await self._simulate(principal, token, backtest)
+            outcome, data_hash, print_, source, actions = await self._simulate(principal, token, backtest)  # fmt: skip
         except (BacktestError, ApiError) as error:
             backtest.status = type(backtest.status)("FAILED")
             backtest.failure_reason = (error.detail or error.title) if isinstance(error, ApiError) else str(error)  # fmt: skip
@@ -220,6 +230,8 @@ class BacktestService:
         else:
             backtest.status = type(backtest.status)("SUCCEEDED")
             backtest.dataset_hash = data_hash
+            backtest.price_adjustment = models.PriceAdjustmentMode.SPLITS
+            backtest.corporate_action_ids = actions
             backtest.fingerprint = print_
             backtest.data_source = source
             backtest.in_sample = outcome.in_sample
@@ -244,13 +256,13 @@ class BacktestService:
 
     async def _simulate(
         self, principal: Principal, token: str, backtest: models.Backtest
-    ) -> tuple[Outcome, str, str, models.DataSource]:
+    ) -> tuple[Outcome, str, str, models.DataSource, list[str]]:
         request = backtest.request
         _, version, spec = await self._strategies.version(principal, request.strategy_version_id)
         cost = get_cost_model(request.cost_model_version)
         assert cost is not None and backtest.interval is not None and backtest.effective_to is not None  # fmt: skip
         start, end = request.from_.astimezone(UTC), backtest.effective_to.astimezone(UTC)
-        rules, bars, sources = await self.load(token, request.instrument_ids, backtest.interval, start, end)  # fmt: skip
+        rules, bars, sources, adjusted = await self.load(token, request.instrument_ids, backtest.interval, start, end)  # fmt: skip
         total = sum(len(series) for series in bars.values())
         if planned_work(spec, request.mode.value, request.walk_forward_folds, total) > MAX_WORK:
             raise BacktestError("The test is too large. Use larger candles, a shorter period, fewer folds or fewer tunable values.")  # fmt: skip
@@ -259,31 +271,39 @@ class BacktestService:
             initial_capital=request.initial_capital.amount, cost=cost, mode=request.mode.value,
             folds=request.walk_forward_folds, seed=request.seed or 0, start=start, end=end,
         )  # fmt: skip
-        data_hash = dataset_hash(bars, backtest.interval.value, sources)
+        data_hash = dataset_hash(bars, backtest.interval.value, sources, adjusted.hashes)
         print_ = self._fingerprint(version.spec_hash, data_hash, backtest, cost, spec)
         outcome = await asyncio.get_running_loop().run_in_executor(self._pool, execute, inputs)
         # One label for the run: synthetic if any price was synthetic.
         seen = sorted(set(sources.values()))
         label = "SYNTHETIC" if "SYNTHETIC" in seen else seen[0]
-        return outcome, data_hash, print_, models.DataSource(label)
+        return outcome, data_hash, print_, models.DataSource(label), adjusted.action_ids
 
     async def load(
         self, token: str, instrument_ids: Sequence[str], interval: models.CandleInterval,
         start: datetime, end: datetime,
-    ) -> tuple[dict[str, InstrumentRules], dict[str, list[Bar]], dict[str, str]]:  # fmt: skip
-        """Trading rules, bars and the source of the bars, for each instrument."""
+    ) -> tuple[dict[str, InstrumentRules], dict[str, list[Bar]], dict[str, str], Adjusted]:  # fmt: skip
+        """Trading rules, bars, the source of the bars and the splits and bonus issues the
+        bars were restated for, for each instrument."""
+        adjusted = Adjusted({}, [])
         rules: dict[str, InstrumentRules] = {}
         bars: dict[str, list[Bar]] = {}
         sources: dict[str, str] = {}
         for instrument_id in instrument_ids:
             rules[instrument_id] = _rules(await self._market.instrument(token, instrument_id))
-            source, candles = await self._market.candles(token, instrument_id, interval, start, end)  # fmt: skip
+            history = await self._market.adjusted_history(
+                token, instrument_id, interval, start, end
+            )
+            source, candles = history.source, history.candles
+            if history.corporate_action_ids:
+                adjusted.hashes[instrument_id] = history.adjustment_hash
+                adjusted.action_ids.extend(history.corporate_action_ids)
             # Whatever the source sent, nothing outside the allowed period goes any further.
             bars[instrument_id] = _bars([c for c in candles if start <= c.start.astimezone(UTC) < end])  # fmt: skip
             sources[instrument_id] = source.value
             if not bars[instrument_id]:
                 raise BacktestError("There is no price history for one of the instruments in this period.")  # fmt: skip
-        return rules, bars, sources
+        return rules, bars, sources, adjusted
 
     async def in_pool[T](self, work: Callable[[], T]) -> T:
         """Run ``work`` on the backtest workers, off the event loop."""
@@ -404,6 +424,8 @@ class BacktestService:
             currency=backtest.request.initial_capital.currency,
             interval=backtest.interval,
             dataset_hash=backtest.dataset_hash,
+            price_adjustment=backtest.price_adjustment,
+            corporate_action_ids=backtest.corporate_action_ids,
             gate_version=assessment.gate_version if assessment else None,
             verdict=assessment.verdict if assessment else None,
             # A run stored before trades were kept has none.

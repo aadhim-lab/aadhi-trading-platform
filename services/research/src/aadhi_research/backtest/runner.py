@@ -90,25 +90,32 @@ class Outcome:
 
 
 def dataset_hash(
-    bars: Mapping[str, Sequence[Bar]], interval: str, sources: Mapping[str, str]
-) -> str:
-    """Fingerprint of exactly the prices a run read."""
-    return sha256_hex(
-        {
-            "interval": interval,
-            "instruments": [
-                {
-                    "instrument_id": instrument_id,
-                    "data_source": sources[instrument_id],
-                    "candles": [
-                        [b.start.isoformat(), b.open, b.high, b.low, b.close, b.volume]
-                        for b in bars[instrument_id]
-                    ],
-                }
-                for instrument_id in sorted(bars)
-            ],
-        }
-    )
+    bars: Mapping[str, Sequence[Bar]], interval: str, sources: Mapping[str, str],
+    adjustments: Mapping[str, str] | None = None,
+) -> str:  # fmt: skip
+    """Fingerprint of exactly the prices a run read.
+
+    ``adjustments`` names, per instrument, the splits and bonus issues its prices were
+    restated for. An instrument without any is left out, so its fingerprint is the one it
+    had when prices were read as they traded: for it the two are the same prices.
+    """
+    content: dict[str, object] = {
+        "interval": interval,
+        "instruments": [
+            {
+                "instrument_id": instrument_id,
+                "data_source": sources[instrument_id],
+                "candles": [
+                    [b.start.isoformat(), b.open, b.high, b.low, b.close, b.volume]
+                    for b in bars[instrument_id]
+                ],
+            }
+            for instrument_id in sorted(bars)
+        ],
+    }
+    if adjustments:
+        content["price_adjustments"] = {k: adjustments[k] for k in sorted(adjustments)}
+    return sha256_hex(content)
 
 
 def planned_work(spec: StrategySpec, mode: str, folds: int | None, bars: int) -> int:

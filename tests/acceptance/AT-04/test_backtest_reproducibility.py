@@ -248,3 +248,27 @@ def test_a_strategy_version_is_an_immutable_hashed_artifact() -> None:
     tested = platform.backtest(one["strategy_version_id"], mode="SINGLE", walk_forward_folds=None)
     assert tested["spec_hash"] == one["spec_hash"]
     assert platform.get(path)["versions"][0] == one
+
+
+@pytest.mark.scenario("AT-04.01")
+@pytest.mark.req("V3-08.04", "V3-13.06")
+def test_a_share_that_split_is_tested_on_restated_prices_and_the_run_says_so() -> None:
+    """SIMRETAIL split in July 2024 and had a bonus issue in September 2025, so its price as
+    traded fell to a third without anybody losing anything. The backtest reads the data
+    service's split-adjusted history, names the two corporate actions it was built on, and
+    its market baseline shows no such fall. A share without corporate actions is unchanged."""
+    platform = Platform()
+    version = platform.version()["strategy_version_id"]
+    plain = platform.backtest(version, mode="SINGLE", walk_forward_folds=None)
+    assert plain["price_adjustment"] == "SPLITS" and plain["corporate_action_ids"] == []
+    master = load_seed()
+    platform.instrument = next(i.instrument_id for i in master.search(q="SIMRETAIL", asset_class=None, venue="SIM", cursor=None, limit=5, sources={models.DataSource.SYNTHETIC})[0])  # fmt: skip
+    period = {"from": "2024-01-02T00:00:00Z", "to": "2026-06-20T00:00:00Z", "mode": "SINGLE", "walk_forward_folds": None}  # fmt: skip
+    split = platform.backtest(version, **period)
+    assert split["price_adjustment"] == "SPLITS" and len(split["corporate_action_ids"]) == 2
+    assert split["engine_version"] == "backtest-engine@1.2.0" and split["simulated"] is True
+    # Holding the share through both dates did not lose two thirds of its value.
+    assert D(split["in_sample"]["benchmark_return_pct"]) > -50
+    assert D(split["in_sample"]["max_drawdown_pct"]) < 50
+    again = platform.backtest(version, **period)
+    assert (again["dataset_hash"], again["result_hash"]) == (split["dataset_hash"], split["result_hash"])  # fmt: skip

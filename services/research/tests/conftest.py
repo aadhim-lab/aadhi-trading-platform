@@ -14,9 +14,11 @@ from typing import Any
 import pytest
 from aadhi_contracts import models
 from aadhi_research.backtest.costs import Component, CostModel
+from aadhi_research.backtest.data import History
 from aadhi_research.main import create_app
 from aadhi_research.strategy.sdk import Bar, InstrumentRules
 from aadhi_research.strategy.store import InMemoryResearchStore
+from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.testing import TokenFactory
@@ -89,6 +91,9 @@ class Market:
         self.history: dict[str, list[Bar]] = {}
         self.asked: list[tuple[str, datetime, datetime]] = []
         self.down = False
+        # Splits and bonus issues on record: instrument -> [(ex-date, factor)].
+        self.splits: dict[str, list[tuple[datetime, D]]] = {}
+        self.action_ids: dict[str, list[str]] = {}
 
     def add(self, symbol: str, bars: list[Bar], **overrides: Any) -> str:
         instrument_id = new_id("instrument")
@@ -121,6 +126,30 @@ class Market:
             if start <= b.start < end
         ]  # fmt: skip
         return self.instruments[instrument_id].data_source, found
+
+    async def adjusted_history(
+        self, token: str, instrument_id: str, interval: models.CandleInterval, start: datetime, end: datetime
+    ) -> History:  # fmt: skip
+        """As the data service does it: candles before an ex-date in today's shares."""
+        source, found = await self.candles(token, instrument_id, interval, start, end)
+        actions = sorted(self.splits.get(instrument_id, []))
+        restated = []
+        for candle in found:
+            factor = D(1)
+            for ex_date, by in actions:
+                if candle.start < ex_date:
+                    factor *= by
+            restated.append(
+                candle.model_copy(update={
+                    "open": candle.open / factor, "high": candle.high / factor, "low": candle.low / factor,
+                    "close": candle.close / factor, "volume": candle.volume * factor,
+                })
+            )  # fmt: skip
+        known = self.action_ids.setdefault(instrument_id, [])
+        while len(known) < len(actions):
+            known.append(new_id("corporate_action"))
+        ids = tuple(known[: len(actions)])
+        return History(source, restated, ids, sha256_hex([[at.isoformat(), str(by)] for at, by in actions]))  # fmt: skip
 
 
 TREND_SPEC: dict[str, Any] = {

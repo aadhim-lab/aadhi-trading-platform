@@ -149,6 +149,33 @@ def _closed_bars(candles: list[models.Candle], interval: timedelta, now: datetim
     return out
 
 
+SHARES_CHANGED: Final = (
+    "A split or bonus issue changed the number of shares of an instrument this bot holds or "
+    "has orders in. Its own record is in the old shares, so it stopped and its resting orders "
+    "were cancelled. Stop this bot and set up a new one; the holding stays in the account."
+)
+NOT_TODAYS_SHARES: Final = (
+    "The price history of an instrument ends far from the price it trades at now, as it does "
+    "when a split or bonus issue shows in one of them and not in the other. An order sized on "
+    "it could be several times too large or too small, so the bot decided nothing and stopped."
+)
+# The smallest common share change is three for two. A candle's close and the quote that
+# follows it are never this far apart in ordinary trading.
+_APART: Final = Decimal("1.4")
+
+
+def _far_apart(close: Decimal, quote: models.Quote) -> bool:
+    if quote.bid is not None and quote.ask is not None:
+        traded = (quote.bid + quote.ask) / 2
+    elif quote.last is not None:
+        traded = quote.last
+    else:
+        return False
+    if traded <= 0 or close <= 0:
+        return True
+    return traded / close > _APART or close / traded > _APART
+
+
 # Telling research is never allowed to hold anything up, and a strategy version without a
 # tested forecast is not asked about again for a while.
 SIGNAL_TIMEOUT: Final = 3.0
@@ -635,8 +662,9 @@ class Bots:
 
     async def _recent_candles(
         self, tenant: str, instrument_id: str, name: str, interval: timedelta, lookback: int, now: datetime
-    ) -> list[models.Candle]:  # fmt: skip
-        """The newest ``lookback`` candles, read backwards from now.
+    ) -> tuple[list[models.Candle], str]:  # fmt: skip
+        """The newest ``lookback`` candles, read backwards from now, restated in today's
+        shares for splits and bonus issues, with the hash of the actions applied.
 
         A market open all day fills the first window. A market with nights, weekends and
         holidays needs older windows, each twice as long, until there are enough candles or
@@ -647,13 +675,31 @@ class Bots:
         furthest = now - interval * lookback * _SPARSEST - _CLOSED_DAYS
         found: dict[datetime, models.Candle] = {}
         end, window = now, interval * (lookback + 2)
+        basis: str | None = None
         while True:
             start = max(end - window, furthest)
-            for candle in await self.prices.candles(tenant, instrument_id, name, start, end):
+            candles, said = await self.prices.adjusted_candles(tenant, instrument_id, name, start, end)  # fmt: skip
+            if basis is not None and said != basis:
+                raise Unavailable("candles: the corporate actions changed while reading")
+            basis = said
+            for candle in candles:
                 found[candle.start] = candle
             if len(found) >= lookback or start <= furthest:
-                return [found[at] for at in sorted(found)]
+                return [found[at] for at in sorted(found)], basis
             end, window = start, window * 2
+
+    async def _basis_moved(
+        self, row: Row, book: Book, name: str, interval: timedelta, now: datetime
+    ) -> list[str]:
+        """The instruments whose corporate actions on record are no longer the ones the
+        bot last decided on. One small read each; none for a bot that never decided."""
+        assert self.prices is not None
+        moved = []
+        for instrument_id, known in book.basis.items():
+            _, said = await self.prices.adjusted_candles(row["tenant_id"], instrument_id, name, now - interval, now)  # fmt: skip
+            if said != known:
+                moved.append(instrument_id)
+        return moved
 
     async def _pass(self, row: Row, now: datetime) -> str:
         tenant, bot_id = row["tenant_id"], row["bot_id"]
@@ -668,6 +714,15 @@ class Bots:
         spec = _spec_of(row)
         interval = timedelta(seconds=SECONDS[spec.interval.value])
 
+        # A split or bonus issue since the bot last decided: what it holds, what it remembers
+        # and any plan it stored are in the old shares. Checked before a stored plan is sent
+        # and also when the market is closed.
+        moved = await self._basis_moved(row, book, spec.interval.value, interval, now)
+        if any(book.exposed(instrument_id) for instrument_id in moved):
+            await self._stop_running(row, book, "HALTED", SHARES_CHANGED)
+            await self.cancel_resting(tenant, bot_id)
+            return "HALTED"
+
         async with self.oms.db.tenant(tenant) as conn:
             pending = await (
                 await conn.execute(
@@ -680,6 +735,8 @@ class Bots:
             # it has grown old or the strategy was suspended meanwhile. Then it is dropped.
             if fills:
                 self._strategy(row, book, fills)
+            if moved:
+                return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: a split or bonus issue changed the shares it was sized in.")  # fmt: skip
             if _too_old(pending["bar_at"], interval, now):
                 return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: it was too old to send.")  # fmt: skip
             reason = await self._strategy_stopped(row)
@@ -695,11 +752,19 @@ class Bots:
         longest = max((s.period for s in strategy.indicators.values()), default=1)
         lookback = min(max(longest * 3 + 10, 60), 1000)
         bars: dict[str, list[Bar]] = {}
+        basis: dict[str, str] = {}
         for instrument_id in instrument_ids:
-            candles = await self._recent_candles(tenant, instrument_id, spec.interval.value, interval, lookback, now)  # fmt: skip
+            candles, basis[instrument_id] = await self._recent_candles(tenant, instrument_id, spec.interval.value, interval, lookback, now)  # fmt: skip
             series = _closed_bars(candles, interval, now)
             if series:
                 bars[instrument_id] = series
+        # A split or bonus issue since the bot last decided: what it holds and remembers is
+        # in the old shares. Checked before anything else is done with the new history.
+        for instrument_id in instrument_ids:
+            if book.basis.get(instrument_id, basis[instrument_id]) != basis[instrument_id] and book.exposed(instrument_id):  # fmt: skip
+                await self._stop_running(row, book, "HALTED", SHARES_CHANGED)
+                await self.cancel_resting(tenant, bot_id)
+                return "HALTED"
         if not bars:
             return await self._idle(row, book, fills, now)
         latest = max(series[-1].start for series in bars.values())
@@ -717,6 +782,16 @@ class Bots:
             if instrument is None:
                 raise Unavailable("an instrument of the bot is no longer listed")
             rules[instrument_id] = _rules(instrument)
+
+        # Orders are sized and priced on the newest close, which the data service gives in
+        # the shares that trade today. As a guard that does not rest on the same service's
+        # arithmetic, it is held against the live quote: if the two are far apart, as after
+        # a split one of them does not show, nothing is decided on them.
+        for instrument_id, series in bars.items():
+            quote = await self.prices.quote(tenant, instrument_id)
+            if quote is not None and _far_apart(series[-1].close, quote):
+                return await self._stop_running(row, book, "HALTED", NOT_TODAYS_SHARES)
+        book.basis = basis
 
         views: dict[str, View] = {}
         closes: dict[str, Decimal] = {}
