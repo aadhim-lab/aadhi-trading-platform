@@ -271,7 +271,6 @@ LEFT_OUT = {
     "AADHI_AI_RUNS_PER_MINUTE": "the default limit per person is intended",
     "AADHI_AUTH_ISSUER": "the default is the same in every service",
     "AADHI_CONTROL_RETIRED_KEYS": "only while a signing key is being rotated (runbook)",
-    "AADHI_DATA_COINDCX_ENABLED": "off until the owner has settled the data terms",
     "AADHI_DATA_NEWS_ENABLED": "off until the owner switches headlines on (decision record 0031)",
     "AADHI_DATA_SYNTHETIC_SEED": "the default market is the intended one",
     "AADHI_LEDGER_COST_BASIS": "FIFO is the intended default",
