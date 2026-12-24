@@ -15,23 +15,21 @@ import '../widgets/loader_card.dart';
 /// Files of an account's trades, gains and ledger. The server makes them; the phone hands
 /// them on unchanged.
 class ReportsSection extends StatelessWidget {
-  const ReportsSection({super.key, required this.session, required this.sharer});
+  const ReportsSection({super.key, required this.session});
 
   final SessionController session;
-  final FileSharer sharer;
 
   @override
   Widget build(BuildContext context) => AccountChooser(
     session: session,
-    builder: (context, account) => _Reports(session: session, sharer: sharer, account: account),
+    builder: (context, account) => _Reports(session: session, account: account),
   );
 }
 
 class _Reports extends StatefulWidget {
-  const _Reports({required this.session, required this.sharer, required this.account});
+  const _Reports({required this.session, required this.account});
 
   final SessionController session;
-  final FileSharer sharer;
   final api.Account account;
 
   @override
@@ -100,8 +98,7 @@ class _ReportsState extends State<_Reports> {
   }
 
   Future<void> _share(BuildContext button, api.Report report) async {
-    final box = button.findRenderObject() as RenderBox?;
-    final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+    final share = FileSharerScope.from(button);
     setState(() {
       _fetching = report.reportId;
       _fileFailure = null;
@@ -112,11 +109,10 @@ class _ReportsState extends State<_Reports> {
     try {
       final bytes = await widget.session.backend.reportFile(report.reportId);
       final csv = report.format == api.ReportFormat.CSV;
-      await widget.sharer.share(
+      await share(
         name: '${report.kind}-${report.reportId}.${report.format}'.toLowerCase(),
         type: csv ? 'text/csv' : 'application/json',
         bytes: bytes,
-        origin: origin,
       );
     } on ApiFailure catch (error) {
       failure = error;
