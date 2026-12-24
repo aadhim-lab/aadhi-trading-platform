@@ -454,6 +454,7 @@ components:
         kind: { $ref: '#/components/schemas/StrategyKind' }
         status: { $ref: '#/components/schemas/StrategyStatus' }
         version: { $ref: '#/components/schemas/StrategyVersion' }
+        summary: { type: string, description: 'This version read back in plain language, for the person who reviews it. Made from the version itself, never from the draft.' }
     BacktestRequest:
       type: object
       required: [strategy_version_id, instrument_ids, from, to, initial_capital, cost_model_version, mode]

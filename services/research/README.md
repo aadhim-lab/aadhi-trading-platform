@@ -107,7 +107,9 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   one person, who reviews their own version; the record then says `independent: false`. A
   changed strategy is a new version without a review. The approved version in force is the
   strategy's `current_version_id`, and `POST /v1/strategies/{id}/rollback` moves it to another
-  approved version only. Bots start and keep deciding only on an approved version.
+  approved version only. An approval cannot be withdrawn; to stop a strategy, suspend it. The
+  author of any version with the same hash counts as an author. The bot runtime does not check the approval yet; that follows once
+  the web and phone apps have their approval screens.
 - **Version comparison** (`strategy/compare.py`): `GET
   /v1/strategies/{id}/versions/compare` lists the specification values that differ between
   two versions, shows each version's newest successful backtest (a walk-forward one when

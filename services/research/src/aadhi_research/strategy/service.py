@@ -45,6 +45,13 @@ NEEDS_SECOND_PERSON = (
 )
 
 
+def _authors(strategy: models.Strategy, version: models.StrategyVersion) -> set[str]:
+    """Everyone who wrote this specification: the author of the version and of every other
+    version of the strategy with the same hash. Having a colleague save one's own rules again
+    does not make one an independent reviewer of them."""
+    return {v.created_by for v in strategy.versions if v.spec_hash == version.spec_hash} | {version.created_by}  # fmt: skip
+
+
 def _invalid(error: SpecError) -> ApiError:
     return ApiError.validation(
         "The strategy specification is not valid.",
@@ -172,13 +179,14 @@ class StrategyService:
 
     async def version_detail(self, principal: Principal, strategy_version_id: str) -> models.StrategyVersionDetail:  # fmt: skip
         require_read(principal)
-        strategy, version, _ = await self.version(principal, strategy_version_id)
+        strategy, version, spec = await self.version(principal, strategy_version_id)
         return models.StrategyVersionDetail(
             strategy_id=strategy.strategy_id,
             name=strategy.name,
             kind=strategy.kind,
             status=strategy.status,
             version=version,
+            summary=summarise(spec),
         )
 
     async def list(self, principal: Principal, cursor: str | None, limit: int) -> models.StrategyPage:  # fmt: skip
@@ -265,7 +273,7 @@ class StrategyService:
         personal = models.Role.RETAIL_TRADER in principal.roles
         if personal:
             require_write(principal)
-        elif not principal.has_any_role(_REVIEWERS) or principal.subject == version.created_by:
+        elif not principal.has_any_role(_REVIEWERS) or principal.subject in _authors(strategy, version):  # fmt: skip
             raise ApiError.forbidden(NEEDS_SECOND_PERSON)
         if body.spec_hash != version.spec_hash:
             raise ApiError.conflict("The hash does not belong to this version. Read the version again and review what it says now.")  # fmt: skip
@@ -289,7 +297,7 @@ class StrategyService:
                 raise ApiError.conflict("A suspended strategy has no version approved.")
             held.review = models.StrategyVersionReview.model_validate(
                 {"status": wanted, "spec_hash": held.spec_hash, "decided_by": principal.subject,
-                 "decided_at": now, "independent": principal.subject != held.created_by, "note": body.note}
+                 "decided_at": now, "independent": principal.subject not in _authors(current, held), "note": body.note}
             )  # fmt: skip
             if approve:
                 current.current_version_id = held.strategy_version_id

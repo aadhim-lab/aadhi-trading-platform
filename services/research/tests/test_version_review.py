@@ -165,3 +165,33 @@ def test_a_suspended_strategy_has_no_version_approved_and_other_tenants_see_noth
     assert world.client.post(f"/v1/strategies/{strategy_id}/suspend", headers=world.headers()).status_code == 200  # fmt: skip
     assert "suspended" in decide(world, version, expect=409)["detail"]
     decide(world, version, "REJECT")  # refusing it is still possible
+
+
+def test_the_reviewer_reads_the_version_itself_in_words_not_the_later_draft(world: World) -> None:
+    strategy_id = world.strategy()["strategy_id"]
+    first = world.version(strategy_id, stop_at("9"))
+    world.version(strategy_id, stop_at("12"))  # the draft has moved on
+    officer = world.headers(R.RISK_OFFICER, key=None)
+    detail = world.client.get(f"/v1/strategy-versions/{first['strategy_version_id']}", headers=officer).json()  # fmt: skip
+    draft = world.client.get(f"/v1/strategies/{strategy_id}", headers=officer).json()["summary"]
+    assert "9" in detail["summary"] and "12" not in detail["summary"]
+    assert "12" in draft and detail["summary"] != draft
+
+
+def test_saving_my_rules_again_under_a_colleagues_name_does_not_let_me_approve_them(world: World) -> None:  # fmt: skip
+    strategy_id = world.strategy()["strategy_id"]
+    writer, colleague = new_id("user"), new_id("user")
+
+    def save(spec: dict[str, Any], who: str) -> dict[str, Any]:
+        made = world.client.post(f"/v1/strategies/{strategy_id}/versions", json={"spec": spec}, headers=world.headers(R.TENANT_ADMIN, subject=who))  # fmt: skip
+        assert made.status_code == 201, made.text
+        return made.json()  # type: ignore[no-any-return]
+
+    save(stop_at("9"), writer)
+    save(stop_at("12"), writer)
+    again = save(stop_at("9"), colleague)  # the same rules, saved by somebody else
+    assert again["created_by"] == colleague
+    assert decide(world, again, role=R.TENANT_ADMIN, subject=writer, expect=403)["detail"] == NEEDS_SECOND_PERSON  # fmt: skip
+    decide(world, again, role=R.TENANT_ADMIN, subject=colleague, expect=403)
+    review = held(decide(world, again, subject=new_id("user")), again)["review"]
+    assert review["independent"] is True
