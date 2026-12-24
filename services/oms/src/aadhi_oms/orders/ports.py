@@ -19,6 +19,7 @@ from typing import Any, Protocol
 import httpx
 from aadhi_contracts import ContractModel, models
 from aadhi_sdk.errors import ApiError
+from aadhi_sdk.ids import new_id
 from pydantic import ValidationError
 
 __all__ = [
@@ -60,6 +61,10 @@ class RiskPort(Protocol):
         ...
 
     async def active_halts(self, tenant_id: str) -> list[models.Halt]: ...
+
+    async def loss_limits_reached(self, tenant_id: str) -> list[models.ReachedAccount]:
+        """Accounts at a loss limit now, with the intents in flight that would add exposure."""
+        ...
 
 
 class PassportPort(Protocol):
@@ -142,6 +147,16 @@ class HttpRisk(_Client):
         data = await self._call(tenant_id, "GET", "/v1/risk/halts", params={"limit": "500"})
         page = _parse(models.HaltPage, data)
         return [h for h in page.items if h.status.value == "ACTIVE"]
+
+    async def loss_limits_reached(self, tenant_id: str) -> list[models.ReachedAccount]:
+        # Each question is a new one: an answer stored for an earlier key must never be replayed.
+        data = await self._call(
+            tenant_id,
+            "POST",
+            "/internal/v1/risk/limit-checks",
+            key=f"limit-check-{new_id('event')}",
+        )
+        return _parse(models.LossLimitCheck, data).items
 
 
 class HttpPassport(_Client):

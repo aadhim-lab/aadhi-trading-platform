@@ -126,3 +126,49 @@ def test_nothing_reaches_the_venue_without_a_decision_from_the_separate_risk_ser
         },
     )  # fmt: skip
     assert forged.status_code == 403
+
+
+def stored(h: OmsHarness, tenant: str, account: str, order_id: str) -> dict[str, Any]:
+    response = h.client.get(f"/v1/orders/{order_id}", headers=h.user(tenant, account=account))
+    assert response.status_code == 200, response.text
+    seen: dict[str, Any] = response.json()
+    return seen
+
+
+@pytest.mark.scenario("AT-06.13")
+@pytest.mark.req("V3-06.10", "V3-11.07")
+def test_a_loss_limit_reached_between_orders_cancels_what_adds_exposure_and_is_told_once(
+    harness: OmsHarness, database: testing.TestDatabase
+) -> None:
+    """Prices alone take an account to its daily loss limit while two orders approved
+    earlier rest at the venue. Nobody sends an order. The order that would buy more is
+    cancelled, the order that sells what is held stays, the breach is published once however
+    often risk looks, nothing is halted, and getting out is still possible."""
+    h = harness
+    tenant, account, instrument = h.open()
+    assert submit(h, tenant, account, instrument, type="MARKET")["state"] == "FILLED"
+    h.pump()
+    more = submit(h, tenant, account, instrument, type="LIMIT", limit_price="99.00")
+    way_out = submit(h, tenant, account, instrument, side="SELL", quantity="4", type="LIMIT", limit_price="101.00")  # fmt: skip
+    assert {more["state"], way_out["state"]} == {"WORKING"}
+
+    h.risk.portfolio.set(account, "900000")
+    for _ in range(4):
+        h.pump()
+    assert stored(h, tenant, account, more["order_id"])["state"] == "CANCELED"
+    assert stored(h, tenant, account, way_out["order_id"])["state"] == "WORKING"
+    with psycopg.connect(database.admin_dsn, autocommit=True) as conn:
+        told = conn.execute(
+            "SELECT envelope->'payload'->>'state', envelope->'payload'->>'limit' FROM risk.outbox "
+            "WHERE tenant_id = %s AND topic = 'risk.limit/v1' ORDER BY outbox_id",
+            [tenant],
+        ).fetchall()
+        [(halts,)] = conn.execute(
+            "SELECT count(*) FROM risk.halts WHERE tenant_id = %s", [tenant]
+        ).fetchall()
+    assert told == [("REACHED", "MAX_DAILY_LOSS")] and halts == 0
+
+    refused = submit(h, tenant, account, instrument, type="MARKET")
+    assert refused["state"] == "RISK_REJECTED" and refused["reason_codes"] == ["RISK_LIMIT"]
+    closing = submit(h, tenant, account, instrument, side="SELL", quantity="6", type="MARKET")
+    assert closing["state"] == "FILLED" and closing["simulated"] is True
