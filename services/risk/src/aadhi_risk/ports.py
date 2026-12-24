@@ -79,13 +79,13 @@ class DecisionRecord(Protocol):
         tenant_id: str,
         *,
         decision_id: str,
-        event_type: str,
         event_time: datetime,
-        payload: dict[str, Any],
+        events: Sequence[tuple[str, dict[str, Any]]],
         idempotency_key: str,
-    ) -> dict[str, Any]:
-        """Have the Passport sign and store one event of a decision. Returns the signed
-        event. Raises ``Unavailable`` if it was not signed, whatever the reason."""
+    ) -> list[dict[str, Any]]:
+        """Have the Passport sign and store events of a decision (type and payload), all of
+        them or none. Returns the signed events. Raises ``Unavailable`` if they were not
+        signed, whatever the reason."""
         ...
 
 
@@ -175,28 +175,33 @@ class HttpPortfolioView(ServiceClient):
 
 
 class HttpDecisionRecord(ServiceClient):
-    """Passport service: ``POST /internal/v1/passport/events`` with the risk service's token."""
+    """Passport service: ``POST /internal/v1/passport/event-batches`` with the risk service's token."""
 
     async def append(
         self,
         tenant_id: str,
         *,
         decision_id: str,
-        event_type: str,
         event_time: datetime,
-        payload: dict[str, Any],
+        events: Sequence[tuple[str, dict[str, Any]]],
         idempotency_key: str,
-    ) -> dict[str, Any]:
-        path = "/internal/v1/passport/events"
+    ) -> list[dict[str, Any]]:
+        path = "/internal/v1/passport/event-batches"
+        time = event_time.isoformat().replace("+00:00", "Z")
         try:
             token = await self._tokens.token_for(tenant_id)
             response = await self._http.post(
                 path,
                 json={
-                    "decision_id": decision_id,
-                    "event_type": event_type,
-                    "event_time": event_time.isoformat().replace("+00:00", "Z"),
-                    "payload": payload,
+                    "events": [
+                        {
+                            "decision_id": decision_id,
+                            "event_type": event_type,
+                            "event_time": time,
+                            "payload": payload,
+                        }
+                        for event_type, payload in events
+                    ]
                 },
                 headers={
                     "Authorization": f"Bearer {token}",
@@ -207,9 +212,14 @@ class HttpDecisionRecord(ServiceClient):
             raise Unavailable(path) from exc
         if response.status_code != 201:
             raise Unavailable(f"{path}: {response.status_code}")
-        signed: dict[str, Any] = response.json()
-        if not signed.get("signature") or not signed.get("event_hash"):
-            raise Unavailable(f"{path}: the event came back unsigned")
+        try:
+            signed: list[dict[str, Any]] = response.json()["events"]
+            kept = [(event["decision_id"], event["event_type"]) for event in signed]
+            whole = all(event["signature"] and event["event_hash"] for event in signed)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise Unavailable(f"{path}: the answer cannot be read") from exc
+        if not whole or kept != [(decision_id, event_type) for event_type, _ in events]:
+            raise Unavailable(f"{path}: the answer is not the signed events that were sent")
         return signed
 
 

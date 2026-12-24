@@ -659,19 +659,17 @@ async def _record(
         "approval_refs": [decision.risk_decision_id],
         "decided_by": "risk",
     }
-    stem = f"risk-{decision.risk_decision_id}"
     try:
-        await risk.record.append(
-            tenant, decision_id=intent.decision_id, event_type="RISK_DECIDED", event_time=now,
-            payload=payload, idempotency_key=f"{stem}-risk",
-        )  # fmt: skip
+        # Both in one request: a decision never has the first without the second, and the
+        # account waits for one answer instead of two.
         signed = await risk.record.append(
-            tenant, decision_id=intent.decision_id, event_type="DECISION_MADE", event_time=now,
-            payload=final, idempotency_key=f"{stem}-final",
+            tenant, decision_id=intent.decision_id, event_time=now,
+            events=[("RISK_DECIDED", payload), ("DECISION_MADE", final)],
+            idempotency_key=f"risk-{decision.risk_decision_id}",
         )  # fmt: skip
     except Unavailable:
         return None
-    return str(signed["event_hash"])
+    return str(signed[-1]["event_hash"])
 
 
 # confirm, unknown, release -----------------------------------------------------------------
