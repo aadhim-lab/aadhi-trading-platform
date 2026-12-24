@@ -4,7 +4,7 @@ SHELL := /bin/bash
 UV := uv
 DART ?= dart
 
-.PHONY: help bootstrap contracts contracts-check lint format typecheck test test-py test-ts test-dart guards conformance acceptance evidence tracker-sync check clean dev-up dev-down
+.PHONY: decisions help bootstrap contracts contracts-check lint format typecheck test test-py test-ts test-dart guards conformance acceptance evidence tracker-sync check clean dev-up dev-down
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -53,6 +53,9 @@ conformance: ## Show, per service, which contract operations are built
 
 acceptance: ## Acceptance tests only (tests/acceptance, one folder per group)
 	$(UV) run pytest tests/acceptance -q
+
+decisions: ## List the decision records
+	@head -qn 1 docs/adr/[0-9]*.md
 
 evidence: ## Run every Python and web test and report what this build proves (written to .evidence/)
 	$(UV) run pytest -q --evidence-out .evidence/pytest.json
