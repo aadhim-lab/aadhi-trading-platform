@@ -107,6 +107,15 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   applied; their hash is part of the dataset hash when there are any, so a share without
   corporate actions keeps the fingerprint it had. Engine version 1.2.0. An answer that does
   not clearly say it is adjusted fails the run.
+- **Approval** (`strategy/service.py`): `POST /v1/strategy-versions/{id}/decision` approves or
+  rejects one version, named by its hash, once. In an organisation the reviewer is a risk
+  officer or workspace administrator who did not write the version. A personal workspace has
+  one person, who reviews their own version; the record then says `independent: false`. A
+  changed strategy is a new version without a review. The approved version in force is the
+  strategy's `current_version_id`, and `POST /v1/strategies/{id}/rollback` moves it to another
+  approved version only. An approval cannot be withdrawn; to stop a strategy, suspend it. The
+  author of any version with the same hash counts as an author. The bot runtime does not check the approval yet; that follows once
+  the web and phone apps have their approval screens.
 - **Version comparison** (`strategy/compare.py`): `GET
   /v1/strategies/{id}/versions/compare` lists the specification values that differ between
   two versions, shows each version's newest successful backtest (a walk-forward one when

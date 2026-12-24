@@ -82,6 +82,17 @@ async def walk(ws: Workspace) -> None:
     for name in ("listStrategies", "listBacktests"):
         await p.call(name, who)
     await p.call("getStrategy", who, strategy_id=strategies[0])
+    # The officer, a second person, approves both versions; then the first is made current again.
+    for held in (version, changed):
+        await p.call(
+            "decideStrategyVersion", ws.officer, strategy_version_id=held["strategy_version_id"],
+            json={"spec_hash": held["spec_hash"], "decision": "APPROVE"},
+        )  # fmt: skip
+    back = await p.call(
+        "rollBackStrategy", who, strategy_id=strategies[0],
+        json={"strategy_version_id": version["strategy_version_id"], "spec_hash": version["spec_hash"]},
+    )  # fmt: skip
+    assert back["current_version_id"] == version["strategy_version_id"], back
     await p.call("suspendStrategy", who, strategy_id=strategies[0])
 
 

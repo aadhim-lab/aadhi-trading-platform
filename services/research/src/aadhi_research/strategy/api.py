@@ -73,4 +73,16 @@ def build_router(service: StrategyService) -> APIRouter:
     async def suspend_strategy(principal: CurrentPrincipal, strategy_id: IdStr) -> models.Strategy:
         return await service.suspend(principal, strategy_id)
 
+    @router.post("/v1/strategy-versions/{strategy_version_id}/decision", response_model=models.Strategy, operation_id="decideStrategyVersion")  # fmt: skip
+    async def decide_strategy_version(
+        principal: CurrentPrincipal, strategy_version_id: IdStr, body: models.StrategyVersionDecision
+    ) -> models.Strategy:  # fmt: skip
+        return await service.decide(principal, strategy_version_id, body)
+
+    @router.post("/v1/strategies/{strategy_id}/rollback", response_model=models.Strategy, operation_id="rollBackStrategy")  # fmt: skip
+    async def roll_back_strategy(
+        principal: CurrentPrincipal, strategy_id: IdStr, body: models.StrategyRollback
+    ) -> models.Strategy:
+        return await service.roll_back(principal, strategy_id, body)
+
     return router
