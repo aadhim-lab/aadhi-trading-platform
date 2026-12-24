@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import runpy
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,17 +14,13 @@ from urllib.parse import urlsplit
 import pytest
 from aadhi_sdk.service import _JsonFormatter
 
-from tests.guards.test_separation import (
-    SECRET_ALLOWED_VALUES,
-    SECRET_FILE_NAMES,
-    SECRET_PATTERNS,
-)
-
 from .._platform import PASSWORD, Caller, Workspace
 
 pytestmark = [pytest.mark.at("AT-09"), pytest.mark.scenario("AT-09.05")]
 
 REPO = Path(__file__).parents[3]
+# By path: other folders of the repository are called "tests" too, so the name is not enough.
+GUARD = runpy.run_path(str(REPO / "tests" / "guards" / "secret_patterns.py"))
 CREDENTIAL = re.compile(r"password|secret|token$|^code$|private_key|api_key", re.I)
 MADE_UP = re.compile(r"(^|/)tests?/|_tests?/|\.test\.tsx?$|_test\.dart$|testing\.py$")
 
@@ -43,7 +40,9 @@ def test_no_commit_ever_held_a_secret() -> None:
     )
     names = set(git("log", "--format=", "--name-only", "HEAD").splitlines())
     assert len(names) > 500, "the history was not read"
-    kept = [n for n in names if SECRET_FILE_NAMES.search(n) and not n.endswith(".env.example")]
+    kept = [
+        n for n in names if GUARD["SECRET_FILE_NAMES"].search(n) and not n.endswith(".env.example")
+    ]
     assert not kept, f"secret files were committed: {kept}"
 
     found, path, lines = set(), "", 0
@@ -52,9 +51,9 @@ def test_no_commit_ever_held_a_secret() -> None:
             path = line[6:]
         elif line.startswith("+") and not MADE_UP.search(path):
             lines += 1
-            for pattern, what in SECRET_PATTERNS.items():
+            for pattern, what in GUARD["SECRET_PATTERNS"].items():
                 hit = re.search(pattern, line)
-                if hit and not SECRET_ALLOWED_VALUES.search(hit.group(0)):
+                if hit and not GUARD["SECRET_ALLOWED_VALUES"].search(hit.group(0)):
                     found.add(f"{path}: {what}")  # never the value itself
     assert lines > 50_000, "the history was not read"
     assert not found, "possible secrets in the history:\n  " + "\n  ".join(sorted(found))
