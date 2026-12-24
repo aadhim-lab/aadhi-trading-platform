@@ -9,6 +9,7 @@ from typing import Any
 
 from aadhi_contracts import models
 from aadhi_research.backtest.data import HttpMarketData
+from aadhi_research.guided.ports import HttpInstrumentFinder
 from aadhi_research.main import create_app
 from aadhi_research.strategy.pgstore import PostgresResearchStore
 from aadhi_research.voro.arbitrage import ArbitrageService, HttpQuoteFeed
@@ -145,6 +146,7 @@ async def start(kit: Kit) -> None:
         store=PostgresResearchStore(database),
         market=HttpMarketData("http://data", transport=kit.route("data")),
         events=HttpEventFeed("http://data", transport=kit.route("data")),
+        guided_instruments=HttpInstrumentFinder("http://data", transport=kit.route("data")),
         token_verifier=kit.verifier(),
     )  # fmt: skip
     runs.real = p.apps["research"].state.backtests

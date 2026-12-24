@@ -108,6 +108,9 @@ export interface FakeState {
   /** What running a decision again answers. */
   replay: Partial<S["ScenarioJob"]>;
   strategies: S["Strategy"][];
+  /** Guided starts kept so far. A new one is answered from `nextGuidedStart`. */
+  guidedStarts: S["GuidedStartPlan"][];
+  nextGuidedStart: S["GuidedStartPlan"] | null;
   opportunities: S["DecisionEvidence"][];
   templates: S["StrategyTemplate"][];
   evaluations: S["ExperimentResult"][];
@@ -327,6 +330,8 @@ export function seed(): FakeState {
     reports: [],
     replay: {},
     strategies: [],
+    guidedStarts: [],
+    nextGuidedStart: null,
     evaluations: [],
     comparison: null,
     rebalance: [],
@@ -1329,6 +1334,16 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/backtests\/([^/]+)(\/equity-curve)?$/)) && method === "GET") {
         const answer = found[2] ? state.curves[found[1]!] : state.backtests.find((item) => item.backtest_id === found![1]);
         return answer ? json(answer) : problem(404, "NOT_FOUND", "Backtest not found");
+      }
+      if (path === "/v1/guided-start/plans" && method === "POST") {
+        if (!state.nextGuidedStart) return problem(503, "DEPENDENCY_UNAVAILABLE", "Temporarily unavailable");
+        const plan: S["GuidedStartPlan"] = { ...structuredClone(state.nextGuidedStart), guided_start_id: id("gst"), request: body as S["GuidedStartRequest"] };
+        state.guidedStarts.unshift(plan);
+        return remember({ ...plan, status: "TESTING", outcome: null }, 202);
+      }
+      if ((found = match(/^\/v1\/guided-start\/plans\/([^/]+)$/)) && method === "GET") {
+        const plan = state.guidedStarts.find((item) => item.guided_start_id === found![1]);
+        return plan ? json(plan) : problem(404, "NOT_FOUND", "Guided start not found");
       }
       if (path === "/v1/mandates" && method === "GET") {
         const account = url.searchParams.get("account_id");

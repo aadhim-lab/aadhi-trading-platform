@@ -1,5 +1,5 @@
 import type { Schemas } from "@aadhi/contracts";
-import { ArrowLeftRight, Bot, CandlestickChart, ChartPie, FileText, FlaskConical, House, MessageCircleQuestionMark, ReceiptText, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Bot, CandlestickChart, ChartPie, Compass, FileText, FlaskConical, House, MessageCircleQuestionMark, ReceiptText, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { Route } from "next";
 import { copy } from "@/lib/copy";
 import { OVERSIGHT } from "@/lib/roles";
@@ -14,6 +14,17 @@ export interface NavItem {
   roles?: readonly Role[];
 }
 
+const STRATEGY_ROLES: readonly Role[] = [
+  "RESEARCHER",
+  "RETAIL_TRADER",
+  "PORTFOLIO_MANAGER",
+  "TRADER_OPERATOR",
+  "TENANT_ADMIN",
+  "STRATEGY_PUBLISHER",
+  "RISK_OFFICER",
+  "COMPLIANCE_OFFICER",
+];
+
 /**
  * One list drives the side bar on a desktop and the tab bar on a phone. A section is added
  * here when its screen works against the real service, not before.
@@ -23,21 +34,8 @@ export const NAV: readonly NavItem[] = [
   { href: "/markets", label: copy.markets, icon: CandlestickChart },
   { href: "/trade", label: copy.trade, icon: ArrowLeftRight },
   { href: "/portfolio", label: copy.portfolio, icon: ChartPie },
-  {
-    href: "/strategies",
-    label: copy.strategies,
-    icon: FlaskConical,
-    roles: [
-      "RESEARCHER",
-      "RETAIL_TRADER",
-      "PORTFOLIO_MANAGER",
-      "TRADER_OPERATOR",
-      "TENANT_ADMIN",
-      "STRATEGY_PUBLISHER",
-      "RISK_OFFICER",
-      "COMPLIANCE_OFFICER",
-    ],
-  },
+  { href: "/start", label: copy.guidedStart, icon: Compass, roles: STRATEGY_ROLES },
+  { href: "/strategies", label: copy.strategies, icon: FlaskConical, roles: STRATEGY_ROLES },
   { href: "/bots", label: copy.bots, icon: Bot },
   { href: "/accounts", label: copy.accounts, icon: Wallet },
   { href: "/costs", label: copy.costs, icon: ReceiptText },

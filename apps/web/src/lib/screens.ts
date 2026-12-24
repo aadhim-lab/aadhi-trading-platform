@@ -11,6 +11,7 @@ const SCREENS: ReadonlyArray<readonly [RegExp, Screen]> = [
   [/^\/strategies\/backtests\//, "BACKTEST"],
   [/^\/strategies(\/|$)/, "STRATEGIES"],
   [/^\/bots(\/|$)/, "BOTS"],
+  [/^\/start$/, "STRATEGIES"],
   [/^\/trade$/, "TRADE"],
   [/^\/portfolio(\/|$)/, "PORTFOLIO"],
   [/^\/risk(\/|$)/, "RISK"],
