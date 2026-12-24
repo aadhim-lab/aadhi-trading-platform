@@ -935,6 +935,7 @@ class LedgerService:
                 expiry=next((r.expiry for r in effective if r.expiry is not None), None),
                 first_trade_at=min(r.executed_at for r in effective),
                 settled_through=max((r.trading_date for r in settled.values()), default=None),
+                settlements_booked=sorted(settled),
                 settlement_checked_at=checked_at,
                 final_settlement=next((r for r in settled.values() if r.kind == "FINAL"), None),
             )
@@ -1040,12 +1041,14 @@ class LedgerService:
                 position = current.get(instrument_id)
                 if position is None:
                     continue
-                through = max(
-                    (r.trading_date for r in await tx.settlement_prices(instrument_id)
-                     if r.settled_at <= now),
-                    default=None,
-                )  # fmt: skip
-                if through == position.settled_through:
+                # Compared by what was booked, not by the newest day: a fill that arrives
+                # late and is dated before the first trade brings earlier days with it.
+                recorded = sorted(
+                    r.settlement_id
+                    for r in await tx.settlement_prices(instrument_id)
+                    if r.settled_at <= now
+                )
+                if recorded == position.settlements_booked:
                     await tx.put_position(
                         position.model_copy(update={"settlement_checked_at": now})
                     )

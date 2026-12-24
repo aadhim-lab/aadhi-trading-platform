@@ -278,6 +278,47 @@ def test_a_fill_that_arrives_late_corrects_the_days_already_settled(world: World
     assert money(position(world, SIMFUT)["cost_basis"]) == D(312000)
 
 
+@pytest.mark.req("V3-12.01", "V3-12.05")
+def test_a_late_fill_dated_before_the_first_trade_books_the_earlier_days(world: World) -> None:
+    """500 bought at 310 on the 25th and settled at 312 that day: +1,000. Then a fill of
+    500 at 300 arrives that was made on the 22nd. The days before the first trade are now
+    asked for too: 305, 306, 308, then 312. Day by day the account made 500 x 5 = 2,500,
+    500 x 1 = 500, 500 x 2 = 1,000 and, with both lots on the 25th, 500 x 4 + 500 x 2 =
+    3,000: the same 7,000 in all, each part on its own day."""
+    open_account(world)
+    days = {22: "305", 23: "306", 24: "308", 25: "312"}
+    for day, price in days.items():
+        world.market.settle(SIMFUT, date(2026, 12, day), price)
+    world.clock.advance(days=2, minutes=45)  # 25 December, after the close
+    world.apply(world.fill(SIMFUT, "BUY", "500", "310", at=T0 + timedelta(days=2)))
+    assert cash(world) == OPENING + 1000
+    world.apply(world.fill(SIMFUT, "BUY", "500", "300", at=T0 - timedelta(days=1)))
+    world.clock.advance(minutes=2)
+    assert cash(world) == OPENING + 7000
+    by_day: dict[str, Decimal] = {}
+    for e in settlement_entries(world):
+        if e["ledger_account"] == "cash:INR":
+            signed = money(e["amount"]) * (1 if e["direction"] == "DEBIT" else -1)
+            by_day[e["source_id"]] = by_day.get(e["source_id"], D(0)) + signed
+    assert by_day == {
+        f"daily:{SIMFUT}:2026-12-22": D(2500), f"daily:{SIMFUT}:2026-12-23": D(500),
+        f"daily:{SIMFUT}:2026-12-24": D(1000), f"daily:{SIMFUT}:2026-12-25": D(3000),
+    }  # fmt: skip
+    report = make_report(world, "PNL")
+    _, rows = read_csv(world.client.get(report["download_url"], headers=world.user()).text)
+    assert sorted(D(r["gain_or_loss"]) for r in rows) == [
+        D(500),
+        D(1000),
+        D(1000),
+        D(2000),
+        D(2500),
+    ]
+    # Read again later: nothing more is booked.
+    entries = len(world.entries())
+    world.clock.advance(minutes=5)
+    assert cash(world) == OPENING + 7000 and len(world.entries()) == entries
+
+
 @pytest.mark.req("V3-27.05", "V3-12.01")
 def test_a_futures_order_is_reconciled_on_the_differences_it_paid(world: World) -> None:
     """A future's fill moves no cash for its value, so the cash comparison is made over the

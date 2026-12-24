@@ -186,6 +186,9 @@ class PositionRecord(BaseModel):
     """When the first trade in force executed. None on a record written before it was kept."""
     settled_through: date | None = None
     """The last day whose settlement price this position was booked with."""
+    settlements_booked: list[str] = []
+    """The settlement prices this position was booked with, by ``settlement_id``. A price
+    recorded later for an earlier day is not in it, and is booked at the next read."""
     settlement_checked_at: datetime | None = None
     """When the data service was last asked for settlement prices of this position."""
     final_settlement: SettlementRecord | None = None
