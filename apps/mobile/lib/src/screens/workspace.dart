@@ -1,13 +1,17 @@
+import 'dart:io' show HttpStatus;
+
 import 'package:aadhi_contracts/api.dart' as api;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/backend.dart';
 import '../brand/app_theme.dart';
 import '../orders/order_flow.dart';
+import '../session/screen_counter.dart';
 import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
+import '../widgets/form_parts.dart';
 import '../imports/tradebook_picker.dart';
 import '../reports/file_sharer.dart';
 import '../risk/authority.dart';
@@ -58,27 +62,55 @@ class _WorkspaceState extends State<Workspace> {
   int _revision = 0;
   String? _portfolioAccount;
 
-  void _go(String section) => setState(() => _index = _titles.indexOf(section));
+  /// The names under which opened sections may be counted. A section without one is not.
+  static const _names = {
+    Strings.home: api.ProductScreen.HOME,
+    Strings.markets: api.ProductScreen.MARKETS,
+    Strings.trade: api.ProductScreen.TRADE,
+    Strings.portfolio: api.ProductScreen.PORTFOLIO,
+    Strings.accounts: api.ProductScreen.ACCOUNTS,
+    Strings.alerts: api.ProductScreen.ALERTS,
+    Strings.risk: api.ProductScreen.RISK,
+    Strings.strategies: api.ProductScreen.STRATEGIES,
+    Strings.bots: api.ProductScreen.BOTS,
+    Strings.opportunities: api.ProductScreen.OPPORTUNITIES,
+    Strings.costs: api.ProductScreen.COSTS,
+    Strings.assistant: api.ProductScreen.ASSISTANT,
+    Strings.reports: api.ProductScreen.REPORTS,
+    Strings.people: api.ProductScreen.PEOPLE,
+    Strings.audit: api.ProductScreen.AUDIT,
+    Strings.settings: api.ProductScreen.SETTINGS,
+  };
 
-  void _open(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+  @override
+  void initState() {
+    super.initState();
+    _count(_titles[_index]);
+  }
 
-  void _openRisk() => _open(
-    SectionScreen(
-      title: Strings.risk,
-      session: widget.session,
-      child: RiskSection(session: widget.session),
-    ),
-  );
+  void _count(String section) {
+    if (_names[section] case final name?) widget.session.screens.opened(name);
+  }
 
-  Future<void> _openAlerts() => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => SectionScreen(
-        title: Strings.alerts,
-        session: widget.session,
-        child: AlertsSection(session: widget.session, onOpenRisk: _openRisk),
-      ),
-    ),
-  );
+  void _show(int index) {
+    if (index == _index) return;
+    setState(() => _index = index);
+    _count(_titles[index]);
+  }
+
+  void _go(String section) => _show(_titles.indexOf(section));
+
+  Future<void> _push(String section, Widget screen) {
+    _count(section);
+    return Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+  }
+
+  Future<void> _open(String title, Widget child) =>
+      _push(title, SectionScreen(title: title, session: widget.session, child: child));
+
+  void _openRisk() => _open(Strings.risk, RiskSection(session: widget.session));
+
+  Future<void> _openAlerts() => _open(Strings.alerts, AlertsSection(session: widget.session, onOpenRisk: _openRisk));
 
   Future<void> _tradeInstrument(api.Instrument instrument) async {
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -131,92 +163,32 @@ class _WorkspaceState extends State<Workspace> {
               active: section == Strings.portfolio,
             ),
             _MoreSection(
-              onAccounts: () => _open(AccountsScreen(session: session, picker: widget.picker, onImported: _imported)),
+              onAccounts: () => _push(
+                Strings.accounts,
+                AccountsScreen(session: session, picker: widget.picker, onImported: _imported),
+              ),
               onRisk: _openRisk,
-              onStrategies: () => _open(
-                SectionScreen(
-                  title: Strings.strategies,
-                  session: session,
-                  child: StrategiesSection(session: session),
-                ),
-              ),
-              onBots: () => _open(
-                SectionScreen(
-                  title: Strings.bots,
-                  session: session,
-                  child: BotsSection(session: session),
-                ),
-              ),
-              onOpportunities: () => _open(
-                SectionScreen(
-                  title: Strings.opportunities,
-                  session: session,
-                  child: OpportunitiesSection(session: session),
-                ),
-              ),
-              onCosts: () => _open(
-                SectionScreen(
-                  title: Strings.costs,
-                  session: session,
-                  child: CostsSection(session: session),
-                ),
-              ),
-              onAssistant: () => _open(
-                SectionScreen(
-                  title: Strings.assistant,
-                  session: session,
-                  child: AssistantSection(session: session),
-                ),
-              ),
-              onReports: () => _open(
-                SectionScreen(
-                  title: Strings.reports,
-                  session: session,
-                  child: ReportsSection(session: session, sharer: widget.sharer),
-                ),
-              ),
+              onStrategies: () => _open(Strings.strategies, StrategiesSection(session: session)),
+              onBots: () => _open(Strings.bots, BotsSection(session: session)),
+              onOpportunities: () => _open(Strings.opportunities, OpportunitiesSection(session: session)),
+              onCosts: () => _open(Strings.costs, CostsSection(session: session)),
+              onAssistant: () => _open(Strings.assistant, AssistantSection(session: session)),
+              onReports: () => _open(Strings.reports, ReportsSection(session: session, sharer: widget.sharer)),
               onPeople: (session.me?.managesPeople ?? false)
-                  ? () => _open(
-                      SectionScreen(
-                        title: Strings.people,
-                        session: session,
-                        child: PeopleSection(session: session),
-                      ),
-                    )
+                  ? () => _open(Strings.people, PeopleSection(session: session))
                   : null,
               onAudit: (session.me?.readsAudit ?? false)
-                  ? () => _open(
-                      SectionScreen(
-                        title: Strings.audit,
-                        session: session,
-                        child: AuditSection(session: session),
-                      ),
-                    )
+                  ? () => _open(Strings.audit, AuditSection(session: session))
                   : null,
               onUsage: (session.me?.readsAudit ?? false)
-                  ? () => _open(
-                      SectionScreen(
-                        title: Strings.usage,
-                        session: session,
-                        child: UsageSection(session: session),
-                      ),
-                    )
+                  ? () => _open(Strings.usage, UsageSection(session: session))
                   : null,
-              onEligibility: () => _open(
-                SectionScreen(
-                  title: Strings.eligibility,
-                  session: session,
-                  child: EligibilitySection(session: session),
-                ),
-              ),
+              onEligibility: () => _open(Strings.eligibility, EligibilitySection(session: session)),
               onSettings: () => _open(
-                SectionScreen(
-                  title: Strings.settings,
-                  session: session,
-                  child: ListenableBuilder(
-                    listenable: session,
-                    builder: (_, _) => SettingsSection(session: session),
-                  ),
+                Strings.settings,
+                ListenableBuilder(
+                  listenable: session,
+                  builder: (_, _) => SettingsSection(session: session),
                 ),
               ),
             ),
@@ -225,7 +197,7 @@ class _WorkspaceState extends State<Workspace> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (index) => setState(() => _index = index),
+        onDestinationSelected: _show,
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: Strings.home),
           NavigationDestination(
@@ -572,6 +544,13 @@ class _SettingsSectionState extends State<SettingsSection> {
   late final Future<bool> _canLock = widget.session.canUseAppLock();
 
   @override
+  void initState() {
+    super.initState();
+    // It may have been changed on another device.
+    widget.session.screens.load();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final session = widget.session;
     final me = session.me;
@@ -635,6 +614,8 @@ class _SettingsSectionState extends State<SettingsSection> {
             ),
           ),
         ],
+        const _SectionTitle(Strings.privacy),
+        _CountingChoice(session.screens),
         const _SectionTitle(Strings.about),
         Card(
           child: Column(
@@ -655,4 +636,46 @@ class _SettingsSectionState extends State<SettingsSection> {
       ],
     );
   }
+}
+
+/// The person's own switch for counting opened screens, with the server's notice in full.
+class _CountingChoice extends StatelessWidget {
+  const _CountingChoice(this.screens);
+
+  final ScreenCounter screens;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([screens, screens.change]),
+    builder: (context, _) {
+      final choice = screens.choice;
+      final refused = screens.change.failure;
+      final busy = screens.change.busy;
+      return Card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (refused != null)
+              refused.status == HttpStatus.conflict
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: WarningNote(Strings.noticeChanged),
+                    )
+                  : FailureView(failure: refused, compact: true),
+            if (choice != null)
+              SwitchListTile(
+                secondary: const Icon(Icons.insights),
+                title: const Text(Strings.countScreens),
+                subtitle: Text(choice.notice),
+                value: choice.allowed,
+                onChanged: busy ? null : (allowed) => screens.choose(allowed: allowed),
+              )
+            else if (screens.failure != null)
+              FailureView(failure: screens.failure!, onRetry: screens.load, compact: true),
+            if (busy || (choice == null && screens.failure == null)) const LinearProgressIndicator(minHeight: 2),
+          ],
+        ),
+      );
+    },
+  );
 }

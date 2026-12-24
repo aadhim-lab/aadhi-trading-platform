@@ -1544,6 +1544,67 @@ abstract final class Strings {
       'order is checked again when you review it. This is arithmetic on your own percentages, not advice.';
   static String shareOf(String symbol) => '$symbol, part of the capital';
 
+  static const evidenceCard = 'Evidence Card';
+  static const evidenceFor = 'Evidence for';
+  static const notJudged = 'Not judged';
+  static const lookFurtherBack = 'Look further back';
+  static const seeAllResults = 'See all its results';
+  static const otherVersionsDoNotCount = 'Results of another version do not count for it.';
+  static String noEvidence(int version) => 'Version $version has no finished test, so nothing supports it yet.';
+  static String noRecentEvidence(int version) => 'The newest tests hold no finished result for version $version.';
+  static String evidenceFrom(int version, {required bool check}) =>
+      'From the newest ${check ? 'final check' : 'test'} of version $version, whether it went well or not.';
+  static const testData = 'Test data';
+  static const seenWhileTuning = 'Seen while tuning';
+  static const no = 'No';
+  static const possibly = 'Possibly';
+  static const dataVersion = 'Data version';
+  static const rulesVersion = 'Rules version';
+  static const testEngine = 'Test engine';
+  static const againstSimpler = 'Against doing something simpler';
+  static const strategyAfterCosts = 'This strategy, after costs';
+  static const likelyRange = 'Likely range (90%)';
+  static const buyingAndHolding = 'Buying and holding';
+  static const keepingCash = 'Keeping cash';
+  static const hadToBeat = 'It had to beat';
+  static const largestFallHolding = 'Same, buying and holding';
+  static const yearlySwings = 'Yearly swings';
+  static const timeAtRisk = 'Time with money at risk';
+  static const limits = 'Limits';
+  static const sellsAfterFall = 'Sells after a fall of';
+  static const sellsAfterFallFromTop = 'Sells after a fall from the top of';
+  static const sellsAfterRise = 'Sells after a rise of';
+  static const noStopLoss = 'The rules have no stop loss, so a position can keep falling until the rules sell it.';
+  static const judgedOnTuned = 'It was judged on prices it may have been tuned to, which proves little.';
+  static const pastIsPast = 'Past results do not tell what comes next.';
+  static String restsOnTrades(int trades) =>
+      'It rests on $trades ${trades == 1 ? 'trade' : 'trades'}. Fewer trades prove less.';
+  static String triedBefore(int times, {required bool check}) =>
+      '$times earlier ${check ? 'final check' : 'test'}${times == 1 ? '' : 's'} of this strategy. '
+      'The more that are tried, the more likely one looks good by luck.';
+  static String tooLargeBeyond(String amount) =>
+      'Beyond about $amount its orders would be too large for the volume in the test.';
+  static String evaluationStatus(api.ExperimentResultStatusEnum status) => switch (status) {
+    api.ExperimentResultStatusEnum.REGISTERED => 'Waiting to start',
+    api.ExperimentResultStatusEnum.RUNNING => 'Running',
+    api.ExperimentResultStatusEnum.AWAITING_SIGN_OFF => 'Met its plan, not yet confirmed',
+    api.ExperimentResultStatusEnum.PASSED => 'Passed and confirmed',
+    api.ExperimentResultStatusEnum.FAILED => 'Did not pass',
+  };
+  static String evaluationBaseline(api.ExperimentProtocolBaselineEnum baseline) => switch (baseline) {
+    api.ExperimentProtocolBaselineEnum.BUY_AND_HOLD => buyingAndHolding,
+    api.ExperimentProtocolBaselineEnum.CASH => keepingCash,
+    api.ExperimentProtocolBaselineEnum.NO_TRADE => 'Not trading',
+  };
+
+  /// A long hash shortened to its two ends.
+  static String shorten(String value) =>
+      value.length <= 17 ? value : '${value.substring(0, 10)}…${value.substring(value.length - 6)}';
+
+  static const privacy = 'Privacy';
+  static const countScreens = 'Count which screens I open';
+  static const noticeChanged = 'The notice has changed, so your answer was not saved. Read it and choose again.';
+
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {
     final utc = time.toUtc().toIso8601String();

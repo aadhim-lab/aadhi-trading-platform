@@ -58,6 +58,12 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 - An order can be placed only from a review less than 30 seconds old that risk would accept.
 - The emergency stop is in the app bar of every signed-in screen, for every role. A stop is
   shown as done only when the risk service has said so.
+- The Evidence Card of a strategy version shows one result: the newest final check with figures,
+  or else the newest test on unseen prices, or else the newest test. Never the best looking one,
+  and never the result of another version. It is on the strategy and where a bot is set up.
+- Which screens are opened is counted only while the person allows it in Settings, where the
+  server's notice is shown. Only a name from the contract's closed list is sent. A count that does
+  not arrive is dropped, never kept for later or shown as a problem.
 - A section is added to the navigation bar only when it shows real answers from the server.
 
 ## Brand and store identifiers

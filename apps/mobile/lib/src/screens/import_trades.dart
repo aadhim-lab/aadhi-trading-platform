@@ -37,6 +37,7 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
   @override
   void initState() {
     super.initState();
+    widget.session.screens.opened(api.ProductScreen.IMPORT);
     _flow.loadAccounts();
   }
 
