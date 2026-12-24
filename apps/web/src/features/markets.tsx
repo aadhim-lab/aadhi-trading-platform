@@ -18,6 +18,7 @@ import { ASSET_CLASS, DATA_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity, priced } from "@/lib/format";
 import { CorporateActionsCard } from "./corporate-actions";
 import { IntervalPicker } from "./interval-picker";
+import { ConditionsCard } from "./market-context";
 import { NewsCard } from "./news";
 import { WatchCard } from "./watch";
 import { useCandles, useInstrument, useInstruments, useQuotes, PRICED_VENUE, type InstrumentFilter } from "@/lib/queries";
@@ -276,6 +277,8 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
         >
           <History instrumentId={instrumentId} interval={interval} symbol={data.symbol} />
         </Card>
+
+        <ConditionsCard instrumentId={instrumentId} interval={interval} />
 
         <WatchCard instrument={data} hasPrice={Boolean(quote?.last)} />
 

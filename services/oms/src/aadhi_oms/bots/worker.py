@@ -9,6 +9,7 @@ bots run whether or not any app is open.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 
 from fastapi import FastAPI
@@ -51,6 +52,10 @@ async def pump(bots: Bots) -> dict[str, str]:
     return results
 
 
+# How long shutdown waits for signals that are on their way to research.
+LAST_SIGNALS_SECONDS = 5.0
+
+
 def attach_scheduler(app: FastAPI, bots: Bots, *, interval_seconds: float = 1.0) -> None:
     tasks: list[asyncio.Task[None]] = []
 
@@ -71,6 +76,9 @@ def attach_scheduler(app: FastAPI, bots: Bots, *, interval_seconds: float = 1.0)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        # Signals already on their way are given a moment to arrive, not cut off.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(bots.told(), timeout=LAST_SIGNALS_SECONDS)
 
     app.router.on_startup.append(start)
     app.router.on_shutdown.append(stop)

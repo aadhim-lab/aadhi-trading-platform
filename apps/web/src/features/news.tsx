@@ -3,18 +3,8 @@
 import type { Schemas } from "@aadhi/contracts";
 import { Card } from "@/components/ui/card";
 import { Failure } from "@/components/ui/states";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, webAddress } from "@/lib/format";
 import { useNews } from "@/lib/queries";
-
-/** Only a web address becomes a link. Anything else a third party sends stays text. */
-function webAddress(url: string): string | null {
-  try {
-    const { protocol, href } = new URL(url);
-    return protocol === "https:" || protocol === "http:" ? href : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Headlines by others, with the source they came from. Nothing at all while there is no source. */
 export function NewsCard({ instrument }: { instrument: Schemas["Instrument"] }) {
