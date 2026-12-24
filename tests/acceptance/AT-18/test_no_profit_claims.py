@@ -62,7 +62,7 @@ def claims(text: str) -> list[str]:
 
 
 @pytest.mark.at("AT-18")
-@pytest.mark.req("V3-07.07")
+@pytest.mark.req("V3-15.10", "V3-07.07")
 @pytest.mark.scenario("AT-18.03")
 def test_nothing_in_the_repository_claims_a_strategy_is_profitable() -> None:
     """The search finds each kind of claim when one is planted, leaves denials alone, and

@@ -165,7 +165,7 @@ async def test_every_decision_of_a_busy_workspace_has_a_complete_verifiable_reco
 
 
 @pytest.mark.scenario("AT-19.11")
-@pytest.mark.req("V3-27.03", "V3-27.06")
+@pytest.mark.req("V3-27.03", "V3-27.06", "V3-27.16")
 async def test_an_export_is_readable_verifiable_and_only_for_those_who_may_see_it(
     platform: Any, organisation: Any
 ) -> None:

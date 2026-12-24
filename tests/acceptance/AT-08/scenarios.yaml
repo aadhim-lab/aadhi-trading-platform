@@ -38,3 +38,7 @@ scenarios:
     proves: "Paper is the default and the highest mode for every role, with live trading shown as disabled"
     evidence: automated
     due: beta
+  - id: AT-08.09
+    proves: "Every kind of market in the catalogue is listed, with what is simulated and why the rest is refused; none is offered as live"
+    evidence: automated
+    due: beta

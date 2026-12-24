@@ -14,7 +14,7 @@ pytestmark = [pytest.mark.at("AT-32"), pytest.mark.scenario("AT-32.08")]
 SERVICES = sorted({operation.owner for operation in operations.OPERATIONS})
 
 
-@pytest.mark.req("V3-06.17", "V3-33.13")
+@pytest.mark.req("V3-06.17", "V3-33.13", "V3-21.09")
 def test_every_service_has_its_contract_code_migrations_and_tests() -> None:
     """Applications, services, contracts, infrastructure, tests and documentation are all
     in this one repository, and each service has its own numbered migrations, which are
@@ -48,14 +48,19 @@ def test_generated_contract_code_is_made_from_the_contract_not_kept() -> None:
     assert "tools/contract-breaking-check.sh" in pipeline and "make contracts-check" in pipeline
 
 
-@pytest.mark.req("V3-26.17")
+@pytest.mark.req("V3-26.17", "V3-26.18")
 def test_one_backlog_keeps_every_original_identifier() -> None:
     """Each requirement keeps the number of its section, says where in the specification it
     comes from, when it is due, who acts and which test groups judge it, and everything
-    marked as proven names its evidence."""
+    marked as proven names its evidence. What Version 2 set out, sections 0 to 26 and
+    acceptance tests 1 to 18, is still there: nothing was dropped for being later."""
     known = tracker.load()
     sections = {f"V3-{number:02d}" for number in range(35)}
     assert {name.split(".")[0] for name in known.requirements} == sections
     for name, line in known.requirements.items():
         assert re.fullmatch(r"V3-\d\d\.\d\d", name)
         assert bool(line.evidence) == (line.status != "SPECIFIED"), name
+    assert len(known.requirements) == 447, "a requirement was added or dropped"
+    version_2 = [line for name, line in known.requirements.items() if name < "V3-27"]
+    judged_by = {group for line in version_2 for group in line.groups}
+    assert {f"AT-{number:02d}" for number in range(1, 19)} <= judged_by & set(known.groups)
