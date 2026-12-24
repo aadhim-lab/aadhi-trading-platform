@@ -20,6 +20,7 @@ from aadhi_sdk.ids import new_id
 
 from aadhi_research.strategy import SDK_VERSION, templates
 from aadhi_research.strategy.access import page, request_hash, require_read, require_write
+from aadhi_research.strategy.compare import compare
 from aadhi_research.strategy.describe import summarise
 from aadhi_research.strategy.drafter import DRAFTER, Draft, DraftRefused, draft
 from aadhi_research.strategy.spec import (
@@ -240,6 +241,26 @@ class StrategyService:
         changed = await self._store.change_strategy(principal.tenant_id, strategy_id, stop)
         assert changed is not None
         return changed
+
+    async def compare(
+        self, principal: Principal, strategy_id: str, from_version_id: str, to_version_id: str
+    ) -> models.StrategyVersionComparison:
+        """Two versions of one strategy, the earlier and the later, set side by side."""
+        require_read(principal)
+        if from_version_id == to_version_id:
+            raise ApiError.validation("Choose two different versions.")
+        sides = []
+        for version_id in (from_version_id, to_version_id):
+            strategy, version, spec = await self.version(principal, version_id)
+            if strategy.strategy_id != strategy_id:
+                raise ApiError.not_found("Strategy version")
+            sides.append((version, spec))
+        tenant = principal.tenant_id
+        return compare(
+            strategy_id, sides[0], sides[1],
+            await self._store.list_backtests(tenant, strategy_id),
+            await self._store.list_evaluations(tenant, strategy_id),
+        )  # fmt: skip
 
     # -- used by the backtester ----------------------------------------------------------
 

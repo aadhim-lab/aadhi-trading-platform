@@ -34,6 +34,10 @@ Built (WP-12): all fourteen contract operations. Decision record:
   and bot scopes; signed; one active halt per scope; resume by a person only.
 - **Decisions and reservations** (`reservations.py`): `reserve`, `confirm`, `unknown`,
   `release`, all under the account's lock; every decision stored and published.
+- **Trades placed elsewhere** (`external.py`): imported trades arrive as `import.trade/v1`
+  and count in the positions limits are checked on; one that cannot be valued is parked and
+  stops new exposure in its account until it is counted.
+- **The audit trail** (`audit.py`) and **the status a person reads** (`status.py`).
 - **What it asks others** (`ports.py`): prices and instrument terms from the data service,
   the account's equity from the ledger.
 

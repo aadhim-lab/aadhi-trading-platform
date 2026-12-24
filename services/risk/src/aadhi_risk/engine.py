@@ -170,6 +170,8 @@ class Inputs:
     unknown_orders: int = 0
     duplicate: bool = False
     conduct: Conduct = Conduct()
+    uncounted_external_trades: int = 0
+    """Imported trades of the account that risk holds but could not count in a position."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,6 +467,9 @@ def evaluate(inputs: Inputs) -> Verdict:
 
     if quote is not None:
         _liquidity(run, intent, quote, limits, adds_exposure)
+    run.add("external_trades_counted",
+            not adds_exposure or inputs.uncounted_external_trades == 0, R.INCOMPLETE_EVIDENCE,
+            limit=0, observed=inputs.uncounted_external_trades)  # fmt: skip
     run.add("unknown_orders", not adds_exposure or inputs.unknown_orders == 0, R.UNKNOWN_ORDER,
             limit=0, observed=inputs.unknown_orders)  # fmt: skip
     run.add("max_order_notional", notional <= limits.max_order_notional, R.RISK_LIMIT,

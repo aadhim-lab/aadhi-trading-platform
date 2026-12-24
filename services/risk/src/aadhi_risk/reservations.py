@@ -399,6 +399,8 @@ async def _evaluate(
                 WHERE account_id = %(a)s AND decided_at > %(since)s) AS recent,
               (SELECT count(*) FROM reservations
                 WHERE account_id = %(a)s AND status = 'LOCKED_UNKNOWN') AS unknown,
+              (SELECT count(*) FROM external_trades
+                WHERE account_id = %(a)s AND status = 'PARKED') AS parked,
               (SELECT count(*) FROM risk_decisions
                 WHERE account_id = %(a)s AND client_order_id = %(c)s
                   AND outcome = 'APPROVED') AS duplicates
@@ -427,6 +429,7 @@ async def _evaluate(
             mandate=mandates.mandate_facts(mandate_row) if mandate_row else None,
             orders_last_minute=int(counts["recent"]),
             unknown_orders=int(counts["unknown"]),
+            uncounted_external_trades=int(counts["parked"]),
             duplicate=int(counts["duplicates"]) > 0,
             conduct=conduct,
         )
@@ -733,10 +736,11 @@ async def mark_risk_reservation_unknown(
     return reservation_model(row)
 
 
-async def _apply_fill(
-    conn: Connection, row: dict[str, Any], quantity: Decimal, price: Decimal, now: datetime
+async def apply_fill(
+    conn: Connection, row: Mapping[str, Any], quantity: Decimal, price: Decimal, now: datetime
 ) -> None:
-    """Move a fill into the position at average cost and book what it realised."""
+    """Move a fill into the position at average cost and book what it realised. ``row``
+    names the tenant, account, instrument, side, currency, multiplier and mandate."""
     signed = quantity if row["side"] == "BUY" else -quantity
     position = await (
         await conn.execute(
@@ -825,7 +829,7 @@ async def release_risk_reservation(
             return reservation_model(row)  # this fill was applied before
         # A fill is a fact, whatever state the reservation is in: a late fill after a cancel
         # or an expiry still moves the position.
-        await _apply_fill(conn, row, quantity, price, now)
+        await apply_fill(conn, row, quantity, price, now)
         if not live:
             log.warning("fill for a settled reservation", extra={"fields": {"reservation_id": reservation_id}})  # fmt: skip
             return reservation_model(row)
