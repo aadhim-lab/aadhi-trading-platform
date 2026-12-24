@@ -30,6 +30,9 @@ export interface EnrolmentDone {
   recovery_codes: string[];
 }
 
+/** On a refusal of the second step: the link to the first step is gone. A wrong code leaves it good. */
+export const SIGN_IN_EXPIRED = "SIGN_IN_EXPIRED";
+
 type Call<T> = { data?: T; error?: unknown; response: Response };
 
 function json(body: unknown, status: number, cookies: string[] = []): Response {
@@ -102,7 +105,7 @@ export async function handleSession(step: Step, request: Request, upstream: Upst
   const cookies = request.headers.get("cookie");
   const mfaToken = readToken(cookies, MFA_COOKIE);
   const expired = () =>
-    problemResponse(401, "UNAUTHENTICATED", "Sign-in expired", "That took too long. Start again with your email and password.", requestId);
+    problemResponse(401, "UNAUTHENTICATED", "Sign-in expired", "That took too long. Start again with your email and password.", requestId, [SIGN_IN_EXPIRED]);
 
   try {
     switch (step) {

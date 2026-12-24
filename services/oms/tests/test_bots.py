@@ -95,6 +95,21 @@ class Candles:
         return found
 
 
+class Signals:
+    """Stands in for research's signal endpoint and records what it was told."""
+
+    def __init__(self) -> None:
+        self.told: list[tuple[dict[str, Any], str]] = []
+        self.known = True
+        self.down = False
+
+    async def submit(self, tenant_id: str, signal: dict[str, Any], key: str) -> bool:
+        if self.down:
+            raise Unavailable("research")
+        self.told.append((signal, key))
+        return self.known
+
+
 class BotWorld:
     """One tenant with a funded account, an approved mandate and a bot runtime."""
 
@@ -104,7 +119,8 @@ class BotWorld:
         self.trader = harness.user(self.tenant, account=self.account)
         self.officer = harness.user(self.tenant, R.RISK_OFFICER, account=self.account)
         self.registry, self.prices = Registry(), Candles(harness)
-        self.bots = Bots(harness.oms, strategies=self.registry, prices=self.prices)
+        self.signals = Signals()
+        self.bots = Bots(harness.oms, strategies=self.registry, prices=self.prices, signals=self.signals)  # fmt: skip
         self.client = TestClient(create_app(harness.oms, self.bots))
 
     # -- setting up ----------------------------------------------------------------------
@@ -205,7 +221,9 @@ class BotWorld:
         async def run() -> str:
             async with self.h.db.tenant(self.tenant) as conn:
                 await conn.execute("UPDATE bots SET next_run_at = %s WHERE bot_id = %s", [self.h.clock(), bot_id])  # fmt: skip
-            return await self.bots.tick(self.tenant, bot_id)
+            result = await self.bots.tick(self.tenant, bot_id)
+            await self.bots.told()  # the loop ends here; in the service it keeps running
+            return result
 
         result: str = asyncio.run(run())
         self.h.pump()
@@ -991,3 +1009,55 @@ def test_a_bot_reads_further_back_when_the_market_was_closed(world: BotWorld) ->
     asked = world.prices.asked
     assert len(asked) > 1 and asked[-1][0] <= recent[0].start - timedelta(days=3)
     assert all(later[1] == earlier[0] for earlier, later in itertools.pairwise(asked))
+
+
+@pytest.mark.req("V3-09.16")
+def test_research_is_told_what_the_rules_decided_after_the_bot_has_finished(world: BotWorld) -> None:  # fmt: skip
+    world.history("100", "100")
+    bot = world.started(DCA)
+    assert world.tick(bot["bot_id"]) == "ORDERED"
+    [order] = world.orders(bot["bot_id"])
+    [(signal, key)] = world.signals.told
+    closed = world.prices.series[world.instrument][-1].start + MINUTE
+    assert signal == {
+        "account_id": world.account, "strategy_version_id": bot["strategy_version_id"],
+        "instrument_id": world.instrument, "venue_id": "PAPER",
+        "asset_class": world.h.market.instruments[world.instrument].asset_class.value,
+        "side": "BUY", "quantity": order["intent"]["quantity"],
+        "currency": world.h.market.instruments[world.instrument].quote_currency,
+        "bar_time": closed.isoformat(), "expiry_time": (closed + MINUTE).isoformat(),
+        "mode": "PAPER",
+    }  # fmt: skip
+    # No forecast, confidence or price is sent: research works those out from its own tests.
+    assert not {"forecast", "confidence", "expected_return", "price", "signal_id"} & set(signal)
+    assert key == f"{order['intent']['client_order_id']}-signal"
+    # Nothing is told when the rules ask for nothing.
+    world.act(bot["bot_id"], "pause")
+    assert len(world.signals.told) == 1
+
+
+@pytest.mark.req("V3-09.16", "V3-05.08")
+def test_telling_research_never_changes_what_the_bot_does(world: BotWorld) -> None:
+    world.history("100", "100")
+    world.signals.down = True
+    bot_id = world.started(DCA)["bot_id"]
+    assert [world.tick(bot_id), world.step(bot_id, "100")] == ["ORDERED", "ORDERED"]
+    assert [o["state"] for o in world.orders(bot_id)] == ["FILLED", "FILLED"]
+    assert world.signals.told == [] and world.get(bot_id)["state"] == "RUNNING"
+    quiet = BotWorld(world.h)
+    quiet.bots.signals = None
+    quiet.history("100", "100")
+    assert quiet.tick(quiet.started(DCA)["bot_id"]) == "ORDERED"
+
+
+@pytest.mark.req("V3-09.16")
+def test_a_version_without_a_tested_forecast_is_not_asked_about_again_for_an_hour(world: BotWorld) -> None:  # fmt: skip
+    world.history("100", "100")
+    world.signals.known = False
+    bot_id = world.started(DCA)["bot_id"]
+    assert [world.tick(bot_id), world.step(bot_id, "100")] == ["ORDERED", "ORDERED"]
+    assert len(world.signals.told) == 1
+    world.h.clock.advance(minutes=61)
+    world.history("100", "100")
+    assert world.tick(bot_id) == "ORDERED"
+    assert len(world.signals.told) == 2

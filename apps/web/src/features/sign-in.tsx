@@ -53,14 +53,17 @@ export function SignInScreen({ next, go = (path) => window.location.assign(path)
     } catch (caught) {
       setError(caught);
       // The link between the two steps has expired: start again from the password.
-      if (isProblemCode(caught, "UNAUTHENTICATED") && step.name !== "password") {
-        setStep({ name: "password" });
-        setPassword("");
-      }
+      if (hasExpired(caught)) setStep({ name: "password" });
     } finally {
       setBusy(false);
       setCode("");
     }
+  }
+
+  function startAgain() {
+    setCode("");
+    setError(null);
+    setStep({ name: "password" });
   }
 
   function submitPassword(event: FormEvent) {
@@ -157,6 +160,9 @@ export function SignInScreen({ next, go = (path) => window.location.assign(path)
         >
           {step.recovery ? "Use my authenticator app instead" : "Use a recovery code instead"}
         </Button>
+        <Button variant="ghost" className="w-full" onClick={startAgain}>
+          Start again
+        </Button>
       </form>
     );
   }
@@ -179,6 +185,9 @@ export function SignInScreen({ next, go = (path) => window.location.assign(path)
         <Button type="submit" variant="primary" size="lg" busy={busy} className="w-full">
           Turn on two-step sign-in
         </Button>
+        <Button variant="ghost" className="w-full" onClick={startAgain}>
+          Start again
+        </Button>
       </form>
     );
   }
@@ -200,6 +209,11 @@ export function SignInScreen({ next, go = (path) => window.location.assign(path)
       </Button>
     </div>
   );
+}
+
+/** Set by this site's own server, which knows when the cookie that links the steps is gone. */
+function hasExpired(error: unknown): boolean {
+  return error instanceof ApiProblemError && (error.problem.reason_codes ?? []).includes("SIGN_IN_EXPIRED");
 }
 
 function isProblemCode(error: unknown, code: Schemas["ErrorCode"]): boolean {
@@ -227,6 +241,13 @@ function CodeField({ value, onChange }: { value: string; onChange: (value: strin
 /** Sign-in refusals say as little as the server does: one message for any wrong detail. */
 function SignInError({ error }: { error: unknown }) {
   if (!error) return null;
+  if (hasExpired(error)) {
+    return (
+      <p role="alert" className="rounded-lg bg-warning-soft px-3 py-2 text-sm font-medium text-warning">
+        That took too long. Start again with your email and password.
+      </p>
+    );
+  }
   if (isProblemCode(error, "UNAUTHENTICATED")) {
     return (
       <p role="alert" className="rounded-lg bg-negative-soft px-3 py-2 text-sm font-medium text-negative">

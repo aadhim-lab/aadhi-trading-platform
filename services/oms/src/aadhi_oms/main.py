@@ -15,12 +15,15 @@ from fastapi import FastAPI
 from aadhi_oms import __version__
 from aadhi_oms.bots import api as bots_api
 from aadhi_oms.bots.core import Bots
-from aadhi_oms.bots.ports import HttpPrices, HttpStrategies
+from aadhi_oms.bots.ports import HttpPrices, HttpSignals, HttpStrategies
 from aadhi_oms.bots.worker import attach_scheduler
 from aadhi_oms.orders import api
 from aadhi_oms.orders.core import Oms
 from aadhi_oms.orders.ports import HttpMarket, HttpPassport, HttpRisk
 from aadhi_oms.orders.worker import attach_worker
+from aadhi_oms.rebalance import api as rebalance_api
+from aadhi_oms.rebalance.core import Rebalancer
+from aadhi_oms.rebalance.ports import HttpBooks, HttpMandates, HttpTerms
 
 __all__ = ["OUTBOX", "SERVICE", "app", "create_app", "migrations_directory"]
 
@@ -65,23 +68,48 @@ def _bots_from_env(oms: Oms) -> Bots:
         oms,
         strategies=HttpStrategies(research_url, tokens) if research_url and tokens else None,
         prices=HttpPrices(data_url, tokens) if data_url and tokens else None,
+        signals=HttpSignals(research_url, tokens, timeout_seconds=2.0)
+        if research_url and tokens
+        else None,
     )
 
 
-def create_app(oms: Oms | None = None, bots: Bots | None = None) -> FastAPI:
-    """Build the app: the order endpoints and, next to them, the bot endpoints."""
+def _rebalancer_from_env(oms: Oms) -> Rebalancer:
+    """A proposal reads the mandate from risk, holdings from the ledger and terms and prices
+    from the data service. Without any of them no proposal is made."""
+    tokens = ServiceTokenClient.from_env(SERVICE)
+
+    def url(name: str) -> str:
+        return os.environ.get(name, "").strip()
+
+    risk_url, ledger_url, data_url = url("AADHI_RISK_URL"), url("AADHI_LEDGER_URL"), url("AADHI_DATA_SERVICE_URL")  # fmt: skip
+    return Rebalancer(
+        oms,
+        mandates=HttpMandates(risk_url, tokens) if risk_url and tokens else None,
+        books=HttpBooks(ledger_url) if ledger_url else None,
+        terms=HttpTerms(data_url, tokens) if data_url and tokens else None,
+        market=HttpMarket(data_url, tokens) if data_url and tokens else None,
+    )
+
+
+def create_app(
+    oms: Oms | None = None, bots: Bots | None = None, *, rebalancer: Rebalancer | None = None
+) -> FastAPI:
+    """Build the app: the order endpoints and, next to them, the bot endpoints and the
+    rebalancing proposal."""
     state = oms or _from_env()
     runtime = bots or _bots_from_env(state)
     app = create_service(
         SERVICE,
         version=__version__,
-        routers=[api.router, bots_api.router],
+        routers=[api.router, bots_api.router, rebalance_api.router],
         readiness_checks={"dependencies": state.ready},
         token_verifier=state.verifier,
         configure_logging=oms is None,
     )
     app.state.oms = state
     app.state.bots = runtime
+    app.state.rebalancer = rebalancer or _rebalancer_from_env(state)
     # A preview keeps nothing, and the contract asks no idempotency key of it.
     app.state.idempotency_exempt_paths = frozenset({"/v1/orders/preview"})
     if oms is None and state.database is not None:

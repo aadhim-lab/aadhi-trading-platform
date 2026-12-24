@@ -11,7 +11,7 @@ import { renderScreen } from "../support/render";
  * The page talks to this site's /session routes. Here those routes are the real handlers,
  * wired to the stand-in API, with a cookie jar standing in for the browser's.
  */
-function wire(api: FakeApi): { pageSaw: string[] } {
+function wire(api: FakeApi): { pageSaw: string[]; jar: Map<string, string> } {
   const jar = new Map<string, string>();
   const pageSaw: string[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -36,7 +36,7 @@ function wire(api: FakeApi): { pageSaw: string[] } {
     pageSaw.push(await response.clone().text());
     return response;
   });
-  return { pageSaw };
+  return { pageSaw, jar };
 }
 
 describe("sign-in screen (V3-04.01)", () => {
@@ -69,6 +69,34 @@ describe("sign-in screen (V3-04.01)", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Those details were not accepted. Check them and try again.");
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
+  });
+
+  it("keeps the person on the code step after a mistyped code, and lets them start again", async () => {
+    const user = userEvent.setup();
+    const { jar } = wire(api);
+    const go = vi.fn();
+    render(<SignInScreen go={go} />);
+    const password = async () => {
+      await user.clear(screen.getByLabelText("Email"));
+      await user.type(screen.getByLabelText("Email"), CREDENTIALS.email);
+      await user.type(screen.getByLabelText("Password"), CREDENTIALS.password);
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+    };
+    await password();
+    await user.type(await screen.findByLabelText("Six-digit code"), "000000");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Those details were not accepted.");
+    expect(screen.getByLabelText("Six-digit code")).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Start again" }));
+    await password();
+    // The cookie that links the steps runs out while the person looks for their phone.
+    await screen.findByLabelText("Six-digit code");
+    jar.clear();
+    await user.type(screen.getByLabelText("Six-digit code"), CREDENTIALS.code);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That took too long.");
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
   });
 
   it("accepts a recovery code in place of the authenticator app", async () => {

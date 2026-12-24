@@ -43,6 +43,14 @@ export function formatQuantity(value: string, locale = "en-IN"): string {
   return fraction ? `${sign}${grouped}.${fraction}` : `${sign}${grouped}`;
 }
 
+/**
+ * A quote with a price in it. For an instrument nobody sends prices for, the server answers
+ * with an empty quote dated 1970, which has no age worth showing.
+ */
+export function priced<Quote extends { last?: string | null; bid?: string | null; ask?: string | null }>(quote: Quote | undefined): Quote | undefined {
+  return quote && (quote.last || quote.bid || quote.ask) ? quote : undefined;
+}
+
 /** True when the text is a plain positive decimal the API accepts, like "100000" or "0.5". */
 export function isPositiveDecimal(text: string): boolean {
   if (!/^(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(text)) return false;
