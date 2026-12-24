@@ -1,6 +1,7 @@
 "use client";
 
 import type { Schemas } from "@aadhi/contracts";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +19,7 @@ import { useHalts, useMe, useResumeHalt, useRiskEvents } from "@/lib/queries";
 import { canSetLimits } from "@/lib/roles";
 import { EmergencyStopButton } from "./emergency-stop";
 import { RISK_COLUMNS } from "./home";
+import { LossLimitsCard } from "./loss-limits";
 import { MandatesCard } from "./mandates";
 import { LimitsCard } from "./risk-limits";
 
@@ -75,7 +77,10 @@ export function RiskScreen() {
   return (
     <>
       <PageHeader title={copy.risk} actions={<EmergencyStopButton />}>
-        Every order is checked by an independent risk service. If it cannot answer, the answer is no.
+        <span>Every order is checked by an independent risk service. If it cannot answer, the answer is no.</span>
+        <Link href="/risk/eligibility" className="font-medium text-accent-text underline underline-offset-4">
+          {copy.eligibility}
+        </Link>
       </PageHeader>
       <div className="space-y-4">
         <Card title="Emergency stops" flush>
@@ -93,6 +98,7 @@ export function RiskScreen() {
         </Card>
         {account?.kind === "PAPER" ? (
           <>
+            <LossLimitsCard accountId={account.account_id} />
             <LimitsCard key={account.account_id} account={account} />
             <MandatesCard accountId={account.account_id} name={account.name} />
             <DecisionsCard accountId={account.account_id} name={account.name} />

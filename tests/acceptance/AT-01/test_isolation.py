@@ -3,8 +3,8 @@
 ``busy`` is an organisation that has just performed every implemented operation. The tests
 send those same requests again as somebody who should not be able to, so a refusal is a
 refusal of the person and never of a malformed request. Before that they check that the
-list is complete: an operation added to a service without being added to
-``Workspace.exercise`` fails here instead of going untested.
+list is complete: an operation added to a service without being added to a file in
+``walks`` fails here instead of going untested.
 """
 
 from __future__ import annotations
@@ -19,34 +19,15 @@ from aadhi_contracts import models
 from aadhi_sdk.ids import new_id
 from psycopg import sql
 
+from .. import walks
+
 pytestmark = [pytest.mark.at("AT-01"), pytest.mark.req("V3-03.10")]
 
 R = models.Role
 DENIED = {403, 404}
 
-# These store something in the caller's own workspace under an ID the caller typed. An ID of
-# another workspace is then only a name that matches nothing: the victim's data is compared
-# before and after to prove it.
-KEEPS_OWN_COPY = {
-    "updateRiskPolicy", "createMandate", "createHalt", "recordAuditEvent", "submitOpportunity",
-    "applyLedgerEvents", "applyTcaEvents", "applyAlertEvents", "applyCostObservations",
-    "appendPassportEvent",  # only once the event is rewritten to name the attacker's tenant
-}  # fmt: skip
-CARRIES_TENANT = {
-    "applyAlertEvents",
-    "applyLedgerEvents",
-    "applyTcaEvents",
-    "applyCostObservations",
-    "appendPassportEvent",
-    "reserveRisk",
-    "previewRisk",
-}
-RISK_ANSWERS = {"previewRisk", "reserveRisk"}
-EMPTY_FOR_SERVICES = {
-    "getPortfolio", "listPositions", "listLedgerEntries", "listOrderTca", "getTcaSummary",
-}  # fmt: skip
-# Checks a document the caller already holds against public keys. It reads no stored data.
-STATELESS = {"verifyPassportManifest"}
+# What is expected of each operation is said beside the walk that uses it (``walks``).
+RULES = walks.rules()
 
 
 def replayable(busy: Any) -> list[Any]:
@@ -61,9 +42,7 @@ def replayable(busy: Any) -> list[Any]:
 def check_complete(platform: Any, busy: Any) -> None:
     tried = {sent.operation.operation_id for sent in busy.sent}
     missing = sorted(platform.implemented() - tried)
-    assert not missing, (
-        f"add these operations to Workspace.exercise in tests/acceptance/_platform.py: {missing}"
-    )
+    assert not missing, f"add these operations to a file in tests/acceptance/walks: {missing}"
 
 
 @pytest.mark.req("V3-13.01")
@@ -73,38 +52,12 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
     does not include it. What every signed-in person may do is listed by name, so a new
     operation that nobody restricted fails this test."""
     check_complete(platform, busy)
-    # About oneself, or about nothing anyone in the workspace may not know. Lists are
-    # filtered to what the person may see: here they must come back without the accounts.
-    everyone = {
-        "getMe", "getTenant", "createStreamTicket", "listSessions", "changePassword",
-        "listAccounts", "listConnectors", "listInstruments", "getInstrument", "getQuotes", "getCandles", "getCandleSeries", "listNews",
-        "registerInstruments", "listReports",
-        # Watchlists and price alerts belong to the person. Someone else's answers 404.
-        "listWatchlists", "createWatchlist", "listPriceAlerts", "createPriceAlert",
-        # Corporate actions recorded from a statement belong to the workspace.
-        "listCorporateActions", "recordCorporateAction",
-        "listOpportunities", "listMandates",
-        "listRiskEvents", "listHalts", "listAlerts", "listOrders", "verifyPassportManifest",
-        # Strategies and backtests belong to the whole workspace, not to an account.
-        "listStrategyTemplates", "listCostModels", "previewStrategy", "listStrategies",
-        "getStrategy", "getStrategyVersion", "listBacktests", "getBacktest",
-        "getBacktestEquityCurve", "getBacktestTrades",
-        # Bots are listed for the accounts the person may see.
-        "listBots",
-        # A description of market data the person may already see.
-        "getMarketContext",
-    }  # fmt: skip
     researcher = await platform.member(busy.admin, R.RESEARCHER)
     trader = await platform.member(busy.admin, R.TRADER_OPERATOR)
     officer = await platform.member(busy.admin, R.RISK_OFFICER)
+    colleagues = {R.TRADER_OPERATOR: trader, R.RISK_OFFICER: officer}
     # Who lacks it: a researcher, except where the operation is refused to someone else.
-    lacks = {
-        "createAccount": trader, "updateRiskPolicy": trader, "createMandate": officer,
-        "createStrategy": officer, "createStrategyVersion": officer,
-        "createBacktest": officer,
-        # Cost calibrations are for research, risk, compliance and the administrator.
-        "listCostCalibrations": trader, "createCostCalibration": trader,
-    }  # fmt: skip
+    lacks = {name: colleagues[role] for name, role in RULES.lacks.items()}
     allowed = set()
     for sent in replayable(busy):
         name = sent.operation.operation_id
@@ -119,7 +72,10 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         problem = models.Problem.model_validate(answer.json())
         assert problem.status == answer.status_code and problem.trace_id, name
         assert problem.code.value in {"FORBIDDEN", "NOT_FOUND"}, name
-    assert allowed <= everyone, f"open to a role that should not have it: {allowed - everyone}"
+    open_to_all = RULES.everyone
+    assert allowed <= open_to_all, (
+        f"open to a role that should not have it: {allowed - open_to_all}"
+    )
 
 
 @pytest.mark.scenario("AT-01.04")
@@ -139,7 +95,7 @@ async def test_no_operation_reaches_another_tenants_data(platform: Any, busy: An
         await platform.step_up(person)
 
     def leaves_ids(sent: Any) -> bool:
-        return sent.operation.operation_id in KEEPS_OWN_COPY | RISK_ANSWERS
+        return sent.operation.operation_id in RULES.keeps_own_copy | RULES.risk_answers
 
     # Last, the ones that leave the typed IDs in the attacker's own workspace, so that every
     # list was read before those could explain an ID in it.
@@ -156,11 +112,15 @@ async def test_no_operation_reaches_another_tenants_data(platform: Any, busy: An
                 assert answer.status_code < 500, f"{name}: {answer.text}"
                 leaked = {i for i in busy.ids - typed if i in answer.text}
                 assert not leaked, f"{name} shows {leaked}"
-                if name in CARRIES_TENANT and busy.tenant_id in typed:
+                if name in RULES.carries_tenant and busy.tenant_id in typed:
                     assert answer.status_code == 403, answer.text
-                if not typed or not answer.is_success or name in KEEPS_OWN_COPY | STATELESS:
+                if (
+                    not typed
+                    or not answer.is_success
+                    or name in RULES.keeps_own_copy | RULES.stateless
+                ):
                     continue
-                if name in RISK_ANSWERS:
+                if name in RULES.risk_answers:
                     # Risk answers in the attacker's own workspace, and the answer is no.
                     outcome = answer.json()
                     assert outcome.get("outcome", "REJECTED") == "REJECTED", outcome
@@ -168,7 +128,9 @@ async def test_no_operation_reaches_another_tenants_data(platform: Any, busy: An
                     continue
                 # A service may ask about any account of its tenant. For this one it gets
                 # exactly what it gets for an account that exists nowhere: nothing.
-                assert who in services and name in EMPTY_FOR_SERVICES, f"{name}: {answer.text}"
+                assert who in services and name in RULES.empty_for_services, (
+                    f"{name}: {answer.text}"
+                )
                 nowhere = {busy.account: new_id("account"), busy.imported: new_id("account")}
                 blank = (await platform.send(tried.with_ids(nowhere), who)).json()
                 shown = answer.text
@@ -262,7 +224,7 @@ async def test_a_colleague_without_the_account_is_refused_in_every_service(
         tried = sent.with_ids(busy.twins)
         answer = await platform.send(tried, colleague)
         assert answer.status_code not in {401, 500}, f"{name}: {answer.text}"
-        if name in STATELESS:
+        if name in RULES.stateless:
             continue
         if tried.mentions(busy.account_ids):
             assert answer.status_code in DENIED, f"{name}: {answer.status_code} {answer.text}"

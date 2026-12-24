@@ -7,12 +7,17 @@ export function signOf(amount: Decimal): Sign {
   return amount.isNegative ? "loss" : "gain";
 }
 
+/** An average can have endless decimals. Beyond the eighth none is worth reading. */
+const MOST_PLACES = 8;
+
 /** The same amount without zeros after the second decimal: "10.060" is "10.06", "10.061" stays. */
 function tidy(money: Money): Money {
-  return new Money(Decimal.from(money.amount.toString().replace(/(\.\d\d\d*?)0+$/, "$1")), money.currency);
+  const places = money.amount.toString().split(".")[1]?.length ?? 0;
+  const shown = places > MOST_PLACES ? money.round("HALF_EVEN", MOST_PLACES) : money;
+  return new Money(Decimal.from(shown.amount.toString().replace(/(\.\d\d\d*?)0+$/, "$1")), shown.currency);
 }
 
-/** "₹1,250.50". Digits come from the exact decimal string, never from a float, and none that says something is hidden. */
+/** "₹1,250.50". Digits come from the exact decimal string, never from a float, to at most eight decimals. */
 export function formatMoney(wire: MoneyWire, locale?: string): string {
   return tidy(Money.fromWire(wire)).format(locale);
 }
@@ -93,4 +98,11 @@ export function formatFact(value: string | null | undefined): string {
 /** "12.5%" or "−3%", from the exact text sent, without zeros that say nothing. */
 export function formatPercent(value: string): string {
   return `${formatQuantity(value.includes(".") ? value.replace(/\.?0+$/, "") : value)}%`;
+}
+
+const DAY = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** A calendar day such as "2026-07-15", the same day wherever it is read. */
+export function formatDay(day: string): string {
+  return DAY.format(new Date(`${day}T00:00:00Z`));
 }

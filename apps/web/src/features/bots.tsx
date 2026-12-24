@@ -1,0 +1,416 @@
+"use client";
+
+import type { Schemas } from "@aadhi/contracts";
+import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
+import { useState, type ReactNode } from "react";
+import { useAccount } from "@/components/shell/account-context";
+import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
+import { Button, buttonClass } from "@/components/ui/button";
+import { Card, Stat } from "@/components/ui/card";
+import { DataList, type Column } from "@/components/ui/data-list";
+import { Dialog } from "@/components/ui/dialog";
+import { MoneyText, PnlText } from "@/components/ui/money";
+import { PageHeader } from "@/components/ui/page";
+import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
+import { useIdempotencyKey } from "@/lib/api";
+import { BOT_OUTCOME, BOT_STATE, MANDATE_STATUS, STRATEGY_KIND, copy, humanize } from "@/lib/copy";
+import { formatDateTime, formatQuantity } from "@/lib/format";
+import { useBot, useBots, useControlBot, useMandates, useMe, useStrategyVersion, type BotAction } from "@/lib/queries";
+import { canTrade } from "@/lib/roles";
+import { BOT_TONE } from "./home";
+import { InstrumentName } from "./instrument-name";
+import { OrderDialog, OrdersCard } from "./orders";
+import { Notice } from "./trade";
+
+type Bot = Schemas["Bot"];
+type Activity = Schemas["BotActivity"];
+
+const kindOf = (kind: Schemas["StrategyKind"]) => STRATEGY_KIND[kind] ?? humanize(kind);
+
+export function BackToBots() {
+  return (
+    <Link href="/bots" className="mb-3 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-text hover:underline sm:min-h-0">
+      <ArrowLeft aria-hidden="true" className="size-4" />
+      {copy.bots}
+    </Link>
+  );
+}
+
+/** When the bot looks at the market, in words. */
+export function scheduleText(schedule: Schemas["BotSchedule"]): string {
+  const zone = schedule.timezone ?? "Asia/Kolkata";
+  switch (schedule.kind) {
+    case "CONTINUOUS":
+      return "All day, every day";
+    case "MARKET_HOURS":
+      return `Monday to Friday, 09:15 to 15:30 (${zone})`;
+    case "INTERVAL": {
+      const seconds = schedule.interval_seconds ?? 0;
+      if (seconds > 0 && seconds % 3600 === 0) return seconds === 3600 ? "Every hour" : `Every ${seconds / 3600} hours`;
+      if (seconds > 0 && seconds % 60 === 0) return seconds === 60 ? "Every minute" : `Every ${seconds / 60} minutes`;
+      return `Every ${seconds} seconds`;
+    }
+    case "CRON": {
+      const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(schedule.cron ?? "");
+      if (daily) return `Once a day at ${daily[2]!.padStart(2, "0")}:${daily[1]!.padStart(2, "0")} (${zone})`;
+      return `${schedule.cron} (${zone})`;
+    }
+  }
+}
+
+function StateBadge({ bot }: { bot: Bot }) {
+  return <Badge tone={BOT_TONE[bot.state]}>{BOT_STATE[bot.state]}</Badge>;
+}
+
+const COLUMNS: ReadonlyArray<Column<Bot>> = [
+  {
+    key: "name",
+    header: "Bot",
+    primary: true,
+    cell: (bot) => (
+      <span className="flex flex-wrap items-center gap-2">
+        <Link href={`/bots/${bot.bot_id}`} className="font-semibold text-accent-text hover:underline">
+          {bot.name}
+        </Link>
+        {bot.simulated ? <SimulatedBadge /> : null}
+      </span>
+    ),
+  },
+  { key: "kind", header: "Type", cell: (bot) => kindOf(bot.kind) },
+  { key: "state", header: "Status", cell: (bot) => <StateBadge bot={bot} /> },
+  { key: "capital", header: "Capital", numeric: true, cell: (bot) => (bot.capital ? <MoneyText value={bot.capital} /> : "Not known") },
+  {
+    key: "pnl",
+    header: "Realised, after costs",
+    numeric: true,
+    cell: (bot) => (bot.realized_pnl ? <span className="whitespace-nowrap"><PnlText value={bot.realized_pnl} /></span> : "Not known"),
+  },
+  { key: "next", header: "Next look", cell: (bot) => (bot.next_run_at ? <span className="num">{formatDateTime(bot.next_run_at)}</span> : <span className="text-fg-muted">None planned</span>) },
+];
+
+export function BotsScreen() {
+  const { account, isLoading, error, retry } = useAccount();
+  const bots = useBots(account?.account_id ?? null);
+  const me = useMe();
+  if (isLoading) return <Loading rows={6} label="Loading the account" />;
+  if (error) return <Failure error={error} onRetry={retry} what="accounts" />;
+  const mayAct = account?.kind === "PAPER" && canTrade(me.data?.membership.roles ?? []);
+  const create = mayAct ? (
+    <Link href="/bots/new" className={buttonClass("primary")}>
+      New bot
+    </Link>
+  ) : null;
+  return (
+    <>
+      <PageHeader title={copy.bots} actions={bots.data && bots.data.length > 0 ? create : null}>
+        <span>A bot follows the rules of one strategy. It runs on the server and keeps running when you close this page.</span>
+      </PageHeader>
+      <Card flush>
+        {!account ? (
+          <Empty title="You have no account yet">Create a paper account first. A bot trades simulated money in it.</Empty>
+        ) : bots.isPending ? (
+          <Loading label="Loading bots" />
+        ) : bots.isError ? (
+          <Failure error={bots.error} onRetry={() => void bots.refetch()} what="bots" />
+        ) : bots.data.length === 0 ? (
+          <Empty title="No bots on this account" action={create}>
+            {account.kind === "PAPER"
+              ? "You choose the strategy, the instruments and how much it may use and lose. Every order still passes the risk check."
+              : "This account holds imported history. Choose a paper account at the top of the page to run a bot."}
+          </Empty>
+        ) : (
+          <DataList caption="Bots" columns={COLUMNS} rows={bots.data} rowKey={(bot) => bot.bot_id} />
+        )}
+      </Card>
+    </>
+  );
+}
+
+export function BotScreen({ botId }: { botId: string }) {
+  const bot = useBot(botId);
+  const [order, setOrder] = useState<string | null>(null);
+  if (bot.isPending) {
+    return (
+      <>
+        <BackToBots />
+        <Loading rows={6} label="Loading the bot" />
+      </>
+    );
+  }
+  // A status read earlier is not shown as current once reading fails.
+  if (bot.isError) {
+    return (
+      <>
+        <BackToBots />
+        <Failure error={bot.error} onRetry={() => void bot.refetch()} what="this bot" />
+      </>
+    );
+  }
+  const data = bot.data;
+  return (
+    <>
+      <BackToBots />
+      <PageHeader title={data.name} actions={<Controls bot={data} />}>
+        <StateBadge bot={data} />
+        <Badge>{kindOf(data.kind)}</Badge>
+        {data.simulated ? <SimulatedBadge /> : null}
+      </PageHeader>
+      {data.state_reason ? (
+        <p
+          role="status"
+          className={
+            data.state === "HALTED" || data.state === "ERROR"
+              ? "mb-4 rounded-lg bg-negative-soft px-3 py-2 text-sm text-negative"
+              : "mb-4 text-sm text-fg-muted"
+          }
+        >
+          {data.state_reason}
+        </p>
+      ) : null}
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 space-y-4">
+          <MoneyCard bot={data} />
+          <ActivityCard activity={data.recent_activity ?? []} onOpen={setOrder} />
+          <OrdersCard accountId={data.account_id} botId={data.bot_id} onOpen={setOrder} />
+        </div>
+        <div className="space-y-4">
+          <RulesCard bot={data} />
+          <BoundsCard bot={data} />
+        </div>
+      </div>
+      <OrderDialog orderId={order} onOpen={setOrder} onClose={() => setOrder(null)} />
+    </>
+  );
+}
+
+const ACTIONS: Record<Bot["state"], readonly BotAction[]> = {
+  STOPPED: ["start"],
+  ERROR: ["start", "stop"],
+  STARTING: ["stop"],
+  RUNNING: ["pause", "stop"],
+  PAUSED: ["resume", "stop"],
+  HALTED: ["resume", "stop"],
+};
+const ACTION: Record<BotAction, { label: string; title: string; text: string }> = {
+  start: {
+    label: "Start",
+    title: "Start this bot",
+    text: "It decides after each finished candle and places simulated orders inside its bounds, without asking each time. It keeps running until you stop it.",
+  },
+  resume: {
+    label: "Resume",
+    title: "Resume this bot",
+    text: "It carries on from the next finished candle. If it was halted, read the reason first: the same thing can halt it again.",
+  },
+  pause: { label: "Pause", title: "Pause this bot", text: "It places no new orders. Orders already waiting in the market stay there and can still fill." },
+  stop: {
+    label: "Stop",
+    title: "Stop this bot",
+    text: "It places no new orders and its waiting orders are cancelled. What it holds is kept in the account; sell it on the Trade screen if you do not want it.",
+  },
+};
+
+function useMandate(bot: Bot) {
+  const mandates = useMandates(bot.account_id);
+  return { mandates, mandate: mandates.data?.find((item) => item.mandate_id === bot.mandate_id) };
+}
+
+function Controls({ bot }: { bot: Bot }) {
+  const me = useMe();
+  const { mandate } = useMandate(bot);
+  const [action, setAction] = useState<BotAction | null>(null);
+  const control = useControlBot(bot.bot_id);
+  const { keyFor, reset } = useIdempotencyKey();
+  if (!canTrade(me.data?.membership.roles ?? [])) return null;
+  // Risk refuses every order without an approved permission, so starting would only halt the bot.
+  const barred = mandate !== undefined && mandate.status !== "APPROVED";
+  const close = () => {
+    setAction(null);
+    control.reset();
+    reset();
+  };
+  return (
+    <>
+      {ACTIONS[bot.state].map((name) => (
+        <Button
+          key={name}
+          variant={name === "start" || name === "resume" ? "primary" : "secondary"}
+          disabled={barred && (name === "start" || name === "resume")}
+          onClick={() => setAction(name)}
+        >
+          {ACTION[name].label}
+        </Button>
+      ))}
+      <Dialog open={action !== null} onClose={close} title={action ? ACTION[action].title : ""} tone={action === "stop" ? "danger" : "neutral"}>
+        {action ? (
+          <div className="space-y-4 text-sm">
+            <p>{ACTION[action].text}</p>
+            <FormError error={control.error} />
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button onClick={close}>Not now</Button>
+              <Button
+                variant={action === "stop" ? "danger" : "primary"}
+                busy={control.isPending}
+                onClick={() => control.mutate({ action, key: keyFor({ action }) }, { onSuccess: close })}
+              >
+                {ACTION[action].title}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
+    </>
+  );
+}
+
+function MoneyCard({ bot }: { bot: Bot }) {
+  const holdings = bot.holdings ?? [];
+  const unknown = <span className="text-fg-muted">Not known</span>;
+  return (
+    <Card title="The bot's own money" aside={bot.simulated ? <SimulatedBadge /> : null}>
+      <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Stat label="Given to it">{bot.capital ? <MoneyText value={bot.capital} /> : unknown}</Stat>
+        <Stat label="Cash left">{bot.cash ? <MoneyText value={bot.cash} /> : unknown}</Stat>
+        <Stat label="Realised, after costs">{bot.realized_pnl ? <PnlText value={bot.realized_pnl} /> : unknown}</Stat>
+        <Stat label="Costs so far">{bot.fees_paid ? <MoneyText value={bot.fees_paid} /> : unknown}</Stat>
+      </dl>
+      <h3 className="mt-5 mb-1 text-sm font-semibold">What it holds</h3>
+      {holdings.length === 0 ? (
+        <p className="text-sm text-fg-muted">Nothing now.</p>
+      ) : (
+        <ul className="divide-y divide-line text-sm">
+          {holdings.map((held) => (
+            <li key={held.instrument_id} className="flex flex-wrap items-baseline justify-between gap-x-4 py-2">
+              <InstrumentName id={held.instrument_id} />
+              <span className="num">
+                {formatQuantity(held.quantity)} at <MoneyText value={held.average_cost} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+const OUTCOME_TONE: Record<Activity["outcome"], Tone> = {
+  ORDERED: "accent",
+  NO_ACTION: "neutral",
+  SKIPPED: "neutral",
+  HALTED: "negative",
+  FAILED: "negative",
+  CONTROL: "neutral",
+};
+
+function ActivityCard({ activity, onOpen }: { activity: readonly Activity[]; onOpen: (orderId: string) => void }) {
+  return (
+    <Card title="What it did, newest first" aside={<span>Also when it did nothing</span>}>
+      {activity.length === 0 ? (
+        <Empty title="Nothing yet" />
+      ) : (
+        <ol className="space-y-4">
+          {activity.map((item, index) => (
+            <li key={`${item.at}-${index}`} className="border-l-2 border-line pl-4 text-sm">
+              <p className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                <Badge tone={item.alert ? "negative" : OUTCOME_TONE[item.outcome]}>{BOT_OUTCOME[item.outcome]}</Badge>
+                <span className="num text-xs text-fg-muted">{formatDateTime(item.at)}</span>
+              </p>
+              <p className="mt-1">{item.summary}</p>
+              {item.order_ids && item.order_ids.length > 0 ? (
+                <p className="mt-1 flex flex-wrap gap-2">
+                  {item.order_ids.map((orderId, at) => (
+                    <Button key={orderId} size="sm" onClick={() => onOpen(orderId)}>
+                      {item.order_ids!.length === 1 ? "See the order" : `See order ${at + 1}`}
+                    </Button>
+                  ))}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      )}
+    </Card>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4">
+      <dt className="shrink-0 text-fg-muted">{label}</dt>
+      <dd className="min-w-0 text-right font-medium">{children}</dd>
+    </div>
+  );
+}
+
+function RulesCard({ bot }: { bot: Bot }) {
+  const version = useStrategyVersion(bot.strategy_version_id);
+  return (
+    <Card title="What it follows">
+      <dl className="space-y-2 text-sm">
+        <Fact label="Strategy">
+          {version.data ? (
+            <Link href={`/strategies/${version.data.strategy_id}`} className="text-accent-text hover:underline">
+              {version.data.name}, version {version.data.version.version}
+            </Link>
+          ) : version.isError ? (
+            "Could not be read"
+          ) : (
+            "Loading…"
+          )}
+        </Fact>
+        <Fact label="Instruments">
+          <span className="flex flex-col items-end">
+            {bot.instrument_ids.map((id) => (
+              <InstrumentName key={id} id={id} />
+            ))}
+          </span>
+        </Fact>
+        <Fact label="Looks at the market">{scheduleText(bot.schedule)}</Fact>
+        <Fact label="Next look">{bot.next_run_at ? <span className="num">{formatDateTime(bot.next_run_at)}</span> : "None planned"}</Fact>
+        <Fact label="Last decision">{bot.last_decision_at ? <span className="num">{formatDateTime(bot.last_decision_at)}</span> : "None yet"}</Fact>
+      </dl>
+    </Card>
+  );
+}
+
+function BoundsCard({ bot }: { bot: Bot }) {
+  const { mandates, mandate } = useMandate(bot);
+  return (
+    <Card title="What it may do" aside={mandate ? <Badge tone={mandate.status === "APPROVED" ? "positive" : "warning"}>{MANDATE_STATUS[mandate.status]}</Badge> : null}>
+      {mandates.isPending ? (
+        <Loading rows={3} label="Loading the bot's permission" />
+      ) : mandates.isError ? (
+        <Failure error={mandates.error} onRetry={() => void mandates.refetch()} what="the bot's permission" />
+      ) : !mandate ? (
+        <p className="text-sm">The permission of this bot was not found. The risk check refuses its orders.</p>
+      ) : (
+        <div className="space-y-3">
+          <dl className="space-y-2 text-sm">
+            <Fact label="Most it may invest">
+              <MoneyText value={mandate.terms.max_capital} />
+            </Fact>
+            <Fact label="Largest loss">
+              <MoneyText value={mandate.terms.max_loss} />
+            </Fact>
+            <Fact label="Until">
+              <span className="num">{formatDateTime(mandate.terms.expires_at)}</span>
+            </Fact>
+          </dl>
+          {mandate.status === "PROPOSED" ? (
+            <Notice>
+              <p>Someone else with the authority to set limits has to approve this before the bot can start.</p>
+            </Notice>
+          ) : mandate.status !== "APPROVED" ? (
+            <Notice>
+              <p>This permission has ended, so the bot can place no more orders. Create a new bot to go on.</p>
+            </Notice>
+          ) : null}
+          <Link href="/risk" className="text-sm font-medium text-accent-text hover:underline">
+            See or withdraw it on the Risk screen
+          </Link>
+        </div>
+      )}
+    </Card>
+  );
+}

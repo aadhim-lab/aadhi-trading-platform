@@ -26,6 +26,11 @@ who may see what.
 - **Who sees what** follows accounts: overseers see every alert, anyone else those about the
   workspace and their assigned accounts. An acknowledgement goes into the audit trail.
 
+- **A reached price alert (0028) is a price notice, not an alert.** It is personal: only its
+  owner sees it, whatever role anyone else holds. It has its own list and its own count
+  (`GET /v1/price-notices`), and the bell shows both. Adding it to the alert list would have
+  added values to enums that `/v1` clients already read, which the contract check refuses.
+
 ## Consequences
 
 - Clients read `GET /v1/alerts`; its counts are for a badge. Live updates come with the stream.

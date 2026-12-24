@@ -34,6 +34,7 @@ tags:
   - { name: passport, description: 'Trade Decision Passport, verification and export' }
   - { name: research, description: 'Strategies, backtests, VORO opportunities and evaluations' }
   - { name: replay, description: Decision replay. Has no order access }
+  - { name: assistant, description: 'AI gateway and agents. Reads records, writes sourced statements, has no order access' }
   - { name: risk, description: 'Independent risk engine, mandates, halts and kill switch' }
   - { name: oms, description: 'Order manager, paper venue routing and bot runtime' }
 paths: {}

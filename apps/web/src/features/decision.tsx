@@ -24,7 +24,7 @@ import {
   riskCheckText,
 } from "@/lib/copy";
 import { formatDateTime, formatFact, formatQuantity, shorten } from "@/lib/format";
-import { useCreateExport, useCreateReplay, useDecisionPassport, useDecisionTimeline, useExport, useReplay, useVerifyExport } from "@/lib/queries";
+import { useCreateExport, useCreateReplay, useDecisionPassport, useDecisionTimeline, useExport, useReplay, useStrategyVersion, useVerifyExport } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 
 type Event = Schemas["PassportEvent"];
@@ -82,18 +82,45 @@ export function DecisionScreen({ decisionId }: { decisionId: string }) {
               <Item label="Decided">
                 <span className="num">{formatDateTime(data.decision_time_utc)}</span>
               </Item>
-              <Item label="Proposed by">{manual ? "A person, by hand" : (data.strategy_version ?? "Not recorded")}</Item>
+              <Item label="Proposed by"><ProposedBy version={data.strategy_version ?? null} /></Item>
               {data.model_version ? <Item label="Model">{data.model_version}</Item> : null}
               <Item label="Reference">
                 <span className="num text-xs break-all">{data.decision_id}</span>
               </Item>
             </dl>
+            <Link href={`/assistant?decision=${data.decision_id}`} className="mt-3 inline-block text-sm font-medium text-accent-text hover:underline">
+              Ask the assistant to explain it
+            </Link>
           </Card>
           <SignedRecordCard decisionId={decisionId} />
           {manual ? null : <ReplayCard decisionId={decisionId} />}
         </div>
       </div>
     </>
+  );
+}
+
+/** Who asked for it: a person, or the rules of a strategy, by its name when it can be read. */
+function ProposedBy({ version }: { version: string | null }) {
+  if (!version) return "Not recorded";
+  if (version.startsWith("manual-order@")) return "A person, by hand";
+  if (version.startsWith("stv_")) return <StrategyName versionId={version} />;
+  return <span className="break-all">{version}</span>;
+}
+
+function StrategyName({ versionId }: { versionId: string }) {
+  const version = useStrategyVersion(versionId);
+  if (!version.data) {
+    return (
+      <span className="num" title={versionId}>
+        {shorten(versionId)}
+      </span>
+    );
+  }
+  return (
+    <Link href={`/strategies/${version.data.strategy_id}`} className="text-accent-text hover:underline">
+      {version.data.name}, version {version.data.version.version}
+    </Link>
   );
 }
 
@@ -298,6 +325,13 @@ const REPLAY_TONE: Partial<Record<Schemas["ScenarioJob"]["status"], Tone>> = { M
 
 /** Runs the decision again from its stored inputs. It checks the decision; it never estimates a result. */
 function ReplayCard({ decisionId }: { decisionId: string }) {
+  // Only an assessed opportunity can be recalculated. A bot's record holds its order, not a forecast.
+  const rules = useDecisionTimeline(decisionId).data?.events[0]?.payload.policy_version;
+  if (typeof rules === "string" && rules.startsWith("bot-rules@")) return null;
+  return <ReplayForm decisionId={decisionId} />;
+}
+
+function ReplayForm({ decisionId }: { decisionId: string }) {
   const create = useCreateReplay();
   const { keyFor, reset } = useIdempotencyKey();
   const latest = useReplay(create.data);

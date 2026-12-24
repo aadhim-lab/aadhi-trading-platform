@@ -313,7 +313,7 @@ def test_standalone_event_schemas_agree_with_the_models(
 
 def test_source_files_are_owned_by_exactly_one_service() -> None:
     names = sorted(p.stem for p in (CONTRACTS / "openapi").glob("*.yaml"))
-    assert names[:2] == ["_base", "common"]
-    for name in names[2:]:
+    assert {"_base", "common"} < set(names)
+    for name in (n for n in names if n not in {"_base", "common"}):
         data = yaml.safe_load((CONTRACTS / "openapi" / f"{name}.yaml").read_text(encoding="utf-8"))
         assert set(data) <= {"paths", "components", "x-events"}

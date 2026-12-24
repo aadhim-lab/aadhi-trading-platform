@@ -1,0 +1,100 @@
+"""A person's own statements: imports, corporate actions, books and reports."""
+
+from __future__ import annotations
+
+from .._platform import Workspace, tradebook
+from . import Walk
+
+
+async def walk(ws: Workspace) -> None:
+    p, who = ws.platform, ws.manager
+    done = await p.call(
+        "registerInstruments", who,
+        json={"items": [{"venue": "NSE", "symbol": "DMART", "isin": "INE192R01011"}]},
+    )  # fmt: skip
+    assert done["items"][0]["instrument"]["provisional"] is True, "not on the common list"
+    own = done["items"][0]["instrument"]["instrument_id"]
+    ws.own(own, account=False)
+    await p.call("getInstrument", who, instrument_id=own)
+    # What the statement says happened to that security. One is kept, one removed.
+    for ex_date in ("2020-03-02", "2021-03-01"):
+        action = await p.call(
+            "recordCorporateAction", who,
+            json={"instrument_id": own, "type": "SPLIT", "ex_date": ex_date,
+                  "ratio_new": 2, "ratio_old": 1},
+        )  # fmt: skip
+        ws.own(action["corporate_action_id"], account=False)
+    await p.call("removeCorporateAction", who, corporate_action_id=action["corporate_action_id"])
+    await p.call("listCorporateActions", who, params={"instrument_id": own})
+    jobs = []
+    for quantity in (10, 20):
+        job = await p.call(
+            "createImport", who, file=tradebook(quantity),
+            data={"account_id": ws.imported, "source": "ZERODHA_TRADEBOOK_CSV"},
+        )  # fmt: skip
+        jobs.append(job["import_id"])
+    ws.twins[jobs[0]] = jobs[1]
+    ws.own(*jobs)
+    await p.call("getImport", who, import_id=jobs[0])
+    await p.call("confirmImport", who, import_id=jobs[0])
+    await p.deliver()
+
+    control = await p.service("control", ws.tenant_id)
+    opened = next(
+        body for _, body in p.deliveries["ledger"]
+        if body["events"][0]["tenant_id"] == ws.tenant_id
+        and body["events"][0]["event_type"] == "account.opened/v1"
+    )  # fmt: skip
+    again = await p.call("applyLedgerEvents", control, json=opened)
+    assert again["duplicates"] == 1 and again["applied"] == 0
+    for account in (ws.account, ws.imported):
+        for name in (
+            "getPortfolio", "listPositions", "listLedgerEntries", "listOrderReconciliations",
+        ):  # fmt: skip
+            await p.call(name, who, account_id=account)
+    report = await p.call(
+        "createReport", who,
+        json={"kind": "LEDGER", "format": "JSON", "account_id": ws.imported},
+    )  # fmt: skip
+    ws.own(report["report_id"])
+    await p.call("listReports", who)
+    await p.call("getReport", who, report_id=report["report_id"])
+    await p.call("downloadReport", who, report_id=report["report_id"])
+    note = await p.call(
+        "createJournalNote", who,
+        json={"account_id": ws.imported, "text": "Why I took this trade.", "tags": ["plan"]},
+    )  # fmt: skip
+    ws.own(note["note_id"])
+    current = {"If-Match": '"1"'}
+    await p.call("listJournalNotes", who, params={"account_id": ws.imported})
+    await p.call("getJournalNote", who, note_id=note["note_id"])
+    await p.call(
+        "updateJournalNote", who, note_id=note["note_id"], headers=current,
+        json={"tags": ["plan", "review"]},
+    )  # fmt: skip
+    spare = await p.call(
+        "createJournalNote", who, json={"account_id": ws.imported, "text": "A slip."}
+    )
+    ws.own(spare["note_id"])
+    await p.call("deleteJournalNote", who, note_id=spare["note_id"], headers=current)
+
+
+WALK = Walk(
+    order=40,
+    run=walk,
+    # Corporate actions recorded from a statement belong to the workspace.
+    everyone={
+        "registerInstruments",
+        "listReports",
+        "listCorporateActions",
+        "recordCorporateAction",
+    },
+    keeps_own_copy={"applyLedgerEvents"},
+    carries_tenant={"applyLedgerEvents"},
+    empty_for_services={
+        "getPortfolio",
+        "listPositions",
+        "listLedgerEntries",
+        "listOrderReconciliations",
+    },
+)

@@ -12,10 +12,12 @@ import '../imports/tradebook_picker.dart';
 import '../reports/file_sharer.dart';
 import '../risk/authority.dart';
 import 'alerts.dart';
+import 'assistant.dart';
 import 'audit.dart';
 import 'bots.dart';
 import 'change_password.dart';
 import 'costs.dart';
+import 'eligibility.dart';
 import 'emergency_stop.dart';
 import 'import_trades.dart';
 import 'markets.dart';
@@ -27,6 +29,7 @@ import 'reports.dart';
 import 'risk.dart';
 import 'strategies.dart';
 import 'trade.dart';
+import 'usage.dart';
 
 /// The signed-in app: the simulated strip, the current section, and the navigation bar.
 ///
@@ -158,6 +161,13 @@ class _WorkspaceState extends State<Workspace> {
                   child: CostsSection(session: session),
                 ),
               ),
+              onAssistant: () => _open(
+                SectionScreen(
+                  title: Strings.assistant,
+                  session: session,
+                  child: AssistantSection(session: session),
+                ),
+              ),
               onReports: () => _open(
                 SectionScreen(
                   title: Strings.reports,
@@ -183,6 +193,22 @@ class _WorkspaceState extends State<Workspace> {
                       ),
                     )
                   : null,
+              onUsage: (session.me?.readsAudit ?? false)
+                  ? () => _open(
+                      SectionScreen(
+                        title: Strings.usage,
+                        session: session,
+                        child: UsageSection(session: session),
+                      ),
+                    )
+                  : null,
+              onEligibility: () => _open(
+                SectionScreen(
+                  title: Strings.eligibility,
+                  session: session,
+                  child: EligibilitySection(session: session),
+                ),
+              ),
               onSettings: () => _open(
                 SectionScreen(
                   title: Strings.settings,
@@ -248,9 +274,12 @@ class _MoreSection extends StatelessWidget {
     required this.onBots,
     required this.onOpportunities,
     required this.onCosts,
+    required this.onAssistant,
     required this.onReports,
     required this.onPeople,
     required this.onAudit,
+    required this.onUsage,
+    required this.onEligibility,
     required this.onSettings,
   });
 
@@ -260,11 +289,14 @@ class _MoreSection extends StatelessWidget {
   final VoidCallback onBots;
   final VoidCallback onOpportunities;
   final VoidCallback onCosts;
+  final VoidCallback onAssistant;
   final VoidCallback onReports;
 
   /// Null for a person whose roles do not include it.
   final VoidCallback? onPeople;
   final VoidCallback? onAudit;
+  final VoidCallback? onUsage;
+  final VoidCallback onEligibility;
   final VoidCallback onSettings;
 
   @override
@@ -277,9 +309,12 @@ class _MoreSection extends StatelessWidget {
         (Icons.smart_toy_outlined, Strings.bots, onBots),
         (Icons.lightbulb_outline, Strings.opportunities, onOpportunities),
         (Icons.receipt_long_outlined, Strings.costs, onCosts),
+        (Icons.question_answer_outlined, Strings.assistant, onAssistant),
         (Icons.description_outlined, Strings.reports, onReports),
         (Icons.people_outline, Strings.people, onPeople),
         (Icons.history_edu_outlined, Strings.audit, onAudit),
+        (Icons.bar_chart, Strings.usage, onUsage),
+        (Icons.rule, Strings.eligibility, onEligibility),
         (Icons.settings_outlined, Strings.settings, onSettings),
       ])
         if (open != null)

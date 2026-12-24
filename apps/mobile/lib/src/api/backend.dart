@@ -76,6 +76,7 @@ class Backend {
     _research = api.ResearchApi(_client);
     _tca = api.TcaApi(_client);
     _replay = api.ReplayApi(_client);
+    _assistant = api.AssistantApi(_client);
   }
 
   final api.HttpBearerAuth _bearer;
@@ -90,6 +91,7 @@ class Backend {
   late final api.ResearchApi _research;
   late final api.TcaApi _tca;
   late final api.ReplayApi _replay;
+  late final api.AssistantApi _assistant;
   final Duration timeout;
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
@@ -217,6 +219,12 @@ class Backend {
 
   Future<api.AuditEventPage> auditEvents({String? action, int limit = 50}) =>
       _signedIn(() => _control.listAuditEvents(action: action, limit: limit));
+
+  /// Counts per day, both days included. For administrators and oversight roles.
+  Future<api.Usage> usage(DateTime from, DateTime to) => _signedIn(() => _control.getUsage(from, to));
+
+  /// What the platform permits and why not: the table the risk engine refuses by.
+  Future<api.EligibilityMatrix> eligibility() => _signedIn(_control.getEligibility);
 
   /// Checks every record's hash against the one before it.
   Future<api.AuditIntegrity> auditIntegrity() => _signedIn(_control.verifyAuditTrail, limit: uploadTimeout);
@@ -469,6 +477,13 @@ class Backend {
     return true;
   });
 
+  /// Prices this person asked to watch that were reached. Nobody else sees them.
+  Future<api.PriceNoticePage> priceNotices({api.AlertStatus? status, int limit = 50}) =>
+      _signedIn(() => _control.listPriceNotices(status: status, limit: limit));
+
+  Future<api.PriceNotice> acknowledgePriceNotice(String noticeId, {required String key}) =>
+      _signedIn(() => _control.acknowledgePriceNotice(noticeId, key));
+
   // Orders, on the simulated venue only.
 
   /// What an order would cost and whether risk would take it. Reserves and sends nothing.
@@ -580,6 +595,18 @@ class Backend {
   );
 
   Future<api.ScenarioJob> replay(String replayId) => _signedIn(() => _replay.getReplay(replayId));
+
+  // The assistant: statements about records, each with its sources. It changes nothing.
+
+  /// Reading the records and writing the answer can take half a minute.
+  static const assistantTimeout = Duration(minutes: 1);
+
+  Future<api.AssistantAgentList> assistantAgents() => _signedIn(_assistant.listAssistantAgents);
+
+  Future<api.AssistantRun> askAssistant(api.AssistantRunRequest request, {required String key}) =>
+      _signedIn(() => _assistant.createAssistantRun(key, request), limit: assistantTimeout);
+
+  Future<api.AssistantUsage> assistantUsage() => _signedIn(_assistant.getAssistantUsage);
 
   // Reports: files of trades, gains and the ledger.
 

@@ -63,6 +63,8 @@ compose pull --quiet
 "$AADHI_REPO/platform/server/init-secrets.sh" "$AADHI_REGISTRY/passport:$COMMIT"
 
 say "Starting the database"
+# The database hands its change log over here. 70 is the postgres user of its image.
+install -d -m 0700 -o 70 -g 70 "$AADHI_STATE/wal"
 compose up -d --wait postgres redis redpanda
 
 if [ -z "$MODE" ]; then
@@ -117,4 +119,8 @@ if [ -n "$not_ready" ]; then
 fi
 
 printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$COMMIT" "${MODE:-deploy}" >> "$RELEASES"
+if ! compgen -G "${AADHI_BACKUP_DIR:-/var/backups/aadhi}/log/base/20*Z" >/dev/null; then
+  "$AADHI_REPO/platform/backup/ship-log.sh" --base \
+    || say "WARNING: no full copy of the database yet, so recovery reaches the last hourly backup only."
+fi
 say "Release $COMMIT is running and every service is ready."

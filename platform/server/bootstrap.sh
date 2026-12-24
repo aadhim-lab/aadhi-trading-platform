@@ -69,7 +69,7 @@ if [ ! -s /home/aadhi/.ssh/authorized_keys ] && [ -s /root/.ssh/authorized_keys 
 fi
 # The operator may run the platform's own scripts as root, and nothing else.
 cat > /etc/sudoers.d/aadhi <<'CONF'
-aadhi ALL=(root) NOPASSWD: /opt/aadhi/repo/platform/server/deploy.sh, /opt/aadhi/repo/platform/server/rollback.sh, /opt/aadhi/repo/platform/server/init-secrets.sh, /opt/aadhi/repo/platform/server/status.sh, /opt/aadhi/repo/platform/server/operator.sh, /opt/aadhi/repo/platform/backup/backup.sh, /opt/aadhi/repo/platform/backup/restore-test.sh
+aadhi ALL=(root) NOPASSWD: /opt/aadhi/repo/platform/server/deploy.sh, /opt/aadhi/repo/platform/server/rollback.sh, /opt/aadhi/repo/platform/server/init-secrets.sh, /opt/aadhi/repo/platform/server/status.sh, /opt/aadhi/repo/platform/server/operator.sh, /opt/aadhi/repo/platform/backup/backup.sh, /opt/aadhi/repo/platform/backup/restore-test.sh, /opt/aadhi/repo/platform/backup/ship-log.sh, /opt/aadhi/repo/platform/backup/recover-to-latest.sh
 CONF
 chmod 0440 /etc/sudoers.d/aadhi
 visudo -cf /etc/sudoers.d/aadhi >/dev/null
@@ -181,9 +181,11 @@ install -d -m 0755 -o aadhi -g aadhi /opt/aadhi
 
 say "Installing the backup timers"
 install -m 0644 "$HERE/../backup/aadhi-backup.service" "$HERE/../backup/aadhi-backup.timer" \
-  "$HERE/../backup/aadhi-restore-test.service" "$HERE/../backup/aadhi-restore-test.timer" /etc/systemd/system/
+  "$HERE/../backup/aadhi-restore-test.service" "$HERE/../backup/aadhi-restore-test.timer" \
+  "$HERE/../backup/aadhi-log.service" "$HERE/../backup/aadhi-log.timer" \
+  "$HERE/../backup/aadhi-log-base.service" "$HERE/../backup/aadhi-log-base.timer" /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable aadhi-backup.timer aadhi-restore-test.timer >/dev/null
+systemctl enable aadhi-backup.timer aadhi-restore-test.timer aadhi-log.timer aadhi-log-base.timer >/dev/null
 
 date -u +%Y-%m-%dT%H:%M:%SZ > "$MARK"
 say "Done. Next: docs/runbooks/first-deploy.md, step 3."

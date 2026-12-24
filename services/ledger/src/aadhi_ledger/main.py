@@ -8,15 +8,18 @@ from contextlib import AbstractAsyncContextManager
 import httpx
 from aadhi_sdk.auth import TokenVerifier
 from aadhi_sdk.config import secret
+from aadhi_sdk.db import Database
 from aadhi_sdk.errors import ApiError
-from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
+from aadhi_sdk.outbox import HttpDelivery, OutboxRelay, OutboxTable, attach_relay, routes_from_env
 from aadhi_sdk.service import create_service
-from aadhi_sdk.tokens import verifier_from_env
+from aadhi_sdk.tokens import ServiceTokenClient, verifier_from_env
 from fastapi import FastAPI
 
 from aadhi_ledger import __version__, book
 from aadhi_ledger.api import build_router
+from aadhi_ledger.journal import AuditTrail, JournalService, audit_from_env
 from aadhi_ledger.ports import DataServiceMarket, Market
+from aadhi_ledger.reconcile import PassportDelivery
 from aadhi_ledger.service import LedgerService
 from aadhi_ledger.store import LedgerStore, MemoryStore, Tx
 
@@ -47,12 +50,32 @@ def _default_store() -> LedgerStore:
     return MemoryStore()
 
 
+def relay_from_env(database: Database) -> OutboxRelay | None:
+    """The outbox relay: events to the services in ``AADHI_EVENT_ROUTES``, and each
+    reconciliation result to the Passport at ``AADHI_PASSPORT_URL``. None without service
+    credentials, or with neither destination; events then wait in the outbox."""
+    tokens = ServiceTokenClient.from_env(SERVICE)
+    routes = routes_from_env()
+    passport_url = os.environ.get("AADHI_PASSPORT_URL", "").strip()
+    if tokens is None or not (routes or passport_url):
+        return None
+    delivery = PassportDelivery(
+        HttpDelivery(routes, tokens.token_for, httpx.AsyncClient(timeout=5.0)) if routes else None,
+        tokens.token_for,
+        httpx.AsyncClient(base_url=passport_url, timeout=5.0) if passport_url else None,
+    )
+    return OutboxRelay(
+        database, delivery, table=OutboxTable(order_by="seq"), topics=delivery.topics
+    )
+
+
 def create_app(
     *,
     token_verifier: TokenVerifier | None = None,
     store: LedgerStore | None = None,
     market: Market | None = None,
     service: LedgerService | None = None,
+    audit: AuditTrail | None = None,
 ) -> FastAPI:
     """Build the app. Everything it depends on can be passed in, which is how tests run it."""
     store = store or _default_store()
@@ -62,23 +85,28 @@ def create_app(
     if service is None:
         method = book.CostBasis(os.environ.get("AADHI_LEDGER_COST_BASIS", "FIFO"))
         service = LedgerService(store, market, cost_basis=method)
+    audit = audit or audit_from_env()
+    journal = JournalService(store, audit)
     app = create_service(
         SERVICE,
         version=__version__,
-        routers=[build_router(service)],
+        routers=[build_router(service, journal)],
         token_verifier=token_verifier or verifier_from_env(),
         readiness_checks={"store": store.ready},
     )
     app.state.ledger = service
     app.state.store = store
+    app.state.journal = journal
+    audit_close = getattr(audit, "close", None)
+    if audit_close is not None:
+        app.router.on_shutdown.append(audit_close)
     opener, closer = getattr(store, "open", None), getattr(store, "close", None)
     if opener is not None and closer is not None:
         app.router.on_startup.append(opener)
         app.router.on_shutdown.append(closer)
     database = getattr(store, "database", None)
     if database is not None:
-        # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
-        attach_relay(app, relay_from_env(SERVICE, database, table=OutboxTable(order_by="seq")))
+        attach_relay(app, relay_from_env(database))
     return app
 
 

@@ -25,6 +25,27 @@ describe("home screen (V3-03.13)", () => {
     expect(screen.getByText(/\u2212₹2,884\.50/)).toHaveTextContent("(loss)");
   });
 
+  it("shows today's loss against its limit, and says when a limit is reached (V3-03.13)", async () => {
+    const api = createFakeApi();
+    api.state.riskStatus = { state: "REACHED", daily_loss: { amount: "26000", currency: "INR" }, day_pnl: { amount: "-26000", currency: "INR" } };
+    renderScreen(<HomeScreen />, api);
+    const card = (await screen.findByRole("heading", { name: "Loss limits" })).closest("section")!;
+    expect(await within(card).findByText("₹26,000.00")).toBeInTheDocument();
+    expect(within(card).getByText("₹25,000.00")).toBeInTheDocument();
+    expect(within(card).getByText("Limit reached")).toBeInTheDocument();
+    expect(within(await screen.findByRole("region", { name: "Needs your attention" })).getByText(/A loss limit is reached/)).toBeInTheDocument();
+  });
+
+  it("never shows an unknown loss as zero", async () => {
+    const api = createFakeApi();
+    api.state.riskStatus = { state: "UNKNOWN", unknown_reason: "ACCOUNT_VALUE_UNAVAILABLE", daily_loss: null, day_pnl: null, day_start_equity: null, equity: null, drawdown_pct: null };
+    renderScreen(<HomeScreen />, api);
+    const card = (await screen.findByRole("heading", { name: "Loss limits" })).closest("section")!;
+    expect(await within(card).findByText(/refused until the figures are known/)).toBeInTheDocument();
+    expect(within(card).getAllByText("Not known")).toHaveLength(4);
+    expect(within(card).queryByText("₹0.00")).not.toBeInTheDocument();
+  });
+
   it("labels simulated results as simulated (rule 7, V3-03.12)", async () => {
     renderScreen(<HomeScreen />);
     await screen.findByText("₹10,12,345.60");
@@ -102,7 +123,7 @@ describe("app shell (V3-03.12)", () => {
     expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Home", "Markets", "Trade", "Portfolio"]);
     await user.click(within(tabs).getByRole("button", { name: "More" }));
     const sheet = screen.getByRole("dialog", { name: "More" });
-    expect(within(sheet).getAllByRole("link").map((link) => link.textContent)).toEqual(["Strategies", "Accounts", "Costs", "Reports", "Risk", "People", "Audit trail", "Settings"]);
+    expect(within(sheet).getAllByRole("link").map((link) => link.textContent)).toEqual(["Strategies", "Bots", "Accounts", "Costs", "Reports", "Assistant", "Risk", "People", "Audit trail", "Settings"]);
   });
 
   it("says on every screen when trading is stopped", async () => {

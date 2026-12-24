@@ -125,6 +125,21 @@ groups:
         annotations:
           summary: "No backup has reached the second location for more than 26 hours"
           runbook: docs/runbooks/alerts.md#backupnotoffsite
+      - alert: ChangeLogNotShipped
+        expr: (time() - aadhi_log_shipped_timestamp_seconds) > 300 or absent(aadhi_log_shipped_timestamp_seconds)
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "The database's change log has not been shipped for more than 5 minutes"
+          description: "If the server is lost now, more than 5 minutes of data are lost with it."
+          runbook: docs/runbooks/alerts.md#changelognotshipped
+      - alert: RecoveryTestTooOld
+        expr: (time() - aadhi_recovery_test_last_success_timestamp_seconds) > 8 * 86400 or absent(aadhi_recovery_test_last_success_timestamp_seconds)
+        for: 26h
+        labels: { severity: warning }
+        annotations:
+          summary: "Recovery to the last minute has not been proven for more than 8 days"
+          runbook: docs/runbooks/alerts.md#recoverytesttooold
       - alert: RestoreTestTooOld
         expr: (time() - aadhi_restore_test_last_success_timestamp_seconds) > 8 * 86400 or absent(aadhi_restore_test_last_success_timestamp_seconds)
         for: 1h

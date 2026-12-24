@@ -37,7 +37,7 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import Rounding, divide
 from pydantic import ValidationError
 
-from aadhi_ledger import book, reports
+from aadhi_ledger import book, reconcile, reports
 from aadhi_ledger.ports import InstrumentTerms, Market, Price
 from aadhi_ledger.store import (
     AccountRecord,
@@ -45,6 +45,7 @@ from aadhi_ledger.store import (
     InboxRow,
     LedgerStore,
     LotRecord,
+    OrderRecord,
     PositionRecord,
     ReportRecord,
     TradeRecord,
@@ -61,6 +62,7 @@ _SOURCES: Final = {
     topics.IMPORT_TRADE_V1.name: "ingress",
     "import.applied/v1": "ingress",
     topics.TRADE_FILL_V1.name: "oms",
+    topics.ORDER_STATE_V1.name: "oms",
     topics.ACCOUNT_OPENED_V1.name: "control",
 }
 _CONFIDENCE_ORDER: Final = ("SYNTHETIC", "USER_IMPORTED", "SOURCE_ATTESTED", "VENUE_REPORTED", "RECONCILED")  # fmt: skip
@@ -103,6 +105,7 @@ class _Incoming:
     trade: TradeRecord | None = None
     park: str | None = None
     opened: models.AccountOpened | None = None
+    order: models.Order | None = None
     retry: bool = False
     """Parked earlier and tried again now. If it still cannot be booked nothing new is
     recorded: its case is already open."""
@@ -117,12 +120,14 @@ class LedgerService:
         cost_basis: book.CostBasis = book.CostBasis.FIFO,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         report_lifetime: timedelta = timedelta(hours=24),
+        fill_grace: timedelta = reconcile.GRACE,
     ) -> None:
         self._store = store
         self._market = market
         self._cost_basis = cost_basis
         self._clock = clock
         self._report_lifetime = report_lifetime
+        self._fill_grace = fill_grace
 
     # -- who may do what ----------------------------------------------------------------
 
@@ -192,6 +197,8 @@ class LedgerService:
                 item.trade, item.park = self._from_fill(item.envelope, payload, terms, now)
             elif isinstance(payload, models.AccountOpened):
                 item.opened = payload
+            elif isinstance(payload, models.Order):
+                item.order = payload
 
         applied = duplicates = parked = groups_written = 0
         by_account: dict[str, list[_Incoming]] = {}
@@ -361,7 +368,17 @@ class LedgerService:
                 groups += await self._rebook(tx, account, instrument_id, now)
         await tx.insert_groups(groups)
 
-        first = await tx.reserve_sequences(account_id, len(groups) + len(announcements))
+        for told in [i.order for i in items if i.order and i.envelope.event_id in newly]:
+            await self._note_order(tx, told, now)
+        # After the books are up to date: every final order still to be reconciled, and any
+        # order that has just received a fill, however it was found before.
+        outcomes = await self._reconcile(
+            tx, account_id, {t.order_id for t in fresh if t.order_id}, now
+        )
+
+        first = await tx.reserve_sequences(
+            account_id, len(groups) + len(announcements) + len(outcomes)
+        )
         events = [
             new_event(
                 topics.LEDGER_POSTED_V1,
@@ -388,8 +405,100 @@ class LedgerService:
             )
             for n, (topic, payload, cause) in enumerate(announcements)
         ]
+        events += [
+            new_event(
+                topics.RECONCILE_OUTCOME_V1,
+                outcome,
+                producer=PRODUCER,
+                tenant_id=tenant_id,
+                correlation_id=outcome.decision_id,
+                sequence=first + len(groups) + len(announcements) + n,
+                event_time=now,
+                simulated=outcome.simulated,
+            )
+            for n, outcome in enumerate(outcomes)
+        ]
         await tx.add_events(events)
         return applied, duplicates, parked, len(groups)
+
+    @staticmethod
+    async def _note_order(tx: Tx, told: models.Order, now: datetime) -> None:
+        """Keep the newest state of an order. States can arrive out of order."""
+        known = await tx.get_order(told.order_id)
+        if known is not None and known.state_sequence >= told.state_sequence:
+            return
+        final = told.state.value in reconcile.FINAL_STATES
+        await tx.put_order(
+            OrderRecord(
+                order_id=told.order_id, account_id=told.account_id,
+                decision_id=told.intent.decision_id, instrument_id=told.intent.instrument_id,
+                side=told.intent.side, state=told.state.value,
+                state_sequence=told.state_sequence, filled_quantity=told.filled_quantity,
+                simulated=told.simulated,
+                final_since=((known.final_since if known else None) or now) if final else None,
+                outcome=known.outcome if known else None,
+                outcome_digest=known.outcome_digest if known else None,
+            )
+        )  # fmt: skip
+
+    async def _reconcile(
+        self, tx: Tx, account_id: str, filled_orders: set[str], now: datetime
+    ) -> list[models.OrderReconciliation]:
+        """Compare each final order of the account with the books (see ``reconcile``)."""
+        orders = {o.order_id: o for o in await tx.unreconciled_orders(account_id)}
+        for order_id in sorted(filled_orders - orders.keys()):
+            again = await tx.get_order(order_id)
+            if again is not None and again.final_since is not None and again.decision_id:
+                orders[order_id] = again
+        if not orders:
+            return []
+        parked: dict[str, int] = {}
+        for row in await tx.parked([account_id]):
+            payload = row.envelope.get("payload")
+            if row.event_type == topics.TRADE_FILL_V1.name and isinstance(payload, dict):
+                order_id = str(payload.get("order_id"))
+                parked[order_id] = parked.get(order_id, 0) + 1
+        positions = {p.instrument_id: p.quantity for p in await tx.positions(account_id)}
+        every = await tx.trades(account_id)
+        outcomes: list[models.OrderReconciliation] = []
+        for order in orders.values():
+            fills = [t for t in every if t.order_id == order.order_id]
+            in_force = book.effective_trades(
+                _to_trade(t) for t in every if t.instrument_id == order.instrument_id
+            )
+            posted: Decimal | None = _ZERO
+            refs: dict[str, dict[str, BookingRef]] = {}
+            for fill in fills:
+                if fill.instrument_id not in refs:
+                    refs[fill.instrument_id] = await tx.bookings(account_id, fill.instrument_id)
+                ref = refs[fill.instrument_id].get(fill.trade_id)
+                if ref is None or posted is None:
+                    posted = None
+                    continue
+                for entry in await tx.group_entries(ref.posting_group_id):
+                    if entry.ledger_account.startswith(reconcile.FUNDING_ACCOUNTS):
+                        amount = entry.amount.amount
+                        posted += amount if entry.direction.value == "DEBIT" else -amount
+            checks = reconcile.compare(
+                reconcile.Evidence(
+                    order=order, fills=fills, unbooked=parked.get(order.order_id, 0),
+                    instrument_trades=[(models.Side(t.side.value), t.quantity) for t in in_force],
+                    position=positions.get(order.instrument_id), cash_posted=posted,
+                ),
+                now, grace=self._fill_grace,
+            )  # fmt: skip
+            if checks is None:
+                continue
+            digest = reconcile.digest(checks, order.state)
+            if digest == order.outcome_digest:
+                continue
+            outcome = reconcile.finding(order, checks, now)
+            await tx.add_reconciliation(outcome)
+            await tx.put_order(
+                order.model_copy(update={"outcome": outcome.status.value, "outcome_digest": digest})
+            )
+            outcomes.append(outcome)
+        return outcomes
 
     def _open_account(
         self, account: AccountRecord | None, opened: models.AccountOpened, now: datetime
@@ -720,6 +829,20 @@ class LedgerService:
         return models.LedgerEntryPage(
             items=[entry for _, entry in page],
             next_cursor=str(page[-1][0]) if len(rows) > limit else None,
+        )
+
+    async def reconciliations(
+        self, principal: Principal, account_id: str, *, order_id: str | None,
+        cursor: str | None, limit: int,
+    ) -> models.OrderReconciliationPage:  # fmt: skip
+        self._may_read(principal, account_id)
+        async with self._store.transaction(principal.tenant_id) as tx:
+            rows = await tx.list_reconciliations(
+                account_id, order_id=order_id, before=cursor, limit=limit + 1
+            )
+        page = rows[:limit]
+        return models.OrderReconciliationPage(
+            items=page, next_cursor=page[-1].reconciliation_id if len(rows) > limit else None
         )
 
     # -- reports ------------------------------------------------------------------------

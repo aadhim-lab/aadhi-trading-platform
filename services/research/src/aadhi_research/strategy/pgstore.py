@@ -230,6 +230,51 @@ class PostgresResearchStore:
             ).fetchall()
         return [models.Backtest.model_validate_json(row["record"]) for row in rows]
 
+    # -- evaluations ----------------------------------------------------------------------
+
+    async def put_evaluation(self, tenant_id: str, evaluation: models.ExperimentResult) -> None:
+        async with self._db.tenant(tenant_id) as conn:
+            await conn.execute(
+                "INSERT INTO evaluations (tenant_id, evaluation_id, strategy_id, status, record) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (tenant_id, evaluation_id) DO UPDATE "
+                "SET status = EXCLUDED.status, record = EXCLUDED.record, updated_at = now()",
+                [
+                    tenant_id,
+                    evaluation.evaluation_id,
+                    evaluation.strategy_id,
+                    evaluation.status.value,
+                    _text(evaluation),
+                ],
+            )
+
+    async def get_evaluation(
+        self, tenant_id: str, evaluation_id: str
+    ) -> models.ExperimentResult | None:
+        async with self._db.tenant(tenant_id) as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT record FROM evaluations WHERE tenant_id = %s AND evaluation_id = %s",
+                    [tenant_id, evaluation_id],
+                )
+            ).fetchone()
+        if row is None:
+            return None
+        return models.ExperimentResult.model_validate_json(row["record"])
+
+    async def list_evaluations(
+        self, tenant_id: str, strategy_id: str | None = None
+    ) -> list[models.ExperimentResult]:
+        query = "SELECT record FROM evaluations WHERE tenant_id = %s"
+        values = [tenant_id]
+        if strategy_id is not None:
+            query += " AND strategy_id = %s"
+            values.append(strategy_id)
+        async with self._db.tenant(tenant_id) as conn:
+            rows = await (
+                await conn.execute(query + " ORDER BY evaluation_id DESC", values)
+            ).fetchall()
+        return [models.ExperimentResult.model_validate_json(row["record"]) for row in rows]
+
     # -- events ---------------------------------------------------------------------------
 
     @staticmethod

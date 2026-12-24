@@ -235,11 +235,22 @@ paths:
       responses:
         '200': { description: Market context., content: { application/json: { schema: { $ref: '#/components/schemas/MarketContext' } } } }
   /v1/research/evaluations:
+    get:
+      operationId: listEvaluations
+      summary: 'Every registered evaluation, newest first, including the ones that failed.'
+      x-phase: beta
+      x-req: [V3-25.01]
+      parameters:
+        - { name: strategy_id, in: query, schema: { $ref: '#/components/schemas/Id' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Evaluations., content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResultPage' } } } }
     post:
       operationId: createEvaluation
-      summary: Register a locked evaluation protocol before running it. Phase 2 completes sign-off.
-      x-phase: 2
-      x-req: [V3-13.17]
+      summary: 'Register a locked evaluation protocol, then run it once on data no backtest of the strategy has read. Sign-off by a second person comes in phase 2.'
+      x-phase: beta
+      x-req: [V3-13.17, V3-25.01]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentProtocol' } } } }
       responses:
         '202': { description: Evaluation registered., content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResult' } } } }
@@ -247,7 +258,7 @@ paths:
     get:
       operationId: getEvaluation
       summary: Evaluation result and sign-off state.
-      x-phase: 2
+      x-phase: beta
       x-req: [V3-13.17]
       parameters: [{ name: evaluation_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
@@ -867,7 +878,7 @@ components:
       properties:
         strategy_version_id: { $ref: '#/components/schemas/Id' }
         baseline: { type: string, enum: [CASH, BUY_AND_HOLD, NO_TRADE] }
-        primary_metric: { type: string }
+        primary_metric: { type: string, description: 'NET_RETURN or SHARPE. The strategy must beat the baseline on this figure, after costs.' }
         holdout_from: { $ref: '#/components/schemas/Timestamp' }
         holdout_to: { $ref: '#/components/schemas/Timestamp' }
         min_days: { type: integer, minimum: 30 }
@@ -879,9 +890,37 @@ components:
         evaluation_id: { $ref: '#/components/schemas/Id' }
         protocol: { $ref: '#/components/schemas/ExperimentProtocol' }
         protocol_hash: { $ref: '#/components/schemas/Sha256' }
-        status: { type: string, enum: [REGISTERED, RUNNING, AWAITING_SIGN_OFF, PASSED, FAILED] }
+        status: { type: string, enum: [REGISTERED, RUNNING, AWAITING_SIGN_OFF, PASSED, FAILED], description: 'AWAITING_SIGN_OFF means every fixed criterion was met and a second person has yet to confirm. Nothing here becomes PASSED by itself.' }
         metrics: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true }
         signed_off_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        strategy_id: { $ref: '#/components/schemas/Id' }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        registered_by: { $ref: '#/components/schemas/Id' }
+        registered_at: { $ref: '#/components/schemas/Timestamp' }
+        finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        rules_version: { type: string, description: Version of the fixed pass criteria. }
+        settings_from_backtest_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'The backtest of this strategy version whose instruments, capital and cost model the evaluation reuses, so they cannot be chosen to suit the held-out data.' }
+        instrument_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        initial_capital: { $ref: '#/components/schemas/Money' }
+        cost_model_version: { type: string }
+        earlier_evaluations: { type: integer, description: 'Evaluations of this strategy registered before this one, so trying until one passes is visible.' }
+        days_tested: { type: integer, nullable: true }
+        primary_value: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The strategy's figure on the primary metric. }
+        baseline_value: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The baseline's figure on the same metric. }
+        reasons: { type: array, items: { type: string }, description: 'Every criterion that was not met, as stable codes.' }
+        plain_reason: { type: string, nullable: true }
+        dataset_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        result_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        engine_version: { type: string }
+        data_source: { allOf: [{ $ref: '#/components/schemas/DataSource' }], nullable: true }
+        simulated: { type: boolean }
+    ExperimentResultPage:
+      type: object
+      x-carries-results: true
+      required: [items, simulated]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ExperimentResult' } }
+        next_cursor: { type: string, nullable: true }
         simulated: { type: boolean }
     PromotionRequest:
       type: object

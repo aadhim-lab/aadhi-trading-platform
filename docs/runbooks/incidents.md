@@ -84,12 +84,17 @@ docker logs --tail 200 aadhi-quant-<service>-1                    # one service'
 
 ## AI or research outage
 
-- **Notice**: Opportunities stay empty or show "no trade", or `research` is not ready.
-- **First**: nothing needs stopping. AI only proposes; without it there are no proposals, and
-  manual orders, limits and the emergency stop keep working.
-- **Put right**: read the `research` log. Do not enter an idea by hand as if the system had
-  made it.
-- **Over when**: `research` is ready and a new opportunity shows complete evidence.
+- **Notice**: Opportunities stay empty or show "no trade", or `research` is not ready. Questions
+  to the assistant fail, or `assistant` is not ready.
+- **First**: nothing needs stopping. AI only proposes; without it there are no proposals and no
+  explanations, and manual orders, limits and the emergency stop keep working.
+- **Put right**: read the log of the service that is not ready: `research` for opportunities,
+  `assistant` for questions. If the assistant answers but says records are missing, the service
+  that holds those records is the one to look at. In the beta the assistant writes its answers
+  from fixed rules and calls no outside model, so no AI provider can be the cause. Do not enter
+  an idea by hand as if the system had made it.
+- **Over when**: both are ready, a new opportunity shows complete evidence, and a question to the
+  assistant is answered with its sources.
 
 ## Failover: the server is lost
 
