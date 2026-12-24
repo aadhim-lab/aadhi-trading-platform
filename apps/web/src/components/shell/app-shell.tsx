@@ -19,6 +19,7 @@ import { AccountProvider, useAccount } from "./account-context";
 import { LiveUpdates } from "./live-updates";
 import { Logo } from "./logo";
 import { PHONE_TABS, isCurrent, visibleNav } from "./nav";
+import { ScreenCounter } from "./screen-counter";
 
 const toSignIn = leaveOnce(() => {
   // A full page load on purpose: it drops everything this page held in memory.
@@ -31,6 +32,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <ApiProvider onSignedOut={toSignIn}>
       <AccountProvider>
         <LiveUpdates />
+        <ScreenCounter />
         <Frame>{children}</Frame>
       </AccountProvider>
     </ApiProvider>
