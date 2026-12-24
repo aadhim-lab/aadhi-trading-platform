@@ -41,6 +41,8 @@ on_exit() {
     say "The check failed. State of every container, and the end of the logs:"
     export AADHI_DOMAIN="$DOMAIN" AADHI_ACME_EMAIL="ops@example.com"
     compose ps -a || true
+    say "Who listens on the ports of the site:"
+    ss -Hltnup '( sport = :80 or sport = :443 )' || true
     compose logs --no-color --tail 40 || true
   fi
   rm -rf "$WORK"
@@ -53,6 +55,11 @@ mkdir -p "$ORIGIN"
 git -c safe.directory='*' -C "$SOURCE" archive HEAD | tar -x -C "$ORIGIN"
 sed -i -E "s/(\"domain\": *\")[^\"]*\"/\1$DOMAIN\"/" "$ORIGIN/packages/brand/brand.json"
 grep -q "\"$DOMAIN\"" "$ORIGIN/packages/brand/brand.json" || die "could not set the domain"
+# On some of the pipeline's machines a program of GitHub's own listens on port 443 of a loopback address, so
+# nothing can take port 443 on every address. This copy listens on 127.0.0.1 alone.
+server_file="$ORIGIN/platform/compose/docker-compose.server.yml"
+sed -i -E 's/^( *- ")(80:80"|443:443"|443:443\/udp")$/\1127.0.0.1:\2/' "$server_file"
+[ "$(grep -cE '^ *- "127\.0\.0\.1:(80:80|443:443|443:443/udp)"$' "$server_file")" = 3 ] || die "could not set the address of the site"
 git init -q -b main "$ORIGIN"
 git_check add -A
 git_check commit -q -m "stack check"
