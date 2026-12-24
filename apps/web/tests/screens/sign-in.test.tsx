@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AcceptInvitationForm } from "@/features/accept-invitation";
@@ -147,11 +147,12 @@ describe("accepting an invitation", () => {
     await user.type(screen.getByLabelText("Type the password again"), "four random long word");
     expect(screen.getByText("The two passwords do not match.")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Type the password again"), "s");
+    await user.click(await screen.findByRole("checkbox", { name: "I have read this and agree" }));
     await user.click(screen.getByRole("button", { name: "Create my account" }));
     expect(await screen.findByText(/Your account is ready, Asha Rao/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
     const sent = api.requests.find((item) => item.path === "/v1/auth/invitations/accept")!;
-    expect(sent.body).toEqual({ invitation_token: "good-invitation", display_name: "Asha Rao", password: "four random long words" });
+    expect(sent.body).toEqual({ invitation_token: "good-invitation", display_name: "Asha Rao", password: "four random long words", notice_version: 1 });
   });
 
   it("says what is missing when the link has no code, and takes the whole link pasted with a line break", async () => {
@@ -168,6 +169,7 @@ describe("accepting an invitation", () => {
     await user.type(screen.getByLabelText("Your name"), "Asha Rao");
     await user.type(screen.getByLabelText("Choose a password"), "four random long words");
     await user.type(screen.getByLabelText("Type the password again"), "four random long words");
+    await user.click(await screen.findByRole("checkbox", { name: "I have read this and agree" }));
     await user.click(screen.getByRole("button", { name: "Create my account" }));
     expect(await screen.findByText(/Your account is ready/)).toBeInTheDocument();
     expect(api.requests.find((item) => item.path === "/v1/auth/invitations/accept")!.body).toMatchObject({ invitation_token: "good-invitation" });
@@ -179,8 +181,71 @@ describe("accepting an invitation", () => {
     await user.type(screen.getByLabelText("Your name"), "Asha Rao");
     await user.type(screen.getByLabelText("Choose a password"), "four random long words");
     await user.type(screen.getByLabelText("Type the password again"), "four random long words");
+    await user.click(await screen.findByRole("checkbox", { name: "I have read this and agree" }));
     await user.click(screen.getByRole("button", { name: "Create my account" }));
     await user.click(await screen.findByRole("button", { name: "Paste the link or code again" }));
     expect(screen.getByLabelText("Invitation link or code")).toHaveValue("");
+  });
+
+  async function fillIn(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText("Your name"), "Asha Rao");
+    await user.type(screen.getByLabelText("Choose a password"), "four random long words");
+    await user.type(screen.getByLabelText("Type the password again"), "four random long words");
+  }
+
+  it("shows every point of the notice and waits for the person to agree", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<AcceptInvitationForm token="good-invitation" />);
+    await fillIn(user);
+    const notice = await screen.findByRole("region", { name: "Before you join" });
+    expect(notice).toHaveTextContent("Everything here is simulated.");
+    expect(notice).toHaveTextContent("You can leave at any time.");
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Create my account" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Your name"), "{Enter}");
+    expect(api.requests.some((item) => item.path === "/v1/auth/invitations/accept")).toBe(false);
+  });
+
+  it("shows the new notice, unticked, when it changed in the meantime", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<AcceptInvitationForm token="good-invitation" />);
+    await fillIn(user);
+    await user.click(await screen.findByRole("checkbox"));
+    api.state.notice = { version: 2, title: "Before you join", points: ["A new point."] };
+    await user.click(screen.getByRole("button", { name: "Create my account" }));
+    expect(await screen.findByText("A new point.")).toBeInTheDocument();
+    expect(screen.queryByText("You can leave at any time.")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("The notice has changed since you opened this page.");
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Create my account" }));
+    expect(await screen.findByText(/Your account is ready/)).toBeInTheDocument();
+  });
+
+  it("does not let the person continue while the notice cannot be loaded", async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi();
+    const notice = api.state.notice;
+    api.state.notice = null;
+    renderScreen(<AcceptInvitationForm token="good-invitation" />, api);
+    await fillIn(user);
+    expect(await screen.findByText("Could not load the notice you need to agree to")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create my account" })).toBeDisabled();
+    api.state.notice = notice;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("checkbox")).toBeInTheDocument();
+  });
+
+  it("sends a person who already has an account to sign-in, and keeps the box ticked", async () => {
+    const user = userEvent.setup();
+    renderScreen(<AcceptInvitationForm token="known-person" />);
+    await fillIn(user);
+    await user.click(await screen.findByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Create my account" }));
+    const answer = await screen.findByRole("alert");
+    expect(answer).toHaveTextContent("An account already exists for this email. Sign in instead.");
+    expect(within(answer).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in");
+    expect(screen.getByRole("checkbox")).toBeChecked();
   });
 });

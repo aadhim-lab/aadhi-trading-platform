@@ -1,13 +1,13 @@
 "use client";
 
 import { unwrap } from "@aadhi/contracts";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { TextField } from "@/components/ui/field";
-import { FormError } from "@/components/ui/states";
-import { ApiProvider, useApi } from "@/lib/api";
+import { CheckboxField, TextField } from "@/components/ui/field";
+import { Failure, FormError, Loading } from "@/components/ui/states";
+import { ApiProvider, isProblem, useApi } from "@/lib/api";
 import { copy } from "@/lib/copy";
 import { invitationCode } from "@/lib/invitation";
 
@@ -72,22 +72,42 @@ function DetailsForm({ code, onAnotherCode }: { code: string; onAnotherCode: () 
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
+  const noticeId = useId();
+  // The version that was on screen when the box was ticked, so agreeing never carries over to another text.
+  const [agreedTo, setAgreedTo] = useState<number | null>(null);
+  const notice = useQuery({
+    queryKey: ["invitation-notice"] as const,
+    // The text does not change under someone who is reading it. It is read again only when the server says it changed.
+    staleTime: Infinity,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/auth/invitations/notice", { signal })),
+  });
+  const shown = notice.isSuccess && !notice.isFetching ? notice.data : null;
+  const agreed = shown !== null && agreedTo === shown.version;
   const accept = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (noticeVersion: number) =>
       unwrap(
         await api.POST("/v1/auth/invitations/accept", {
-          body: { invitation_token: code, display_name: name.trim(), password },
+          body: { invitation_token: code, display_name: name.trim(), password, notice_version: noticeVersion },
         }),
       ),
+    onError: (error) => {
+      if (!isNoticeChanged(error)) return;
+      setAgreedTo(null);
+      void notice.refetch();
+    },
   });
+
+  const noticeChanged = isNoticeChanged(accept.error);
+  // Any other conflict, such as an account that exists already. The server's own words say what to do.
+  const conflict = !noticeChanged && isProblem(accept.error) && accept.error.status === 409 ? accept.error.problem.detail : undefined;
 
   const tooShort = password !== "" && password.length < MIN_PASSWORD;
   const mismatch = again !== "" && again !== password;
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (tooShort || mismatch) return;
-    accept.mutate();
+    if (tooShort || mismatch || !shown || !agreed) return;
+    accept.mutate(shown.version);
   }
 
   if (accept.isSuccess) {
@@ -132,8 +152,44 @@ function DetailsForm({ code, onAnotherCode }: { code: string; onAnotherCode: () 
         error={mismatch ? "The two passwords do not match." : undefined}
         onChange={(event) => setAgain(event.target.value)}
       />
-      <FormError error={accept.error} />
-      {accept.isError ? (
+      {notice.isFetching ? (
+        <Loading label="Loading the notice" />
+      ) : shown ? (
+        <section aria-labelledby={noticeId} className="space-y-3 rounded-lg border border-line p-4">
+          <h2 id={noticeId} className="text-sm font-semibold">
+            {shown.title}
+          </h2>
+          <ul className="list-disc space-y-2 pl-5 text-sm">
+            {shown.points.map((point) => (
+              <li key={point}>{point}</li>
+            ))}
+          </ul>
+          <CheckboxField
+            label="I have read this and agree"
+            name="agree"
+            required
+            checked={agreed}
+            onChange={(event) => setAgreedTo(event.target.checked ? shown.version : null)}
+          />
+        </section>
+      ) : (
+        <Failure error={notice.error} onRetry={() => void notice.refetch()} what="the notice you need to agree to" />
+      )}
+      {noticeChanged ? (
+        <p role="alert" className="rounded-lg bg-warning-soft px-3 py-2 text-sm font-medium text-warning">
+          The notice has changed since you opened this page. Read it again, then tick the box to agree.
+        </p>
+      ) : conflict ? (
+        <p role="alert" className="rounded-lg bg-negative-soft px-3 py-2 text-sm font-medium text-negative">
+          {conflict}{" "}
+          <Link href="/sign-in" className="underline underline-offset-4">
+            {copy.signIn}
+          </Link>
+        </p>
+      ) : (
+        <FormError error={accept.error} />
+      )}
+      {accept.isError && !noticeChanged && !conflict ? (
         <p className="text-sm text-fg-muted">
           If part of the code was missing when you copied it, the code is refused too.{" "}
           <button type="button" onClick={onAnotherCode} className="font-medium text-accent-text underline underline-offset-4">
@@ -141,9 +197,13 @@ function DetailsForm({ code, onAnotherCode }: { code: string; onAnotherCode: () 
           </button>
         </p>
       ) : null}
-      <Button type="submit" variant="primary" size="lg" busy={accept.isPending} className="w-full">
+      <Button type="submit" variant="primary" size="lg" busy={accept.isPending} disabled={!agreed} className="w-full">
         Create my account
       </Button>
     </form>
   );
+}
+
+function isNoticeChanged(error: unknown): boolean {
+  return isProblem(error) && error.status === 409 && (error.problem.reason_codes?.includes("NOTICE_CHANGED") ?? false);
 }

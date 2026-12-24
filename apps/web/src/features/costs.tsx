@@ -11,6 +11,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { Dialog } from "@/components/ui/dialog";
 import { MoneyText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { cohortText, ABSENCE, ACCOUNT_KIND, COST_COMPONENT, COST_SOURCE, FEE_BASIS, copy, humanize } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
@@ -125,6 +126,7 @@ function SummaryCards({ accountId }: { accountId: string }) {
             ))}
           </div>
         )}
+        <SharingNotice text={data.sharing_notice} className="mt-4" />
         <Schedules summary={data} />
         {data.notice ? <p className="mt-4 text-xs text-fg-muted">{data.notice}</p> : null}
       </Card>
@@ -271,7 +273,10 @@ function CohortsCard({ summary }: { summary: Summary }) {
   return (
     <Card title="Comparable groups" flush>
       <DataList caption="Comparable groups" columns={columns} rows={summary.cohorts} rowKey={(cohort) => cohort.cohort} />
-      <p className="border-t border-line px-4 py-3 text-xs text-fg-muted">{summary.denominator_policy}</p>
+      <div className="space-y-2 border-t border-line px-4 py-3">
+        <SharingNotice text={summary.sharing_notice} />
+        <p className="text-xs text-fg-muted">{summary.denominator_policy}</p>
+      </div>
     </Card>
   );
 }
@@ -290,6 +295,7 @@ function TradesCard({ accountId }: { accountId: string }) {
           {report.side === "BUY" ? "Buy" : "Sell"} <span className="num">{formatQuantity(report.executed_quantity)}</span>
           {report.instrument_id ? <InstrumentName id={report.instrument_id} /> : null}
           {report.simulated ? <SimulatedBadge /> : null}
+          <SharingNotice text={report.sharing_notice} className="w-full" />
         </span>
       ),
     },
@@ -372,6 +378,7 @@ function Details({ report }: { report: Report }) {
         {report.instrument_id ? <InstrumentName id={report.instrument_id} /> : null}
         {report.simulated ? <SimulatedBadge /> : null}
       </p>
+      <SharingNotice text={report.sharing_notice} />
       <section>
         <div className="flex items-start justify-between gap-4">
           <h3 className="font-semibold">Charges</h3>

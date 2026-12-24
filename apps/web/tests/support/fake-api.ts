@@ -96,6 +96,8 @@ export interface FakeState {
   statements: S["StatementReconciliation"][];
   outsideActivity: S["ExternalActivity"][];
   fxRates: S["FxRate"][];
+  /** What a person agrees to before joining. Null when it cannot be read. */
+  notice: S["BetaNotice"] | null;
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   news: S["NewsList"];
@@ -314,6 +316,7 @@ export function seed(): FakeState {
     statements: [],
     outsideActivity: [],
     fxRates: [],
+    notice: { version: 1, title: "Before you join", points: ["Everything here is simulated.", "You can leave at any time."] },
     assistant: {
       status: { provider: "RULES", model: "agent rules", external_calls_enabled: false, reason: "No provider key is set." },
       run: {},
@@ -662,8 +665,13 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         refreshTokens.delete((body as S["RefreshRequest"]).refresh_token);
         return new Response(null, { status: 204 });
       }
+      if (path === "/v1/auth/invitations/notice" && method === "GET") {
+        return state.notice ? json(state.notice) : problem(503, "INTERNAL", "The notice is not available");
+      }
       if (path === "/v1/auth/invitations/accept" && method === "POST") {
         const input = body as S["InvitationAccept"];
+        if (input.notice_version !== state.notice?.version) return problem(409, "CONFLICT", "Conflict", { reason_codes: ["NOTICE_CHANGED"] });
+        if (input.invitation_token === "known-person") return problem(409, "CONFLICT", "Conflict", { detail: "An account already exists for this email. Sign in instead." });
         if (input.invitation_token !== "good-invitation") return problem(404, "NOT_FOUND", "Invitation not found");
         const user: S["User"] = { user_id: IDS.user, display_name: input.display_name, mfa_enrolled: false };
         return json(user, 201);

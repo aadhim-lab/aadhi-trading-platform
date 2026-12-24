@@ -5,6 +5,7 @@ import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Stat } from "@/components/ui/card";
 import { MoneyText, PnlText } from "@/components/ui/money";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { RECONCILIATION, SOURCE_CONFIDENCE } from "@/lib/copy";
 
 type Portfolio = Schemas["Portfolio"];
@@ -148,6 +149,7 @@ export function PortfolioSummary({ data }: { data: Portfolio }) {
           </div>
         </div>
       )}
+      <SharingNotice text={data.sharing_notice} className="mt-4" />
       <p className="mt-4 flex flex-wrap gap-2 text-xs text-fg-muted">
         <Badge tone={data.reconciliation_status === "EXCEPTION" ? "warning" : "neutral"}>
           {RECONCILIATION[data.reconciliation_status]}

@@ -12,6 +12,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { Freshness, MoneyText, PnlText } from "@/components/ui/money";
 import { More } from "@/components/ui/more";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { ACCOUNT_KIND, ENTRY_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
@@ -184,6 +185,7 @@ function PositionsCard({ accountId, imported }: { accountId: string; imported: b
               More sold than bought
             </Badge>
           ) : null}
+          <SharingNotice text={position.sharing_notice} className="w-full" />
         </span>
       ),
     },

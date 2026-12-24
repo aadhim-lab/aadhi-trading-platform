@@ -10,6 +10,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { SelectField, TextField } from "@/components/ui/field";
 import { FileLink } from "@/components/ui/file-link";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { REPORT_KIND, REPORT_STATUS, copy } from "@/lib/copy";
@@ -147,6 +148,7 @@ function columns(accounts: readonly Account[]): ReadonlyArray<Column<Report>> {
         <span className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">{REPORT_KIND[report.kind]}</span>
           {report.simulated ? <SimulatedBadge /> : null}
+          <SharingNotice text={report.sharing_notice} className="w-full" />
         </span>
       ),
     },
