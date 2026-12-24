@@ -35,6 +35,7 @@ import { EvidenceCard } from "./evidence-card";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
 import { BackToStrategies, SpecForm } from "./strategy-builder";
+import { ApprovalCard, versionInForce } from "./version-approval";
 
 type Strategy = Schemas["Strategy"];
 type Backtest = Schemas["Backtest"];
@@ -151,7 +152,7 @@ export function StrategyScreen({ strategyId }: { strategyId: string }) {
       <PageHeader title={data.name}>
         <Badge>{kindOf(data.kind)}</Badge>
         <Badge tone={STATUS_TONE[data.status] ?? "neutral"}>{STRATEGY_STATUS[data.status]}</Badge>
-        {latest && canTrade(roles) && data.status !== "SUSPENDED" && data.status !== "RETIRED" ? (
+        {versionInForce(data) && canTrade(roles) && data.status !== "SUSPENDED" && data.status !== "RETIRED" ? (
           <Link href={`/bots/new?strategy=${data.strategy_id}`} className={buttonClass("secondary", "sm")}>
             Run as a bot
           </Link>
@@ -194,6 +195,7 @@ export function StrategyScreen({ strategyId }: { strategyId: string }) {
             ) : null}
           </Card>
           <EvidenceCard strategyId={data.strategy_id} versions={data.versions} />
+          {latest ? <ApprovalCard strategy={data} /> : null}
           <BacktestsCard strategy={data} />
           <EvaluationsCard strategy={data} mayPlan={mayBuild} />
         </div>

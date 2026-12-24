@@ -17,6 +17,7 @@ const version: Schemas["StrategyVersion"] = {
   sdk_version: "1",
   created_by: IDS.user,
   created_at: T0,
+  review: { status: "APPROVED", spec_hash: "b".repeat(64), decided_by: IDS.user, decided_at: T0, independent: false },
 };
 
 function withStrategy(role: Schemas["Role"] = "RETAIL_TRADER"): FakeApi {
@@ -25,7 +26,7 @@ function withStrategy(role: Schemas["Role"] = "RETAIL_TRADER"): FakeApi {
   api.state.bots = [];
   api.state.mandates = [];
   api.state.strategies = [
-    { strategy_id: "stg_1", tenant_id: IDS.tenant, name: "Trend one", kind: "TREND_FOLLOWING", status: "DRAFT", created_by: IDS.user, created_at: T0, summary: "Buy when fast crosses slow.", versions: [version] },
+    { strategy_id: "stg_1", tenant_id: IDS.tenant, name: "Trend one", kind: "TREND_FOLLOWING", status: "DRAFT", created_by: IDS.user, created_at: T0, summary: "Buy when fast crosses slow.", versions: [structuredClone(version)], current_version_id: "stv_1" },
   ];
   return api;
 }
