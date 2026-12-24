@@ -121,6 +121,7 @@ class FakeServer {
   Map<String, List<Map<String, dynamic>>> candles = {};
   List<Map<String, dynamic>> alerts = [];
   List<Map<String, dynamic>> priceNotices = [];
+  List<Map<String, dynamic>> accountNotices = [];
   List<Map<String, dynamic>> reconciliations = [reconciliationJson()];
   List<Map<String, dynamic>> notes = [];
   final consent = Consent();
@@ -333,6 +334,17 @@ class FakeServer {
             for (final quote in quotes)
               if (ids.contains(quote['instrument_id'])) quote,
           ],
+        });
+      case '/v1/account-notices':
+        if (!authorised) return _problem(401);
+        final open = [
+          for (final n in accountNotices)
+            if (n['status'] == 'OPEN') n,
+        ];
+        return _json(200, {
+          'items': request.url.queryParameters['status'] == 'OPEN' ? open : accountNotices,
+          'next_cursor': null,
+          'unacknowledged_count': open.where((n) => n['acknowledged_at'] == null).length,
         });
       case '/v1/price-notices':
         if (!authorised) return _problem(401);
