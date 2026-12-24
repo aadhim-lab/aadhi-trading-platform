@@ -16,6 +16,7 @@ import '../widgets/loader_card.dart';
 import '../widgets/order_parts.dart';
 import 'bot_form.dart';
 import 'emergency_stop.dart';
+import 'guided_start.dart';
 import 'orders.dart';
 import 'strategies.dart';
 
@@ -82,12 +83,12 @@ class _AccountBotsState extends State<_AccountBots> {
     if (mounted) await _bots.load();
   }
 
-  Future<void> _new() async {
-    final created = await Navigator.of(context).push(
-      MaterialPageRoute<api.Bot>(
-        builder: (_) => BotFormScreen(session: widget.session, account: widget.account),
-      ),
-    );
+  Future<void> _new() => _make(BotFormScreen(session: widget.session, account: widget.account));
+
+  Future<void> _guided() => _make(GuidedStartScreen(session: widget.session, account: widget.account));
+
+  Future<void> _make(Widget screen) async {
+    final created = await Navigator.of(context).push(MaterialPageRoute<api.Bot>(builder: (_) => screen));
     if (!mounted) return;
     // Without an answer the bot may still have been made, so the list is read again.
     created == null ? await _bots.load() : await _open(created.botId);
@@ -105,7 +106,13 @@ class _AccountBotsState extends State<_AccountBots> {
           const Text(Strings.botsIntro),
           if (widget.account.simulated && (widget.session.me?.canTrade ?? false)) ...[
             const SizedBox(height: 16),
-            FilledButton(onPressed: _new, child: const Text(Strings.newBot)),
+            if (widget.session.me?.buildsStrategies ?? false) ...[
+              FilledButton(onPressed: _guided, child: const Text(Strings.guidedStart)),
+              const Text(Strings.guidedStartIntro),
+              const SizedBox(height: 8),
+              OutlinedButton(onPressed: _new, child: const Text(Strings.newBot)),
+            ] else
+              FilledButton(onPressed: _new, child: const Text(Strings.newBot)),
           ],
           LoaderCard<api.BotPage>(
             title: Strings.bots,

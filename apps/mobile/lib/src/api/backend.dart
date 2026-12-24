@@ -638,6 +638,16 @@ class Backend {
     ),
   );
 
+  /// Has the server set limits from [amount] and the accepted loss, and test its fixed list of
+  /// strategies with that amount. It approves and starts nothing.
+  Future<api.GuidedStartPlan> planGuidedStart({
+    required api.Money amount,
+    required String maxLossPct,
+    required String key,
+  }) => _signedIn(() => _research.planGuidedStart(key, api.GuidedStartRequest(amount: amount, maxLossPct: maxLossPct)));
+
+  Future<api.GuidedStartPlan> guidedStartPlan(String id) => _signedIn(() => _research.getGuidedStartPlan(id));
+
   Future<List<api.CostModel>> costModels() async => (await _signedIn(_research.listCostModels)).items;
 
   Future<api.Backtest> createBacktest(api.BacktestRequest request, {required String key}) =>
