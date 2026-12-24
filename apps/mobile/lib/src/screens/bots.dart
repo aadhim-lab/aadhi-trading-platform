@@ -366,6 +366,7 @@ class _BotScreenState extends State<BotScreen> {
   );
 
   List<Widget> _money(api.Bot bot) => [
+    SharingNotice(bot.sharingNotice),
     ValueRow(Strings.capital, Strings.money(bot.capital)),
     ValueRow(Strings.cash, Strings.money(bot.cash)),
     ValueRow(Strings.realisedPnl, Strings.signedMoney(bot.realizedPnl).$1),

@@ -47,6 +47,7 @@ Map<String, dynamic> proposalJson({bool refused = false}) => {
     },
   ],
   'as_of': '2026-12-23T10:15:00Z',
+  'sharing_notice': 'Contains figures derived from CoinDCX prices. Not for sharing.',
   'mode': 'PAPER',
   'simulated': true,
 };
@@ -136,6 +137,12 @@ void main() {
     await tester.enterText(field(Strings.shareOf('RELIANCE')), '50');
     await tester.pump();
     expect(find.text(Strings.openInTicket), findsNothing);
+  });
+
+  testWidgets('V3-14.05: the line about figures not for sharing is with the proposal', (tester) async {
+    await open(tester);
+    await ask(tester);
+    expect(find.text('Contains figures derived from CoinDCX prices. Not for sharing.'), findsOneWidget);
   });
 
   testWidgets('V3-09.19: what risk would refuse is shown with its reason and offers no order', (tester) async {

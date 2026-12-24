@@ -116,6 +116,23 @@ void main() {
       if (r.method == 'POST') r,
   ];
 
+  testWidgets('V3-14.05: the line about figures not for sharing is with the money of a bot', (tester) async {
+    const line = 'Contains figures derived from CoinDCX prices. Not for sharing.';
+    await open(
+      tester,
+      arrange: (s) {
+        final bot = {...botJson(), 'sharing_notice': line};
+        s.answers['GET /v1/bots'] = (_) => {
+          'items': [bot],
+        };
+        s.answers['GET $botPath'] = (_) => bot;
+      },
+    );
+    await tester.tap(find.text('Practice bot'));
+    await settle(tester);
+    expect(find.text(line), findsOneWidget);
+  });
+
   testWidgets('V3-25.12: a bot shows its state, its own money after costs, and what it did and why', (tester) async {
     await open(
       tester,

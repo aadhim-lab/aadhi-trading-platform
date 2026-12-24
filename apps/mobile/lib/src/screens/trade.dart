@@ -327,6 +327,7 @@ class _AccountTradeState extends State<_AccountTrade> {
                   ),
                   const Text(Strings.everyOrderAppears),
                 ],
+                for (final notice in {for (final o in page.items) ?o.sharingNotice}) SharingNotice(notice),
                 for (final order in page.items)
                   _OrderTile(
                     session: widget.session,

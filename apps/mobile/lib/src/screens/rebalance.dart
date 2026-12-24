@@ -265,6 +265,7 @@ class _RebalanceScreenState extends State<RebalanceScreen> {
       ),
       ValueRow(Strings.notAllocated, Strings.percent(proposal.unallocatedPct)),
       Text('${Strings.asOf} ${Strings.moment(proposal.asOf)}', style: small),
+      SharingNotice(proposal.sharingNotice),
       if (widget.flow.unconfirmed != null) const WarningNote(Strings.noAnswer),
       for (final line in proposal.lines)
         Card(
