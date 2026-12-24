@@ -134,7 +134,7 @@ class ReplayService:
                 unverifiable_reason=outcome.unverifiable_reason,
             ),
             # A replay of figures that are not for sharing is not for sharing either.
-            "sharing_notice": sharing.notice(event.get("payload") for event in events),
+            "sharing_notice": sharing.record_notice(event.get("payload") for event in events),
             "created_at": _stamp(started),
             "finished_at": _stamp(self._clock()),
             "simulated": True,

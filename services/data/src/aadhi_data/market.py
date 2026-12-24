@@ -222,7 +222,12 @@ class MarketService:
                 target = wanted.get(quote.instrument_id)
                 if target is None or quote.data_source is not source:
                     continue  # a feed may only speak for its own instruments and source
-                self._monitor.observe(quote, now=now, open_since=self._open_since(target, now))
+                self._monitor.observe(
+                    quote,
+                    now=now,
+                    open_since=self._open_since(target, now),
+                    tick=target.tick_size,
+                )
             await self._cross_check(source, wanted, now)
 
     async def _cross_check(

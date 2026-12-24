@@ -287,7 +287,7 @@ def evaluate(
     ]
     if restricted:
         candidate["price_sources"] = restricted
-        candidate["sharing_notice"] = sharing.notice([{"price_sources": restricted}])
+        candidate["sharing_notice"] = sharing.record_notice([{"price_sources": restricted}])
     # Through the contract model once, so the stored record is exactly its wire form.
     candidate["candidate_hash"] = "0" * 64
     candidate = models.OpportunityCandidate.model_validate(candidate).to_wire()

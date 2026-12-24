@@ -12,7 +12,8 @@ Checks, in order:
   (The very same quote again is a harmless repeat: dropped without an issue.)
 - ``OUTLIER``       a price or size that is not positive, a timestamp ahead of the clock, or
                     a jump from the last price larger than the limit. A jump that repeats on
-                    the following quotes is accepted as a real move.
+                    the following quotes is accepted as a real move. A move of a price step
+                    or two is never a jump, however cheap the instrument.
 - ``CROSSED_BOOK``  bid at or above ask. Dropped.
 - ``GAP``           the feed went quiet for longer than the limit while the market was open.
                     The quote is accepted; the hole in history is reported.
@@ -55,6 +56,9 @@ class QualityLimits:
     clock_skew: timedelta = timedelta(seconds=2)
     outlier_ratio: Decimal = Decimal("0.20")
     outlier_confirmations: int = 3
+    outlier_ticks: int = 2
+    """A move of this many price steps or fewer is never an outlier. At a price of a few
+    steps, one step is already a large share of the price."""
     disagreement_ratio: Decimal = Decimal("0.01")
     agreement_confirmations: int = 3
 
@@ -108,15 +112,20 @@ class QualityMonitor:
         return list(self._recent)
 
     def observe(
-        self, quote: models.Quote, *, now: datetime, open_since: datetime | None = None
+        self,
+        quote: models.Quote,
+        *,
+        now: datetime,
+        open_since: datetime | None = None,
+        tick: Decimal | None = None,
     ) -> bool:
         """Check one incoming quote. True when it was accepted.
 
         ``open_since`` is when the instrument's market last opened; silence before that is
-        an overnight close, not a gap.
+        an overnight close, not a gap. ``tick`` is the instrument's price step, when known.
         """
         with self._lock:
-            accepted = self._observe(quote, now, open_since)
+            accepted = self._observe(quote, now, open_since, tick)
             disputed = self._states[quote.instrument_id].disputed
         if accepted and self.on_quote is not None:
             # What is published says the same as what is served.
@@ -174,7 +183,13 @@ class QualityMonitor:
             state = self._states.get(instrument_id)
             return state is not None and state.disputed
 
-    def _observe(self, quote: models.Quote, now: datetime, open_since: datetime | None) -> bool:
+    def _observe(
+        self,
+        quote: models.Quote,
+        now: datetime,
+        open_since: datetime | None,
+        tick: Decimal | None = None,
+    ) -> bool:
         limits = self._limits(quote.data_source)
         state = self._states.setdefault(quote.instrument_id, _State())
         previous = state.quote
@@ -207,7 +222,9 @@ class QualityMonitor:
         reference = _mid(previous) if previous is not None else None
         current = _mid(quote)
         if reference is not None and current is not None:
-            if abs(current - reference) > reference * limits.outlier_ratio:
+            moved = abs(current - reference)
+            few_steps = tick is not None and moved <= tick * limits.outlier_ticks
+            if moved > reference * limits.outlier_ratio and not few_steps:
                 confirmed = (
                     state.pending_outlier is not None
                     and abs(current - state.pending_outlier)

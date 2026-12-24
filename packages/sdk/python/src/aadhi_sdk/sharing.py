@@ -1,15 +1,14 @@
-"""Whether a record holds figures that a price provider's terms forbid sharing.
+"""Which figures may not be passed on, and the line that says so.
 
-Some providers let us use their prices but not show them, or anything worked out from them,
-to third parties. The market data service is the authority: it serves a ``price_source``
-(provider, venue, data_source, sharing) with every price, and a record carries it along as
-``price_source`` or ``price_sources``. This module is the one rule that reads a record's
-payloads and words the line every export of such a record must carry, so the Passport,
-replay and evidence all say the same thing.
+Some market data providers allow their prices to be used inside the workspace that receives
+them and forbid showing those prices, or anything worked out from them, to anyone else
+(decision record 0015). The market data service marks such an instrument with data source
+``EXCHANGE_PUBLIC_INTERNAL``; its venue names the provider.
 
-It fails closed. A source is open only when it says so, or is one of the kinds known to be
-ours to share (generated prices and a user's own imported history). Anything else, and
-anything not recognised, is not for sharing.
+A service that records a figure for such an instrument keeps the provider's code with the
+record (``restricted_source``), and every report or export that contains such a figure
+carries ``notice``. The notice is a label: it does not make a figure shareable, and its
+absence says only that no recorded figure came from a restricted provider.
 """
 
 from __future__ import annotations
@@ -18,7 +17,58 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
-__all__ = ["NOT_FOR_SHARING", "OPEN", "OPEN_DATA_SOURCES", "is_restricted", "notice", "providers"]
+__all__ = [
+    "NOT_FOR_SHARING",
+    "OPEN",
+    "OPEN_DATA_SOURCES",
+    "PROVIDER_NAMES",
+    "RESTRICTED_DATA_SOURCES",
+    "is_restricted",
+    "notice",
+    "record_notice",
+    "record_providers",
+    "restricted_source",
+    "sources",
+]
+
+RESTRICTED_DATA_SOURCES: Final = frozenset({"EXCHANGE_PUBLIC_INTERNAL"})
+
+PROVIDER_NAMES: Final = {"COINDCX": "CoinDCX"}
+"""How a provider is written in the notice. A code not listed here is written as it is."""
+
+
+def _line(names: list[str]) -> str:
+    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"Contains figures derived from {listed} prices. Not for sharing."
+
+
+def restricted_source(data_source: str | None, venue: str | None) -> str | None:
+    """The provider's code when the instrument's prices may not be passed on, else None."""
+    if data_source in RESTRICTED_DATA_SOURCES and venue:
+        return venue
+    return None
+
+
+def sources(found: Iterable[str | None]) -> list[str]:
+    """The distinct provider codes among ``found``, in a fixed order."""
+    return sorted({code for code in found if code})
+
+
+def notice(found: Iterable[str | None]) -> str | None:
+    """The line a report or export must carry, or None when nothing in it is restricted."""
+    names = [PROVIDER_NAMES.get(code, code) for code in sources(found)]
+    return _line(names) if names else None
+
+
+# -- signed records ----------------------------------------------------------------------
+#
+# A signed record (a decision's Passport events, a replay of them, VORO's evidence) is not
+# a table with one instrument per row: its figures sit in payloads written by several
+# services. Such a record carries the market data service's own ``price_source`` (provider,
+# venue, data_source, sharing) as ``price_source`` or ``price_sources``, and these functions
+# read every payload for it. They fail closed: a source is open only when it says so, or is
+# generated prices or a user's own imported history. Anything else, and anything not
+# recognised, is not for sharing.
 
 OPEN: Final = "OPEN"
 NOT_FOR_SHARING: Final = "NOT_FOR_SHARING"
@@ -49,6 +99,12 @@ def _walk(value: Any, found: list[str | None]) -> None:
                             name = entry.get("provider")
                             named = isinstance(name, str) and _NAME.fullmatch(name) is not None
                             found.append(name if named else None)
+                    elif isinstance(entry, str):
+                        # A bare provider code, as reports and cost analyses keep it. An
+                        # empty one names nothing.
+                        if entry:
+                            name = PROVIDER_NAMES.get(entry, entry)
+                            found.append(name if _NAME.fullmatch(name) else None)
                     elif entry is not None:
                         # Not a price source we can read: treat it as restricted.
                         found.append(None)
@@ -61,7 +117,7 @@ def _walk(value: Any, found: list[str | None]) -> None:
             _walk(inner, found)
 
 
-def providers(payloads: Iterable[Any]) -> list[str] | None:
+def record_providers(payloads: Iterable[Any]) -> list[str] | None:
     """Names of the providers whose restricted prices these payloads were worked out from.
 
     None when nothing is restricted. An empty list when something is restricted but no
@@ -74,15 +130,9 @@ def providers(payloads: Iterable[Any]) -> list[str] | None:
     return sorted({name for name in found if name is not None})
 
 
-def notice(payloads: Iterable[Any]) -> str | None:
+def record_notice(payloads: Iterable[Any]) -> str | None:
     """The line an export of these payloads must carry, or None when it needs none."""
-    names = providers(payloads)
+    names = record_providers(payloads)
     if names is None:
         return None
-    if not names:
-        who = _UNNAMED
-    elif len(names) == 1:
-        who = names[0]
-    else:
-        who = ", ".join(names[:-1]) + " and " + names[-1]
-    return f"Contains figures derived from {who} prices. Not for sharing."
+    return _line(names or [_UNNAMED])

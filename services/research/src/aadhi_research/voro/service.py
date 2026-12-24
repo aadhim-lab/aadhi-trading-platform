@@ -65,8 +65,7 @@ _REASON_TEXT: Final = {
 
 log = logging.getLogger("aadhi.research.voro")
 Record = dict[str, Any]
-# How a provider is printed, by venue, until the market data service serves the name itself.
-PROVIDER_NAMES: Final = {"COINDCX": "CoinDCX"}
+# Printed when the market data service has no name for a restricted provider.
 UNNAMED_PROVIDER: Final = "exchange"
 
 
@@ -93,7 +92,7 @@ def signal_key(sub: models.OpportunitySubmission) -> str | None:
 def _shown(record: Record) -> Record:
     """The record as it is answered: with the line it must carry when its figures were
     worked out from prices that are not for sharing."""
-    return {**record, "sharing_notice": sharing.notice([record.get("candidate")])}
+    return {**record, "sharing_notice": sharing.record_notice([record.get("candidate")])}
 
 
 def plain_reason(candidate: Record) -> str:
@@ -195,7 +194,7 @@ class VoroService:
         return [
             models.PriceSource.model_validate(
                 {
-                    "provider": PROVIDER_NAMES.get(venue, UNNAMED_PROVIDER),
+                    "provider": sharing.PROVIDER_NAMES.get(venue, UNNAMED_PROVIDER),
                     "venue": venue,
                     "data_source": kind,
                     "sharing": sharing.NOT_FOR_SHARING,

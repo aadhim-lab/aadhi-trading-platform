@@ -62,6 +62,14 @@ product, currency and size band. Currencies are never added together.
 Only NSE and BSE shares and ETFs have a schedule. Anything else imported has
 `cost_source: NONE` and its explicit costs are absent, not zero.
 
+## Figures that may not be passed on
+
+An analysis of an instrument whose price provider forbids passing on its prices (data source
+`EXCHANGE_PUBLIC_INTERNAL`; CoinDCX is the first) carries `price_source` and
+`sharing_notice`: "Contains figures derived from CoinDCX prices. Not for sharing." A summary
+that includes such an analysis carries the same line and lists the providers in
+`price_sources`. The wording comes from `aadhi_sdk.sharing`.
+
 ## Failure behaviour
 
 - A figure that cannot be calculated is absent with a reason (`absences`), and so is

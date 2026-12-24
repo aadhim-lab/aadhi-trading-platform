@@ -65,7 +65,7 @@ def sharing_notice(events: Sequence[Mapping[str, Any]]) -> str | None:
     """The line every copy of this record must carry, when any of its events holds figures
     worked out from prices that their provider forbids sharing. Every event is read,
     superseded ones too, because every event is in the export."""
-    return sharing.notice(event.get("payload") for event in events)
+    return sharing.record_notice(event.get("payload") for event in events)
 
 
 def account_of(events: Sequence[Mapping[str, Any]]) -> str:
