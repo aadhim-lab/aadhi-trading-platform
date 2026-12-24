@@ -20,6 +20,7 @@ import httpx
 from aadhi_contracts import models
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.money import Rounding, divide
+from aadhi_sdk.sharing import RESTRICTED_DATA_SOURCES, restricted_source
 
 __all__ = ["DataServiceMarket", "InstrumentTerms", "Market", "Price"]
 
@@ -35,6 +36,9 @@ class InstrumentTerms:
     venue: str
     symbol: str
     calendar: str | None = None
+    price_source: str | None = None
+    """Code of the provider whose terms forbid passing on this instrument's prices, or
+    anything worked out from them (``aadhi_sdk.sharing``). None when there is none."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +52,8 @@ class Price:
     stale: bool
     synthetic: bool
     absence: models.AbsenceReason | None
+    restricted: bool = False
+    """True when the quote itself says its source may not be passed on."""
 
 
 class Market(Protocol):
@@ -86,8 +92,9 @@ def price_of(quote: models.Quote) -> Price:
         )
         return _absent(quote.instrument_id, reason)
     return Price(
-        quote.instrument_id, value, quote.currency, quote.as_of, quote.stale, synthetic, None
-    )
+        quote.instrument_id, value, quote.currency, quote.as_of, quote.stale, synthetic, None,
+        restricted=quote.data_source.value in RESTRICTED_DATA_SOURCES,
+    )  # fmt: skip
 
 
 class DataServiceMarket:
@@ -131,6 +138,7 @@ class DataServiceMarket:
                 venue=instrument.venue,
                 symbol=instrument.symbol,
                 calendar=instrument.calendar,
+                price_source=restricted_source(instrument.data_source.value, instrument.venue),
             )
             if not instrument.provisional:
                 self._terms[instrument_id] = terms

@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 
 from aadhi_contracts import models, topics
 from aadhi_contracts.base import ContractModel
+from aadhi_sdk import sharing
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import hash_excluding
 from aadhi_sdk.errors import ApiError
@@ -351,8 +352,11 @@ class TcaService:
                     | {"tca_id": new_id("tca"), "subject_id": draft.subject_id,
                        "calculated_at": now, "model_version": MODEL_VERSION}
                 )  # fmt: skip
+                # An analysis with no restricted source has the digest it had before these
+                # two fields existed, so nothing is revised for a field that says nothing.
+                unmarked = () if report.price_source else ("price_source", "sharing_notice")
                 digest = hash_excluding(
-                    report.to_wire(), "tca_id", "calculated_at", "supersedes_tca_id"
+                    report.to_wire(), "tca_id", "calculated_at", "supersedes_tca_id", *unmarked
                 )
                 current = await tx.current_analysis(draft.subject_id)
                 if current is not None and current.digest == digest:
@@ -400,7 +404,7 @@ class TcaService:
             executed_at=t.executed_at, trade_day=_trade_day(t.executed_at, found.venue),
             imported=True, group_key=t.broker_order_id or t.trade_id, supersedes=t.supersedes,
             simulated=envelope.simulated, source_confidence=t.source_confidence,
-            ordinal=t.source_row,
+            ordinal=t.source_row, price_source=found.price_source,
         )  # fmt: skip
         if old is not None and (old.instrument_id, old.trade_day, old.side, old.group_key) == (
             record.instrument_id, record.trade_day, record.side, record.group_key
@@ -442,6 +446,7 @@ class TcaService:
             imported=False, group_key=f.order_id, order_id=f.order_id, fees=fees,
             fee_schedule_version=f.fees.fee_schedule_version,
             simulated=f.simulated or envelope.simulated, source_confidence=confidence,
+            price_source=found.price_source,
         )  # fmt: skip
         await tx.insert_executions([record])
         return [_Unit(f.account_id, order_id=f.order_id)]
@@ -464,6 +469,7 @@ class TcaService:
                 venue=found.venue, asset_class=found.asset_class, currency=found.currency,
                 reference_price=reference,
                 horizon_price=prices.get((order.order_id, "horizon")),
+                price_source=found.price_source,
             )
         )  # fmt: skip
         return [_Unit(order.account_id, order_id=order.order_id)]
@@ -513,6 +519,10 @@ class TcaService:
             simulated = any(f.simulated for f in fills)
             product = "PAPER" if simulated else "ORDER"
             assumptions.append(A_FILLS_ONLY)
+        source = next(
+            (s for s in [record.price_source if record else None, *(f.price_source for f in fills)] if s),
+            None,
+        )  # fmt: skip
         result = implementation_shortfall(
             side=side.value, intended=intended, executed=executed, fill_value=fill_value,
             reference=reference, horizon=horizon, multiplier=multiplier,
@@ -543,6 +553,7 @@ class TcaService:
             "implementation_shortfall": _opt_money(result.total, currency),
             "implementation_shortfall_bps": result.bps,
             "absences": [{"field": name, "reason": reason} for name, reason in result.absences],
+            "price_source": source, "sharing_notice": sharing.notice([source]),
             "simulated": simulated,
         }  # fmt: skip
         cohort = f"{venue} {asset_class} {side.value} {product} {currency} {_size_band(size)}"
@@ -625,6 +636,8 @@ class TcaService:
                 ),
                 "assumptions": assumptions, "implementation_shortfall": None,
                 "implementation_shortfall_bps": None, "absences": absences,
+                "price_source": (source := next((m.price_source for m in members if m.price_source), None)),
+                "sharing_notice": sharing.notice([source]),
                 "simulated": any(m.simulated for m in members),
             }  # fmt: skip
             cohort = f"{first.venue} {first.asset_class} {side.value} {product} {first.currency} {_size_band(turnover)}"  # fmt: skip
@@ -695,6 +708,8 @@ class TcaService:
                 "denominator_policy": DENOMINATOR_POLICY, "orders": len(analyses),
                 "totals": [_total(c, by_currency[c]) for c in sorted(by_currency)],
                 "fee_schedules": [refs[v] for v in sorted(refs)], "notice": NOTICE,
+                "price_sources": sharing.sources(a.report.price_source for a in analyses),
+                "sharing_notice": sharing.notice(a.report.price_source for a in analyses),
                 # With nothing to show there is nothing real to label; say simulated, the
                 # safer of the two.
                 "simulated": any(a.report.simulated for a in analyses) or not analyses,

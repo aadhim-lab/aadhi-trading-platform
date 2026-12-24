@@ -29,6 +29,7 @@ from typing import Any, Final
 
 from aadhi_contracts import models, topics
 from aadhi_contracts.base import ContractModel
+from aadhi_sdk import sharing
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
@@ -328,6 +329,7 @@ class LedgerService:
             source_confidence=t.source_confidence, simulated=envelope.simulated,
             ordinal=t.source_row, supersedes=t.supersedes, broker_trade_id=t.broker_trade_id,
             broker_order_id=t.broker_order_id, import_id=t.import_id, recorded_at=now,
+            price_source=terms[t.instrument_id].price_source,
             **_settlement(terms[t.instrument_id], t.executed_at),
         ), None  # fmt: skip
 
@@ -355,6 +357,7 @@ class LedgerService:
             source_type="FILL", source_event_id=envelope.event_id, source_confidence=confidence,
             simulated=f.simulated, fees=fees, order_id=f.order_id, venue=f.venue,
             natural_key=f"{f.venue}|{f.account_id}|{f.venue_execution_id}", recorded_at=now,
+            price_source=terms[f.instrument_id].price_source,
             **_settlement(terms[f.instrument_id], f.executed_at),
         ), None  # fmt: skip
 
@@ -803,6 +806,7 @@ class LedgerService:
                 trade_count=len(effective),
                 source_confidence=_weakest([r.source_confidence for r in effective]),
                 simulated=simulated,
+                price_source=next((r.price_source for r in effective if r.price_source), None),
                 imported_only=all(r.source_type == "IMPORTED_TRADE" for r in effective),
                 last_trade_at=max(r.executed_at for r in effective), updated_at=now,
                 adjustments=[
@@ -869,6 +873,8 @@ class LedgerService:
             "dividends": _money(record.dividends, cur),
             "unsettled_quantity": unsettled, "settled_quantity": record.quantity - unsettled,
             "next_settlement_at": min((p.settles_at for p in pending), default=None),
+            "price_source": record.price_source,
+            "sharing_notice": sharing.notice([record.price_source]),
             "adjustments": [
                 {
                     "corporate_action_id": a.corporate_action_id, "type": a.type,
@@ -914,8 +920,27 @@ class LedgerService:
         prices = (
             await self._market.prices(open_ids, authorization=authorization) if open_ids else {}
         )
+        # A position booked before price sources were kept is marked from what the quote
+        # says about itself, so a current value never goes out without its line.
+        unmarked = {
+            r.instrument_id
+            for r in records
+            if r.price_source is None
+            and (price := prices.get(r.instrument_id)) is not None
+            and price.restricted
+        }
+        terms = await self._market.terms(unmarked, authorization=authorization) if unmarked else {}
         now = self._clock()
-        return [self._position(r, prices.get(r.instrument_id), now) for r in records]
+        return [
+            self._position(
+                r.model_copy(update={"price_source": terms[r.instrument_id].price_source})
+                if r.instrument_id in terms
+                else r,
+                prices.get(r.instrument_id),
+                now,
+            )
+            for r in records
+        ]
 
     async def positions(
         self, principal: Principal, account_id: str, *, cursor: str | None, limit: int,
@@ -1063,6 +1088,8 @@ class LedgerService:
                 "positions_cost": _money(cost, base), "net_pnl": _money(net, base),
                 "open_positions": open_count,
                 "cash_settlement": cash_settlement,
+                "price_sources": sharing.sources(p.price_source for p in positions),
+                "sharing_notice": sharing.notice(p.price_source for p in positions),
                 "fx_rates": [
                     {
                         "from_currency": currency, "to_currency": base, "rate": rate.rate,
@@ -1522,6 +1549,11 @@ class LedgerService:
                 entries = await tx.all_entries(account_id)
                 build = reports.journal_table if kind == "JOURNAL" else reports.entries_table
                 table = build(entries, start, end)
+            # What must not be passed on: every row about an instrument whose prices come
+            # from a provider that forbids it.
+            restricted = reports.price_sources(
+                table, {t.instrument_id: t.price_source for t in trades if t.price_source}
+            )
             now = self._clock()
             # A paper account's opening balance is simulated too, before its first trade.
             # An account the ledger knows nothing about is labelled as in get_portfolio.
@@ -1536,7 +1568,8 @@ class LedgerService:
                     "schema": f"aadhi.report.{kind.lower()}/v{reports.SCHEMA_VERSION}",
                     "status": "READY", "download_url": f"/v1/reports/{report_id}/content",
                     "expires_at": now + self._report_lifetime, "created_at": now,
-                    "simulated": simulated,
+                    "price_sources": restricted,
+                    "sharing_notice": sharing.notice(restricted), "simulated": simulated,
                 }
             )  # fmt: skip
             content = reports.render(report, table, cost_basis_method=method, simulated=simulated)
