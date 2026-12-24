@@ -33,6 +33,8 @@ async def walk(ws: Workspace) -> None:
     )
     ws.own(replayed["replay_id"])
     await p.call("getReplay", who, replay_id=replayed["replay_id"])
+    report = await p.call("downloadReplayReport", who, replay_id=replayed["replay_id"])
+    assert b"HYPOTHETICAL" in report.content and b"ACTUAL" in report.content
 
 
 WALK = Walk(

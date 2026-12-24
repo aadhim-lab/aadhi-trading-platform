@@ -17,6 +17,18 @@ paths:
       parameters: [{ name: replay_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Replay., content: { application/json: { schema: { $ref: '#/components/schemas/ScenarioJob' } } } }
+  /v1/replays/{replay_id}/report:
+    get:
+      operationId: downloadReplayReport
+      summary: 'Download a finished replay as CSV: one row per result, each row saying whether it is expected, actual or hypothetical.'
+      x-phase: beta
+      x-req: [V3-27.13]
+      parameters: [{ name: replay_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200':
+          description: 'The report. Every row names its kind and its label and says it is simulated.'
+          content:
+            text/csv: { schema: { type: string } }
 components:
   schemas:
     ReplayType:
@@ -50,8 +62,71 @@ components:
         differences: { type: array, items: { type: string }, description: Names of the recorded values the replay did not reproduce. Empty when it matched. }
         detail: { type: string, description: Plain statement of what the replay found. }
         hypothetical_outcome: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Counterfactual estimate. Never a realised result or a missed loss. }
+        results: { $ref: '#/components/schemas/ReplayResults' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        simulated: { type: boolean }
+    ReplayResults:
+      type: object
+      description: 'The three things a replay can show, always kept apart (Version 3.0 section 27.3): what the decision expected, what actually happened, and what the replay worked out. A figure is only ever in one of them.'
+      required: [expected, actual, hypothetical]
+      additionalProperties: false
+      properties:
+        expected: { $ref: '#/components/schemas/ReplayExpectedResult' }
+        actual: { $ref: '#/components/schemas/ReplayActualResult' }
+        hypothetical: { $ref: '#/components/schemas/ReplayHypotheticalResult' }
+    ReplayExpectedResult:
+      type: object
+      description: 'What the signed record says the decision expected when it was made. A forecast, never a result.'
+      x-carries-results: true
+      required: [kind, label, available, absence_reason, decision_code, gross_edge, net_edge, conservative_net_edge, statement, simulated]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [EXPECTED] }
+        label: { type: string, description: The fixed words to show beside every figure of this result. }
+        available: { type: boolean }
+        absence_reason: { allOf: [{ $ref: '#/components/schemas/AbsenceReason' }], nullable: true, description: Set when the record cannot be relied on or holds no forecast. }
+        decision_code: { allOf: [{ $ref: '#/components/schemas/DecisionCode' }], nullable: true }
+        gross_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        net_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'Forecast gain after all estimated costs, as recorded.' }
+        conservative_net_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        statement: { type: string }
+        simulated: { type: boolean }
+    ReplayActualResult:
+      type: object
+      description: 'What the signed record says happened after the decision: orders, fills and whether the books were reconciled. It holds no amount of money; the money result is in the reconciled books that outcome_ref names. A replay never adds to it.'
+      x-carries-results: true
+      required: [kind, label, available, absence_reason, order_refs, order_state, fill_refs, reconciliation_status, outcome_ref, statement, simulated]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [ACTUAL] }
+        label: { type: string, description: The fixed words to show beside every fact of this result. }
+        available: { type: boolean, description: False when the record cannot be relied on. }
+        absence_reason: { allOf: [{ $ref: '#/components/schemas/AbsenceReason' }], nullable: true }
+        order_refs: { type: array, items: { type: string } }
+        order_state: { type: string, nullable: true, description: The last recorded state of the last order. Null when no order is recorded. }
+        fill_refs: { type: array, items: { type: string } }
+        reconciliation_status: { type: string, nullable: true, enum: [RECONCILED, EXCEPTION, null], description: Null until the books have been compared. }
+        outcome_ref: { type: string, nullable: true }
+        statement: { type: string }
+        simulated: { type: boolean }
+    ReplayHypotheticalResult:
+      type: object
+      description: 'What the replay worked out. It did not happen: nothing was traded on it, and it is never a realised result, a missed gain or an avoided loss.'
+      x-carries-results: true
+      required: [kind, label, basis, available, absence_reason, decision_code, gross_edge, net_edge, conservative_net_edge, statement, simulated]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [HYPOTHETICAL] }
+        label: { type: string, description: The fixed words to show beside every figure of this result. }
+        basis: { type: string, enum: [RERUN_OF_RECORDED_INPUTS, COUNTERFACTUAL], description: 'RERUN_OF_RECORDED_INPUTS: the recorded rules run again on the recorded inputs. COUNTERFACTUAL: an alternative, in a later phase.' }
+        available: { type: boolean }
+        absence_reason: { allOf: [{ $ref: '#/components/schemas/AbsenceReason' }], nullable: true, description: Set when the decision could not be re-run. It is never a guess. }
+        decision_code: { allOf: [{ $ref: '#/components/schemas/DecisionCode' }], nullable: true }
+        gross_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        net_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        conservative_net_edge: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        statement: { type: string }
         simulated: { type: boolean }
 x-events:
   replay.completed/v1:
