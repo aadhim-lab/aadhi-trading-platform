@@ -96,13 +96,24 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   statement. When a case closes, the same case (same `case_id`, status RESOLVED) is
   published on `reconcile.resolved/v1`, so that a service that blocked on it can let go.
   Blocking new exposure on an account with an open case is the risk service's decision.
+- **Currency conversion** (`fx.py`, V3-12.04): the platform has no licensed currency feed,
+  so a person with the account records rates into its base currency (`POST
+  /v1/accounts/{id}/fx-rates`), each marked SIMULATED or USER_PROVIDED. The portfolio then
+  converts by stated formulas: each closure's profit or loss and each trade's fees at the
+  rate in force when the trade executed; unrealized P&L, market value, cost and cash at the
+  newest rate. The rate in force is the latest `as_of` not after the time. Products are
+  exact, nothing is rounded. Without a rate nothing is converted: the currency is left
+  out, named in `absences`, and `valuation_complete` is false. `fx_rates` shows the rates
+  used and marks one older than four days stale. The gain or loss from holding a balance
+  in another currency while the rate moves is not in realized or unrealized P&L; it shows
+  only in equity. Positions and reports stay in their own currency.
 - **Events in**: `POST /internal/v1/ledger/events` (`applyLedgerEvents`), from the service
   that owns each topic.
 - **Storage** (`pg.py`, `migrations/`): PostgreSQL with forced row-level security,
   append-only triggers on trades and entries, and a balance check at commit. `store.py`
   has the in-memory store used in development.
 
-Not built yet: exchange holidays in settlement dates, the optional same-day (T+0) equity cycle, mergers and other corporate actions, currency conversion, deposits and
+Not built yet: exchange holidays in settlement dates, the optional same-day (T+0) equity cycle, mergers and other corporate actions, a currency rate feed, deposits and
 withdrawals beyond the paper opening balance, reading a real broker's statement file,
 PDF reports, publishing the outbox to the bus.
 

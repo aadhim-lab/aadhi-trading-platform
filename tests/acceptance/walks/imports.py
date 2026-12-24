@@ -64,6 +64,15 @@ async def walk(ws: Workspace) -> None:
     ws.own(finding["statement_reconciliation_id"])
     await p.call("listStatementReconciliations", who, account_id=ws.imported)
     await p.call("listExternalActivity", who, account_id=ws.imported)
+    kept = await p.call(
+        "recordFxRate", who, account_id=ws.imported,
+        json={
+            "from_currency": "USDT", "rate": "83", "as_of": "2020-01-01T00:00:00Z",
+            "origin": "SIMULATED",
+        },
+    )  # fmt: skip
+    ws.own(kept["fx_rate_id"])
+    await p.call("listFxRates", who, account_id=ws.imported)
     await p.call(
         "getStatementReconciliation", who, account_id=ws.imported,
         statement_reconciliation_id=finding["statement_reconciliation_id"],
@@ -115,5 +124,6 @@ WALK = Walk(
         "listSettlements",
         "listStatementReconciliations",
         "listExternalActivity",
+        "listFxRates",
     },
 )
