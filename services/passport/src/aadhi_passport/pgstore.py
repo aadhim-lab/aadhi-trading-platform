@@ -12,9 +12,9 @@ transaction is rolled back and no signed event exists.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Final
 
 import psycopg
 from aadhi_sdk.db import Connection, Database
@@ -28,9 +28,16 @@ from aadhi_passport.store import (
     SigningKeyNotActive,
     StoredExport,
     StoreUnavailable,
+    build_in_order,
 )
 
 __all__ = ["PostgresPassportStore"]
+
+
+_CHAIN: Final = (
+    "SELECT event FROM passport.passport_events "
+    "WHERE tenant_id = %s AND decision_id = %s ORDER BY sequence"
+)
 
 
 def _text(value: Any) -> str:
@@ -79,13 +86,7 @@ class PostgresPassportStore:
 
     @staticmethod
     async def _chain(conn: Connection, tenant_id: str, decision_id: str) -> list[Event]:
-        rows = await (
-            await conn.execute(
-                "SELECT event FROM passport.passport_events "
-                "WHERE tenant_id = %s AND decision_id = %s ORDER BY sequence",
-                [tenant_id, decision_id],
-            )
-        ).fetchall()
+        rows = await (await conn.execute(_CHAIN, [tenant_id, decision_id])).fetchall()
         return [json.loads(row["event"]) for row in rows]
 
     async def events(self, tenant_id: str, decision_id: str) -> list[Event]:
@@ -93,111 +94,123 @@ class PostgresPassportStore:
             async with self._db.tenant(tenant_id) as conn:
                 return await self._chain(conn, tenant_id, decision_id)
 
-    async def append(
+    async def append_all(
         self,
         tenant_id: str,
         decision_id: str,
         *,
         idempotency_key: str,
         request_hash: str,
-        build: BuildEvent,
-    ) -> Event:
+        builds: Sequence[BuildEvent],
+    ) -> list[Event]:
+        # The statements go to the database in two groups, each answered at once. A trading
+        # decision waits for several of these records, and going back and forth for every
+        # statement took most of the time. Inside a group they still run one after the other.
         with _store_errors():
             async with self._db.tenant(tenant_id) as conn:
-                # Take the decision's lock. Every other writer to this decision waits here,
-                # so the chain read below is the chain this event is appended to.
-                await conn.execute(
-                    "INSERT INTO passport.decision_heads (tenant_id, decision_id, next_sequence) "
-                    "VALUES (%s, %s, 0) ON CONFLICT DO NOTHING",
-                    [tenant_id, decision_id],
-                )
-                head = await (
-                    await conn.execute(
-                        "SELECT next_sequence FROM passport.decision_heads "
-                        "WHERE tenant_id = %s AND decision_id = %s FOR UPDATE",
+                async with conn.pipeline():
+                    # Take the decision's lock, making its row if it is new. Every other
+                    # writer to this decision waits here, so the chain read below is the
+                    # chain these events are appended to.
+                    locked = await conn.execute(
+                        "INSERT INTO passport.decision_heads AS h "
+                        "(tenant_id, decision_id, next_sequence) VALUES (%s, %s, 0) "
+                        "ON CONFLICT (tenant_id, decision_id) "
+                        "DO UPDATE SET next_sequence = h.next_sequence RETURNING next_sequence",
                         [tenant_id, decision_id],
                     )
-                ).fetchone()
-                seen = await (
-                    await conn.execute(
+                    # The request is remembered with its last event.
+                    earlier = await conn.execute(
                         "SELECT r.request_hash, e.event FROM passport.append_requests r "
-                        "JOIN passport.passport_events e USING (tenant_id, decision_id, sequence) "
-                        "WHERE r.tenant_id = %s AND r.idempotency_key = %s",
-                        [tenant_id, idempotency_key],
+                        "JOIN passport.passport_events e ON e.tenant_id = r.tenant_id "
+                        "AND e.decision_id = r.decision_id "
+                        "AND e.sequence > r.sequence - %s AND e.sequence <= r.sequence "
+                        "WHERE r.tenant_id = %s AND r.idempotency_key = %s ORDER BY e.sequence",
+                        [len(builds), tenant_id, idempotency_key],
                     )
-                ).fetchone()
-                if seen is not None:
-                    if seen["request_hash"] != request_hash:
+                    stored = await conn.execute(_CHAIN, [tenant_id, decision_id])
+                    head = await locked.fetchone()
+                    seen = await earlier.fetchall()
+                    chain = [json.loads(row["event"]) for row in await stored.fetchall()]
+                if seen:
+                    if seen[0]["request_hash"] != request_hash:
                         raise IdempotencyMismatch
-                    stored: Event = json.loads(seen["event"])
-                    return stored
-
-                chain = await self._chain(conn, tenant_id, decision_id)
+                    return [json.loads(row["event"]) for row in seen]
                 if head is None or head["next_sequence"] != len(chain):
                     raise StoreUnavailable("the decision's head does not match its events")
-                event, envelope = build(tuple(chain))
-                sequence = event["sequence"]
-                if sequence != len(chain):
-                    raise RuntimeError("an event must take the next sequence number")
-                await self._require_active_key(conn, event["signing_key_id"])
 
-                await conn.execute(
-                    "INSERT INTO passport.passport_events (tenant_id, decision_id, sequence, "
-                    "event_type, event_time, knowledge_time, event_hash, previous_hash, "
-                    "signing_key_id, event) "
-                    "VALUES (%s, %s, %s, %s, %s::timestamptz, %s::timestamptz, %s, %s, %s, %s)",
-                    [
-                        tenant_id,
-                        decision_id,
-                        sequence,
-                        event["event_type"],
-                        event["event_time"],
-                        event["knowledge_time"],
-                        event["event_hash"],
-                        event["previous_hash"],
-                        event["signing_key_id"],
-                        _text(event),
-                    ],
-                )
-                await conn.execute(
-                    "UPDATE passport.decision_heads SET next_sequence = %s, head_hash = %s "
-                    "WHERE tenant_id = %s AND decision_id = %s",
-                    [sequence + 1, event["event_hash"], tenant_id, decision_id],
-                )
-                try:
-                    async with conn.transaction():
+                built = build_in_order(chain, builds)
+                events = [event for event, _ in built]
+                last = events[-1]
+                async with conn.pipeline():
+                    keys = [
+                        await self._hold_key(conn, key_id)
+                        for key_id in sorted({event["signing_key_id"] for event in events})
+                    ]
+                    for event in events:
                         await conn.execute(
-                            "INSERT INTO passport.append_requests "
-                            "(tenant_id, idempotency_key, request_hash, decision_id, sequence) "
-                            "VALUES (%s, %s, %s, %s, %s)",
-                            [tenant_id, idempotency_key, request_hash, decision_id, sequence],
+                            "INSERT INTO passport.passport_events (tenant_id, decision_id, "
+                            "sequence, event_type, event_time, knowledge_time, event_hash, "
+                            "previous_hash, signing_key_id, event) "
+                            "VALUES (%s, %s, %s, %s, %s::timestamptz, %s::timestamptz, %s, %s, "
+                            "%s, %s)",
+                            [
+                                tenant_id,
+                                decision_id,
+                                event["sequence"],
+                                event["event_type"],
+                                event["event_time"],
+                                event["knowledge_time"],
+                                event["event_hash"],
+                                event["previous_hash"],
+                                event["signing_key_id"],
+                                _text(event),
+                            ],
                         )
-                except pg_errors.UniqueViolation:
+                    await conn.execute(
+                        "UPDATE passport.decision_heads SET next_sequence = %s, head_hash = %s "
+                        "WHERE tenant_id = %s AND decision_id = %s",
+                        [last["sequence"] + 1, last["event_hash"], tenant_id, decision_id],
+                    )
+                    kept = await conn.execute(
+                        "INSERT INTO passport.append_requests "
+                        "(tenant_id, idempotency_key, request_hash, decision_id, sequence) "
+                        "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                        [tenant_id, idempotency_key, request_hash, decision_id, last["sequence"]],
+                    )
+                    for event, envelope in built:
+                        await conn.execute(
+                            "INSERT INTO passport.outbox "
+                            "(tenant_id, decision_id, sequence, envelope) VALUES (%s, %s, %s, %s)",
+                            [tenant_id, decision_id, event["sequence"], _text(envelope)],
+                        )
+                for key in keys:
+                    await self._require_active(key)
+                if kept.rowcount != 1:
                     # The key was used at the same moment for another decision, which is a
                     # different request. Nothing of this one is kept.
-                    raise IdempotencyMismatch from None
-                await conn.execute(
-                    "INSERT INTO passport.outbox (tenant_id, decision_id, sequence, envelope) "
-                    "VALUES (%s, %s, %s, %s)",
-                    [tenant_id, decision_id, sequence, _text(envelope)],
-                )
-                return event
+                    raise IdempotencyMismatch
+                return events
 
     @staticmethod
-    async def _require_active_key(conn: Any, key_id: str) -> None:
-        """Refuse to keep an event signed with a key the stored history has ended.
+    async def _hold_key(conn: Connection, key_id: str) -> Any:
+        """Read the signing key's state, so that no event is kept that was signed with a key
+        the stored history has ended (``_require_active``).
 
         The row stays share-locked until this transaction ends, so a rotation that retires
         the key waits for this event and sets the key's end after it. A key the history
         does not list (a store used without the service's start-up) is not checked.
         """
-        row = await (
-            await conn.execute(
-                "SELECT status FROM passport.signing_keys WHERE key_id = %s FOR SHARE", [key_id]
-            )
-        ).fetchone()
+        return await conn.execute(
+            "SELECT key_id, status FROM passport.signing_keys WHERE key_id = %s FOR SHARE",
+            [key_id],
+        )
+
+    @staticmethod
+    async def _require_active(found: Any) -> None:
+        row = await found.fetchone()
         if row is not None and row["status"] != "ACTIVE":
-            raise SigningKeyNotActive(f"signing key {key_id} is {row['status']}")
+            raise SigningKeyNotActive(f"signing key {row['key_id']} is {row['status']}")
 
     async def signing_key_usable(self, key_id: str) -> bool:
         """False once the stored key history has retired or revoked the key."""

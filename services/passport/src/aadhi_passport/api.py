@@ -43,6 +43,17 @@ def build_router(service: PassportService) -> APIRouter:
         return JSONResponse(event, status_code=201)
 
     @router.post(
+        "/internal/v1/passport/event-batches",
+        status_code=201,
+        responses={201: {"model": models.PassportEventBatch}},
+    )
+    async def append_passport_event_batch(
+        body: models.PassportEventBatchAppend, request: Request, principal: CurrentPrincipal
+    ) -> JSONResponse:
+        batch = await service.append_batch(principal, body, request.headers["idempotency-key"])
+        return JSONResponse(batch, status_code=201)
+
+    @router.post(
         "/internal/v1/passport/model-changes",
         status_code=201,
         responses={201: {"model": models.ModelChangeRecordEvent}},

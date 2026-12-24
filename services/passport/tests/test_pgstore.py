@@ -70,9 +70,10 @@ async def store(database: testing.TestDatabase) -> AsyncIterator[PostgresPasspor
 async def add(
     store: PostgresPassportStore, tenant: str, decision: str, key: str, label: str = "e"
 ) -> dict[str, Any]:
-    return await store.append(
-        tenant, decision, idempotency_key=key, request_hash=_digest(key), build=builder(decision, label)
+    [event] = await store.append_all(
+        tenant, decision, idempotency_key=key, request_hash=_digest(key), builds=[builder(decision, label)]
     )  # fmt: skip
+    return event
 
 
 async def test_forty_writers_to_one_decision_each_get_their_own_place(
@@ -103,16 +104,50 @@ async def test_a_repeated_request_returns_the_first_event_and_writes_nothing(
     assert len(await store.outbox(tenant)) == 1
 
     with pytest.raises(IdempotencyMismatch):
-        await store.append(
+        await store.append_all(
             tenant, decision, idempotency_key="same-key-0001", request_hash=_digest("other"),
-            build=builder(decision),
+            builds=[builder(decision)],
         )  # fmt: skip
     with pytest.raises(IdempotencyMismatch):
-        await store.append(
+        await store.append_all(
             tenant, new_id("decision"), idempotency_key="same-key-0001",
-            request_hash=_digest("other"), build=builder(decision),
+            request_hash=_digest("other"), builds=[builder(decision)],
         )  # fmt: skip
     assert len(await store.events(tenant, decision)) == 1
+
+
+async def test_events_sent_together_are_all_kept_or_none(store: PostgresPassportStore) -> None:
+    tenant, decision = new_id("tenant"), new_id("decision")
+    await add(store, tenant, decision, "before-0001")
+
+    async def pair(second: Any) -> list[dict[str, Any]]:
+        return await store.append_all(
+            tenant, decision, idempotency_key="pair-key-0001", request_hash=_digest("pair"),
+            builds=[builder(decision, "one"), second],
+        )  # fmt: skip
+
+    def malformed(chain: Sequence[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+        event, envelope = builder(decision)(chain)
+        return event | {"event_hash": "not-a-hash"}, envelope
+
+    def failing(chain: Sequence[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+        raise RuntimeError("the signer failed")
+
+    with pytest.raises(StoreUnavailable):
+        await pair(malformed)
+    with pytest.raises(RuntimeError):
+        await pair(failing)
+    assert len(await store.events(tenant, decision)) == len(await store.outbox(tenant)) == 1
+
+    written = await pair(builder(decision, "two"))
+    chain = await store.events(tenant, decision)
+    assert chain[1:] == written and [e["sequence"] for e in chain] == [0, 1, 2]
+    assert all(b["previous_hash"] == a["event_hash"] for a, b in itertools.pairwise(chain))
+    await add(store, tenant, decision, "after-0001")
+    # The same request again, all at once and after a later event, gives the same two.
+    again = await asyncio.gather(*(pair(builder(decision, "again")) for _ in range(6)))
+    assert all(events == written for events in again)
+    assert len(await store.outbox(tenant)) == 4
 
 
 async def test_one_key_sent_at_once_stores_one_event(store: PostgresPassportStore) -> None:
@@ -140,8 +175,8 @@ async def test_a_failure_while_signing_leaves_nothing_behind(
         raise RuntimeError("the signer failed")
 
     with pytest.raises(RuntimeError):
-        await store.append(
-            tenant, decision, idempotency_key="failing-key-0001", request_hash="h", build=failing
+        await store.append_all(
+            tenant, decision, idempotency_key="failing-key-0001", request_hash="h", builds=[failing]
         )
     assert await store.events(tenant, decision) == []
     with psycopg.connect(database.admin_dsn) as conn:
@@ -164,8 +199,8 @@ async def test_an_event_the_database_refuses_is_reported_and_not_kept(
         return event, envelope
 
     with pytest.raises(StoreUnavailable):
-        await store.append(
-            tenant, decision, idempotency_key="malformed-0001", request_hash="h", build=malformed
+        await store.append_all(
+            tenant, decision, idempotency_key="malformed-0001", request_hash="h", builds=[malformed]
         )
     assert await store.events(tenant, decision) == []
     assert await store.outbox(tenant) == []
@@ -340,7 +375,9 @@ async def test_the_stand_in_store_refuses_everything() -> None:
     with pytest.raises(StoreUnavailable):
         await stand_in.events("t", "d")
     with pytest.raises(StoreUnavailable):
-        await stand_in.append("t", "d", idempotency_key="k", request_hash="h", build=builder("d"))
+        await stand_in.append_all(
+            "t", "d", idempotency_key="k", request_hash="h", builds=[builder("d")]
+        )
 
 
 def test_a_nul_character_in_an_id_is_the_callers_mistake_not_a_store_fault(

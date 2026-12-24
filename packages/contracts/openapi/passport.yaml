@@ -83,6 +83,20 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PassportEventAppend' } } } }
       responses:
         '201': { description: Signed and stored., content: { application/json: { schema: { $ref: '#/components/schemas/PassportEvent' } } } }
+  /internal/v1/passport/event-batches:
+    post:
+      operationId: appendPassportEventBatch
+      summary: Sign and append several events of one decision in one step. Service callers only; the tenant comes from the token.
+      description: >-
+        The events are chained in the order given, each checked and signed exactly as when it is sent
+        alone, and all are stored or none. The risk service records its decision and the final decision
+        that follows from it this way, so that no decision is left with only the first of the two.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-27.01, V3-27.10]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PassportEventBatchAppend' } } } }
+      responses:
+        '201': { description: All signed and stored., content: { application/json: { schema: { $ref: '#/components/schemas/PassportEventBatch' } } } }
   /internal/v1/passport/model-changes:
     post:
       operationId: appendModelChangeRecord
@@ -163,6 +177,18 @@ components:
         event_time: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When it happened at the source. May not be later than the time the Passport service receives it. }
         payload: { type: object, additionalProperties: true }
         supersedes_sequence: { type: integer, minimum: 0, nullable: true, description: Required for CORRECTION and refused for every other type. }
+    PassportEventBatchAppend:
+      type: object
+      required: [events]
+      additionalProperties: false
+      properties:
+        events: { type: array, minItems: 1, maxItems: 10, items: { $ref: '#/components/schemas/PassportEventAppend' }, description: Events of one decision in their order. Events of different decisions are refused. }
+    PassportEventBatch:
+      type: object
+      required: [events, simulated]
+      properties:
+        events: { type: array, items: { $ref: '#/components/schemas/PassportEvent' } }
+        simulated: { type: boolean }
     PassportEligibilityPayload:
       type: object
       required: [eligibility_status, reason_codes]

@@ -35,13 +35,21 @@ async def walk(ws: Workspace) -> None:
     await p.call("getReplay", who, replay_id=replayed["replay_id"])
     report = await p.call("downloadReplayReport", who, replay_id=replayed["replay_id"])
     assert b"HYPOTHETICAL" in report.content and b"ACTUAL" in report.content
+    # An idea that is dropped at once: both events are recorded in one step.
+    first = ws.candidate(await ws.intent())
+    first["payload"]["strategy_version"] = "dropped-idea@1"
+    dropped = {"decision_code": "NO_TRADE", "reason_codes": ["COST_EXCEEDS_EDGE"]}
+    last = {**first, "event_type": "DECISION_MADE", "payload": dropped}
+    both = await p.call("appendPassportEventBatch", research, json={"events": [first, last]})
+    assert [e["event_type"] for e in both["events"]] == ["CANDIDATE_ADMITTED", "DECISION_MADE"]
+    ws.own(first["decision_id"])
 
 
 WALK = Walk(
     order=60,
     run=walk,
     everyone={"listOpportunities", "verifyPassportManifest"},
-    keeps_own_copy={"submitOpportunity", "appendPassportEvent"},
-    carries_tenant={"appendPassportEvent"},
+    keeps_own_copy={"submitOpportunity", "appendPassportEvent", "appendPassportEventBatch"},
+    carries_tenant={"appendPassportEvent", "appendPassportEventBatch"},
     stateless={"verifyPassportManifest"},
 )

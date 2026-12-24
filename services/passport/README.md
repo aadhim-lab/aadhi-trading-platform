@@ -24,6 +24,10 @@ Trade Decision Passport: hash-chained signed events, verification and export.
   placed by hand (strategy version `manual-order@<n>`, with no model, signal, edge or
   confidence); the ledger
   reconciliation. The tenant comes from the token.
+- **Signs several at once.** `POST /internal/v1/passport/event-batches` takes up to ten events
+  of one decision, each under the same checks, and stores all of them or none. The risk
+  service sends its decision and the final decision together, so neither stands alone and an
+  order waits for one answer.
 - **Refuses.** It will not sign a live-mode candidate, a float, an event dated in the
   future, an approval without a current risk approval, an approval over an expired candidate
   or attestation, an order event before an approval, or anything after a final decision. A
