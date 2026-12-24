@@ -10,8 +10,8 @@
 # It builds every image, puts them in a registry on this machine, and then does what the
 # owner does on the server, with the same scripts: deploy (secrets, database, migrations,
 # every service ready), open the site and the API, create a workspace, back up, restore the
-# backup, deploy the next release, roll back, and recover from a lost database. Building an image does not show that it
-# starts; this does.
+# backup, deploy the next release, roll back, recover from a lost database, and move to a
+# second machine. Building an image does not show that it starts; this does.
 #
 # With STACK_RESULTS=<file> it writes what it proved as test results for the evidence report
 # (docs/adr/0011-acceptance-evidence.md). It writes them only when everything worked.
@@ -49,6 +49,7 @@ on_exit() {
     say "The check failed. State of every container, and the end of the logs:"
     export AADHI_DOMAIN="$DOMAIN" AADHI_ACME_EMAIL="ops@example.com"
     compose ps -a || true
+    [ ! -e "$WORK/move.log" ] || cat "$WORK/move.log"
     say "Who listens on the ports of the site:"
     ss -Hltnup '( sport = :80 or sport = :443 )' || true
     compose logs --no-color --tail 40 || true
@@ -272,8 +273,153 @@ say "Back from a lost database in $took seconds."
 [ "$took" -le 3600 ] || die "the recovery took longer than the 60 minutes allowed"
 proven "[AT-10.04] [V3-17.10] [V3-16.04] a backup was restored and a lost database came back, nothing missing, within 60 minutes; a change was safe within 5 (small database, pipeline machine)"
 
+say "A SECOND MACHINE"
+# With its own disk and its own Docker. The two reach each other over SSH only.
+docker builder prune -af >/dev/null # the second machine needs the room
+docker build -q -t stack-check-second "$SOURCE/platform/ci/second-server" >/dev/null
+mkdir -p "$WORK/raw/$first/platform"
+cp -r "$SOURCE/platform/offsite" "$WORK/raw/$first/platform/"
+docker run -d --privileged --name second-server --add-host old-server:host-gateway \
+  -e AADHI_REGISTRY -v "$ORIGIN:/srv/origin:ro" -v "$WORK/raw:/srv/raw:ro" stack-check-second \
+  dockerd --host=unix:///var/run/docker.sock >/dev/null
+second() { docker exec -i second-server "$@"; }
+for _ in $(seq 1 60); do ! second docker info >/dev/null 2>&1 || break; sleep 1; done
+second install -m 0755 /dev/stdin /usr/local/bin/age < "$(command -v age)"
+second install -m 0755 /dev/stdin /usr/local/bin/age-keygen < "$(command -v age-keygen)"
+# Both machines fetch their images from the registry of this check, under the same name.
+relay="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' second-server)"
+docker run -d --name stack-check-relay --network host --entrypoint socat stack-check-second \
+  "TCP-LISTEN:5001,bind=$relay,fork,reuseaddr" TCP:127.0.0.1:5000 >/dev/null
+docker exec -d second-server socat TCP-LISTEN:5000,bind=127.0.0.1,fork,reuseaddr TCP:old-server:5001
+second bash -s <<PREPARE
+set -euo pipefail
+install -d -m 0750 $AADHI_ETC
+install -d -m 0711 $AADHI_ETC/secrets
+install -d -m 0755 $AADHI_ETC/alertmanager $AADHI_STATE $AADHI_STATE/metrics $AADHI_STATE/prometheus-targets
+date -u > $AADHI_STATE/bootstrapped
+git config --global --add safe.directory '*'
+git clone -q /srv/origin $AADHI_REPO
+PREPARE
+
+say "THE NIGHTLY COPY ON ANOTHER SERVER"
+# What the owner does: start it here, paste two lines there, bring the code back.
+second install -d -m 0755 /run/sshd
+second /usr/sbin/sshd -p 2222 -o PermitRootLogin=no -o PasswordAuthentication=no
+others="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' second-server)"
+offsite="$AADHI_REPO/platform/offsite/copy-offsite.sh"
+mkfifo "$WORK/code"
+AADHI_RAW="file:///srv/raw" "$offsite" setup "$others:2222" < "$WORK/code" > "$WORK/offsite.log" &
+setting_up=$!
+exec 4> "$WORK/code"
+for _ in $(seq 1 30); do ! grep -q "^Then paste" "$WORK/offsite.log" || break; sleep 1; done
+grep -E "^(curl|bash) " "$WORK/offsite.log" > "$WORK/paste" || die "it did not say what to paste"
+second bash -e < "$WORK/paste" | tee /dev/stderr | tail -n 1 >&4
+wait "$setting_up" || { cat "$WORK/offsite.log"; die "the second location was not set up"; }
+exec 4>&-
+"$offsite"
+stored="$(second sh -c 'ls /var/lib/aadhi-copies/copies/*.tar')"
+newest="$(find /var/backups/aadhi -maxdepth 1 -name '20*Z' | sort | tail -n 1)"
+second cat "$stored" | tar -xf - -C "$WORK"
+diff -r "$newest" "$WORK/$(basename "$newest")" || die "the copy is not the backup"
+"$AADHI_REPO/platform/backup/restore-test.sh" "$WORK/$(basename "$newest")"
+"$offsite" | grep -q "made already" || die "a second copy was sent the same night"
+# The key opens nothing but that one script: no shell, no files, no tunnel.
+as_sender() {
+  timeout 20 "$@" -o BatchMode=yes -o UserKnownHostsFile="$AADHI_ETC/offsite/known_hosts" -i "$AADHI_ETC/offsite/ssh"
+}
+! as_sender ssh -p 2222 "aadhi-copies@$others" cat /etc/passwd < /dev/null 2>/dev/null | grep -q root || die "the key opens a shell"
+! as_sender scp -P 2222 "aadhi-copies@$others:$stored" "$WORK/stolen" < /dev/null 2>/dev/null || die "the key reads files"
+second bash /usr/local/lib/aadhi-copies/receiver.sh remove
+second test -s "$stored" || die "removing it took the copies along"
+sed -i '/^AADHI_OFFSITE=/d' "$AADHI_ETC/server.env"
+
+say "MOVE TO ANOTHER SERVER"
+# docs/runbooks/move-to-another-server.md.
+# This machine takes SSH the way bootstrap.sh leaves it: the operator, with a key.
+id aadhi >/dev/null 2>&1 || useradd --create-home --shell /bin/bash aadhi
+install -d -m 0700 -o aadhi -g aadhi /home/aadhi/.ssh
+install -m 0600 -o aadhi -g aadhi /dev/null /home/aadhi/.ssh/authorized_keys
+echo "ssh-ed25519 AAAAexample somebody@example" >> /home/aadhi/.ssh/authorized_keys
+install -d -m 0755 /run/sshd
+[ -s /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
+"$(command -v sshd)" -f /dev/null -p 2222 -h /etc/ssh/ssh_host_ed25519_key -o UsePAM=yes \
+  -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o PermitRootLogin=no -o AllowUsers=aadhi
+
+# move: what the owner does. Start it on the new server, paste its line here, and give the
+# code that this machine shows back to it.
+move() {
+  local line="" code result=0
+  rm -f "$WORK/answers" "$WORK/move.log"
+  mkfifo "$WORK/answers"
+  second "$AADHI_REPO/platform/server/move.sh" from old-server:2222 < "$WORK/answers" > "$WORK/move.log" 2>&1 &
+  local moving=$!
+  exec 5> "$WORK/answers"
+  for _ in $(seq 1 30); do
+    line="$(grep "^$AADHI_REPO/platform/server/move.sh allow" "$WORK/move.log" || true)"
+    [ -z "$line" ] || break
+    sleep 1
+  done
+  [ -n "$line" ] || { cat "$WORK/move.log"; die "the new server did not say what to paste"; }
+  code="$(bash -c "$line" | tee /dev/stderr | tail -n 1)"
+  printf '%s\n' "$code" >&5
+  wait "$moving" || result=$?
+  exec 5>&-
+  cat "$WORK/move.log"
+  return "$result"
+}
+nothing_left() {
+  [ ! -e /etc/sudoers.d/aadhi-move ] || die "the permission of the move is still there"
+  [ "$(cat /home/aadhi/.ssh/authorized_keys)" = "ssh-ed25519 AAAAexample somebody@example" ] \
+    || die "the operator's keys are not as they were"
+  [ ! -e "$AADHI_STATE/move" ] || die "a key of the move is still on this server"
+  ! second test -e "$AADHI_STATE/move" || die "a key of the move is still on the new server"
+}
+tenants="$(in_database "SELECT string_agg(tenant_id || name, ',' ORDER BY tenant_id) FROM control.tenants")"
+keys="$(curl -ks --resolve "api.$DOMAIN:443:127.0.0.1" "https://api.$DOMAIN/v1/auth/jwks")"
+certificate() { # certificate <command that reaches a machine>...
+  "$@" sh -c "echo | openssl s_client -connect 127.0.0.1:443 -servername $DOMAIN 2>/dev/null | openssl x509 -noout -fingerprint"
+}
+shown="$(certificate env)"
+
+# First a move that cannot work: something else has the new server's port 443.
+docker exec -d second-server socat TCP-LISTEN:443,bind=127.0.0.1,fork TCP:127.0.0.1:1
+! move || die "a move that cannot work was reported as done"
+grep -q "Nothing was lost" "$WORK/move.log" || die "the old server was not told to carry on"
+nothing_left
+[ -z "$(second docker ps -aq)" ] || die "the new server was not emptied"
+! second test -e "$AADHI_ETC/server.env" || die "settings were left on the new server"
+working
+second pkill -f TCP-LISTEN:443
+
+# Then one that does.
+moved_at="$(date +%s)"
+move || die "the move failed"
+say "Moved in $(($(date +%s) - moved_at)) seconds, the fetching of the images included."
+nothing_left
+[ -z "$(docker ps -q --filter label=com.docker.compose.project=aadhi-quant)" ] || die "the old platform still runs"
+! "$AADHI_REPO/platform/server/deploy.sh" "$first" || die "the old server would start a second copy"
+for url in "https://$DOMAIN/sign-in" "https://api.$DOMAIN/v1/auth/jwks"; do
+  second curl -kfs -o /dev/null --resolve "$DOMAIN:443:127.0.0.1" --resolve "api.$DOMAIN:443:127.0.0.1" "$url" \
+    || die "the new server does not answer $url"
+done
+[ "$(second curl -ks --resolve "api.$DOMAIN:443:127.0.0.1" "https://api.$DOMAIN/v1/auth/jwks")" = "$keys" ] \
+  || die "the new server signs with other keys"
+[ "$(certificate second)" = "$shown" ] || die "the certificate did not come along"
+there="$(second sh -c "docker exec -u postgres \$(docker ps -q --filter label=com.docker.compose.service=postgres) \
+  psql -X -A -t -q -U aadhi_admin -d aadhi_quant -c \"SELECT string_agg(tenant_id || name, ',' ORDER BY tenant_id) FROM control.tenants\"")"
+[ -n "$tenants" ] || die "there was no workspace to compare"
+[ "$there" = "$tenants" ] || die "the workspaces did not come along"
+second "$AADHI_REPO/platform/backup/restore-test.sh"
+second "$AADHI_REPO/platform/server/status.sh"
+proven "[V3-16.03] the whole platform moved to another machine with its data, keys and certificate, and a move that failed left the old one running"
+
+say "BACK AGAIN"
+second sh -c 'docker ps -q | xargs docker stop' >/dev/null
+"$AADHI_REPO/platform/server/move.sh" stay
+working
+
 "$AADHI_REPO/platform/server/status.sh"
-say "Every image starts, and deploy, backup, restore, next release, roll back and recovery work."
+say "Every image starts, and deploy, backup, restore, next release, roll back, recovery and a move work."
 if [ -n "${STACK_RESULTS:-}" ]; then
   printf '<testsuites><testsuite name="stack-check">%s</testsuite></testsuites>\n' "$PROVEN" > "$STACK_RESULTS"
 fi

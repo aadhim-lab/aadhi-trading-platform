@@ -289,3 +289,44 @@ def test_the_timer_that_follows_releases_is_installed() -> None:
     unit = (SERVER / "aadhi-release.service").read_text()
     path = re.search(r"^ExecStart=/opt/aadhi/repo/(\S+)$", unit, re.M)
     assert path and (REPO / path[1]).stat().st_mode & 0o111
+
+
+# -- moving to another server (the move itself is rehearsed by platform/ci/stack-check.sh) --
+
+
+def move(folder: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(SERVER / "move.sh"), *arguments],
+        env={**os.environ, "AADHI_ETC": str(folder / "etc"), "AADHI_STATE": str(folder / "state")},
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("ssh_key", "reader"),
+    [
+        ("", ""),
+        ("ssh-ed25519 AAAA", ""),
+        ('ssh-ed25519 AAAA" command="sh', "age1abc"),
+        ("ssh-ed25519 AAAA\nssh-ed25519 BBBB", "age1abc"),
+        ("ssh-ed25519 AAAA", "age1abc\nage1def"),
+    ],
+)
+def test_a_move_takes_plain_keys_only(tmp_path: Path, ssh_key: str, reader: str) -> None:
+    done = move(tmp_path, "allow", ssh_key, reader)
+    assert done.returncode != 0 and "usage:" in done.stderr
+    assert not (tmp_path / "state").exists()
+
+
+@pytest.mark.parametrize("address", ["", "host;id", "-v", "host:22x"])
+def test_a_move_takes_a_plain_address_only(tmp_path: Path, address: str) -> None:
+    done = move(tmp_path, "from", address)
+    assert done.returncode != 0 and "usage:" in done.stderr
+
+
+@pytest.mark.parametrize("marker", ["moving-in", "moved-away"])
+def test_no_release_starts_during_or_after_a_move(server: Server, marker: str) -> None:
+    server.approve(server.commit("a release"))
+    (server.state / marker).touch()
+    done = server.follow()
+    assert done.returncode == 0 and "Nothing was deployed" in done.stdout

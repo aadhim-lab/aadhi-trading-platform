@@ -1,0 +1,15 @@
+[Unit]
+Description=Send the newest backup of AADHI Quant AI to the other server
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/aadhi/releases.log
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/aadhi/server.env
+ExecStart=/opt/aadhi/repo/platform/offsite/copy-offsite.sh
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true
+ProtectHome=true
+TimeoutStartSec=55min

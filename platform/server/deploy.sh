@@ -22,6 +22,7 @@ MODE="${2:-}"
 [ -z "$MODE" ] || [ "$MODE" = "--rollback" ] || die "unknown option $MODE"
 need_root
 [ -f "$AADHI_STATE/bootstrapped" ] || die "this server was not prepared with bootstrap.sh"
+[ ! -e "$AADHI_STATE/moved-away" ] || die "the platform moved to another server (move.sh stay brings it back here)"
 load_server_env
 
 RELEASES="$AADHI_STATE/releases.log"

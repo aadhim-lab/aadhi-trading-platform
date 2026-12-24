@@ -1,0 +1,22 @@
+name: Outside
+# What a stranger can reach of the beta server, seen from a machine that has nothing to do with
+# it: every TCP port, the certificate, and the addresses that must not answer. Once a week and
+# by hand (Actions, Outside, Run workflow). It only looks. It signs in nowhere and knows no
+# secret. The address comes from the brand file, so it follows a move to another server.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "40 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: Look at the server from outside
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nmap
+      - run: platform/ci/outside-check.sh

@@ -28,6 +28,10 @@ not_running() {
 main() {
   need_root
   [ -f "$AADHI_STATE/bootstrapped" ] || die "this server was not prepared with bootstrap.sh"
+  if [ -e "$AADHI_STATE/moving-in" ] || [ -e "$AADHI_STATE/moved-away" ]; then
+    say "The platform is being moved or has moved (move.sh). Nothing was deployed."
+    return 0
+  fi
   if [ ! -s "$AADHI_ETC/server.env" ] || [ ! -s "$AADHI_ETC/alertmanager/alertmanager.yml" ] \
     || ! grep -q '^age1' "$AADHI_ETC/backup-recipients.txt" 2>/dev/null; then
     say "Waiting for the owner to run finish-setup.sh. Nothing was deployed."

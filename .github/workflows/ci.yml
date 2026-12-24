@@ -274,11 +274,12 @@ jobs:
     name: Every image starts
     # Starts the whole platform from its release images on the pipeline's machine, with the
     # real server scripts: deploy, open the site and the API, back up, restore, next release,
-    # roll back, recover a lost database (platform/ci/stack-check.sh). Building an image does
-    # not show that it starts. Nothing is published and no real server is reached. It runs for
-    # every change, because the tracker counts what it proves.
+    # roll back, recover a lost database, move to a second machine
+    # (platform/ci/stack-check.sh). Building an image does not show that it starts.
+    # Nothing is published and no real server is reached. It runs for every change, because
+    # the tracker counts what it proves.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -300,7 +301,7 @@ jobs:
       - run: make edge-routes
       - run: sudo platform/server/install-age.sh
       - run: mkdir -p .evidence
-      - name: Deploy, back up, restore, upgrade, roll back and recover
+      - name: Deploy, back up, restore, upgrade, roll back, recover and move
         run: sudo STACK_RESULTS="$PWD/.evidence/stack.xml" platform/ci/stack-check.sh --throwaway-machine
       - uses: ./.github/actions/vulnerability-scanner
       # Our own images must have no high or critical vulnerability that has a fix. Those of other
@@ -434,7 +435,7 @@ jobs:
       - run: uv run python packages/contracts/scripts/generate.py ts
       - run: make edge-routes
       - name: Lint the server scripts
-        run: shellcheck -x -P . platform/server/*.sh platform/backup/*.sh platform/ci/*.sh .github/actions/*/*.sh
+        run: shellcheck -x -P . platform/server/*.sh platform/backup/*.sh platform/ci/*.sh platform/offsite/*.sh .github/actions/*/*.sh
       - name: The stack file is valid
         working-directory: platform/compose
         env:

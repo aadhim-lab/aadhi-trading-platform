@@ -89,8 +89,9 @@ not deploy until a backup succeeds.
 ## BackupNotOffsite
 
 Backups succeed but do not reach the second location. Check `AADHI_BACKUP_REMOTE` in
-`/etc/aadhi/server.env` and the credentials in `/etc/aadhi/rclone.conf`. Until this is
-fixed, losing the server loses the data.
+`/etc/aadhi/server.env` and the credentials in `/etc/aadhi/rclone.conf`. When the copies go to
+another server at night, see `journalctl -u aadhi-offsite.service -n 50`: it says whether that
+server had no memory to spare. Until this is fixed, losing the server loses the data.
 
 ## ChangeLogNotShipped
 
