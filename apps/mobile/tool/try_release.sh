@@ -7,6 +7,11 @@ apk="$1" out="$2" id="com.example.aadhi_mobile"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
+
+photograph() { # through a file on the emulator: sent directly, the picture arrived empty
+  adb shell screencap -p /sdcard/screen.png
+  adb pull /sdcard/screen.png "$out/screen.png" >/dev/null
+}
 tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)"
 
 keytool -genkeypair -keystore "$work/throwaway.jks" -storepass throwaway -alias throwaway \
@@ -20,13 +25,15 @@ for _ in $(seq 1 30); do
   adb shell uiautomator dump /sdcard/screen.xml >/dev/null 2>&1 || true
   adb pull /sdcard/screen.xml "$out/screen.xml" >/dev/null 2>&1 || true
   if grep -q "Sign in" "$out/screen.xml" 2>/dev/null; then
-    adb exec-out screencap -p >"$out/screen.png"
+    sleep 2 # let the logo finish drawing
+    photograph
+    test -s "$out/screen.png"
     echo "The release build shows the sign-in screen."
     exit 0
   fi
   sleep 2
 done
-adb exec-out screencap -p >"$out/screen.png"
+photograph
 adb logcat -d >"$out/log.txt"
 echo "The sign-in screen did not appear." >&2
 exit 1
