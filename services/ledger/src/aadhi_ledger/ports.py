@@ -34,6 +34,7 @@ class InstrumentTerms:
     asset_class: str
     venue: str
     symbol: str
+    calendar: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +130,7 @@ class DataServiceMarket:
                 asset_class=instrument.asset_class.value,
                 venue=instrument.venue,
                 symbol=instrument.symbol,
+                calendar=instrument.calendar,
             )
             if not instrument.provisional:
                 self._terms[instrument_id] = terms

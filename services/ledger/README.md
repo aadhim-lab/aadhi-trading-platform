@@ -60,13 +60,24 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   booked on or after that date. A recorded action is a person's own statement and is not
   checked against an exchange. The simulated market's scheduled dividends are not applied
   yet.
+- **Settlement** (`settlement.py`, V3-12.01): every trade is given a trade date (the
+  market's own day) and a settlement date when it is recorded. Until that date a position
+  shows the trade's quantity as unsettled and the portfolio shows its cash as unsettled;
+  `GET /v1/accounts/{id}/settlements` lists each trade with its dates and status. The
+  cycles are a table in `settlement.py`, each marked SOURCED (a published market rule:
+  Indian equities and ETFs settle T+1) or ASSUMED (everything else). None has been
+  confirmed with a broker. No exchange holiday list is loaded, so only weekends are
+  skipped and each row says `holidays_considered: false`; the simulated exchange has no
+  holidays by definition. Settlement is dated, not timed: a trade counts as settled from
+  the start of its settlement date in the market's time zone. Settlement moves no money
+  between ledger accounts; it is a view of the trades over the same balanced entries.
 - **Events in**: `POST /internal/v1/ledger/events` (`applyLedgerEvents`), from the service
   that owns each topic.
 - **Storage** (`pg.py`, `migrations/`): PostgreSQL with forced row-level security,
   append-only triggers on trades and entries, and a balance check at commit. `store.py`
   has the in-memory store used in development.
 
-Not built yet: settlement dates, mergers and other corporate actions, currency conversion, deposits and
+Not built yet: exchange holidays in settlement dates, the optional same-day (T+0) equity cycle, mergers and other corporate actions, currency conversion, deposits and
 withdrawals beyond the paper opening balance, reconciliation against a venue statement,
 PDF reports, publishing the outbox to the bus.
 
