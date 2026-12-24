@@ -167,6 +167,19 @@ say "Creating a workspace"
 "$AADHI_REPO/platform/server/operator.sh" create-workspace --name "Stack check" --kind ORGANIZATION \
   --admin-email admin@example.com > /dev/null
 
+say "TESTERS"
+# Two people are invited with one command, one of them is removed again, and nothing of that
+# person is left. The other one stays.
+"$AADHI_REPO/platform/server/operator.sh" invite-testers first@example.com second@example.com \
+  > /tmp/testers.txt
+[ "$(grep -c "accept-invitation?token=inv1" /tmp/testers.txt)" -eq 2 ] || die "two links were expected"
+rm /tmp/testers.txt
+echo second@example.com | AADHI_REMOVE_WAIT=1 "$AADHI_REPO/platform/server/remove-person.sh" second@example.com
+AADHI_REMOVE_WAIT=1 "$AADHI_REPO/platform/server/remove-person.sh" --again
+if echo second@example.com | "$AADHI_REPO/platform/server/remove-person.sh" second@example.com 2> /dev/null; then
+  die "the removed person was still there"
+fi
+
 say "BACKUP AND RESTORE"
 "$AADHI_REPO/platform/backup/backup.sh"
 "$AADHI_REPO/platform/backup/restore-test.sh"

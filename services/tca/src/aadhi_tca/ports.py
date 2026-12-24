@@ -18,6 +18,7 @@ from typing import Protocol
 import httpx
 from aadhi_contracts import models
 from aadhi_sdk.errors import ApiError
+from aadhi_sdk.sharing import restricted_source
 
 __all__ = ["DataServiceMarket", "InstrumentTerms", "Market"]
 
@@ -30,6 +31,9 @@ class InstrumentTerms:
     asset_class: str
     venue: str
     symbol: str
+    price_source: str | None = None
+    """Code of the provider whose terms forbid passing on this instrument's prices, or
+    anything worked out from them (``aadhi_sdk.sharing``). None when there is none."""
 
 
 class Market(Protocol):
@@ -87,6 +91,7 @@ class DataServiceMarket:
                 asset_class=instrument.asset_class.value,
                 venue=instrument.venue,
                 symbol=instrument.symbol,
+                price_source=restricted_source(instrument.data_source.value, instrument.venue),
             )
             if not instrument.provisional:
                 self._terms[instrument_id] = terms

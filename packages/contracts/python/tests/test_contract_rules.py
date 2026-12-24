@@ -165,7 +165,8 @@ def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[st
                 assert {"401", "403"} <= set(op["responses"]), where
     public = sorted(op.operation_id for op in operations.OPERATIONS if op.public)
     assert public == sorted(
-        {"getBrand", "listPassportKeys", *SIGN_IN_OPERATIONS, "getJwks"} - SIGNED_IN_ONLY
+        {"getBetaNotice", "getBrand", "listPassportKeys", *SIGN_IN_OPERATIONS, "getJwks"}
+        - SIGNED_IN_ONLY
     ), "any new public endpoint needs a decision"
 
 

@@ -54,6 +54,9 @@ class ExecutionRecord(BaseModel):
     simulated: bool
     source_confidence: models.SourceConfidence
     ordinal: int = 0
+    price_source: str | None = None
+    """Code of the provider whose terms forbid passing on the figures of this instrument,
+    as its record said when the execution was written. None when there is none."""
 
 
 class OrderRecord(BaseModel):
@@ -66,6 +69,7 @@ class OrderRecord(BaseModel):
     currency: str
     reference_price: DecimalStr | None = None
     horizon_price: DecimalStr | None = None
+    price_source: str | None = None
 
 
 class Analysis(BaseModel):

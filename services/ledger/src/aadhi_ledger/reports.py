@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from aadhi_contracts import models
+from aadhi_sdk import sharing
 from aadhi_sdk.money import to_wire
 
 from aadhi_ledger.book import Closure
@@ -155,6 +156,18 @@ def journal_table(
     return Table(_ENTRY_COLUMNS, tuple(_entry_row(e) for e in chosen))
 
 
+def price_sources(table: Table, by_instrument: dict[str, str]) -> list[str]:
+    """Codes of the restricted price providers behind the rows of ``table``.
+
+    ``by_instrument`` names the provider of each instrument that has one. A row counts when
+    it is about such an instrument, so a report of a period without one carries no line.
+    """
+    if not by_instrument or "instrument_id" not in table.columns:
+        return []
+    column = table.columns.index("instrument_id")
+    return sharing.sources(by_instrument.get(row[column]) for row in table.rows)
+
+
 def _safe(cell: str) -> str:
     """Stop a spreadsheet treating text as a formula. Plain numbers are left alone."""
     if cell[:1] in ("=", "+", "@", "\t", "\r") or (cell[:1] == "-" and not _is_number(cell)):
@@ -188,6 +201,8 @@ def render(
             "generated_at": generated,
             "cost_basis_method": cost_basis_method,
             "notice": NOTICES[kind],
+            "price_sources": list(report.price_sources or []),
+            "sharing_notice": report.sharing_notice,
             "columns": list(table.columns),
             "rows": [list(row) for row in table.rows],
             "simulated": simulated,
@@ -206,6 +221,8 @@ def render(
         ("Rows", str(len(table.rows))),
         ("Notice", NOTICES[kind]),
     ]
+    if report.sharing_notice:
+        header.append(("Sharing", report.sharing_notice))
     for name, value in header:
         out.write(f"# {name}: {value}\r\n")
     writer = csv.writer(out, lineterminator="\r\n")
