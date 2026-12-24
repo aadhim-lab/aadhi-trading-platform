@@ -52,7 +52,8 @@ for attempt in 1 2 3 4 5 6 7 8 9 10; do
 done
 apt-get "${APT[@]}" dist-upgrade
 apt-get "${APT[@]}" install ca-certificates curl gnupg ufw fail2ban unattended-upgrades apt-listchanges \
-  chrony git python3 age rclone jq postgresql-client
+  chrony git python3 rclone jq postgresql-client
+"$HERE/install-age.sh"
 
 say "Turning on automatic security updates"
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'CONF'

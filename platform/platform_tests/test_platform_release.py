@@ -219,6 +219,8 @@ def test_the_first_boot_script_is_whole_and_prepares_before_anything_else(tmp_pa
         ("--ssh-key", KEY + "\nssh-ed25519 AAAA other@host"),
         ("--ssh-key", KEY + "' ; reboot"),
         ("--notices", "a@example.com$(reboot)"),
+        ("--backup-key", "age1cutoffcutoffcutoff"),
+        ("--backup-key", "AGE-SECRET-KEY-1EXAMPLE"),
     ],
 )
 def test_nothing_but_plain_values_gets_into_the_first_boot_script(change: tuple[str, str]) -> None:

@@ -110,7 +110,8 @@ install -d -m 0755 "$AADHI_ETC/alertmanager" "$AADHI_STATE" "$AADHI_STATE/metric
 printf 'AADHI_REGISTRY=%s\nAADHI_ACME_EMAIL=ops@example.com\n' "$AADHI_REGISTRY" > "$AADHI_ETC/server.env"
 install -m 0644 "$SOURCE/platform/monitoring/alertmanager.example.yml" "$AADHI_ETC/alertmanager/alertmanager.yml"
 echo unused | install -m 0400 -o 65534 /dev/stdin "$AADHI_ETC/alertmanager/smtp-password"
-age-keygen -y <(age-keygen 2>/dev/null) > "$AADHI_ETC/backup-recipients.txt"
+# The newer, post-quantum kind: it is the stricter one (both keys must be of it).
+age-keygen -y <(age-keygen -pq 2>/dev/null) > "$AADHI_ETC/backup-recipients.txt"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$AADHI_STATE/bootstrapped"
 mkdir -p "$(dirname "$AADHI_REPO")"
 git clone -q "$ORIGIN" "$AADHI_REPO"

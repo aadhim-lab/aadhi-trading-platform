@@ -28,7 +28,8 @@ turn live trading on.
 
    ```
    platform/server/make-first-boot.sh --repository <owner>/<repository> --commit <full commit> \
-     --ssh-key "<your public key>" --notices <address for certificate notices>
+     --ssh-key "<your public key>" --notices <address for certificate notices> \
+     --backup-key <your public backup key>
    ```
 
    It holds no secret.
@@ -48,7 +49,7 @@ turn live trading on.
      --mailbox <address> --smtp <mail server>:587
    ```
 
-   It asks for the public backup key and the mailbox password, and sends a test message before it
+   It asks for the mailbox password (and for the public backup key, if step 1 did not have it), and sends a test message before it
    saves anything. A deployment refuses to start without the mailbox, so that the platform never
    runs unwatched, and backups refuse to run without your key.
 

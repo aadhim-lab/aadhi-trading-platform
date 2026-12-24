@@ -2,7 +2,7 @@
 # Print the script that a NEW server runs by itself after its system was installed.
 #
 #   platform/server/make-first-boot.sh --repository <owner>/<name> --commit <full commit> \
-#     --ssh-key "<public key>" --notices <address>
+#     --ssh-key "<public key>" --notices <address> [--backup-key <public age key>]
 #
 # Give the result to the server's provider as the script to run after installing Ubuntu
 # 24.04 (docs/runbooks/first-deploy.md). It holds no secret. It puts the key of the owner on
@@ -13,8 +13,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=platform/server/lib.sh
 . "$HERE/lib.sh"
 
-usage() { die "usage: make-first-boot.sh --repository <owner>/<name> --commit <commit> --ssh-key <public key> --notices <address>"; }
-repository="" commit="" ssh_key="" notices=""
+usage() { die "usage: make-first-boot.sh --repository <owner>/<name> --commit <commit> --ssh-key <public key> --notices <address> [--backup-key <public age key>]"; }
+repository="" commit="" ssh_key="" notices="" backup_key=""
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case "$1" in
@@ -22,6 +22,7 @@ while [ $# -gt 0 ]; do
     --commit) commit="$2" ;;
     --ssh-key) ssh_key="$2" ;;
     --notices) notices="$2" ;;
+    --backup-key) backup_key="$2" ;;
     *) usage ;;
   esac
   shift 2
@@ -32,6 +33,12 @@ done
 [[ "$ssh_key" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256)\ [A-Za-z0-9+/=]+(\ [A-Za-z0-9@._-]+)?$ ]] \
   || die "--ssh-key must be one public key: its type, the key and a name"
 [[ "$notices" =~ ^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$ ]] || usage
+if [ -n "$backup_key" ]; then
+  # Also catches a key that lost a character on the way: it carries its own checksum.
+  if [[ ! "$backup_key" =~ ^age1[a-z0-9]+$ ]] || ! printf 'x' | age -r "$backup_key" -o /dev/null; then
+    die "--backup-key must be the whole public key (age1...)"
+  fi
+fi
 
 cat <<SCRIPT
 #!/usr/bin/env bash
@@ -42,6 +49,7 @@ REPOSITORY='$repository'
 COMMIT='$commit'
 SSH_KEY='$ssh_key'
 NOTICES='$notices'
+BACKUP_KEY='$backup_key'
 SCRIPT
 cat <<'SCRIPT'
 REPO=/opt/aadhi/repo
@@ -68,6 +76,10 @@ git -C "$REPO" checkout --quiet --detach "$COMMIT"
 install -d -m 0750 /etc/aadhi
 printf 'AADHI_REGISTRY=ghcr.io/%s\nAADHI_ACME_EMAIL=%s\n' "${REPOSITORY,,}" "$NOTICES" > /etc/aadhi/server.env
 chmod 0640 /etc/aadhi/server.env
+if [ -n "$BACKUP_KEY" ]; then
+  printf '# the owner\n%s\n' "$BACKUP_KEY" > /etc/aadhi/backup-recipients.txt
+  chmod 0644 /etc/aadhi/backup-recipients.txt
+fi
 
 "$REPO/platform/server/bootstrap.sh" --new-server
 echo "first boot finished"

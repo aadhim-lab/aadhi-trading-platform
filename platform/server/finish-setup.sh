@@ -42,9 +42,13 @@ else
   IFS= read -r key
   key="${key//[[:space:]]/}"
   case "$key" in AGE-SECRET-KEY-*) die "that is the PRIVATE half. Keep it on your computer. Nothing was saved." ;; esac
-  # age itself says whether it is a key.
+  # age itself says whether it is a whole key, and whether the server's own key, if there is
+  # one already, can stand next to it (two ordinary or two post-quantum keys).
   if [[ ! "$key" =~ ^age1[a-z0-9]+$ ]] || ! printf 'x' | age -r "$key" -o /dev/null 2>/dev/null; then
     die "that is not a public backup key. Nothing was saved."
+  fi
+  if [ -n "$server_key" ] && ! printf 'x' | age -r "$key" -r "$server_key" -o /dev/null 2>/dev/null; then
+    die "this key is of another kind than the server's own (age1pq1... or age1...). Nothing was saved."
   fi
   (umask 022; printf '# the owner\n%s\n' "$key" >> "$RECIPIENTS")
   say "Saved the backup key."
