@@ -22,14 +22,14 @@ internal = APIRouter(dependencies=[Depends(internal_only)])
 
 # The same rule as for accounts: an overseer sees everything; anyone else sees what concerns
 # the workspace and the accounts assigned to them.
-_VISIBLE = """
+VISIBLE = """
     (%(all)s OR a.account_id IS NULL
      OR EXISTS (SELECT 1 FROM membership_accounts ma
                 WHERE ma.account_id = a.account_id AND ma.user_id = %(user)s))
 """
 
 
-def _who(caller: Caller) -> dict[str, object]:
+def who(caller: Caller) -> dict[str, object]:
     return {
         "all": caller.principal.has_any_role(policy.ACCOUNT_OVERSEERS),
         "user": caller.user_id,
@@ -45,7 +45,7 @@ async def list_alerts(
     cursor: Annotated[str | None, Query(max_length=512)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
 ) -> models.AlertPage:
-    params = _who(caller) | {
+    params = who(caller) | {
         "status": status.value if status else None,
         "account": account_id,
         "before": decode_cursor(cursor),
@@ -56,7 +56,7 @@ async def list_alerts(
             await conn.execute(
                 f"""
                 SELECT a.* FROM alerts a
-                WHERE {_VISIBLE}
+                WHERE {VISIBLE}
                   AND (%(status)s::text IS NULL OR a.status = %(status)s)
                   AND (%(account)s::text IS NULL OR a.account_id = %(account)s)
                   AND (%(before)s::text IS NULL OR a.alert_id < %(before)s)
@@ -69,7 +69,7 @@ async def list_alerts(
             await conn.execute(
                 f"""
                 SELECT count(*) AS open, count(*) FILTER (WHERE a.acknowledged_at IS NULL) AS fresh
-                FROM alerts a WHERE a.status = 'OPEN' AND {_VISIBLE}
+                FROM alerts a WHERE a.status = 'OPEN' AND {VISIBLE}
                 """,  # noqa: S608
                 params,
             )
@@ -98,8 +98,8 @@ async def acknowledge_alert(
             return replay.response()
         row = await (
             await conn.execute(
-                f"SELECT a.* FROM alerts a WHERE a.alert_id = %(id)s AND {_VISIBLE} FOR UPDATE",  # noqa: S608
-                _who(caller) | {"id": alert_id},
+                f"SELECT a.* FROM alerts a WHERE a.alert_id = %(id)s AND {VISIBLE} FOR UPDATE",  # noqa: S608
+                who(caller) | {"id": alert_id},
             )
         ).fetchone()
         if row is None:

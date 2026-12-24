@@ -31,6 +31,10 @@ who may see what.
   (`GET /v1/price-notices`), and the bell shows both. Adding it to the alert list would have
   added values to enums that `/v1` clients already read, which the contract check refuses.
 
+- **A loss limit that was reached is an account notice** (`GET /v1/account-notices`), for the
+  same reason. It opens and closes with the risk engine's `risk.limit/v1` events. Its `kind`
+  is text and not an enum, so later kinds need no new list.
+
 ## Consequences
 
 - Clients read `GET /v1/alerts`; its counts are for a badge. Live updates come with the stream.

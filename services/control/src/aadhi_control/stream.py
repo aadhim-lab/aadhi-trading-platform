@@ -42,6 +42,7 @@ SOURCES: Final = {
     "ledger.posted/v1": "ledger",
     "risk.decision/v1": "risk",
     "risk.halt/v1": "risk",
+    "risk.limit/v1": "risk",
     "market.alert.triggered/v1": "data",
     "market.alert.expired/v1": "data",
     "backtest.completed/v1": "research",
