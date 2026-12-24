@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from aadhi_contracts import models
+from aadhi_data.calendars import get_calendar
 from aadhi_data.corporate_actions import load_schedule
 from aadhi_data.derivatives import FAMILIES, MONTHS_OPEN, Listing, expiry_of
 from aadhi_data.instruments import InstrumentMaster, load_seed
@@ -179,6 +180,25 @@ def test_three_months_are_open_with_a_future_and_a_chain_each(world: World) -> N
         puts = sorted(i.strike for i in month if i.option_type is models.OptionType.PUT)
         assert calls == puts and len(calls) == 2 * FAMILY.strikes_each_side + 1
         assert {b - a for a, b in pairwise(calls)} == {FAMILY.strike_step}
+
+
+def test_every_contract_expires_at_the_close_of_a_session_and_so_gets_a_final_price(
+    world: World,
+) -> None:
+    # The final settlement is recognised by the close of the expiry session. A contract
+    # that expired at any other moment would end with no final price and nobody would see.
+    calendar = get_calendar(world.under.calendar or "")
+    expired = list(world.contracts(active=False))
+    assert len(expired) > 50 * PER_MONTH
+    for contract in world.contracts():
+        assert contract.expiry is not None
+        session = calendar.session(calendar.local_date(contract.expiry - timedelta(seconds=1)))
+        assert session is not None and session.close == contract.expiry
+    for contract in expired[:: PER_MONTH * 7] + expired[-3:]:
+        assert contract.expiry is not None
+        day = calendar.local_date(contract.expiry - timedelta(seconds=1))
+        rows = asyncio.run(world.feed.get_settlement_prices(contract.instrument_id, day, day))
+        assert [r.kind.value for r in rows] == ["FINAL"]
 
 
 def test_every_contract_carries_the_terms_an_order_is_checked_against(world: World) -> None:
@@ -644,6 +664,7 @@ def test_settlement_prices_over_http(served: dict[str, Any], trader: dict[str, s
     path = f"/v1/markets/instruments/{put.instrument_id}/settlement-prices"
     answer = client.get(f"{path}?from=2026-12-21&to=2026-12-23", headers=trader).json()
     assert answer["instrument_id"] == put.instrument_id
+    assert answer["simulated"] is True and answer["data_source"] == "SYNTHETIC"
     assert [(i["trading_date"], i["kind"], i["currency"], i["data_source"]) for i in answer["items"]] == [
         ("2026-12-21", "DAILY", "INR", "SYNTHETIC"),
         ("2026-12-22", "DAILY", "INR", "SYNTHETIC"),

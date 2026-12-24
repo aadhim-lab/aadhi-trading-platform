@@ -536,9 +536,11 @@ components:
         data_source: { $ref: '#/components/schemas/DataSource' }
     SettlementPriceList:
       type: object
-      required: [instrument_id, items]
+      required: [instrument_id, data_source, simulated, items]
       properties:
         instrument_id: { $ref: '#/components/schemas/Id' }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
         items: { type: array, items: { $ref: '#/components/schemas/SettlementPrice' } }
     CandlePage:
       type: object

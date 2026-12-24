@@ -234,7 +234,12 @@ class MarketService:
                     extra={"fields": {"error": type(error).__name__}},
                 )
                 raise ApiError.dependency_unavailable("The settlement price source") from None
-        return models.SettlementPriceList(instrument_id=instrument_id, items=items)
+        return models.SettlementPriceList(
+            instrument_id=instrument_id,
+            data_source=instrument.data_source,
+            simulated=instrument.data_source is models.DataSource.SYNTHETIC,
+            items=items,
+        )
 
     # -- quotes -----------------------------------------------------------------------
 
