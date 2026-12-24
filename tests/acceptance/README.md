@@ -67,6 +67,11 @@ app reports fails the test. It needs Flutter (`AADHI_FLUTTER` names one that is 
 the Dart client (`make contracts`) and `make -C apps/mobile brand`. Without Flutter these tests
 are left out on your machine; the pipeline always runs them.
 
+`emulated_phone` is the same for a scenario that names an emulator (AT-02.10 to .18). The job
+"Phone journeys on an emulator" installs the app there and sets `AADHI_PHONE_DEVICE` to its adb
+name; the other jobs leave these tests out. On your machine they run without an emulator unless
+you name one, which is good for writing them, but only the pipeline's run is the evidence.
+
 ## One file per service and area
 
 Nothing here is a shared list, so work on two services does not meet in one file:

@@ -28,10 +28,15 @@ SERVICES = sorted({operation.owner for operation in operations.OPERATIONS})
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Without Flutter on a developer's machine the tests that use the phone app are left out
-    of the run. The pipeline has Flutter and always runs them."""
-    if _phone.flutter() or os.environ.get("CI"):
-        return
-    left_out = [item for item in items if "phone" in getattr(item, "fixturenames", ())]
+    of the run. The pipeline has Flutter and always runs them, and those that need an emulator
+    in the job that has one: elsewhere they would record something they did not show."""
+    in_pipeline = bool(os.environ.get("CI"))
+    unmet = set()
+    if not _phone.flutter() and not in_pipeline:
+        unmet |= {"phone", "emulated_phone"}
+    if in_pipeline and not _phone.device():
+        unmet.add("emulated_phone")
+    left_out = [item for item in items if unmet & set(getattr(item, "fixturenames", ()))]
     if left_out:
         items[:] = [item for item in items if item not in left_out]
         config.hook.pytest_deselected(items=left_out)
@@ -145,3 +150,10 @@ async def phone(site: _browser.Site) -> AsyncIterator[_phone.Phone]:
     """The phone app, against the same services as the web app of ``site``."""
     async with _phone.phone(site.platform, site.api) as started:
         yield started
+
+
+@pytest.fixture
+def emulated_phone(phone: _phone.Phone) -> _phone.Phone:
+    """``phone`` for a scenario that names an emulator: the pipeline runs it on one, with
+    ``AADHI_PHONE_DEVICE``. On a developer's machine it may run without."""
+    return phone

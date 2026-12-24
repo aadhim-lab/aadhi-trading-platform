@@ -151,6 +151,7 @@ jobs:
         if: always()
         with:
           name: phone-test-results-${{ github.sha }}
+          overwrite: true # a repeated job replaces what its first try recorded
           path: .evidence/mobile.json
           include-hidden-files: true
           retention-days: 90
@@ -196,7 +197,72 @@ jobs:
         if: always()
         with:
           name: test-records-${{ github.sha }}
+          overwrite: true # a repeated job replaces what its first try recorded
           path: .evidence/
+          include-hidden-files: true
+          retention-days: 90
+
+  phone-journeys:
+    name: Phone journeys on an emulator
+    # Builds the Android app, installs it on an emulator and does the nine journeys of AT-02
+    # in it, against the services running on this machine (tests/acceptance/_phone.py).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      # Keeps the Android build libraries between runs, as in mobile.yml.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            apps/mobile/android/**/*.gradle.kts
+            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
+            .github/workflows/ci.yml
+      - run: uv sync --all-packages --frozen
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          uv run python packages/contracts/scripts/generate.py python
+          uv run python packages/contracts/scripts/generate.py ts
+      - uses: ./.github/actions/phone-app
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Build the app before the emulator takes its share of the machine
+        run: cd apps/mobile && flutter build apk --debug --target-platform android-x64 --target integration_test/robot_test.dart
+      - name: Let the emulator use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Do the nine journeys and record one result per test
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          AADHI_PHONE_DEVICE: emulator-5554
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: uv run pytest -q tests/acceptance/AT-02/test_phone.py --show-capture=no --evidence-out .evidence/emulator.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-journeys-${{ github.sha }}
+          overwrite: true # a repeated job replaces what its first try recorded
+          path: .evidence/emulator.json
           include-hidden-files: true
           retention-days: 90
 
@@ -235,6 +301,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: stack-check-results-${{ github.sha }}
+          overwrite: true # a repeated job replaces what its first try recorded
           path: .evidence/stack.xml
           include-hidden-files: true
           retention-days: 90
@@ -244,7 +311,7 @@ jobs:
     # What this build proves, linked to the requirement tracker (tools/evidence, ADR 0011).
     # Fails when a linked test fails or is skipped, when a test run left no results, or when
     # docs/tracker says more than the tests prove.
-    needs: [acceptance-tests, phone, stack]
+    needs: [acceptance-tests, phone, phone-journeys, stack]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -269,8 +336,12 @@ jobs:
         with:
           name: stack-check-results-${{ github.sha }}
           path: .evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: phone-journeys-${{ github.sha }}
+          path: .evidence
       - name: Report what this build proves and refuse false claims
-        run: uv run python -m aadhi_evidence report --strict --junit web=.evidence/web.xml --junit stack=.evidence/stack.xml --flutter mobile=.evidence/mobile.json
+        run: uv run python -m aadhi_evidence report --strict --records .evidence/pytest.json --records .evidence/emulator.json --junit web=.evidence/web.xml --junit stack=.evidence/stack.xml --flutter mobile=.evidence/mobile.json
       - name: Show the report on the run page
         if: always()
         run: test -f .evidence/evidence.md && cat .evidence/evidence.md >> "$GITHUB_STEP_SUMMARY"
