@@ -69,6 +69,21 @@ def build_router(service: MarketService) -> APIRouter:
     ) -> models.Instrument:
         return await service.get_instrument(principal, instrument_id)
 
+    @router.get(
+        "/instruments/{instrument_id}/settlement-prices",
+        response_model=models.SettlementPriceList,
+        operation_id="listSettlementPrices",
+    )
+    async def list_settlement_prices(
+        principal: CurrentPrincipal,
+        instrument_id: IdStr,
+        first: Annotated[date, Query(alias="from")],
+        last: Annotated[date, Query(alias="to")],
+    ) -> models.SettlementPriceList:
+        return await service.list_settlement_prices(
+            principal, instrument_id=instrument_id, first=first, last=last
+        )
+
     @router.get("/quotes", response_model=models.QuoteList, operation_id="getQuotes")
     async def get_quotes(
         principal: CurrentPrincipal,
