@@ -7,6 +7,7 @@ import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
+import '../widgets/form_parts.dart';
 import 'adjustments.dart';
 import 'journal.dart';
 
@@ -327,7 +328,7 @@ class _PositionCard extends StatelessWidget {
     final (unrealised, direction) = Strings.signedMoney(p.unrealizedPnl);
     final numbers = theme.textTheme.titleSmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
     return Card(
-      child: ListTile(
+      child: FigureTile(
         title: Row(
           children: [
             Flexible(child: Text(symbol, overflow: TextOverflow.ellipsis)),
@@ -337,7 +338,8 @@ class _PositionCard extends StatelessWidget {
         subtitle: Text(
           '${Strings.quantity} ${Strings.amount(p.quantity)} · ${Strings.averageCost} ${Strings.money(p.averageCost)}',
         ),
-        trailing: Column(
+        figures: Column(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: hasValue

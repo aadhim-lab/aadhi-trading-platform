@@ -30,6 +30,37 @@ class ValueRow extends StatelessWidget {
   );
 }
 
+/// A list entry with figures at its end. On a small phone or with large text there is no room
+/// beside the title, so the figures go below it instead of being cut off.
+class FigureTile extends StatelessWidget {
+  const FigureTile({super.key, required this.title, this.subtitle, this.figures, this.dense, this.onTap});
+
+  final Widget title;
+  final Widget? subtitle;
+  final Widget? figures;
+  final bool? dense;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final needed = MediaQuery.textScalerOf(context).scale(16) * 20;
+    return LayoutBuilder(
+      builder: (context, room) {
+        final below = figures != null && room.maxWidth < needed;
+        return ListTile(
+          dense: dense,
+          onTap: onTap,
+          title: title,
+          subtitle: below
+              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [?subtitle, figures!])
+              : subtitle,
+          trailing: below ? null : figures,
+        );
+      },
+    );
+  }
+}
+
 /// Something the reader must not miss. The icon and words carry it, not the colour alone.
 class WarningNote extends StatelessWidget {
   const WarningNote(this.text, {super.key});

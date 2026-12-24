@@ -505,7 +505,7 @@ class _AccountsSectionState extends State<AccountsSection> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Card(
-                child: ListTile(
+                child: FigureTile(
                   title: Text(account.name),
                   subtitle: Text(
                     [
@@ -515,7 +515,7 @@ class _AccountsSectionState extends State<AccountsSection> {
                       Strings.humanise(account.status.toString()),
                     ].join(' · '),
                   ),
-                  trailing: account.simulated ? const SimulatedBadge() : null,
+                  figures: account.simulated ? const SimulatedBadge() : null,
                 ),
               ),
             ),

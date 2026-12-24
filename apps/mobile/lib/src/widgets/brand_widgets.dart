@@ -39,6 +39,9 @@ class BrandLogo extends StatelessWidget {
 class SimulatedBanner extends StatelessWidget {
   const SimulatedBanner({super.key});
 
+  /// Every screen reserves this much under its title.
+  static const height = 28.0;
+
   @override
   Widget build(BuildContext context) {
     final brand = BrandScope.of(context);
@@ -49,13 +52,17 @@ class SimulatedBanner extends StatelessWidget {
       child: ExcludeSemantics(
         child: Container(
           width: double.infinity,
+          height: height,
           color: colors.simulated,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          child: Text(
-            '${brand.simulatedLabel} · ${Strings.paperOnly}',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(color: colors.onSimulated, fontWeight: FontWeight.w600),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          // With very large text the words grow as far as the strip allows and are never cut off.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '${brand.simulatedLabel} · ${Strings.paperOnly}',
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(color: colors.onSimulated, fontWeight: FontWeight.w600),
+            ),
           ),
         ),
       ),
