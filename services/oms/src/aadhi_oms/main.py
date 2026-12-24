@@ -19,7 +19,7 @@ from aadhi_oms.bots.ports import HttpPrices, HttpSignals, HttpStrategies
 from aadhi_oms.bots.worker import attach_scheduler
 from aadhi_oms.orders import api
 from aadhi_oms.orders.core import Oms
-from aadhi_oms.orders.ports import HttpMarket, HttpPassport, HttpRisk
+from aadhi_oms.orders.ports import HttpMarket, HttpPassport, HttpRisk, ServiceClient
 from aadhi_oms.orders.worker import attach_worker
 from aadhi_oms.rebalance import api as rebalance_api
 from aadhi_oms.rebalance.core import Rebalancer
@@ -39,9 +39,10 @@ def migrations_directory() -> Path:
     raise RuntimeError("the oms service's migrations folder was not found")
 
 
-def _from_env() -> Oms:
+def _from_env() -> tuple[Oms, HttpMarket | None]:
     """Whatever is not configured is absent. With no risk service, no Passport or no prices
-    every order is refused; nothing is assumed and nothing is sent anywhere else."""
+    every order is refused; nothing is assumed and nothing is sent anywhere else. Also the
+    prices the venue fills against, to close them with the app."""
     tokens = ServiceTokenClient.from_env(SERVICE)
 
     def url(name: str) -> str:
@@ -49,13 +50,14 @@ def _from_env() -> Oms:
 
     risk_url, passport_url, data_url = url("AADHI_RISK_URL"), url("AADHI_PASSPORT_URL"), url("AADHI_DATA_SERVICE_URL")  # fmt: skip
     market = HttpMarket(data_url, tokens) if data_url and tokens else None
-    return Oms(
+    state = Oms(
         database=database_from_env(SERVICE),
         venue=PaperVenue(market.quote) if market else None,
         risk=HttpRisk(risk_url, tokens) if risk_url and tokens else None,
         passport=HttpPassport(passport_url, tokens) if passport_url and tokens else None,
         verifier=verifier_from_env(),
     )
+    return state, market
 
 
 def _bots_from_env(oms: Oms) -> Bots:
@@ -97,7 +99,7 @@ def create_app(
 ) -> FastAPI:
     """Build the app: the order endpoints and, next to them, the bot endpoints and the
     rebalancing proposal."""
-    state = oms or _from_env()
+    state, venue_prices = (oms, None) if oms else _from_env()
     runtime = bots or _bots_from_env(state)
     app = create_service(
         SERVICE,
@@ -109,7 +111,7 @@ def create_app(
     )
     app.state.oms = state
     app.state.bots = runtime
-    app.state.rebalancer = rebalancer or _rebalancer_from_env(state)
+    app.state.rebalancer = proposals = rebalancer or _rebalancer_from_env(state)
     # A preview keeps nothing, and the contract asks no idempotency key of it.
     app.state.idempotency_exempt_paths = frozenset({"/v1/orders/preview"})
     if oms is None and state.database is not None:
@@ -118,11 +120,20 @@ def create_app(
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
         attach_relay(app, relay_from_env(SERVICE, state.database, table=OUTBOX))
 
-    async def close_database() -> None:
+    async def close() -> None:
+        """Let go of the connections to the other services and to the database."""
+        ports = (
+            venue_prices, state.risk, state.passport,
+            runtime.strategies, runtime.prices, runtime.signals,
+            proposals.mandates, proposals.terms, proposals.market,
+        )  # fmt: skip
+        for port in ports:
+            if isinstance(port, ServiceClient):
+                await port.close()
         if state.database is not None:
             await state.database.close()
 
-    app.router.on_shutdown.append(close_database)
+    app.router.on_shutdown.append(close)
     return app
 
 
