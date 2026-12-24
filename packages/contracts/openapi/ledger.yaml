@@ -528,6 +528,7 @@ components:
       enum: [SIMULATED, USER_PROVIDED]
     StatementTrade:
       type: object
+      description: One execution as the statement lists it. An `executed_at` given in whole seconds is compared with the books to the second; one with a fraction, exactly.
       required: [venue_execution_id, instrument_id, side, quantity, price, executed_at]
       additionalProperties: false
       properties:
@@ -537,7 +538,7 @@ components:
         quantity: { $ref: '#/components/schemas/DecimalString' }
         price: { $ref: '#/components/schemas/Money' }
         fees: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'All charges on the execution. Left out when the statement does not give them; fees are then not compared.' }
-        executed_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: 'When given in whole seconds it is compared with the books to the second; with a fraction, exactly.' }
+        executed_at: { $ref: '#/components/schemas/Timestamp' }
     StatementPosition:
       type: object
       required: [instrument_id, quantity]
