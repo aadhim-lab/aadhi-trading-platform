@@ -72,6 +72,18 @@ paths:
       parameters: [{ name: strategy_version_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Version., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersionDetail' } } } }
+  /v1/strategies/{strategy_id}/versions/compare:
+    get:
+      operationId: compareStrategyVersions
+      summary: 'What changed between two versions of a strategy, their test results side by side, and what a reviewer should look at.'
+      x-phase: beta
+      x-req: [V3-09.05]
+      parameters:
+        - { name: strategy_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: from_version_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: to_version_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      responses:
+        '200': { description: Comparison., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersionComparison' } } } }
   /v1/strategies/{strategy_id}/promotion:
     post:
       operationId: requestStrategyPromotion
@@ -309,6 +321,48 @@ components:
         change_note: { type: string }
         created_by: { $ref: '#/components/schemas/Id' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
+    StrategyVersionChange:
+      type: object
+      description: One value of the specification that differs between the two versions.
+      required: [path]
+      properties:
+        path: { type: string, example: risk.stop_loss_pct }
+        before: { type: string, nullable: true, description: 'Value in the earlier version, as text. Empty when the later version added it.' }
+        after: { type: string, nullable: true, description: 'Value in the later version, as text. Empty when it was removed.' }
+    StrategyVersionEvidence:
+      type: object
+      description: 'One version with its newest successful backtest (a walk-forward one when there is any) and its newest locked evaluation.'
+      required: [strategy_version_id, version, spec_hash, summary]
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        version: { type: integer }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        summary: { type: string, description: The rules in plain language. }
+        backtest_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        judged_on: { type: string, enum: [OUT_OF_SAMPLE, IN_SAMPLE_ONLY], nullable: true }
+        verdict: { allOf: [{ $ref: '#/components/schemas/BacktestVerdict' }], nullable: true }
+        metrics: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true, description: 'The out-of-sample figures when the backtest has them, otherwise the in-sample ones.' }
+        evaluation_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        evaluation_status: { type: string, nullable: true }
+    StrategyReviewCue:
+      type: object
+      description: Something a reviewer should look at. Worked out by fixed rules from the two versions and their tests. Not advice and not a forecast.
+      required: [code, text]
+      properties:
+        code: { type: string, example: STOP_REMOVED }
+        text: { type: string }
+    StrategyVersionComparison:
+      type: object
+      x-carries-results: true
+      required: [strategy_id, from, to, changes, review_cues, results_comparable, simulated]
+      properties:
+        strategy_id: { $ref: '#/components/schemas/Id' }
+        from: { $ref: '#/components/schemas/StrategyVersionEvidence' }
+        to: { $ref: '#/components/schemas/StrategyVersionEvidence' }
+        changes: { type: array, items: { $ref: '#/components/schemas/StrategyVersionChange' } }
+        review_cues: { type: array, items: { $ref: '#/components/schemas/StrategyReviewCue' } }
+        results_comparable: { type: boolean, description: 'True only when both versions were backtested on the same instruments, period, capital, cost model and mode.' }
+        simulated: { type: boolean }
     StrategyVersionDetail:
       type: object
       description: A version together with what a runner must know about its strategy. A suspended strategy must not open new exposure.
