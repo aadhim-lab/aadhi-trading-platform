@@ -14,6 +14,7 @@ import { Empty, Failure, Loading } from "@/components/ui/states";
 import { ACCOUNT_KIND, ENTRY_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useLedgerEntries, usePortfolio, usePositions } from "@/lib/queries";
+import { AdjustmentsCard } from "./adjustments";
 import { InstrumentName } from "./instrument-name";
 import { JournalCard } from "./journal";
 import { PortfolioSummary } from "./portfolio-summary";
@@ -38,6 +39,8 @@ const LEDGER_ACCOUNT: Record<string, string> = {
   fees: "Fees",
   taxes: "Taxes",
   equity: "Opening balance",
+  income: "Dividends",
+  suspense: "Cost waiting for the company's cash",
 };
 
 /** `cash:INR` reads "Cash INR". An instrument is named in its own column, so its ID is dropped. */
@@ -99,6 +102,7 @@ export function PortfolioScreen() {
       <div className="space-y-4">
         <SummaryCard accountId={account.account_id} />
         <PositionsCard accountId={account.account_id} imported={imported} />
+        <AdjustmentsCard key={`adjustments-${account.account_id}`} accountId={account.account_id} imported={imported} />
         <JournalCard key={account.account_id} accountId={account.account_id} />
         <LedgerCard accountId={account.account_id} />
       </div>
