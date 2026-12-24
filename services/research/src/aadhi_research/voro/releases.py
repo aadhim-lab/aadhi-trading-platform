@@ -2,7 +2,8 @@
 
 A cost schedule version is written, reviewed and released in code (``costs.SCHEDULES``).
 Releasing it does not make VORO use it. A version starts pricing only through the steps
-here, each one a person's act and each one a signed Passport event:
+here, each one a person's act and each one signed by the Passport service into the
+change's own record:
 
 1. PROPOSED. A person names an approved calibration and the version to move to. The two
    versions are compared on a holdout: executed orders from after the calibration's window,
@@ -40,7 +41,7 @@ from aadhi_research.voro import learning
 from aadhi_research.voro.calibration import CalibrationStore
 from aadhi_research.voro.costs import Schedule, ScheduleBook
 from aadhi_research.voro.learning import Cohort, Observation
-from aadhi_research.voro.ports import PassportPort, PassportUnavailable
+from aadhi_research.voro.ports import PassportUnavailable
 
 __all__ = [
     "MIN_CANARY",
@@ -160,6 +161,20 @@ def holdout(
     else:
         answer["reasons"].append("HOLDOUT_NOT_BETTER")
     return answer
+
+
+class ModelChangeSigner(Protocol):
+    """Signs one step into the model change's own record at the Passport service."""
+
+    async def append_model_change(
+        self,
+        tenant_id: str,
+        *,
+        record_id: str,
+        event_time: datetime,
+        payload: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]: ...
 
 
 class ReleaseStore(Protocol):
@@ -316,7 +331,7 @@ class ReleaseService:
         self,
         store: ReleaseStore | None,
         calibrations: CalibrationStore | None,
-        passport: PassportPort,
+        passport: ModelChangeSigner,
         *,
         schedules: ScheduleBook | None = None,
         clock: Callable[[], datetime] = _utc_now,
@@ -375,10 +390,9 @@ class ReleaseService:
             "simulated": True,
         }
         try:
-            await self._passport.append(
+            await self._passport.append_model_change(
                 tenant_id,
-                decision_id=str(record["record_id"]),
-                event_type="MODEL_CHANGE",
+                record_id=str(record["record_id"]),
                 event_time=now,
                 payload=payload,
                 idempotency_key=f"{record['model_change_id']}-{action}",

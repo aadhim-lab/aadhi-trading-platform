@@ -439,8 +439,14 @@ def test_voro_has_no_way_to_reach_an_order() -> None:
     source = "\n".join(path.read_text() for path in root.glob("*.py"))
     for forbidden in ["aadhi_oms", "aadhi_adapter", "/v1/orders", "adapters.paper", "aadhi_risk"]:
         assert forbidden not in source, forbidden
-    posts = [line for line in source.splitlines() if ".post(" in line and "router" not in line]
-    assert len(posts) == 1, "the only call VORO makes is to the Passport service"
+    lines = source.splitlines()
+    posts = [n for n, line in enumerate(lines) if ".post(" in line and "router" not in line]
+    # Two calls, both to the Passport service's signer: a decision's events, and the steps
+    # of a governed model change.
+    assert sorted(lines[n + 1].strip() for n in posts) == [
+        '"/internal/v1/passport/events",',
+        '"/internal/v1/passport/model-changes",',
+    ], "the only calls VORO makes are to the Passport service"
 
 
 def test_an_nse_candidate_is_costed_at_the_published_rates_and_says_so(world: World) -> None:

@@ -42,6 +42,26 @@ def build_router(service: PassportService) -> APIRouter:
         event = await service.append(principal, body, request.headers["idempotency-key"])
         return JSONResponse(event, status_code=201)
 
+    @router.post(
+        "/internal/v1/passport/model-changes",
+        status_code=201,
+        responses={201: {"model": models.ModelChangeRecordEvent}},
+    )
+    async def append_model_change_record(
+        body: models.ModelChangeRecordAppend, request: Request, principal: CurrentPrincipal
+    ) -> JSONResponse:
+        event = await service.append_model_change(
+            principal, body, request.headers["idempotency-key"]
+        )
+        return JSONResponse(event, status_code=201)
+
+    @router.get(
+        "/v1/model-change-records/{record_id}",
+        responses=_problem_free(models.ModelChangeRecord),
+    )
+    async def get_model_change_record(record_id: str, principal: CurrentPrincipal) -> JSONResponse:
+        return JSONResponse(await service.model_change_record(principal, record_id))
+
     @router.get(
         "/v1/decisions/{decision_id}/passport", responses=_problem_free(models.DecisionPassport)
     )

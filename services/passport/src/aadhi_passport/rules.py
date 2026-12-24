@@ -18,7 +18,9 @@ from pydantic import ValidationError
 __all__ = [
     "CLOCK_SKEW",
     "FINAL_DECISIONS",
+    "MODEL_CHANGE",
     "check_append",
+    "check_model_change",
     "effective_payloads",
     "is_model_change",
     "parse_time",
@@ -30,9 +32,10 @@ D = models.DecisionCode
 CLOCK_SKEW: Final = timedelta(seconds=5)
 FINAL_DECISIONS: Final = frozenset({D.APPROVED, D.NO_TRADE, D.REJECTED, D.EXPIRED})
 _DECIDABLE: Final = FINAL_DECISIONS | {D.REVIEW}
-_NOT_CORRECTABLE: Final = frozenset(
-    {T.CANDIDATE_ADMITTED, T.DECISION_MADE, T.CORRECTION, T.MODEL_CHANGE}
-)
+_NOT_CORRECTABLE: Final = frozenset({T.CANDIDATE_ADMITTED, T.DECISION_MADE, T.CORRECTION})
+MODEL_CHANGE: Final = "MODEL_CHANGE"
+"""The event type of a step in the record of a governed model change. Such a record is a
+chain of its own: it is not a Passport event type and never part of a decision's chain."""
 # What may follow what in the record of a governed model change. Nothing follows a
 # rejection or a rollback.
 _MODEL_CHANGE_NEXT: Final = {
@@ -53,7 +56,6 @@ PAYLOAD_MODELS: Final[dict[models.PassportEventType, type[ContractModel]]] = {
     T.FILL: models.PassportFillPayload,
     T.RECONCILED: models.PassportReconciliationPayload,
     T.CORRECTION: models.PassportCorrectionPayload,
-    T.MODEL_CHANGE: models.PassportModelChangePayload,
 }
 
 
@@ -115,17 +117,26 @@ def _check_candidate(tenant_id: str, decision_id: str, payload: Mapping[str, Any
 
 def is_model_change(chain: Sequence[Mapping[str, Any]]) -> bool:
     """Whether this chain is the record of a governed model change, not a trading decision."""
-    return bool(chain) and chain[0]["event_type"] == T.MODEL_CHANGE.value
+    return bool(chain) and chain[0]["event_type"] == MODEL_CHANGE
 
 
-def _check_model_change(
+def check_model_change(
+    *,
     payload: Mapping[str, Any],
-    supersedes_sequence: int | None,
+    event_time: datetime,
+    now: datetime,
     chain: Sequence[Mapping[str, Any]],
 ) -> None:
-    """A model change is proposed by one person and promoted by another, step by step."""
-    if supersedes_sequence is not None:
-        raise ApiError.conflict("A model change is never corrected.")
+    """Raise ``ApiError`` unless this step may be signed and appended to the record.
+
+    A model change is proposed by one person and promoted by another, step by step, and
+    its record never shares a chain with a trading decision."""
+    if event_time > now + CLOCK_SKEW:
+        raise ApiError.validation("event_time is later than the time the event was received.")
+    if chain and not is_model_change(chain):
+        raise ApiError.conflict(
+            "A model change and a trading decision are never recorded in one chain."
+        )
     if payload.get("simulated") is not True:
         raise ApiError.live_trading_disabled("A model change must be marked simulated.")
     action = str(payload["action"])
@@ -188,14 +199,10 @@ def check_append(
         raise ApiError.validation(
             "supersedes_sequence is required for a correction and refused otherwise."
         )
-    if event_type is T.MODEL_CHANGE or is_model_change(chain):
-        # A model change has a chain of its own and nothing else is ever in it.
-        if event_type is not T.MODEL_CHANGE or (chain and not is_model_change(chain)):
-            raise ApiError.conflict(
-                "A model change and a trading decision are never recorded in one chain."
-            )
-        _check_model_change(payload, supersedes_sequence, chain)
-        return
+    if is_model_change(chain):
+        raise ApiError.conflict(
+            "A model change and a trading decision are never recorded in one chain."
+        )
     if not chain:
         if event_type is not T.CANDIDATE_ADMITTED:
             raise ApiError.not_found("Decision")

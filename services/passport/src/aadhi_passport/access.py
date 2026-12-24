@@ -51,7 +51,6 @@ WRITERS: Final[Mapping[models.PassportEventType, frozenset[str]]] = {
     T.ORDER_STATE: frozenset({"oms"}),
     T.FILL: frozenset({"oms"}),
     T.RECONCILED: frozenset({"ledger"}),
-    T.MODEL_CHANGE: frozenset({"research"}),
 }
 _SERVICES: Final = frozenset().union(*WRITERS.values())  # includes oms
 # Decisions the proposing service may record itself. An approval or a review is risk's.

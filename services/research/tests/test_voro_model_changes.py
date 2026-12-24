@@ -287,7 +287,7 @@ class World:
 
     def signed(self, record_id: str, token: str = "compliance") -> list[dict[str, Any]]:
         answer = self.passport.get(
-            f"/v1/decisions/{record_id}/timeline", headers={"Authorization": f"Bearer {token}"}
+            f"/v1/model-change-records/{record_id}", headers={"Authorization": f"Bearer {token}"}
         )
         assert answer.status_code == 200, answer.text
         return answer.json()["events"]  # type: ignore[no-any-return]
@@ -456,7 +456,7 @@ def test_another_workspace_neither_sees_nor_moves_nor_is_priced_by_a_change(worl
     assert asyncio.run(world.releases.version_for(world.other, "PAPER", "k")) is None
     assert asyncio.run(world.releases.version_for(world.tenant, "NSE", "k")) is None
     headers = {"Authorization": "Bearer officer-other"}
-    path = f"/v1/decisions/{change['record_id']}/timeline"
+    path = f"/v1/model-change-records/{change['record_id']}"
     assert world.passport.get(path, headers=headers).status_code == 404
 
 

@@ -45,7 +45,6 @@ from aadhi_research.voro.ports import (
     HttpPassportPort,
     InMemoryCandidateStore,
     MarketPort,
-    PassportPort,
     UnconfiguredPassport,
 )
 from aadhi_research.voro.releases import (
@@ -77,7 +76,7 @@ def store_from_env() -> CandidateStore | None:
     return None
 
 
-def passport_from_env() -> tuple[PassportPort, httpx.AsyncClient | None]:
+def passport_from_env() -> tuple[HttpPassportPort | UnconfiguredPassport, httpx.AsyncClient | None]:
     """The Passport service at ``AADHI_PASSPORT_URL``, called with this service's own token
     (``AADHI_CONTROL_URL`` and ``AADHI_SERVICE_SECRET``). If any of the three is missing
     VORO has nobody to sign for it and refuses every submission."""

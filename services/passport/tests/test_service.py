@@ -19,6 +19,7 @@ from aadhi_contracts import models
 from aadhi_passport import exports
 from aadhi_passport.keys import KeyRing
 from aadhi_passport.main import SERVICE, create_app
+from aadhi_passport.signer import Signer
 from aadhi_passport.store import InMemoryPassportStore, StoreUnavailable
 from aadhi_passport.verifier import verify_manifest
 from aadhi_sdk import conformance
@@ -892,43 +893,65 @@ def _step(action: str, change: str, actor: str, **more: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _wire(moment: Any) -> str:
+    return str(moment.isoformat()).replace("+00:00", "Z")
+
+
+def _record(world: Any, record: str, payload: dict[str, Any], token: str = "research") -> Any:
+    body = {"record_id": record, "event_time": _wire(world.clock.now), "payload": payload}
+    return world.client.post(
+        "/internal/v1/passport/model-changes", json=body,
+        headers=world.headers(token, idempotent=True),
+    )  # fmt: skip
+
+
 @pytest.mark.req("V3-31.03")
-def test_a_model_change_is_signed_step_by_step_in_a_chain_of_its_own(world: Any) -> None:
+def test_a_model_change_is_signed_step_by_step_in_a_record_of_its_own(world: Any) -> None:
     record, change = new_id("decision"), new_id("model_change")
     proposer, promoter = new_id("user"), new_id("user")
     # Nothing starts with a promotion, and the proposer cannot promote their own change.
     first = _step("PROMOTED", change, promoter, canary_percent=10)
-    assert world.append(record, "MODEL_CHANGE", first, token="research").status_code == 404
-    proposed = world.append(record, "MODEL_CHANGE", _step("PROPOSED", change, proposer), token="research")  # fmt: skip
+    assert _record(world, record, first).status_code == 404
+    proposed = _record(world, record, _step("PROPOSED", change, proposer))
     assert proposed.status_code == 201, proposed.text
     assert proposed.json()["signature"] and proposed.json()["sequence"] == 0
+    assert proposed.json()["event_type"] == "MODEL_CHANGE"
     own = _step("PROMOTED", change, proposer, canary_percent=10)
-    assert world.append(record, "MODEL_CHANGE", own, token="research").status_code == 409
-    no_share = _step("PROMOTED", change, promoter)
-    assert world.append(record, "MODEL_CHANGE", no_share, token="research").status_code == 422
+    assert _record(world, record, own).status_code == 409
+    assert _record(world, record, _step("PROMOTED", change, promoter)).status_code == 422
     # Completion cannot skip the canary.
-    skipped = _step("COMPLETED", change, promoter)
-    assert world.append(record, "MODEL_CHANGE", skipped, token="research").status_code == 409
+    assert _record(world, record, _step("COMPLETED", change, promoter)).status_code == 409
     for action, extra in (("PROMOTED", {"canary_percent": 10}), ("COMPLETED", {}), ("ROLLED_BACK", {})):  # fmt: skip
-        step = _step(action, change, promoter, **extra)
-        assert world.append(record, "MODEL_CHANGE", step, token="research").status_code == 201
-    # Nothing follows a rollback, and no step may name another change or version.
+        assert _record(world, record, _step(action, change, promoter, **extra)).status_code == 201
+    # Nothing follows a rollback.
     again = _step("PROMOTED", change, promoter, canary_percent=10)
-    assert world.append(record, "MODEL_CHANGE", again, token="research").status_code == 409
+    assert _record(world, record, again).status_code == 409
 
-    timeline = get(world, f"/v1/decisions/{record}/timeline", "compliance").json()
-    assert [e["payload"]["action"] for e in timeline["events"]] == [
+    read = get(world, f"/v1/model-change-records/{record}", "compliance").json()
+    models.ModelChangeRecord.model_validate(read)
+    assert [e["payload"]["action"] for e in read["events"]] == [
         "PROPOSED", "PROMOTED", "COMPLETED", "ROLLED_BACK",
     ]  # fmt: skip
-    assert timeline["complete"] is True and timeline["simulated"] is True
-    assert all(e["signature"] for e in timeline["events"])
-    assert [e["previous_hash"] for e in timeline["events"][1:]] == [
-        e["event_hash"] for e in timeline["events"][:-1]
+    assert read["complete"] is True and read["simulated"] is True
+    assert [e["previous_hash"] for e in read["events"][1:]] == [
+        e["event_hash"] for e in read["events"][:-1]
     ]
-    # It is a record for oversight: no trader reads it and it has no trading Passport.
-    assert get(world, f"/v1/decisions/{record}/timeline", "trader").status_code == 403
-    assert get(world, f"/v1/decisions/{record}/passport", "compliance").status_code == 404
-    assert get(world, f"/v1/decisions/{record}/timeline", "trader-other").status_code == 404
+    # Each step is signed like a Passport event: the published keys alone verify the chain.
+    manifest = Signer(world.signing_key).sign_manifest(record, read["events"], world.clock.now)
+    assert verify_manifest(manifest, world.keys)["valid"]
+    forged = copy.deepcopy(manifest)
+    forged["events"][1]["payload"]["actor"] = proposer
+    assert not verify_manifest(forged, world.keys)["valid"]
+    # It is a record for oversight, and to the decision operations it does not exist.
+    assert get(world, f"/v1/model-change-records/{record}", "trader").status_code == 403
+    assert get(world, f"/v1/model-change-records/{record}", "trader-other").status_code == 404
+    for view in ("passport", "timeline"):
+        assert get(world, f"/v1/decisions/{record}/{view}", "compliance").status_code == 404
+    export = world.client.post(
+        f"/v1/decisions/{record}/exports", json={"formats": ["JSON_MANIFEST"]},
+        headers=world.headers("compliance", idempotent=True),
+    )  # fmt: skip
+    assert export.status_code == 404
 
 
 @pytest.mark.req("V3-31.03")
@@ -937,19 +960,29 @@ def test_a_model_change_and_a_trading_decision_never_share_a_chain(world: Any) -
     decision = world.candidate()["decision_id"]
     assert world.append(decision, "CANDIDATE_ADMITTED", world.candidate(decision)).status_code == 201  # fmt: skip
     step = _step("PROPOSED", change, actor)
-    assert world.append(decision, "MODEL_CHANGE", step, token="research").status_code == 409
+    assert _record(world, decision, step).status_code == 409
+    assert get(world, f"/v1/model-change-records/{decision}", "compliance").status_code == 404
     record = new_id("decision")
-    assert world.append(record, "MODEL_CHANGE", step, token="research").status_code == 201
+    assert _record(world, record, step).status_code == 201
     assert world.append(record, "DECISION_MADE", NO_TRADE, token="research").status_code == 409
-    # Only the research service records one, it is never corrected, and it is simulated.
-    other = new_id("decision")
-    for token in ("risk", "oms", "ledger"):
-        assert world.append(other, "MODEL_CHANGE", step, token=token).status_code == 403
+    assert world.append(record, "CANDIDATE_ADMITTED", world.candidate(record)).status_code == 409
     fix = {"reason": "typo", "payload": step}
     assert world.append(record, "CORRECTION", fix, token="research", supersedes=0).status_code in (403, 409)  # fmt: skip
-    live = {**step, "simulated": False}
-    assert world.append(other, "MODEL_CHANGE", live, token="research").status_code == 403
-    same = {**step, "to_version": "paper-assumed@1"}
-    assert world.append(other, "MODEL_CHANGE", same, token="research").status_code == 422
+    # MODEL_CHANGE is not a Passport event type.
+    assert world.append(new_id("decision"), "MODEL_CHANGE", step, token="research").status_code == 422  # fmt: skip
+    # Only the research service records one, and it is simulated and well formed.
+    other = new_id("decision")
+    for token in ("risk", "oms", "ledger", "compliance"):
+        assert _record(world, other, step, token).status_code == 403
+    assert _record(world, other, {**step, "simulated": False}).status_code == 403
+    assert _record(world, other, {**step, "to_version": "paper-assumed@1"}).status_code == 422
+    assert _record(world, other, {**step, "tenant_id": world.other_tenant}).status_code == 422
     drifted = _step("REJECTED", change, actor) | {"to_version": "paper-assumed@3"}
-    assert world.append(record, "MODEL_CHANGE", drifted, token="research").status_code == 409
+    assert _record(world, record, drifted).status_code == 409
+    # A repeated request returns the same signed step and signs nothing new.
+    key = world.headers("research", idempotent=True)
+    body = {"record_id": other, "event_time": _wire(world.clock.now), "payload": step}
+    one = world.client.post("/internal/v1/passport/model-changes", json=body, headers=key)
+    two = world.client.post("/internal/v1/passport/model-changes", json=body, headers=key)
+    assert one.status_code == two.status_code == 201 and one.json() == two.json()
+    assert len(get(world, f"/v1/model-change-records/{other}", "compliance").json()["events"]) == 1

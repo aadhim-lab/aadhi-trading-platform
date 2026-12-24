@@ -738,7 +738,6 @@ abstract final class Strings {
     api.PassportEventType.FILL => 'Order filled',
     api.PassportEventType.RECONCILED => 'Checked against the ledger',
     api.PassportEventType.CORRECTION => 'Correction added',
-    api.PassportEventType.MODEL_CHANGE => 'Pricing model change recorded',
   };
 
   static String costSource(api.CostSource? source) => switch (source) {

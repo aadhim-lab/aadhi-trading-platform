@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from aadhi_sdk.ids import new_id
+
 from .._platform import R, Workspace
 from ..services.research import STAND_IN_SCHEDULE
 from . import Walk
@@ -44,10 +46,21 @@ async def walk(ws: Workspace) -> None:
             json={"action": action, **more},
         )  # fmt: skip
     assert change["status"] == "ROLLED_BACK", change
-    signed = await p.call("getDecisionTimeline", officer, decision_id=change["record_id"])
+    signed = await p.call("getModelChangeRecord", officer, record_id=change["record_id"])
     assert [e["payload"]["action"] for e in signed["events"]] == [
         "PROPOSED", "PROMOTED", "ROLLED_BACK",
     ]  # fmt: skip
+    # The research service signs each step at the Passport service. Sent here once more by
+    # hand, as the first step of a record that belongs to no change, so that the isolation
+    # tests have the request to replay.
+    research = await p.service("research", ws.tenant_id)
+    step = {**signed["events"][0]["payload"], "model_change_id": new_id("model_change")}
+    record = new_id("decision")
+    await p.call(
+        "appendModelChangeRecord", research,
+        json={"record_id": record, "event_time": p.market_clock().isoformat(), "payload": step},
+    )  # fmt: skip
+    ws.own(record, step["model_change_id"], account=False)
 
 
 WALK = Walk(
@@ -55,4 +68,5 @@ WALK = Walk(
     run=walk,
     # Model changes are for research, risk, compliance and the administrator.
     lacks={"listModelChanges": R.TRADER_OPERATOR, "proposeModelChange": R.TRADER_OPERATOR},
+    keeps_own_copy={"appendModelChangeRecord"},
 )

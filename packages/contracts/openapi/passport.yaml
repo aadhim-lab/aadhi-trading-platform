@@ -83,8 +83,69 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PassportEventAppend' } } } }
       responses:
         '201': { description: Signed and stored., content: { application/json: { schema: { $ref: '#/components/schemas/PassportEvent' } } } }
+  /internal/v1/passport/model-changes:
+    post:
+      operationId: appendModelChangeRecord
+      summary: Sign and append one step of a governed model change to its own record. The research service only; the tenant comes from the token.
+      description: >-
+        A model change has a signed, hash-chained record of its own, apart from every trading decision.
+        The steps must follow in order (PROPOSED, then PROMOTED, then COMPLETED; or REJECTED; or
+        ROLLED_BACK after a promotion), the person who proposed a change cannot promote it, and no step
+        is ever corrected. If the step cannot be signed and stored the answer is an error and no step exists.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-31.03]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ModelChangeRecordAppend' } } } }
+      responses:
+        '201': { description: Signed and stored., content: { application/json: { schema: { $ref: '#/components/schemas/ModelChangeRecordEvent' } } } }
+  /v1/model-change-records/{record_id}:
+    get:
+      operationId: getModelChangeRecord
+      summary: The signed steps of one governed model change, in order. For risk, compliance and the administrator.
+      x-phase: beta
+      x-req: [V3-31.03]
+      parameters: [{ name: record_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: The record., content: { application/json: { schema: { $ref: '#/components/schemas/ModelChangeRecord' } } } }
 components:
   schemas:
+    ModelChangeRecordAppend:
+      type: object
+      required: [record_id, event_time, payload]
+      additionalProperties: false
+      properties:
+        record_id: { $ref: '#/components/schemas/Id' }
+        event_time: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When the person took the step. May not be later than the time the Passport service receives it. }
+        payload: { $ref: '#/components/schemas/PassportModelChangePayload' }
+    ModelChangeRecordEvent:
+      type: object
+      description: 'One immutable, hash-chained, signed step of a model change. Hashed and signed exactly as a Passport event is, so the same public keys verify it. `decision_id` holds the record''s ID.'
+      required: [decision_id, tenant_id, sequence, event_type, event_time, knowledge_time, payload, payload_hash, previous_hash, event_hash, schema_version, signing_key_id, signature, simulated]
+      additionalProperties: false
+      properties:
+        decision_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        sequence: { type: integer, minimum: 0 }
+        event_type: { type: string, enum: [MODEL_CHANGE] }
+        event_time: { $ref: '#/components/schemas/Timestamp' }
+        knowledge_time: { $ref: '#/components/schemas/Timestamp' }
+        payload: { $ref: '#/components/schemas/PassportModelChangePayload' }
+        payload_hash: { $ref: '#/components/schemas/Sha256' }
+        previous_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Null only for sequence 0. }
+        event_hash: { $ref: '#/components/schemas/Sha256' }
+        supersedes_sequence: { type: integer, nullable: true, description: Always null. A step is never corrected. }
+        schema_version: { type: integer, minimum: 1 }
+        signing_key_id: { type: string }
+        signature: { type: string, description: Base64url Ed25519 signature. }
+        simulated: { type: boolean }
+    ModelChangeRecord:
+      type: object
+      required: [record_id, events, complete, simulated]
+      properties:
+        record_id: { $ref: '#/components/schemas/Id' }
+        events: { type: array, items: { $ref: '#/components/schemas/ModelChangeRecordEvent' } }
+        complete: { type: boolean, description: True once the change was rejected or rolled back. Nothing can follow. }
+        simulated: { type: boolean }
     PassportEventAppend:
       type: object
       description: >-
@@ -186,8 +247,7 @@ components:
       enum: [OK, NO_TRADE, EXPIRED, INELIGIBLE, COST_EXCEEDS_EDGE, LOW_CONFIDENCE, STALE_DATA, RISK_LIMIT, UNKNOWN_ORDER, HALTED, INCOMPLETE_EVIDENCE, LIVE_TRADING_DISABLED, MANUAL_OVERRIDE]
     PassportEventType:
       type: string
-      description: 'MODEL_CHANGE belongs to a chain of its own: the signed record of one governed change of a pricing model. It is never part of a trading decision''s chain.'
-      enum: [CANDIDATE_ADMITTED, VALIDATION_ATTESTED, ELIGIBILITY_CHECKED, PROPOSED, RISK_DECIDED, DECISION_MADE, ORDER_STATE, FILL, RECONCILED, CORRECTION, MODEL_CHANGE]
+      enum: [CANDIDATE_ADMITTED, VALIDATION_ATTESTED, ELIGIBILITY_CHECKED, PROPOSED, RISK_DECIDED, DECISION_MADE, ORDER_STATE, FILL, RECONCILED, CORRECTION]
     PassportEvent:
       type: object
       description: One immutable, hash-chained, signed event. The signature covers the canonical JSON (RFC 8785) of every field except `event_hash` and `signature`.
@@ -321,6 +381,12 @@ x-events:
   passport.event/v1:
     description: A signed Passport event was appended. Written before any intent is released.
     payload: PassportEvent
+    partition_key: decision_id
+    classification: RESTRICTED
+    tenant_scoped: true
+  passport.model_change/v1:
+    description: A signed step of a governed model change was appended. Written before the step takes effect.
+    payload: ModelChangeRecordEvent
     partition_key: decision_id
     classification: RESTRICTED
     tenant_scoped: true

@@ -195,8 +195,8 @@ It describes the past. It is not a forecast, and VORO's decisions do not read it
 
 VORO prices with the cost schedule versions released in code (`voro/costs.py`). Releasing a
 version does not make VORO use it. A version starts pricing a venue only through
-`voro/releases.py` (rules `model-change@1`), each step a person's act and a signed Passport
-event (`MODEL_CHANGE`, in a chain of its own) before it takes effect:
+`voro/releases.py` (rules `model-change@1`), each step a person's act, signed by the
+Passport service into the change's own record before it takes effect:
 
 1. `POST /v1/model-changes` proposes it on an approved calibration. Both versions are
    compared on executed orders from after the calibration's window, which it never saw.
