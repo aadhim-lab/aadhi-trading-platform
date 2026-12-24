@@ -101,6 +101,13 @@ passes the risk service, and if risk cannot answer, the answer is no.
   `disputed` and stale. The check `feeds_agree` refuses the order with STALE_DATA and names
   the cause, and a disputed price is never used to value an order. The stale flag stays the
   floor: the order is refused even where the new field is not read.
+- **Books that do not reconcile** (V3-12.02). The ledger announces a difference it cannot
+  explain as `reconcile.exception/v1`. Risk keeps the open cases, and `books_reconciled`
+  refuses every order that would add exposure in that account. Orders that only reduce a
+  position pass and the emergency stop is untouched. The loss limit watch names the
+  account's resting orders that would add exposure, so the order manager cancels them.
+  Only the ledger resolving the case lifts the block. This is not a halt: a halt refuses
+  every order, and a person lifts it.
 
 ## Consequences
 

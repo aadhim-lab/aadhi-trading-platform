@@ -150,6 +150,28 @@ def test_a_price_two_sources_disagree_about_is_refused_and_the_cause_is_named() 
     )
 
 
+@pytest.mark.req("V3-12.02")
+@given(cases=st.integers(0, 5), held=st.integers(-50, 50), side=st.sampled_from(["BUY", "SELL"]),
+       quantity=st.integers(1, 60))  # fmt: skip
+@settings(max_examples=150, deadline=None)
+def test_unreconciled_books_refuse_exactly_the_orders_that_add_exposure(
+    cases: int, held: int, side: str, quantity: int
+) -> None:
+    """With an open case, an order passes this check only if it leaves the position no
+    larger; with none, the check never refuses. It is never the way out that is closed."""
+    position = engine.Exposure(position=D(held) * 100)
+    verdict = engine.evaluate(
+        inputs(intent(side=side, quantity=str(quantity)), open_reconciliation_cases=cases,
+               exposures={INSTRUMENT: position})
+    )  # fmt: skip
+    after = held + (quantity if side == "BUY" else -quantity)
+    refused = "books_reconciled" in failed(verdict)
+    if cases == 0 or abs(after) <= abs(held):
+        assert not refused or (cases > 0 and abs(after) == abs(held) and after != held)
+    if cases > 0 and abs(after) > abs(held):
+        assert refused and models.ReasonCode.INCOMPLETE_EVIDENCE in verdict.reason_codes
+
+
 @pytest.mark.req("V3-11.01")
 @pytest.mark.parametrize("missing", ["limits", "instrument", "account"])
 def test_a_missing_fact_is_a_refusal_never_an_assumption(missing: str) -> None:

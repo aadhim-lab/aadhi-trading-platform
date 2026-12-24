@@ -26,10 +26,11 @@ from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.db import Connection
 from aadhi_sdk.errors import ApiError
-from aadhi_sdk.tokens import require_service
+from aadhi_sdk.tokens import require_service, service_scope
 from fastapi import APIRouter, Depends, FastAPI
 from pydantic import ValidationError
 
+from aadhi_risk import reconcile
 from aadhi_risk.context import Risk, RiskDep
 from aadhi_risk.ports import Unavailable
 from aadhi_risk.reservations import apply_fill, lock_account
@@ -40,7 +41,8 @@ router = APIRouter()
 log = logging.getLogger("aadhi.risk.external")
 TOPIC: Final = "import.trade/v1"
 OWNER: Final = "ingress"
-ImportService = Annotated[Principal, Depends(require_service(OWNER))]
+Sender = Annotated[Principal, Depends(require_service(OWNER, reconcile.OWNER))]
+_OWNERS: Final = {TOPIC: OWNER} | dict.fromkeys(reconcile.TOPICS, reconcile.OWNER)
 
 _UNKNOWN_INSTRUMENT: Final = "The data service does not know this instrument."
 _OTHER_CURRENCY: Final = "The account already holds this instrument in another currency."
@@ -128,17 +130,24 @@ async def _retry_account(
 
 @router.post("/internal/v1/risk/events", response_model=models.RiskEventResult)
 async def apply_risk_events(
-    body: models.RiskEventBatch, principal: ImportService, risk: RiskDep
+    body: models.RiskEventBatch, principal: Sender, risk: RiskDep
 ) -> models.RiskEventResult:
+    """The events of one service in a delivery, and only from the service that owns them."""
     tenant, now = principal.tenant_id, risk.clock()
+    owner = _OWNERS.get(body.events[0].event_type)
     trades: list[tuple[str, models.ImportedTrade]] = []
+    cases: list[tuple[str, models.ReconciliationCase]] = []
     for envelope in body.events:
-        if envelope.event_type != TOPIC:
-            raise ApiError.validation(f"Risk does not take {envelope.event_type} events.")
-        if envelope.producer != OWNER:
-            raise ApiError.forbidden(f"{TOPIC} is delivered by the {OWNER} service.")
+        topic = envelope.event_type
+        if owner is None or _OWNERS.get(topic) != owner:
+            raise ApiError.validation(f"Risk does not take {topic} events here.")
+        if envelope.producer != owner or service_scope(owner) not in principal.scopes:
+            raise ApiError.forbidden(f"{topic} is delivered by the {owner} service.")
         if envelope.tenant_id != tenant:
             raise ApiError.forbidden("An event belongs to a different workspace.")
+        if owner == reconcile.OWNER:
+            cases.append(reconcile.parse(envelope))
+            continue
         try:
             trade = models.ImportedTrade.model_validate(envelope.payload)
         except ValidationError:
@@ -146,6 +155,12 @@ async def apply_risk_events(
         if trade.quantity <= 0 or trade.price.amount <= 0:
             raise ApiError.validation("An imported trade needs a quantity and a price above zero.")
         trades.append((envelope.event_id, trade))
+    if cases:
+        async with risk.db.tenant(tenant) as conn:
+            changed, known = await reconcile.apply(conn, tenant, cases, now)
+        return models.RiskEventResult(
+            received=len(cases), applied=changed, duplicates=known, parked=0
+        )
 
     # Ask the data service before any lock is taken: a slow answer must not hold up decisions.
     async with risk.db.tenant(tenant) as conn:

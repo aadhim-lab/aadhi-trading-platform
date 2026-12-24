@@ -34,7 +34,7 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.service import trace_id
 from fastapi import APIRouter, FastAPI
 
-from aadhi_risk import engine
+from aadhi_risk import engine, reconcile
 from aadhi_risk.context import RISK_DAY_ZONE, Risk, RiskDep, queue_event
 from aadhi_risk.limits import effective
 from aadhi_risk.policies import latest_policy
@@ -98,6 +98,7 @@ async def _accounts(conn: Any) -> list[str]:
             SELECT account_id FROM positions WHERE quantity <> 0
             UNION SELECT account_id FROM reservations WHERE status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')
             UNION SELECT account_id FROM limit_breaches WHERE state = 'REACHED'
+            UNION SELECT account_id FROM reconciliation_cases WHERE status = 'OPEN'
             ORDER BY account_id
             """
         )
@@ -231,6 +232,7 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
     cleared on the way. An account whose value the ledger cannot give is left as it was."""
     async with risk.db.tenant(tenant) as conn:
         accounts = await _accounts(conn)
+        unreconciled = await reconcile.open_accounts(conn)
     found: list[models.ReachedAccount] = []
     for account_id in accounts:
         value: AccountValue | None = None
@@ -240,6 +242,11 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
             except Unavailable:
                 log.warning("account value unavailable for the loss limit check")
         at_limit = await _account(risk, tenant, account_id, value)
+        if at_limit is None and account_id in unreconciled:
+            # Not at a loss limit, but its books do not reconcile: the same orders are named.
+            async with risk.db.tenant(tenant) as conn:
+                adding = await _in_flight_adding(conn, account_id)
+            at_limit = models.ReachedAccount(account_id=account_id, limits=[], intent_ids=adding)
         if at_limit is not None:
             found.append(at_limit)
     return found
