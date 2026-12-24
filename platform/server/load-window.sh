@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Measure the load this server can carry, without touching what people have on it (AT-10.01).
+#
+#   platform/server/load-window.sh [options for tools/load/load_test.py]     as root
+#
+# The test makes a workspace and records that by design can never be deleted. So the platform
+# is offline for about 20 minutes: it stops, the same release starts on an EMPTY database, an
+# empty event bus and a folder of its own, the test runs against the public address, those are
+# deleted, and the real platform starts again. That last part happens in every case: after an
+# error, after a time limit, and by itself when the server restarts half way
+# (follow-release.sh calls this script with --put-back).
+#
+# The result is one line of JSON in /var/lib/aadhi/load/, with no secret in it.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=platform/server/lib.sh
+. "$HERE/lib.sh"
+# shellcheck source=platform/backup/lib.sh
+. "$HERE/../backup/lib.sh"
+umask 077
+
+MARK="$AADHI_STATE/load-window"    # while it exists, the database that runs is not the real one
+ROOM="$AADHI_STATE/load-room"      # the folder of the empty platform
+RESULTS="$AADHI_STATE/load"
+VOLUMES=(aadhi-quant_load_pgdata aadhi-quant_load_redpanda)
+LIMIT="${AADHI_LOAD_MINUTES:-16}m" # the test stops itself before this
+
+stop_everything() { containers -aq | xargs -r docker rm -f >/dev/null; } # the volumes stay
+
+# Runs in the end, whatever happened. It can be run again after an interruption.
+put_back() {
+  local commit now
+  [ -e "$MARK" ] || return 0
+  say "Putting the real platform back"
+  timers start # first: if this stops half way, the next look for a release tries it again
+  docker rm -f aadhi-load-test >/dev/null 2>&1 || true
+  stop_everything
+  docker volume rm -f "${VOLUMES[@]}" >/dev/null
+  rm -rf "$ROOM"
+  commit="$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2)"
+  (
+    load_server_env
+    AADHI_DOMAIN="$(brand_domain)"
+    export AADHI_DOMAIN AADHI_RELEASE="$commit"
+    compose up -d --wait postgres
+  )
+  if [ -s "$MARK" ]; then
+    now="$(row_counts)"
+    if [ "$now" = "$(cat "$MARK")" ]; then
+      say "Every table of the real database is as it was."
+    else
+      say "WARNING: THE REAL DATABASE IS NOT AS IT WAS. Compare it with the newest backup."
+    fi
+  fi
+  rm -f "$MARK"
+  "$HERE/deploy.sh" "$commit" --rollback
+}
+
+window() {
+  local commit result status=0 invitation program="$AADHI_REPO/tools/load/load_test.py" extra=()
+  [ -s "$AADHI_STATE/releases.log" ] || die "the platform does not run on this server"
+  [ ! -e "$AADHI_STATE/moved-away" ] || die "the platform moved to another server"
+  [ ! -e "$MARK" ] || die "a window was interrupted. Run this with --put-back first."
+  [ -f "$program" ] || die "this release has no load test"
+  commit="$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2)"
+  "$HERE/../backup/backup.sh"
+
+  say "The platform is offline from here on."
+  timers pause
+  trap put_back EXIT
+  trap 'exit 130' INT TERM HUP
+  exec 8> "$BACKUP_DIR/.lock"
+  flock -w 900 8 || die "a backup does not finish"
+  containers --format '{{.ID}} {{.Label "com.docker.compose.service"}}' \
+    | awk '$2 != "postgres" { print $1 }' | xargs -r docker stop -t 60 >/dev/null
+  : > "$MARK"
+  row_counts > "$MARK.new"
+  mv "$MARK.new" "$MARK"
+  exec 8>&-
+  stop_everything
+  docker volume rm -f "${VOLUMES[@]}" >/dev/null
+
+  # An empty platform beside the real one: its own state, change log, backups and volumes.
+  # Only the server's own secrets are the same, so that the same configuration runs.
+  rm -rf "$ROOM"
+  install -d -m 0755 "$ROOM" "$ROOM/state" "$ROOM/state/metrics" "$ROOM/state/prometheus-targets" "$ROOM/etc"
+  cp -a "$AADHI_ETC/alertmanager" "$AADHI_ETC/backup-recipients.txt" "$ROOM/etc/"
+  cp "$AADHI_STATE/bootstrapped" "$ROOM/state/"
+  grep -vE '^(AADHI_PGDATA_VOLUME|AADHI_REDPANDA_VOLUME|AADHI_RATE_[A-Z_]*|AADHI_BACKUP_REMOTE|AADHI_OFFSITE)=' \
+    "$AADHI_ETC/server.env" > "$ROOM/etc/server.env"
+  cat >> "$ROOM/etc/server.env" <<ENV
+AADHI_PGDATA_VOLUME=${VOLUMES[0]}
+AADHI_REDPANDA_VOLUME=${VOLUMES[1]}
+AADHI_RATE_PER_MINUTE=6000
+AADHI_RATE_SIGN_IN_PER_MINUTE=600
+ENV
+  in_the_room() {
+    env AADHI_ETC="$ROOM/etc" AADHI_STATE="$ROOM/state" AADHI_BACKUP_DIR="$ROOM/backups" \
+      AADHI_SECRETS_DIR="$AADHI_SECRETS_DIR" "$@"
+  }
+  mkdir "$ROOM/backups"
+  say "Starting $commit on an empty database"
+  in_the_room "$HERE/deploy.sh" "$commit"
+  # Nobody needs a message about these minutes.
+  containers -q --filter label=com.docker.compose.service=alertmanager | xargs -r docker stop >/dev/null
+  invitation="$(in_the_room "$HERE/operator.sh" create-workspace --name "Load" --kind ORGANIZATION \
+    --admin-email load@example.com | grep -E '^[^ ]{60,}$')"
+
+  load_server_env
+  AADHI_DOMAIN="$(brand_domain)"
+  case "$AADHI_DOMAIN" in
+    *.localhost) # the pipeline: this name and its certificate authority exist on that machine only
+      docker run --rm --network none -v aadhi-quant_edge-data:/data:ro --entrypoint cat \
+        "$(database_image)" /data/caddy/pki/authorities/local/root.crt > "$ROOM/ca.crt"
+      chmod 0644 "$ROOM/ca.crt"
+      extra=(--add-host "api.$AADHI_DOMAIN:127.0.0.1" -v "$ROOM/ca.crt:/ca.crt:ro" -e AADHI_LOAD_CA=/ca.crt)
+      ;;
+  esac
+  mkdir -p "$RESULTS"
+  result="$RESULTS/$(date -u +%Y%m%dT%H%M%SZ).json"
+  say "Running the load test, $LIMIT at most"
+  AADHI_LOAD_INVITATION="$invitation" timeout --kill-after=30 "$LIMIT" \
+    docker run --rm --name aadhi-load-test --network host --read-only --cap-drop ALL \
+    -e AADHI_LOAD_URL="https://api.$AADHI_DOMAIN" -e AADHI_LOAD_EMAIL=load@example.com -e AADHI_LOAD_INVITATION \
+    "${extra[@]}" -v "$program:/load_test.py:ro" --entrypoint python \
+    "$AADHI_REGISTRY/control:$commit" /load_test.py "$@" > "$result" || status=$?
+  chmod 0644 "$result"
+  say "The test ended with $status. Its result, also in $result:"
+  cat "$result"
+  exit "$status"
+}
+
+need_root
+exec 6> "$AADHI_STATE/load.lock"
+if [ "${1:-}" = "--put-back" ]; then
+  flock -n 6 || exit 0 # a window is running
+  put_back
+else
+  flock -n 6 || die "another window is running"
+  window "$@"
+fi
+exit 0

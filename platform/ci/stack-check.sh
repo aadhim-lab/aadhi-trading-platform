@@ -418,6 +418,31 @@ second sh -c 'docker ps -q | xargs docker stop' >/dev/null
 "$AADHI_REPO/platform/server/move.sh" stay
 working
 
+say "A LOAD TEST THAT TOUCHES NOTHING"
+# A short one: this machine is busy with everything else, so its times prove nothing here.
+real="$(in_database "SELECT string_agg(tenant_id || name, ',' ORDER BY tenant_id) FROM control.tenants")"
+pieces="$(find /var/backups/aadhi/log -type f | sort)"
+"$AADHI_REPO/platform/server/load-window.sh" --people 16 --seconds 30 --orders 1 > "$WORK/load.log" || true
+cat "$WORK/load.log"
+python3 - "$(find "$AADHI_STATE/load" -name '*.json')" <<'PY' || die "the load test did not run to its end"
+import json, sys
+result = json.load(open(sys.argv[1]))
+sys.exit(bool(result["stopped"] or result["failures"] or result["lost"]))
+PY
+grep -q "Every table of the real database is as it was" "$WORK/load.log" || die "the real database changed"
+[ "$(in_database "SELECT string_agg(tenant_id || name, ',' ORDER BY tenant_id) FROM control.tenants")" = "$real" ] \
+  || die "the real database is not the one that runs"
+[ "$(find /var/backups/aadhi/log -type f | sort)" = "$pieces" ] || die "the test got into the real change log"
+! docker volume ls -q | grep -q load || die "a throwaway volume was left"
+working
+# As after a restart of the server half way: the mark is there and the wrong database runs.
+echo "not the same" > "$AADHI_STATE/load-window"
+! "$AADHI_REPO/platform/backup/backup.sh" || die "a throwaway database would be kept as a backup"
+rm "$AADHI_STATE/load-window" && : > "$AADHI_STATE/load-window"
+"$AADHI_REPO/platform/server/follow-release.sh"
+[ ! -e "$AADHI_STATE/load-window" ] || die "the real platform was not put back"
+working
+
 "$AADHI_REPO/platform/server/status.sh"
 say "Every image starts, and deploy, backup, restore, next release, roll back, recovery and a move work."
 if [ -n "${STACK_RESULTS:-}" ]; then
