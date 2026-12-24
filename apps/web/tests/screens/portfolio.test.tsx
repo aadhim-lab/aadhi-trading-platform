@@ -67,7 +67,9 @@ describe("portfolio screen", () => {
     expect(ledgerAccountName("broker:INR")).toBe("Held at broker INR");
     expect(ledgerAccountName("position:ins_01mahhkdjceds9btrx8bb9dwf2")).toBe("Position");
     expect(ledgerAccountName("realized_pnl:INR")).toBe("Realised profit or loss INR");
-    expect(ledgerAccountName("suspense:INR")).toBe("suspense:INR");
+    expect(ledgerAccountName("income:dividend:INR")).toBe("Dividends INR");
+    expect(ledgerAccountName("suspense:corporate_action:INR")).toBe("Cost waiting for the company's cash INR");
+    expect(ledgerAccountName("other:INR")).toBe("other:INR");
   });
 
   it("puts the reasons for missing figures into words", () => {
