@@ -40,16 +40,14 @@ async def test_signing_in_on_the_phone_takes_a_password_and_a_second_factor(
     me = await p.call("getMe", who)
     await phone.enter("Email", who.email)
     await phone.enter("Password", PASSWORD)
-    seen = await phone.tap("Sign in")
-    assert "Enter your code" in seen and "Portfolio" not in seen
+    await phone.tap("Sign in")
+    seen = await phone.reach("Enter your code")
+    assert "Portfolio" not in seen
     right = p.code(who.totp_secret)
     await phone.enter("6-digit code", f"{(int(right) + 1) % 1_000_000:06d}")
-    seen = await phone.tap("Continue")
+    await phone.tap("Continue")
+    seen = await phone.reach("That code is not correct.")
     assert "Portfolio" not in seen
-    if "6-digit code" not in seen:
-        await phone.enter("Email", who.email)
-        await phone.enter("Password", PASSWORD)
-        await phone.tap("Sign in")
     await phone.enter("6-digit code", right)
     await phone.tap("Continue")
     seen = await phone.wait("Highest mode allowed")

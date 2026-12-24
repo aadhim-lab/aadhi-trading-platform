@@ -19,6 +19,18 @@ void main() {
     tester.view.physicalSize = const Size(1236, 2745);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
+    // A keyboard that covers the lower part of the screen, half a second after a field asks.
+    var waiting = 0;
+    var shown = false;
+    void keyboard() {
+      if (tester.testTextInput.isVisible == shown) {
+        waiting = 0;
+      } else if (++waiting > 10) {
+        shown = !shown;
+        tester.view.viewInsets = shown ? const FakeViewPadding(bottom: 1000) : FakeViewPadding.zero;
+      }
+    }
+
     await serveRobot(
       tester,
       address: address,
@@ -26,6 +38,7 @@ void main() {
       brand: loadBrand(),
       store: MemorySessionStore(),
       deviceAuth: FakeDeviceAuth(),
+      beforeDrawing: keyboard,
     );
   }, timeout: const Timeout(Duration(minutes: 10)));
 }

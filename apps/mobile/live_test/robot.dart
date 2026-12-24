@@ -34,15 +34,19 @@ class _Sharer implements FileSharer {
 
 /// Carries out one request at a time. A request is one JSON object on one line, and so is its answer.
 class _Robot {
-  _Robot(this.tester);
+  _Robot(this.tester, this.beforeDrawing);
 
   static const _patience = Duration(seconds: 20);
 
   final WidgetTester tester;
+  final void Function()? beforeDrawing;
   final picker = FakePicker();
   final sharer = _Sharer();
 
-  Future<void> _draw() => tester.pump(const Duration(milliseconds: 50));
+  Future<void> _draw() {
+    beforeDrawing?.call();
+    return tester.pump(const Duration(milliseconds: 50));
+  }
 
   /// Real time passes here, as on a phone, so waiting is looking again until it is there.
   Future<void> _until(bool Function() done, String what) async {
@@ -81,17 +85,21 @@ class _Robot {
     return find.textContaining(name);
   }
 
+  /// Goes a step down, and back to the top after the end: a list builds only what is near.
+  void _scrollOn() {
+    for (final list in find.byType(Scrollable).hitTestable().evaluate()) {
+      final position = ((list as StatefulElement).state as ScrollableState).position;
+      if (position.axis != Axis.vertical || position.maxScrollExtent == 0) continue;
+      final atTheEnd = position.pixels >= position.maxScrollExtent;
+      position.jumpTo(atTheEnd ? 0 : (position.pixels + 300).clamp(0, position.maxScrollExtent));
+    }
+  }
+
   /// Scrolls the screen on top until [name] can be touched.
   Future<Finder> _reach(String name) async {
     await _until(() {
       if (_named(name).evaluate().isNotEmpty) return true;
-      // A list builds only what is near the screen, so go down page by page.
-      for (final list in find.byType(Scrollable).hitTestable().evaluate()) {
-        final position = ((list as StatefulElement).state as ScrollableState).position;
-        if (position.axis != Axis.vertical || position.maxScrollExtent == 0) continue;
-        final atTheEnd = position.pixels >= position.maxScrollExtent;
-        position.jumpTo(atTheEnd ? 0 : (position.pixels + 300).clamp(0, position.maxScrollExtent));
-      }
+      _scrollOn();
       return false;
     }, 'there is no "$name"');
     // A page is often named like its button, and it is the button that is meant.
@@ -101,26 +109,42 @@ class _Robot {
     return target;
   }
 
-  /// Brings [target] into view and waits until it stays where it is: a keyboard that slides in
-  /// moves the page under it for a while.
-  Future<void> _still(Finder target) async {
+  /// `last` of nothing is an error, not an empty answer.
+  static bool _there(Finder target) {
+    try {
+      return target.evaluate().isNotEmpty;
+    } on StateError {
+      return false;
+    }
+  }
+
+  /// Brings [target] into view and waits until it stays there, and until it is [ready]. A
+  /// keyboard that slides in moves and covers the page for a while, so look again until then.
+  Future<void> _still(Finder target, {bool Function()? ready}) async {
     Rect? before;
-    var frames = 0;
+    var rested = 0;
     await _until(() {
-      if (frames++ % 10 == 0) unawaited(tester.ensureVisible(target));
+      if (!_there(target)) {
+        _scrollOn(); // it was left out of a list that has less room now
+        return false;
+      }
       final now = tester.getRect(target);
-      final resting = now == before;
+      final fine = now == before && (ready == null || ready());
+      rested = fine ? rested + 1 : 0;
       before = now;
-      return resting && frames > 8 && frames % 10 > 5;
-    }, 'the screen never came to rest');
+      if (!fine) unawaited(tester.ensureVisible(target));
+      return rested > 5;
+    }, 'it cannot be used where it is');
   }
 
   /// Touches [target] as a person does: once it can be used, and only where it can be hit.
   Future<void> _tap(Finder target) async {
     final button = find.ancestor(of: target, matching: find.bySubtype<ButtonStyleButton>(), matchRoot: true);
-    await _until(
-      () => button.evaluate().isEmpty || tester.widget<ButtonStyleButton>(button.first).enabled,
-      'the button stays disabled',
+    await _still(
+      target,
+      ready: () =>
+          target.hitTestable().evaluate().isNotEmpty &&
+          (button.evaluate().isEmpty || tester.widget<ButtonStyleButton>(button.first).enabled),
     );
     await tester.tap(target);
     await _calm();
@@ -199,10 +223,11 @@ Future<void> serveRobot(
   required Brand brand,
   required SessionStore store,
   required DeviceAuth deviceAuth,
+  void Function()? beforeDrawing,
 }) async {
   HttpOverrides.global = null; // the real network
   WidgetController.hitTestWarningShouldBeFatal = true; // a touch that lands elsewhere is an error
-  final robot = _Robot(tester);
+  final robot = _Robot(tester, beforeDrawing);
   final session = SessionController(
     store: store,
     deviceAuth: deviceAuth,
