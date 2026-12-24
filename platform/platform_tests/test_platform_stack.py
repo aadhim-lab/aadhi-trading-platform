@@ -394,5 +394,8 @@ def test_event_routes_reach_an_internal_operation_of_a_service_in_the_stack(
         tca = "http://tca:8000/internal/v1/tca/events"
         for topic in ("import.trade/v1", "import.applied/v1", "trade.fill/v1", "order.state/v1"):
             assert tca in routes[topic], topic
+        # The ledger hears of every order state too: it compares a finished order with its
+        # books and records the result on the decision's Passport (V3-27.05).
+        assert "http://ledger:8000/internal/v1/ledger/events" in routes["order.state/v1"]
         assert set(routes) <= declared
         assert {url for urls in routes.values() for url in urls} <= intakes
