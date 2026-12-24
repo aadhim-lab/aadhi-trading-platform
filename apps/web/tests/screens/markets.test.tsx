@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { InstrumentScreen, MarketsScreen } from "@/features/markets";
-import { IDS } from "../support/fake-api";
+import { IDS, createFakeApi } from "../support/fake-api";
 import { renderScreen } from "../support/render";
 
 describe("markets screen", () => {
@@ -76,6 +76,15 @@ describe("instrument screen", () => {
     await waitFor(() =>
       expect(api.requests.filter((item) => item.path === "/v1/markets/candles").at(-1)!.query.get("interval")).toBe("1d"),
     );
+  });
+
+  it("gives no age to an empty quote, which is what an instrument without a feed has", async () => {
+    const api = createFakeApi();
+    const [first] = api.state.quotes;
+    api.state.quotes = [{ ...first!, instrument_id: IDS.instrument, last: null, bid: null, ask: null, as_of: "1970-01-01T00:00:00Z", stale: true }];
+    renderScreen(<InstrumentScreen instrumentId={IDS.instrument} />, api);
+    expect(await screen.findByText("No price yet for this instrument")).toBeInTheDocument();
+    expect(screen.queryByText(/out of date/i)).not.toBeInTheDocument();
   });
 
   it("says so when there is no price and no history", async () => {

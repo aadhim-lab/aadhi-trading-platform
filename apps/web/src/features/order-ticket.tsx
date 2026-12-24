@@ -11,7 +11,7 @@ import { FormError } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { COST_COMPONENT, ORDER_TYPE, ORDER_TYPE_HELP, SIDE, TIME_IN_FORCE, reasonText, riskCheckText } from "@/lib/copy";
-import { formatFact, formatQuantity, isMultipleOf, isPositiveDecimal, plainDecimal } from "@/lib/format";
+import { formatFact, formatQuantity, isMultipleOf, isPositiveDecimal, plainDecimal, priced } from "@/lib/format";
 import { useFindOrder, useInstrument, PRICED_VENUE, useInstruments, usePreviewOrder, useQuotes, useSubmitOrder } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 
@@ -301,7 +301,7 @@ export function InstrumentPicker({ onPick }: { onPick: (instrumentId: string) =>
 
 function ChosenInstrument({ id, onChange }: { id: string; onChange: () => void }) {
   const quotes = useQuotes([id]);
-  const quote = quotes.data?.[0];
+  const quote = priced(quotes.data?.[0]);
   return (
     <div className="space-y-2 rounded-lg border border-line p-3">
       <div className="flex items-start justify-between gap-3 text-sm">

@@ -69,6 +69,7 @@ describe("portfolio screen", () => {
     expect(ledgerAccountName("realized_pnl:INR")).toBe("Realised profit or loss INR");
     expect(ledgerAccountName("income:dividend:INR")).toBe("Dividends INR");
     expect(ledgerAccountName("suspense:corporate_action:INR")).toBe("Cost waiting for the company's cash INR");
+    expect(ledgerAccountName("opening_equity:INR")).toBe("Opening balance INR");
     expect(ledgerAccountName("other:INR")).toBe("other:INR");
   });
 

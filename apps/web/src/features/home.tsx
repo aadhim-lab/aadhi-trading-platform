@@ -226,7 +226,7 @@ function TradingStatusCard() {
             {surface.enabled ? (
               <Badge tone="positive">Available</Badge>
             ) : (
-              <Badge title={surface.reason_code}>{copy.notAvailableYet}</Badge>
+              <Badge title={surface.reason_code}>{surface.reason_code === "ROLE_NOT_PERMITTED" ? copy.notInRole : copy.notAvailableYet}</Badge>
             )}
           </li>
         ))}

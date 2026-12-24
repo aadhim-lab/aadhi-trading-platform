@@ -7,6 +7,7 @@ export function problemResponse(
   title: string,
   detail: string,
   requestId: string,
+  reasonCodes?: string[],
 ): Response {
   const body: Problem = {
     type: "about:blank",
@@ -16,6 +17,7 @@ export function problemResponse(
     detail,
     trace_id: requestId.replaceAll("-", ""),
     request_id: requestId,
+    ...(reasonCodes ? { reason_codes: reasonCodes } : {}),
   };
   return new Response(JSON.stringify(body), {
     status,
