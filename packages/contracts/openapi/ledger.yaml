@@ -117,7 +117,8 @@ paths:
         reported only when every trade agrees, so that the difference cannot come from trading.
         Each item opens a reconciliation case and is announced as `reconcile.exception/v1`. The
         ledger does not book external activity: the item stays OPEN until a later statement shows
-        that the books and the venue agree on it.
+        that the books and the venue agree on it, or, for a trade, until a later statement from the
+        same venue covers its time and no longer lists it. `resolution` says which.
       x-phase: beta
       x-req: [V3-12.02]
       parameters:
@@ -536,7 +537,7 @@ components:
         quantity: { $ref: '#/components/schemas/DecimalString' }
         price: { $ref: '#/components/schemas/Money' }
         fees: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'All charges on the execution. Left out when the statement does not give them; fees are then not compared.' }
-        executed_at: { $ref: '#/components/schemas/Timestamp' }
+        executed_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: 'When given in whole seconds it is compared with the books to the second; with a fraction, exactly.' }
     StatementPosition:
       type: object
       required: [instrument_id, quantity]
@@ -641,8 +642,18 @@ components:
         as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: The end of the statement period in which it was found. }
         detected_at: { $ref: '#/components/schemas/Timestamp' }
         resolved_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        resolution: { allOf: [{ $ref: '#/components/schemas/ExternalActivityResolution' }], nullable: true }
+        resolved_by_statement_reconciliation_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The comparison that cleared it. }
         detail: { type: string }
         simulated: { type: boolean }
+    ExternalActivityResolution:
+      type: string
+      description: >-
+        Why an item is no longer open. BOOKED: the books now have the trade. AGREES_AGAIN: a later
+        statement shows the same cash or holding as the books. NOT_IN_LATER_STATEMENT: a later
+        statement from the same venue covers the time of the trade and does not list it, so the
+        earlier statement is taken to have been wrong.
+      enum: [BOOKED, AGREES_AGAIN, NOT_IN_LATER_STATEMENT]
     ExternalActivityPage:
       type: object
       required: [items]

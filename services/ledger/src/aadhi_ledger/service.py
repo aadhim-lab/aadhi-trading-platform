@@ -1330,8 +1330,16 @@ class LedgerService:
             item = record.item
             if item.venue != given.venue or record.key in shown:
                 continue
+            why = "AGREES_AGAIN"
             if item.kind is kinds.TRADE:
+                assert item.occurred_at is not None
                 cleared = item.venue_execution_id in have
+                why = "BOOKED"
+                if not cleared and given.period_start <= item.occurred_at <= given.period_end:
+                    # This statement covers the trade's time and does not list it: the
+                    # statement that did is taken to have been wrong. Without this a
+                    # mistyped execution could never be withdrawn.
+                    cleared, why = True, "NOT_IN_LATER_STATEMENT"
             elif item.as_of > given.period_end:
                 cleared = False
             elif item.kind is kinds.HOLDING_CHANGE:
@@ -1352,6 +1360,8 @@ class LedgerService:
                             update={
                                 "status": models.ExternalActivityStatus.RESOLVED,
                                 "resolved_at": now,
+                                "resolution": models.ExternalActivityResolution(why),
+                                "resolved_by_statement_reconciliation_id": result_id,
                             }
                         ),
                         key=record.key,
