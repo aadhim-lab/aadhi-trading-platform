@@ -90,6 +90,7 @@ def build_router(service: MarketService) -> APIRouter:
         start: Annotated[AwareDatetime, Query(alias="from")],
         end: Annotated[AwareDatetime, Query(alias="to")],
         limit: Annotated[int, Query(ge=1, le=500)] = 50,
+        adjustment: models.PriceAdjustmentMode = models.PriceAdjustmentMode.NONE,
     ) -> models.CandleSeriesSet:
         try:
             ids = _IDS.validate_python([part for part in instrument_ids.split(",") if part])
@@ -99,7 +100,7 @@ def build_router(service: MarketService) -> APIRouter:
             ) from None
         return await service.get_candle_series(
             principal, instrument_ids=ids, interval=interval,
-            start=_utc(start), end=_utc(end), limit=limit,
+            start=_utc(start), end=_utc(end), limit=limit, adjustment=adjustment.value,
         )  # fmt: skip
 
     @router.get("/candles", response_model=models.CandlePage, operation_id="getCandles")
@@ -111,10 +112,12 @@ def build_router(service: MarketService) -> APIRouter:
         end: Annotated[AwareDatetime, Query(alias="to")],
         cursor: Annotated[str | None, Query(max_length=512)] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 50,
+        adjustment: models.PriceAdjustmentMode = models.PriceAdjustmentMode.NONE,
     ) -> models.CandlePage:
         return await service.get_candles(
             principal, instrument_id=instrument_id, interval=interval,
             start=_utc(start), end=_utc(end), cursor=cursor, limit=limit,
+            adjustment=adjustment.value,
         )  # fmt: skip
 
     return router

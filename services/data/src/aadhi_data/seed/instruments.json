@@ -210,6 +210,32 @@
    }
   },
   {
+   "instrument_id": "ins_01mak8ts33ev6a38hz8esx4qb5",
+   "symbol": "SIMRETAIL",
+   "name": "Simulated Retail Ltd",
+   "venue": "SIM",
+   "asset_class": "EQUITY",
+   "base_currency": null,
+   "quote_currency": "INR",
+   "isin": null,
+   "tick_size": "0.05",
+   "lot_size": "1",
+   "min_quantity": "1",
+   "min_notional": null,
+   "contract_multiplier": "1",
+   "expiry": null,
+   "calendar": "XSIM",
+   "status": "ACTIVE",
+   "data_source": "SYNTHETIC",
+   "synthetic": {
+    "base_price": "820.00",
+    "daily_volatility": "0.018",
+    "spread_bps": "5",
+    "volume_per_minute": "2200",
+    "overnight_gap_ratio": "0.35"
+   }
+  },
+  {
    "instrument_id": "ins_01mahhkdjceds9btrx8bb9dw8t",
    "symbol": "SIMINDEXETF",
    "name": "Simulated Broad Market ETF",
