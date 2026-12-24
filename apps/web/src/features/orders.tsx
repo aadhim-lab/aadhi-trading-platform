@@ -171,6 +171,9 @@ function OrderDetail({ orderId, onOpen }: { orderId: string; onOpen: (orderId: s
                   </span>
                   <span className="num text-xs text-fg-muted">{formatDateTime(fill.executed_at)}</span>
                 </p>
+                <p className="text-xs text-fg-muted">
+                  Execution ID <span className="num break-all">{fill.venue_execution_id}</span>
+                </p>
                 <Charges costs={fill.fees} label="Charges in total" />
               </li>
             ))}
