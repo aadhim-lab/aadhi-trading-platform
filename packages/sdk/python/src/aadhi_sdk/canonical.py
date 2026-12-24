@@ -38,12 +38,10 @@ def _normalise(value: Any) -> Any:
     if isinstance(value, ContractModel):
         return _normalise(value.to_wire())
     if isinstance(value, dict):
-        out: dict[str, Any] = {}
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise TypeError("object keys must be strings")
-            out[key] = _normalise(item)
-        return out
+        if not all(isinstance(key, str) for key in value):
+            raise TypeError("object keys must be strings")
+        # The order is made here, so that the text can be written in one go below.
+        return {key: _normalise(value[key]) for key in sorted(value, key=_sort_key)}
     if isinstance(value, list | tuple):
         return [_normalise(item) for item in value]
     if hasattr(value, "value") and isinstance(value.value, str):  # enums
@@ -56,19 +54,14 @@ def _sort_key(key: str) -> bytes:
     return key.encode("utf-16-be")
 
 
-def _emit(value: Any) -> str:
-    if isinstance(value, dict):
-        items = sorted(value.items(), key=lambda kv: _sort_key(kv[0]))
-        body = ",".join(f"{json.dumps(k, ensure_ascii=False)}:{_emit(v)}" for k, v in items)
-        return "{" + body + "}"
-    if isinstance(value, list):
-        return "[" + ",".join(_emit(v) for v in value) + "]"
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+# One encoder for every call. Making it, and calling it once per value, cost more than all
+# the hashing did.
+_ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
 
 
 def canonical_json(value: Any) -> str:
     """Canonical JSON text of a contract model or plain JSON-like value."""
-    return _emit(_normalise(value))
+    return _ENCODER.encode(_normalise(value))
 
 
 def canonical_bytes(value: Any) -> bytes:

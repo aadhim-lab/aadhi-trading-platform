@@ -12,6 +12,8 @@ from aadhi_contracts import models, topics
 from aadhi_sdk import events
 from aadhi_sdk.canonical import canonical_json, hash_excluding, sha256_hex
 from aadhi_sdk.ids import PREFIXES, id_timestamp, is_valid_id, new_id
+from hypothesis import given
+from hypothesis import strategies as st
 
 pytestmark = [pytest.mark.req("V3-13.01", "V3-13.14")]
 
@@ -52,6 +54,28 @@ def test_non_ascii_is_emitted_literally_and_hash_is_sha256_of_utf8() -> None:
     text = canonical_json(value)
     assert "आधि" in text and '\\"' in text and "\\n" in text
     assert sha256_hex(value) == hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+_VALUES = st.recursive(
+    st.none() | st.booleans() | st.integers(-(2**53) + 1, 2**53 - 1) | st.text(),
+    lambda inner: st.lists(inner) | st.dictionaries(st.text(), inner),
+    max_leaves=30,
+)
+
+
+@given(_VALUES)
+def test_the_text_is_what_the_rules_say_for_any_value(value: object) -> None:
+    """Compared with the rules written out one value at a time, at every depth."""
+
+    def spelled_out(item: object) -> str:
+        if isinstance(item, dict):
+            keys = sorted(item, key=lambda key: key.encode("utf-16-be"))
+            return "{" + ",".join(f"{spelled_out(k)}:{spelled_out(item[k])}" for k in keys) + "}"
+        if isinstance(item, list):
+            return "[" + ",".join(map(spelled_out, item)) + "]"
+        return json.dumps(item, ensure_ascii=False)
+
+    assert canonical_json(value) == spelled_out(value)
 
 
 def test_floats_big_integers_and_raw_datetimes_are_refused() -> None:
