@@ -101,6 +101,13 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   and after costs, its walk-forward step and whether it was out of sample; `GET
   /v1/backtests/{id}/trades` serves them. `BacktestService.trade_evidence` gives code inside
   this service the trades of the newest walk-forward run that passed the gate, or nothing.
+- **Approval** (`strategy/service.py`): `POST /v1/strategy-versions/{id}/decision` approves or
+  rejects one version, named by its hash, once. In an organisation the reviewer is a risk
+  officer or workspace administrator who did not write the version. A personal workspace has
+  one person, who reviews their own version; the record then says `independent: false`. A
+  changed strategy is a new version without a review. The approved version in force is the
+  strategy's `current_version_id`, and `POST /v1/strategies/{id}/rollback` moves it to another
+  approved version only. Bots start and keep deciding only on an approved version.
 - **Version comparison** (`strategy/compare.py`): `GET
   /v1/strategies/{id}/versions/compare` lists the specification values that differ between
   two versions, shows each version's newest successful backtest (a walk-forward one when
