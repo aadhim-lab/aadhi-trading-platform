@@ -1,8 +1,8 @@
 """Market regimes and correlations.
 
-Evidence for V3-07.06 (regimes and correlations with recorded model and data versions,
-uncertainty and drift) and V3-09.15 (timestamped cross-asset features, correlations and
-their decay; stale or mismatched feeds are blocked).
+Evidence for V3-07.06 (indicators, regimes and correlations with recorded model and data
+versions, uncertainty and drift) and V3-09.15 (timestamped cross-asset features,
+correlations and their decay, event provenance; stale or mismatched feeds are blocked).
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from aadhi_contracts import models
 from aadhi_research.main import create_app
+from aadhi_research.strategy import indicators as library
 from aadhi_research.voro import context
 from aadhi_research.voro.context import Series
 from aadhi_research.voro.ports import InMemoryCandidateStore, UnconfiguredPassport
@@ -302,9 +303,59 @@ class Candles:
         return models.DataSource(kept.data_source), found
 
 
+class Events:
+    """Stands in for the data service's corporate actions and news."""
+
+    def __init__(self) -> None:
+        self.actions: dict[str, list[dict[str, Any]]] = {}
+        self.headlines: dict[str, dict[str, Any]] = {}
+        self.asked: list[tuple[str, str, str]] = []
+        self.down: set[str] = set()
+
+    async def corporate_actions(
+        self, token: str, instrument_id: str, start: Any, end: Any
+    ) -> list[models.CorporateAction]:
+        self.asked.append((token, instrument_id, f"{start}..{end}"))
+        if "actions" in self.down:
+            raise ApiError.dependency_unavailable("The market data service")
+        return [
+            models.CorporateAction.model_validate(one)
+            for one in self.actions.get(instrument_id, [])
+            if start <= models.CorporateAction.model_validate(one).ex_date <= end
+        ]
+
+    async def news(self, token: str, instrument_id: str) -> models.NewsList:
+        if "news" in self.down:
+            raise ApiError.dependency_unavailable("The market data service")
+        off = {"available": False, "reason": "NO_NEWS_FOR_INSTRUMENT", "items": []}
+        return models.NewsList.model_validate(self.headlines.get(instrument_id, off))
+
+
+def action(instrument: str, day: str, **more: Any) -> dict[str, Any]:
+    return {
+        "corporate_action_id": new_id("instrument"), "instrument_id": instrument,
+        "type": "SPLIT", "ex_date": day, "ratio_new": 2, "ratio_old": 1,
+        "factor_numerator": 2, "factor_denominator": 1, "currency": "INR",
+        "origin": "SCHEDULED", "data_source": "SYNTHETIC", "simulated": True, **more,
+    }  # fmt: skip
+
+
+def headlines(as_of: datetime, *seen: datetime) -> dict[str, Any]:
+    return {
+        "available": True, "as_of": as_of,
+        "source": {"name": "GDELT", "url": "https://example.org", "attribution": "GDELT"},
+        "items": [
+            {"title": f"Headline {n}", "url": f"https://news.example/{n}",
+             "publisher": "news.example", "seen_at": at}
+            for n, at in enumerate(seen)
+        ],
+    }  # fmt: skip
+
+
 class World:
     def __init__(self) -> None:
         self.candles = Candles()
+        self.events = Events()
         base = wave(200)
         self.candles.kept = {
             A: series(base),
@@ -315,6 +366,7 @@ class World:
             create_app(
                 voro=VoroService(InMemoryCandidateStore(), UnconfiguredPassport()),
                 market=self.candles,
+                events=self.events,
                 token_verifier=Tokens(),
                 clock=lambda: NOW,
             )
@@ -337,7 +389,7 @@ def test_the_answer_carries_versions_uncertainty_and_every_pair(world: World) ->
     response = world.get([A, B, C])
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["model_version"] == "market-context@1" and body["interval"] == "1h"
+    assert body["model_version"] == "market-context@2" and body["interval"] == "1h"
     assert body["statement"] == context.STATEMENT
     assert [i["instrument_id"] for i in body["instruments"]] == [A, B, C]
     for one in body["instruments"]:
@@ -387,3 +439,119 @@ def test_a_request_that_makes_no_sense_is_refused(world: World) -> None:
 def test_nothing_is_made_up_when_market_data_is_down(world: World) -> None:
     world.candles.down = True
     assert world.get([A, B]).status_code == 503
+
+
+# -- indicators --------------------------------------------------------------------------
+
+
+def test_indicators_are_the_strategy_library_s_values_at_the_latest_bar() -> None:
+    one = series(wave(60))
+    closes = [close for _, close in one.bars]
+    found = {(i["kind"], i["period"]): i for i in context.indicators(one)}
+    assert set(found) == set(context.INDICATORS)
+    for (kind, period), got in found.items():
+        want = library.compute(kind, period, source=closes, high=closes, low=closes, close=closes)
+        assert Decimal(got["value"]) == want[-1] and got["bar"] == one.bars[-1][0]
+    lower, middle, upper = (
+        Decimal(found[key]["value"])
+        for key in (("BOLLINGER_LOWER", 20), ("SMA", 20), ("BOLLINGER_UPPER", 20))
+    )
+    assert lower < middle < upper
+    assert 0 <= Decimal(found[("RSI", 14)]["value"]) <= 100
+
+
+def test_too_few_bars_give_no_indicator_value_and_none_is_made_up() -> None:
+    found = context.indicators(series(wave(11)))
+    values = {i["kind"]: i["value"] for i in found}
+    assert values["SMA"] is None and values["BOLLINGER_UPPER"] is None
+    assert values["ROC"] is not None
+    assert all(i["value"] is None and i["bar"] is None for i in context.indicators(Series(A, "SYNTHETIC", ())))  # fmt: skip
+
+
+@settings(max_examples=40, deadline=None)
+@given(st.lists(st.decimals(min_value=-5, max_value=5, places=2), min_size=30, max_size=80))
+def test_indicators_never_read_bars_after_the_one_they_are_of(moves: list[Decimal]) -> None:
+    whole = series(moves)
+    cut = Series(A, "SYNTHETIC", whole.bars[:-5])
+    again = Series(A, "SYNTHETIC", cut.bars + tuple((t, c * 3) for t, c in whole.bars[-5:]))
+    assert context.indicators(cut) == context.indicators(Series(A, "SYNTHETIC", again.bars[:-5]))
+
+
+def test_the_operation_gives_indicators_with_the_rule_version(world: World) -> None:
+    body = world.get([A]).json()
+    [one] = body["instruments"]
+    assert [(i["kind"], i["period"]) for i in one["indicators"]] == list(context.INDICATORS)
+    assert all(i["value"] is not None and i["bar"] == one["last_bar"] for i in one["indicators"])
+    assert body["model_version"] == context.MODEL_VERSION
+
+
+# -- events ------------------------------------------------------------------------------
+
+
+def test_events_carry_where_they_came_from_and_when_they_were_seen(world: World) -> None:
+    recorded = NOW - 3 * HOUR
+    world.events.actions[A] = [
+        action(A, "2026-12-22"),
+        action(A, "2026-12-27", type="DIVIDEND", ratio_new=None, ratio_old=None,
+               factor_numerator=1, cash_per_share="2.50", origin="USER_RECORDED",
+               data_source="USER_HISTORY", simulated=False, recorded_at=recorded),
+    ]  # fmt: skip
+    world.events.headlines[A] = headlines(NOW - HOUR, NOW - 2 * HOUR)
+    body = world.get([A, B]).json()
+    split, headline, dividend = body["events"]
+    assert split["kind"] == "SPLIT" and split["date"] == "2026-12-22"
+    assert split["origin"] == "SCHEDULED" and split["source"] == "SYNTHETIC"
+    assert split["simulated"] is True and split["in_window"] is True and split["reference"]
+    assert headline["kind"] == "NEWS" and headline["origin"] == "PUBLISHER"
+    assert headline["source"] == "GDELT" and headline["publisher"] == "news.example"
+    assert headline["reference"] == "https://news.example/0" and headline["in_window"] is True
+    assert headline["seen_at"] == "2026-12-23T10:00:00Z"
+    # Due after the bars used: shown, and marked as outside them.
+    assert dividend["origin"] == "USER_RECORDED" and dividend["in_window"] is False
+    assert dividend["seen_at"] == "2026-12-23T09:00:00Z" and dividend["simulated"] is False
+    feeds = {(f["instrument_id"], f["feed"]): f for f in body["event_feeds"]}
+    assert feeds[(A, "NEWS")]["available"] is True
+    assert feeds[(A, "NEWS")]["as_of"] == "2026-12-23T11:00:00Z"
+    assert feeds[(B, "NEWS")] == {
+        "instrument_id": B, "feed": "NEWS", "available": False,
+        "reason": "NO_NEWS_FOR_INSTRUMENT", "as_of": None,
+    }  # fmt: skip
+    assert feeds[(B, "CORPORATE_ACTIONS")]["available"] is True
+    # Read with the caller's own token.
+    assert {token for token, _, _ in world.events.asked} == {"trader"}
+
+
+def test_events_never_change_a_figure(world: World) -> None:
+    before = world.get([A, B]).json()
+    world.events.actions[A] = [action(A, "2026-12-22")]
+    world.events.headlines[A] = headlines(NOW - HOUR, NOW - 2 * HOUR)
+    after = world.get([A, B]).json()
+    assert after["instruments"] == before["instruments"]
+    assert after["correlations"] == before["correlations"]
+    assert len(after["events"]) == 2 and before["events"] == []
+
+
+def test_stale_headlines_and_headlines_without_a_source_are_held_back(world: World) -> None:
+    world.events.headlines[A] = headlines(NOW - 25 * HOUR, NOW - 26 * HOUR)
+    world.events.headlines[B] = {**headlines(NOW, NOW - HOUR), "source": None}
+    body = world.get([A, B]).json()
+    assert body["events"] == []
+    reasons = {f["instrument_id"]: f["reason"] for f in body["event_feeds"] if f["feed"] == "NEWS"}
+    assert reasons == {A: "STALE_FEED", B: "NO_PROVENANCE"}
+
+
+def test_an_event_feed_that_is_down_is_named_and_the_figures_still_come(world: World) -> None:
+    world.events.actions[A] = [action(A, "2026-12-22")]
+    world.events.down = {"actions", "news"}
+    body = world.get([A]).json()
+    assert body["instruments"][0]["trend"] is not None and body["events"] == []
+    assert [(f["feed"], f["available"], f["reason"]) for f in body["event_feeds"]] == [
+        ("CORPORATE_ACTIONS", False, "SOURCE_UNAVAILABLE"),
+        ("NEWS", False, "SOURCE_UNAVAILABLE"),
+    ]
+
+
+def test_without_an_event_feed_both_are_reported_unavailable() -> None:
+    answer = context.describe([series(wave(40))], "1h", NOW)
+    assert answer["events"] == []
+    assert [f["available"] for f in answer["event_feeds"]] == [False, False]
