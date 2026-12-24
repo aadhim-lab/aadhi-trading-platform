@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
@@ -21,9 +22,27 @@ from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
 from aadhi_research.strategy.templates import TEMPLATES
 
 __all__ = [
-    "CURRENCY", "FOLDS", "LOOKBACK_DAYS", "MARKETS", "MAX_AMOUNT", "MAX_LOSS_PCT", "MIN_LOSS_PCT",
-    "NOTES", "PERMISSION_DAYS", "RULES_VERSION", "TEMPLATE_IDS", "MarketRule", "candidate_spec",
-    "checks", "choose", "limits", "share_of", "template",
+    "CHECK_EVERY",
+    "CURRENCY",
+    "FOLDS",
+    "LOOKBACK_DAYS",
+    "MARKETS",
+    "MAX_AMOUNT",
+    "MAX_LOSS_PCT",
+    "MIN_LOSS_PCT",
+    "NOTES",
+    "PERMISSION_DAYS",
+    "RULES_VERSION",
+    "TEMPLATE_IDS",
+    "MarketRule",
+    "candidate_spec",
+    "checks",
+    "choose",
+    "limits",
+    "next_check",
+    "review",
+    "share_of",
+    "template",
 ]  # fmt: skip
 
 RULES_VERSION: Final = "guided-start@1"
@@ -35,6 +54,8 @@ LOOKBACK_DAYS: Final = 1095
 FOLDS: Final = 5
 PERMISSION_DAYS: Final = 30
 _HALF: Final = Decimal(2)
+CHECK_EVERY: Final = timedelta(days=1)
+"""How often the test of a suggestion is repeated while its bot runs."""
 RISK_COLLAR_PCT: Final = Decimal(5)
 """Risk counts a market order at the worst price its collar allows, and 5 percent is the
 collar of a policy that sets none. The bot's own budget is the amount less that margin, so a
@@ -193,3 +214,36 @@ def choose(candidates: Sequence[models.GuidedStartCandidate]) -> tuple[str, str 
     if suggested is not None:
         return "SUGGESTED", suggested, None
     return "NONE_SUITABLE", None, least([c for c in candidates if c.status.value == "TESTED" and c.trades])  # fmt: skip
+
+
+def next_check(watch: models.GuidedStartWatch | None) -> datetime | None:
+    """When the bot of a plan is due for its next check; None when nothing is watched."""
+    if watch is None or watch.status.value != "WATCHING":
+        return None
+    return (watch.last_checked_at or watch.started_at) + CHECK_EVERY
+
+
+def review(
+    assessment: models.BacktestAssessment, out_of_sample: models.BacktestMetrics,
+    max_loss_pct: Decimal,
+) -> tuple[models.GuidedStartReasonCode, str] | None:  # fmt: skip
+    """Whether the reasons for a suggestion still hold on a repeat of its test.
+
+    The same two checks that made the candidate suitable, in the same order, on the same
+    test with newer prices. The bot's own loss is not looked at here: that is the mandate's
+    loss limit, which the risk service enforces.
+    """
+    code = models.GuidedStartReasonCode
+    if assessment.verdict is not models.BacktestVerdict.PASSES_RESEARCH_GATE:
+        return code.NO_LONGER_PASSES_GATE, (
+            "The same test on newer prices no longer passes the research check, so the "
+            "reason this strategy was suggested has ended. " + assessment.plain_reason
+        )
+    fall = out_of_sample.max_drawdown_pct
+    if fall > max_loss_pct:
+        return code.FALL_ABOVE_ACCEPTED_LOSS, (
+            f"In the same test on newer prices its value fell by {fall.normalize():f}%, above "
+            f"the {max_loss_pct.normalize():f}% you accept, so the reason this strategy was "
+            "suggested has ended."
+        )
+    return None

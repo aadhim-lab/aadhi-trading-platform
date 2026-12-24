@@ -19,11 +19,17 @@ from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
+from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 
 from aadhi_research.backtest.service import BacktestService
 from aadhi_research.guided import rules
-from aadhi_research.guided.ports import GuidedStore, InstrumentFinder
+from aadhi_research.guided.ports import (
+    CannotMonitor,
+    GuidedStore,
+    InstrumentFinder,
+    Monitor,
+)
 from aadhi_research.strategy.access import request_hash, require_read, require_write
 from aadhi_research.strategy.service import StrategyService
 from aadhi_research.strategy.spec import parse_spec, spec_hash
@@ -47,6 +53,24 @@ _SUGGESTED: Final = (
     "It is suggested for a run with simulated money. That is not a forecast of profit."
 )
 _NOTHING_TESTED: Final = "No strategy could be tested, so none is suggested."
+_ADVICE: Final = (
+    " This check is advice on top of the bot's loss limit and the risk checks, which stop it "
+    "in any case. It can be late."
+)
+_WATCHING: Final = (
+    "The test that made this strategy the suggestion is repeated on newer prices once a day. "
+    "If it no longer passes, the bot is stopped, its open orders are cancelled and what it "
+    "holds is kept; only you can start it again." + _ADVICE
+)
+_NOT_WATCHED: Final = (
+    "This is a practice run. Its rules did not pass their test, so there is no reason to "
+    "watch for. The bot's loss limit and the risk checks are what stop it."
+)
+_ENDED: Final = (
+    " The bot is being stopped: its open orders are cancelled and what it holds is kept. "
+    "Only you can start it again."
+)
+SERVICE: Final = "research"
 
 
 def _utc_now() -> datetime:
@@ -62,6 +86,10 @@ def _with(plan: models.GuidedStartPlan, **changes: object) -> models.GuidedStart
     return models.GuidedStartPlan.model_validate({**plan.model_dump(by_alias=True), **changes})
 
 
+def _watch_with(watch: models.GuidedStartWatch, **changes: object) -> models.GuidedStartWatch:
+    return models.GuidedStartWatch.model_validate({**watch.model_dump(by_alias=True), **changes})
+
+
 class GuidedStartService:
     def __init__(
         self,
@@ -71,8 +99,11 @@ class GuidedStartService:
         backtests: BacktestService,
         instruments: InstrumentFinder,
         *,
+        monitor: Monitor | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
+        # The backtest service repeats a test with its own identity; a test may stand in.
+        self._monitor: Monitor = monitor or backtests
         self._plans = plans
         self._requests = requests
         self._strategies = strategies
@@ -317,6 +348,114 @@ class GuidedStartService:
             plan, status="DONE", outcome=outcome, suggested_candidate_id=suggested,
             practice_candidate_id=practice, plain_reason=reason,
         )  # fmt: skip
+
+    # -- watch --------------------------------------------------------------------------
+
+    async def watch(
+        self, principal: Principal, guided_start_id: str,
+        body: models.GuidedStartWatchRequest, key: str,
+    ) -> models.GuidedStartPlan:  # fmt: skip
+        """Note the bot the person started from this plan. Research controls no bot: it only
+        learns which one to name when the reasons for the suggestion end."""
+        require_write(principal)
+        tenant = principal.tenant_id
+        digest = request_hash("watchGuidedStartBot", {"plan": guided_start_id, **body.to_wire()})
+        try:
+            existing = await self._requests.seen(tenant, key, digest)
+        except IdempotencyMismatch:
+            raise ApiError.idempotency_conflict() from None
+        plan = await self.get(principal, guided_start_id)
+        if existing:
+            return plan
+        if plan.created_by != principal.subject:
+            raise ApiError.forbidden()
+        if plan.status.value != "DONE":
+            raise ApiError.conflict("The tests of this guided start have not finished.")
+        chosen = {plan.suggested_candidate_id: False, plan.practice_candidate_id: True}
+        chosen.pop(None, None)
+        if body.candidate_id not in chosen:
+            raise ApiError.validation(
+                "A bot can be watched only for the suggested candidate of this plan or its practice candidate."
+            )  # fmt: skip
+        if plan.watch is not None:
+            if (plan.watch.bot_id, plan.watch.candidate_id) != (body.bot_id, body.candidate_id):
+                raise ApiError.conflict(
+                    "This guided start already has its bot. Start a new guided start for another."
+                )
+            return plan
+        practice = chosen[body.candidate_id]
+        candidate = next(c for c in plan.candidates if c.candidate_id == body.candidate_id)
+        watch = models.GuidedStartWatch(
+            bot_id=body.bot_id,
+            candidate_id=candidate.candidate_id,
+            strategy_version_id=candidate.strategy_version_id,
+            spec_hash=candidate.spec_hash,
+            practice=practice,
+            status="NOT_WATCHED" if practice else "WATCHING",
+            plain=_NOT_WATCHED if practice else _WATCHING,
+            started_at=self._clock(),
+            simulated=True,
+        )
+        plan = _with(plan, watch=watch)
+        await self._plans.put(tenant, plan)
+        await self._requests.remember(tenant, key, digest, guided_start_id)
+        return plan
+
+    async def check(self, tenant_id: str, guided_start_id: str) -> str:
+        """One daily check of a watched plan, run by the checker with nobody signed in.
+
+        Returns what it found: HOLDS, ENDED, COULD_NOT_CHECK or SKIPPED. When the reasons
+        ended the plan and the event are stored together, once; the plan is not checked again.
+        """
+        plan = await self._plans.get(tenant_id, guided_start_id)
+        watch = plan.watch if plan is not None else None
+        if plan is None or watch is None or watch.status.value != "WATCHING":
+            return "SKIPPED"
+        now = self._clock()
+        candidate = next(c for c in plan.candidates if c.candidate_id == watch.candidate_id)
+        found: tuple[models.GuidedStartReasonCode, str] | None = None
+        try:
+            if candidate.backtest_id is None:
+                raise CannotMonitor("The plan holds no test to repeat.")
+            try:
+                repeat = await self._monitor.monitor(tenant_id, candidate.backtest_id)
+            except ApiError as error:
+                raise CannotMonitor(error.detail or error.title) from None
+            if repeat.out_of_sample is None:
+                raise CannotMonitor("The repeat of the test has no part it was not tuned on.")
+            if (repeat.strategy_version_id, repeat.spec_hash) != (watch.strategy_version_id, watch.spec_hash):  # fmt: skip
+                raise CannotMonitor("The repeat tested other rules than the bot runs.")
+            found = rules.review(repeat.assessment, repeat.out_of_sample, plan.request.max_loss_pct)  # fmt: skip
+        except CannotMonitor as error:
+            # No verdict either way: nothing is said to have ended, and the next day tries again.
+            log.warning("guided start could not be checked: %s", error, extra={"fields": {"guided_start_id": guided_start_id}})  # fmt: skip
+            changed = _watch_with(watch, last_checked_at=now, last_check="COULD_NOT_CHECK")  # fmt: skip
+            await self._plans.put(tenant_id, _with(plan, watch=changed))
+            return "COULD_NOT_CHECK"
+        if found is None:
+            changed = _watch_with(watch, last_checked_at=now, last_check="HOLDS", last_tested_to=repeat.tested_to, last_result_hash=repeat.result_hash)  # fmt: skip
+            await self._plans.put(tenant_id, _with(plan, watch=changed))
+            return "HOLDS"
+        code, sentence = found
+        changed = _watch_with(
+            watch, status="REASONS_ENDED", reason_code=code, plain=sentence + _ENDED + _ADVICE,
+            last_checked_at=now, last_check="ENDED", last_tested_to=repeat.tested_to,
+            last_result_hash=repeat.result_hash, ended_at=now,
+        )  # fmt: skip
+        payload = models.GuidedStartReasonsEnded(
+            guided_start_id=guided_start_id, bot_id=watch.bot_id,
+            strategy_version_id=watch.strategy_version_id, spec_hash=watch.spec_hash,
+            reason_code=code, plain=sentence, ended_at=now, simulated=True,
+        )  # fmt: skip
+        event = new_event(
+            "guided.reasons_ended/v1", payload, producer=SERVICE, correlation_id=guided_start_id,
+            sequence=1, tenant_id=tenant_id, event_time=now,
+        )  # fmt: skip
+        await self._plans.put(tenant_id, _with(plan, watch=changed), event)
+        return "ENDED"
+
+    async def due(self, limit: int = 50) -> list[tuple[str, str]]:
+        return await self._plans.due(self._clock(), limit)
 
     # -- read ---------------------------------------------------------------------------
 

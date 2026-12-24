@@ -26,11 +26,13 @@ from aadhi_research.guided.ports import (
     HttpInstrumentFinder,
     InMemoryGuidedStore,
     InstrumentFinder,
+    Monitor,
     PostgresGuidedStore,
     UnavailableFinder,
     UnavailableGuidedStore,
 )
 from aadhi_research.guided.service import GuidedStartService
+from aadhi_research.guided.worker import attach_checker
 from aadhi_research.strategy import api as strategy_api
 from aadhi_research.strategy.pgstore import PostgresResearchStore
 from aadhi_research.strategy.service import StrategyService
@@ -152,7 +154,7 @@ def guided_store_for(research_store: ResearchStore) -> GuidedStore:
     if isinstance(research_store, PostgresResearchStore):
         return PostgresGuidedStore(research_store.database)
     if isinstance(research_store, InMemoryResearchStore):
-        return InMemoryGuidedStore()
+        return InMemoryGuidedStore(research_store.add_event)
     return UnavailableGuidedStore()
 
 
@@ -169,6 +171,7 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     clock: Callable[[], datetime] | None = None,
     guided_instruments: InstrumentFinder | None = None,
+    guided_monitor: Monitor | None = None,
 ) -> FastAPI:
     """Build the app. Routers for the operations in ``packages/contracts/openapi/research.yaml``
     are added here by WP-10, WP-14.
@@ -270,6 +273,10 @@ def create_app(
     backtests = BacktestService(research_store, strategies, market, **options)
     evaluations = EvaluationService(research_store, strategies, backtests, **options)
     guided_plans = guided_store_for(research_store)
+    guided = GuidedStartService(
+        guided_plans, research_store, strategies, backtests, guided_instruments,
+        monitor=guided_monitor, **options,
+    )  # fmt: skip
     app = create_service(
         SERVICE,
         version=__version__,
@@ -282,16 +289,7 @@ def create_app(
             build_context_router(MarketContextService(market, events=events, **options)),
             strategy_api.build_router(strategies),
             backtest_api.build_router(backtests, evaluations),
-            build_guided_router(
-                GuidedStartService(
-                    guided_plans,
-                    research_store,
-                    strategies,
-                    backtests,
-                    guided_instruments,
-                    **options,
-                )
-            ),
+            build_guided_router(guided),
         ],
         readiness_checks={"voro_store": voro_store_ready, "store": research_store.ping},
         token_verifier=token_verifier or verifier_from_env(),
@@ -303,6 +301,10 @@ def create_app(
     app.state.backtests = backtests
     app.state.evaluations = evaluations
     app.state.guided_plans = guided_plans
+    app.state.guided = guided
+    if isinstance(guided_plans, PostgresGuidedStore):
+        # Bots started from a guided start are checked whether or not anybody is signed in.
+        attach_checker(app, guided)
     for opened in (client, market_client):
         if opened is not None:
             app.router.on_shutdown.append(opened.aclose)

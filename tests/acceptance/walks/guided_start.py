@@ -1,9 +1,12 @@
 """A guided start: the manager gives an amount and an accepted loss, and the research
-service tests its candidates. It approves and starts nothing, so the walk ends there."""
+service tests its candidates. It approves and starts nothing; it only notes which bot
+was started from the plan, so that its daily check can name it."""
 
 from __future__ import annotations
 
 import asyncio
+
+from aadhi_sdk.ids import new_id
 
 from .._platform import R, Workspace
 from . import Walk
@@ -30,11 +33,19 @@ async def walk(ws: Workspace) -> None:
     for item in plan["candidates"]:
         if item["backtest_id"]:
             ws.own(item["backtest_id"], account=False)
+    # The bot the person would start from it is noted. Research controls no bot.
+    chosen = plan["suggested_candidate_id"] or plan["practice_candidate_id"]
+    if chosen:
+        watched = await p.call(
+            "watchGuidedStartBot", who, guided_start_id=plan["guided_start_id"],
+            json={"candidate_id": chosen, "bot_id": new_id("bot")},
+        )  # fmt: skip
+        assert watched["watch"]["simulated"] is True
 
 
 WALK = Walk(
     order=55,
     run=walk,
     # A plan is read by its author and by those who oversee the workspace; nobody else.
-    lacks={"planGuidedStart": R.RISK_OFFICER},
+    lacks={"planGuidedStart": R.RISK_OFFICER, "watchGuidedStartBot": R.RISK_OFFICER},
 )

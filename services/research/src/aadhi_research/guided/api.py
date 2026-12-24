@@ -45,4 +45,14 @@ def build_router(service: GuidedStartService) -> APIRouter:
     ) -> models.GuidedStartPlan:
         return await service.get(principal, guided_start_id)
 
+    @router.post(
+        "/v1/guided-start/plans/{guided_start_id}/watch", response_model=models.GuidedStartPlan,
+        operation_id="watchGuidedStartBot",
+    )  # fmt: skip
+    async def watch_guided_start_bot(
+        principal: CurrentPrincipal, guided_start_id: IdStr,
+        body: models.GuidedStartWatchRequest, request: Request,
+    ) -> models.GuidedStartPlan:  # fmt: skip
+        return await service.watch(principal, guided_start_id, body, request.headers["idempotency-key"])  # fmt: skip
+
     return router

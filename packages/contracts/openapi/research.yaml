@@ -382,6 +382,19 @@ paths:
       parameters: [{ name: guided_start_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Plan., content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartPlan' } } } }
+  /v1/guided-start/plans/{guided_start_id}/watch:
+    post:
+      operationId: watchGuidedStartBot
+      summary: >-
+        Tell the guided start which bot the person started from it. The service then repeats the plan's
+        own test on newer prices once a day and says when the reasons for the suggestion no longer hold.
+        It controls no bot and places nothing. Advice on top of the loss limit and the risk checks, never instead of them.
+      x-phase: beta
+      x-req: [V3-08.10, V3-25.01]
+      parameters: [{ name: guided_start_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartWatchRequest' } } } }
+      responses:
+        '200': { description: Plan with its watch., content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartPlan' } } } }
 components:
   schemas:
     StrategyKind:
@@ -1412,8 +1425,66 @@ components:
         created_by: { $ref: '#/components/schemas/Id' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        watch: { allOf: [{ $ref: '#/components/schemas/GuidedStartWatch' }], nullable: true, description: The bot started from this plan and what the daily check last found. Null until a bot is registered. }
+        simulated: { type: boolean }
+    GuidedStartWatchRequest:
+      type: object
+      required: [candidate_id, bot_id]
+      additionalProperties: false
+      properties:
+        candidate_id: { type: string, description: 'The candidate of this plan the bot runs: the suggested one, or the practice one.' }
+        bot_id: { $ref: '#/components/schemas/Id' }
+    GuidedStartReasonCode:
+      type: string
+      description: >-
+        Why the reasons for a suggestion ended. NO_LONGER_PASSES_GATE: the same test on newer prices no longer
+        passes the research gate. FALL_ABOVE_ACCEPTED_LOSS: its largest fall out of sample is now above the loss
+        the person accepted.
+      enum: [NO_LONGER_PASSES_GATE, FALL_ABOVE_ACCEPTED_LOSS]
+    GuidedStartWatch:
+      type: object
+      description: >-
+        The daily check of a bot started from a guided start. WATCHING: the suggestion's test is repeated on
+        newer prices. NOT_WATCHED: a practice run, whose rules never passed, so there are no reasons to watch.
+        REASONS_ENDED: the reasons ended and the event was published once; the bots service halts the bot when
+        it receives it. The loss limit and the risk checks are the hard stop in every state.
+      required: [bot_id, candidate_id, strategy_version_id, spec_hash, practice, status, plain, started_at, simulated]
+      properties:
+        bot_id: { $ref: '#/components/schemas/Id' }
+        candidate_id: { type: string }
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        practice: { type: boolean }
+        status: { type: string, enum: [WATCHING, NOT_WATCHED, REASONS_ENDED] }
+        reason_code: { allOf: [{ $ref: '#/components/schemas/GuidedStartReasonCode' }], nullable: true }
+        plain: { type: string, description: 'What the state means, in plain words.' }
+        started_at: { $ref: '#/components/schemas/Timestamp' }
+        last_checked_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        last_check: { type: string, enum: [HOLDS, ENDED, COULD_NOT_CHECK, null], nullable: true }
+        last_tested_to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The newest price the last repeat of the test read. }
+        last_result_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: 'The hash of the last repeat''s result. The repeat is kept nowhere else: it is not a backtest of the strategy and no evidence for an approval.' }
+        ended_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        simulated: { type: boolean }
+    GuidedStartReasonsEnded:
+      type: object
+      description: The reasons for a guided start's suggestion no longer hold for the bot started from it. Published once.
+      required: [guided_start_id, bot_id, strategy_version_id, spec_hash, reason_code, plain, ended_at, simulated]
+      properties:
+        guided_start_id: { $ref: '#/components/schemas/Id' }
+        bot_id: { $ref: '#/components/schemas/Id' }
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        reason_code: { $ref: '#/components/schemas/GuidedStartReasonCode' }
+        plain: { type: string }
+        ended_at: { $ref: '#/components/schemas/Timestamp' }
         simulated: { type: boolean }
 x-events:
+  guided.reasons_ended/v1:
+    description: 'The daily check of a guided start found that the reasons for its suggestion ended. The bots service halts the bot named; research controls no bot.'
+    payload: GuidedStartReasonsEnded
+    partition_key: bot_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
   opportunity.candidate/v1:
     description: A candidate was admitted. No automatic venue send.
     payload: OpportunityCandidate

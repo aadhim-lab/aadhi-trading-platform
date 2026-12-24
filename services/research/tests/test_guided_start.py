@@ -56,7 +56,7 @@ class Finder:
 
 
 class Guided:
-    def __init__(self, *, crypto: list[Bar] | None = None, shares: list[Bar] | None = None) -> None:
+    def __init__(self, *, crypto: list[Bar] | None = None, shares: list[Bar] | None = None, monitor: Any = None) -> None:  # fmt: skip
         self.market = Market()
         self.btc = self.market.add(
             "BTCINR", crypto if crypto is not None else make_bars(rules.LOOKBACK_DAYS, start=START, price="5000000", tick="1", seed=3),
@@ -74,8 +74,9 @@ class Guided:
         self.store = InMemoryResearchStore()
         app = create_app(
             store=self.store, market=self.market, token_verifier=self.tokens.verifier(),
-            clock=lambda: self.now, guided_instruments=self.finder,
+            clock=lambda: self.now, guided_instruments=self.finder, guided_monitor=monitor,
         )  # fmt: skip
+        self.app = app
         self.client = TestClient(app)
         self._keys = 0
 
