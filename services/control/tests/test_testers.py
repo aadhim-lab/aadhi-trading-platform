@@ -65,7 +65,7 @@ def test_a_tester_joins_only_after_agreeing_to_the_current_notice(world: World) 
     assert issued is not None
     assert accept(world, issued.invitation_token).status_code == 422
     changed = accept(world, issued.invitation_token, notice_version=beta_notice.VERSION + 1)
-    assert changed.status_code == 409
+    assert changed.status_code == 409 and changed.json()["reason_codes"] == ["NOTICE_CHANGED"]
     joined = accept(world, issued.invitation_token, notice_version=notice["version"])
     assert joined.status_code == 201, joined.text
     agreed = world.admin_sql(

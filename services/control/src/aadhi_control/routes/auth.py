@@ -110,7 +110,13 @@ async def accept_invitation(body: models.InvitationAccept, control: ControlDep) 
         if body.notice_version is None and invitation["notice_required"]:
             raise ApiError.validation("Read the notice about the test and agree to it first.")
         if body.notice_version not in (None, beta_notice.VERSION):
-            raise ApiError.conflict("The notice about the test has changed. Read it again.")
+            raise ApiError(
+                models.ErrorCode.CONFLICT,
+                409,
+                "Conflict",
+                "The notice about the test has changed. Read it again.",
+                reason_codes=["NOTICE_CHANGED"],
+            )
         email = str(invitation["email"])
         display_name = body.display_name.strip()
         if not display_name:

@@ -545,7 +545,7 @@ components:
         invitation_token: { type: string, minLength: 20, maxLength: 200 }
         display_name: { type: string, minLength: 1, maxLength: 80 }
         password: { type: string, minLength: 12, maxLength: 128, description: 'At least 12 characters. Common passwords and the email address are refused.' }
-        notice_version: { type: integer, minimum: 1, description: 'The version of the beta notice this person was shown and agreed to. Required for a tester. An old version is refused: show the current notice again.' }
+        notice_version: { type: integer, minimum: 1, description: 'The version of the beta notice this person was shown and agreed to. Required for a tester. An old version is refused with 409 and the reason code NOTICE_CHANGED: show the current notice again.' }
     SignInRequest:
       type: object
       required: [email, password]
