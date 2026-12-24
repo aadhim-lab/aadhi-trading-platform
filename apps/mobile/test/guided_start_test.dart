@@ -353,6 +353,22 @@ void main() {
     expect(find.text('Running'), findsOneWidget);
   });
 
+  testWidgets('leaving the confirmation and coming back goes on with the same permission and bot', (tester) async {
+    final server = await open(tester);
+    server.failing = {'$botPath/start'};
+    await ask(tester);
+    await tap(tester, find.text(Strings.guidedContinue));
+    await confirm(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    server.failing = {};
+    await tap(tester, find.text(Strings.guidedContinue));
+    await confirm(tester);
+    expect(posts(server, '/v1/mandates'), 1);
+    expect(posts(server, '/v1/bots'), 1);
+    expect(find.text('Running'), findsOneWidget);
+  });
+
   testWidgets('rules that are no longer the tested ones are not approved', (tester) async {
     final server = await open(tester);
     await ask(tester);

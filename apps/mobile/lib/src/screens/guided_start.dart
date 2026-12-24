@@ -42,6 +42,10 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
 
   api.GuidedStartPlan? _plan;
   Loader<api.GuidedStartPlan>? _progress;
+
+  /// How far each confirmed candidate of this plan has come. Kept here, so that leaving the
+  /// confirmation and coming back does not ask for a second permission or make a second bot.
+  final _steps = <String, GuidedStartSteps>{};
   ForegroundTimer? _timer;
 
   @override
@@ -53,10 +57,18 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
   @override
   void dispose() {
     _stopFollowing();
+    _forgetSteps();
     _amount.dispose();
     _submission.dispose();
     _policy.dispose();
     super.dispose();
+  }
+
+  void _forgetSteps() {
+    for (final steps in _steps.values) {
+      steps.dispose();
+    }
+    _steps.clear();
   }
 
   void _stopFollowing() {
@@ -101,6 +113,7 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
 
   void _again() {
     _stopFollowing();
+    _forgetSteps();
     setState(() => _plan = null);
   }
 
@@ -122,6 +135,13 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
 
   Future<void> _confirm(api.GuidedStartPlan plan, api.GuidedStartCandidate candidate, {required bool practice}) async {
     final navigator = Navigator.of(context);
+    final steps = _steps[candidate.candidateId] ??= GuidedStartSteps(
+      widget.session,
+      account: widget.account,
+      plan: plan,
+      candidate: candidate,
+      practice: practice,
+    );
     final bot = await navigator.push(
       MaterialPageRoute<api.Bot>(
         builder: (_) => _ConfirmScreen(
@@ -130,6 +150,7 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
           plan: plan,
           candidate: candidate,
           practice: practice,
+          steps: steps,
         ),
       ),
     );
@@ -470,6 +491,7 @@ class _ConfirmScreen extends StatefulWidget {
     required this.plan,
     required this.candidate,
     required this.practice,
+    required this.steps,
   });
 
   final SessionController session;
@@ -477,19 +499,14 @@ class _ConfirmScreen extends StatefulWidget {
   final api.GuidedStartPlan plan;
   final api.GuidedStartCandidate candidate;
   final bool practice;
+  final GuidedStartSteps steps;
 
   @override
   State<_ConfirmScreen> createState() => _ConfirmScreenState();
 }
 
 class _ConfirmScreenState extends State<_ConfirmScreen> {
-  late final _steps = GuidedStartSteps(
-    widget.session,
-    account: widget.account,
-    plan: widget.plan,
-    candidate: widget.candidate,
-    practice: widget.practice,
-  );
+  GuidedStartSteps get _steps => widget.steps;
   late final _detail = Loader(
     widget.session,
     () => widget.session.backend.strategyVersion(widget.candidate.strategyVersionId),
@@ -505,7 +522,6 @@ class _ConfirmScreenState extends State<_ConfirmScreen> {
 
   @override
   void dispose() {
-    _steps.dispose();
     _detail.dispose();
     super.dispose();
   }
