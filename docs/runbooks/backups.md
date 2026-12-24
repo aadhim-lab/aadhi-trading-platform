@@ -87,6 +87,8 @@ somebody made: for that, go back to a backup from before it (next section).
 
 ## Rebuild on a new server (the old one is gone)
 
+If the old one still runs, use [move-to-another-server.md](move-to-another-server.md): it is one command.
+
 1. Prepare the new server with [first-deploy.md](first-deploy.md), steps 1 to 6.
 2. On your own computer, decrypt `secrets.tar.age` from the second location with **your**
    key and copy the result to `/etc/aadhi/secrets` on the new server. With the same keys,
