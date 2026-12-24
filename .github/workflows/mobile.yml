@@ -22,6 +22,12 @@ on:
       - packages/contracts/**
       - .github/workflows/mobile.yml
   workflow_dispatch:
+    inputs:
+      build:
+        description: What to build besides the tests
+        type: choice
+        options: [iphone, android-to-install]
+        default: iphone
 
 permissions:
   contents: read
@@ -100,7 +106,7 @@ jobs:
   ios:
     name: iPhone build
     needs: android
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.build == 'iphone'
     # GitHub had no free Apple-silicon Mac in three tries, each after 15 minutes of waiting.
     # Its Intel Macs are a separate pool.
     runs-on: macos-15-intel
@@ -118,3 +124,61 @@ jobs:
           cache: true
       - name: iPhone simulator build (no signing)
         run: make -C apps/mobile build-ios
+
+  android-to-install:
+    name: Android app to install by hand
+    # The release build that is put on a phone without a store. It leaves here unsigned, so
+    # this public repository needs no key: it is signed afterwards, outside the repository
+    # (apps/mobile/README.md). Here a throwaway key signs it, only to see it start.
+    needs: android
+    if: github.event_name == 'workflow_dispatch' && inputs.build == 'android-to-install'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dart-api-client-${{ github.sha }}
+          path: packages/contracts/dist/dart
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            apps/mobile/android/**/*.gradle.kts
+            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
+            .github/workflows/mobile.yml
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Release build for the brand's own server address, unsigned
+        run: make -C apps/mobile build-android-release BUILD_NUMBER=${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release-unsigned-${{ github.sha }}
+          overwrite: true
+          path: apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
+      - name: Let the emulator use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install it on an emulator and see the sign-in screen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: apps/mobile/tool/try_release.sh apps/mobile/build/app/outputs/flutter-apk/app-release.apk start-check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-start-check-${{ github.sha }}
+          overwrite: true
+          path: start-check/
+          retention-days: 14

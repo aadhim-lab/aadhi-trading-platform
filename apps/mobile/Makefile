@@ -4,10 +4,10 @@ FLUTTER ?= flutter
 DART ?= dart
 CLIENT := ../../packages/contracts/dist/dart/pubspec.yaml
 
-.PHONY: help get brand check format run build-android build-ios
+.PHONY: help get brand check format run build-android build-android-release build-ios
 
 help: ## Show this help
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-16s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-22s %s\n", $$1, $$2}'
 
 $(CLIENT):
 	@echo "The generated API client is missing. Run 'make contracts' at the repository root first." && exit 1
@@ -31,6 +31,9 @@ run: brand ## Run on a connected phone or emulator (API_BASE_URL=http://10.0.2.2
 
 build-android: brand ## Debug APK. Not a store build: the identifier is a placeholder
 	$(FLUTTER) build apk --debug
+
+build-android-release: brand ## Unsigned release APK to sign and install by hand (BUILD_NUMBER must rise with every build)
+	$(FLUTTER) build apk --release $(if $(BUILD_NUMBER),--build-number=$(BUILD_NUMBER))
 
 build-ios: brand ## iPhone simulator build, no signing (macOS only)
 	$(FLUTTER) build ios --simulator --debug
