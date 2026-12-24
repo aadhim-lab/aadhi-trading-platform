@@ -3,6 +3,8 @@
 #
 #   sudo platform/server/operator.sh create-workspace --name "Acme Capital" --kind ORGANIZATION --admin-email a@example.com
 #   sudo platform/server/operator.sh reset-mfa --email a@example.com
+#   sudo platform/server/operator.sh allow-own-use-prices --email a@example.com
+#   sudo platform/server/operator.sh withdraw-own-use-prices --email a@example.com
 #
 # The beta is by invitation: create-workspace prints the one-time invitation for the first
 # person of a workspace. Every command is written to that workspace's audit trail.
@@ -13,8 +15,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 need_root
 load_server_env
 case "${1:-}" in
-  create-workspace | reset-mfa) ;;
-  *) die "usage: operator.sh create-workspace ... | reset-mfa ..." ;;
+  create-workspace | reset-mfa | allow-own-use-prices | withdraw-own-use-prices) ;;
+  *) die "usage: operator.sh create-workspace ... | reset-mfa ... | allow-own-use-prices ... | withdraw-own-use-prices ..." ;;
 esac
 AADHI_DOMAIN="$(brand_domain)"
 AADHI_RELEASE="$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2)"

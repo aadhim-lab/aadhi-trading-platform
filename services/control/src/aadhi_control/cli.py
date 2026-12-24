@@ -3,6 +3,8 @@
     python -m aadhi_control.cli migrate
     python -m aadhi_control.cli create-workspace --name "Acme Capital" --kind ORGANIZATION --admin-email a@example.com
     python -m aadhi_control.cli reset-mfa --email a@example.com
+    python -m aadhi_control.cli allow-own-use-prices --email a@example.com
+    python -m aadhi_control.cli withdraw-own-use-prices --email a@example.com
 
 The beta is by invitation: ``create-workspace`` is how the first person of a workspace gets
 in. It prints a one-time invitation token to hand to them. Every command is written to the
@@ -21,7 +23,7 @@ from aadhi_sdk.db import Database, migrate
 from aadhi_sdk.db import migrations_directory as migrations_folder
 from aadhi_sdk.ids import new_id
 
-from aadhi_control import audit, identity, policy, security
+from aadhi_control import audit, identity, own_use, policy, security
 from aadhi_control.routes.workspace import create_invitation_row
 from aadhi_control.settings import Settings
 
@@ -112,6 +114,61 @@ async def reset_mfa(db: Database, *, email: str) -> bool:
     return True
 
 
+async def set_own_use_prices(db: Database, *, email: str, allowed: bool) -> tuple[str, bool]:
+    """Allow or withdraw prices licensed for one person's own use (ADR 0044) for the workspace
+    of this person. Returns what to tell the operator, and whether it is now as asked."""
+    unknown = ("No such person in an active workspace.", False)
+    email = security.normalise_email(email)
+    async with db.no_tenant() as conn:
+        user = await (
+            await conn.execute("SELECT user_id FROM users WHERE email = %s", [email])
+        ).fetchone()
+        if user is None:
+            return unknown
+        await conn.execute("SELECT set_config('app.user_id', %s, true)", [user["user_id"]])
+        membership = await (
+            await conn.execute(
+                "SELECT tenant_id FROM memberships WHERE user_id = %s AND status = 'ACTIVE'",
+                [user["user_id"]],
+            )
+        ).fetchone()
+    if membership is None:
+        return unknown
+    tenant_id = membership["tenant_id"]
+    async with db.tenant(tenant_id) as conn:
+        change = own_use.allow if allowed else own_use.withdraw
+        # The same lock as an invitation takes, so the two cannot pass each other.
+        await conn.execute("SELECT 1 FROM tenants FOR UPDATE")
+        if allowed and not await own_use.one_person_only(conn):
+            return (
+                "Refused: the workspace has more than one person or an open invitation, and "
+                "these prices are for one person's own use.",
+                False,
+            )
+        changed = await change(conn, tenant_id)
+        if changed:
+            await audit.append(
+                conn,
+                tenant_id=tenant_id,
+                actor_id=OPERATOR,
+                actor_type="SYSTEM",
+                action="tenant.own_use_prices.allowed"
+                if allowed
+                else "tenant.own_use_prices.withdrawn",
+                resource_type="tenant",
+                resource_id=tenant_id,
+                after={"scope": own_use.OWN_USE_SCOPE, "allowed": allowed},
+                correlation_id=OPERATOR,
+            )
+    if not allowed:
+        return ("Withdrawn." if changed else "This workspace did not have them.", True)
+    return (
+        "Allowed. It takes effect with the next access token, within ten minutes. From now on "
+        "nobody else can be invited to this workspace.",
+        True,
+    )
+
+
 async def _main(args: argparse.Namespace) -> int:
     settings = Settings.from_env()
     if not settings.database_url:
@@ -143,6 +200,12 @@ async def _main(args: argparse.Namespace) -> int:
             found = await reset_mfa(db, email=args.email)
             sys.stdout.write("Second factor reset.\n" if found else "No such person.\n")
             return 0 if found else 1
+        if args.command in ("allow-own-use-prices", "withdraw-own-use-prices"):
+            answer, as_asked = await set_own_use_prices(
+                db, email=args.email, allowed=args.command == "allow-own-use-prices"
+            )
+            sys.stdout.write(f"{answer}\n")
+            return 0 if as_asked else 1
     finally:
         await db.close()
     return 2
@@ -160,6 +223,12 @@ def main() -> int:
     workspace.add_argument("--admin-email", required=True)
     reset = commands.add_parser("reset-mfa", help="remove a person's second factor")
     reset.add_argument("--email", required=True)
+    for command, text in (
+        ("allow-own-use-prices", "allow prices licensed for one person's own use"),
+        ("withdraw-own-use-prices", "withdraw prices licensed for one person's own use"),
+    ):
+        prices = commands.add_parser(command, help=text)
+        prices.add_argument("--email", required=True, help="a person of the workspace")
     return asyncio.run(_main(parser.parse_args()))
 
 
