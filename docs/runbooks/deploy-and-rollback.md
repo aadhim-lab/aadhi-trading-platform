@@ -44,6 +44,11 @@ migrations. That is safe because of one rule every migration follows:
 > A migration must keep the previous release working. Add columns and tables first; remove
 > or rename only in a later release, after nothing uses the old shape.
 
+Going back is meant for the minutes after a deployment. The old release starts on the new
+tables, but it does not know what the new one has written since. One known case: a release
+before 675fcfb books a future that a later release has already settled as if it had been paid
+in full. Once such a settlement exists, fix forward instead of going back past 675fcfb.
+
 If the data itself has to go back in time, that is a restore, not a rollback: see
 [backups.md](backups.md). During the beta all trading is simulated, so a restore loses
 simulated activity only; say so to the people affected.
