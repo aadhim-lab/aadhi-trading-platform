@@ -29,6 +29,8 @@ from aadhi_research.strategy.store import (
     UnavailableResearchStore,
 )
 from aadhi_research.voro.api import build_router as build_voro_router
+from aadhi_research.voro.arbitrage import ArbitrageService, HttpQuoteFeed
+from aadhi_research.voro.arbitrage import build_router as build_arbitrage_router
 from aadhi_research.voro.calibration import (
     CalibrationService,
     CalibrationStore,
@@ -132,6 +134,7 @@ def create_app(
     calibrations: CalibrationService | None = None,
     trade_evidence: TradeEvidence | None = None,
     releases: ReleaseService | None = None,
+    arbitrage: ArbitrageService | None = None,
     store: ResearchStore | None = None,
     market: MarketData | None = None,
     events: EventFeed | None = None,
@@ -214,6 +217,18 @@ def create_app(
         return candidate_store is not None and (ping is None or bool(await ping()))
 
     research_store = store or research_store_from_env(candidate_store)
+    if arbitrage is None:
+        # Quotes come from the data service that serves prices here; the orders behind the
+        # failed-leg likelihood are the cost observations kept beside VORO's candidates.
+        arbitrage = ArbitrageService(
+            HttpQuoteFeed(os.environ.get(DATA_URL_ENV, "").strip() or DEFAULT_DATA_URL)
+            if market is None
+            else None,
+            PostgresCalibrationStore(candidate_store.database)
+            if isinstance(candidate_store, PostgresCandidateStore)
+            else None,
+            clock=clock,
+        )
     if market is None:
         market = backtest_market_from_env()
         if events is None and isinstance(market, HttpMarketData):
@@ -229,6 +244,7 @@ def create_app(
             build_voro_router(voro_service),
             build_calibration_router(calibrations),
             build_release_router(releases),
+            build_arbitrage_router(arbitrage),
             build_signal_router(SignalService(voro_service, trade_evidence or backtests)),
             build_context_router(MarketContextService(market, events=events, **options)),
             strategy_api.build_router(strategies),
