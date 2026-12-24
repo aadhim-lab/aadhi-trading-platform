@@ -154,8 +154,33 @@ describe("accepting an invitation", () => {
     expect(sent.body).toEqual({ invitation_token: "good-invitation", display_name: "Asha Rao", password: "four random long words" });
   });
 
-  it("says so when the link has no token", () => {
-    renderScreen(<AcceptInvitationForm token={undefined} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("This link is incomplete");
+  it("says what is missing when the link has no code, and takes the whole link pasted with a line break", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<AcceptInvitationForm token={undefined} />);
+    expect(screen.getByRole("status")).toHaveTextContent("This link is cut short: the long code at its end is missing.");
+    const field = screen.getByLabelText("Invitation link or code");
+    await user.type(field, "https://quant.example/accept-invitation");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByText(/There is no code in this/)).toBeInTheDocument();
+    await user.clear(field);
+    await user.type(field, "https://quant.example/accept-invitation?token=good- invitation ");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.type(screen.getByLabelText("Your name"), "Asha Rao");
+    await user.type(screen.getByLabelText("Choose a password"), "four random long words");
+    await user.type(screen.getByLabelText("Type the password again"), "four random long words");
+    await user.click(screen.getByRole("button", { name: "Create my account" }));
+    expect(await screen.findByText(/Your account is ready/)).toBeInTheDocument();
+    expect(api.requests.find((item) => item.path === "/v1/auth/invitations/accept")!.body).toMatchObject({ invitation_token: "good-invitation" });
+  });
+
+  it("offers to paste the code again when the server refuses it", async () => {
+    const user = userEvent.setup();
+    renderScreen(<AcceptInvitationForm token="cut-off" />);
+    await user.type(screen.getByLabelText("Your name"), "Asha Rao");
+    await user.type(screen.getByLabelText("Choose a password"), "four random long words");
+    await user.type(screen.getByLabelText("Type the password again"), "four random long words");
+    await user.click(screen.getByRole("button", { name: "Create my account" }));
+    await user.click(await screen.findByRole("button", { name: "Paste the link or code again" }));
+    expect(screen.getByLabelText("Invitation link or code")).toHaveValue("");
   });
 });
