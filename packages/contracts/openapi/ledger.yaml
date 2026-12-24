@@ -49,6 +49,26 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
       responses:
         '200': { description: Results., content: { application/json: { schema: { $ref: '#/components/schemas/OrderReconciliationPage' } } } }
+  /v1/accounts/{account_id}/settlements:
+    get:
+      operationId: listSettlements
+      summary: When each trade of the account settles, newest trade first.
+      description: >-
+        One row per trade that counts (a corrected trade is left out; its correction is listed).
+        A trade is PENDING until its settlement date and SETTLED from then on. The settlement
+        date is the trade date plus the cycle of the instrument's market, counted in trading
+        days. `basis` says whether the cycle is a published market rule or an assumption, and
+        `holidays_considered` is false while no exchange holiday list is loaded, in which case
+        only weekends are skipped.
+      x-phase: beta
+      x-req: [V3-12.01]
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/SettlementStatus' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Settlements., content: { application/json: { schema: { $ref: '#/components/schemas/SettlementPage' } } } }
   /v1/reports:
     get:
       operationId: listReports
@@ -298,6 +318,9 @@ components:
         source_confidence: { $ref: '#/components/schemas/SourceConfidence' }
         notes: { type: array, items: { $ref: '#/components/schemas/PositionNote' } }
         adjustments: { type: array, items: { $ref: '#/components/schemas/PositionAdjustment' }, description: 'Corporate actions applied to this position, oldest first.' }
+        settled_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'The part of `quantity` whose trades have reached their settlement date.' }
+        unsettled_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'Bought and not yet delivered when positive; sold and not yet delivered out when negative.' }
+        next_settlement_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: When the next pending trade of this instrument settles. }
         dividends: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Dividends received less dividends owed, gross. Tax withheld is not known and is not deducted.' }
         absences: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Reason for each figure that has no value. }
         as_of: { $ref: '#/components/schemas/Timestamp' }
@@ -355,6 +378,7 @@ components:
         open_positions: { type: integer }
         cash_tracked: { type: boolean, description: False when the account holds only imported trades. Its cash balance at the broker is not known and is not inferred. }
         valuation_complete: { type: boolean, description: False when any open position has no usable price or is in a currency that cannot be converted. Totals then cover only what could be valued. }
+        cash_settlement: { type: array, items: { $ref: '#/components/schemas/CashSettlement' }, description: 'For each currency of `cash`, how much has settled. Empty when cash is not tracked.' }
         cost_basis_method: { $ref: '#/components/schemas/CostBasisMethod' }
         source_confidence: { $ref: '#/components/schemas/SourceConfidence' }
         prices_as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The oldest price used. }
@@ -362,6 +386,48 @@ components:
         as_of: { $ref: '#/components/schemas/Timestamp' }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
         simulated: { type: boolean }
+    SettlementStatus:
+      type: string
+      enum: [PENDING, SETTLED]
+    SettlementBasis:
+      type: string
+      description: SOURCED when the cycle is a published rule of the market; ASSUMED when the platform had to choose one. Neither has been confirmed with a broker.
+      enum: [SOURCED, ASSUMED]
+    CashSettlement:
+      type: object
+      description: The cash of one currency, split by settlement. `settled` plus `unsettled` is the balance in `cash`.
+      required: [currency, settled, unsettled]
+      properties:
+        currency: { $ref: '#/components/schemas/Currency' }
+        settled: { allOf: [{ $ref: '#/components/schemas/Money' }], description: The balance without the trades that have not settled yet. }
+        unsettled: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Net cash of pending trades: negative when more is owed for purchases than is due from sales.' }
+        next_settlement_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+    Settlement:
+      type: object
+      description: When one trade settles, and what moves then.
+      x-carries-results: true
+      required: [trade_id, account_id, instrument_id, side, quantity, trade_date, status, holidays_considered, simulated]
+      properties:
+        trade_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        side: { $ref: '#/components/schemas/Side' }
+        quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: As traded. }
+        cash: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'What the trade moves: value in for a sale, out for a purchase, less fees. Null when the account cash is held at a broker and not tracked.' }
+        trade_date: { type: string, format: date, description: The trading day in the market's own time zone. }
+        settlement_date: { type: string, format: date, nullable: true, description: Null for a trade recorded before settlement dates were kept; it counts as settled. }
+        settles_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: 'The start of the settlement date in the market time zone. The time of day of the real pay-in and pay-out is not modelled.' }
+        cycle: { type: string, nullable: true, example: T+1 }
+        basis: { allOf: [{ $ref: '#/components/schemas/SettlementBasis' }], nullable: true }
+        holidays_considered: { type: boolean, description: False when no holiday list was loaded for the market and only weekends were skipped. }
+        status: { $ref: '#/components/schemas/SettlementStatus' }
+        simulated: { type: boolean }
+    SettlementPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Settlement' } }
+        next_cursor: { type: string, nullable: true }
     ReconciliationCase:
       type: object
       required: [case_id, account_id, kind, status, opened_at]

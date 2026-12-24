@@ -36,6 +36,7 @@ __all__ = [
     "LedgerStore",
     "LotRecord",
     "MemoryStore",
+    "PendingRecord",
     "PositionRecord",
     "ReportRecord",
     "TradeRecord",
@@ -70,6 +71,14 @@ class TradeRecord(BaseModel):
     natural_key: str | None = None
     """What makes a fill unique at its venue: venue, account and execution ID."""
     recorded_at: datetime
+    trade_date: date | None = None
+    """The trading day in the market's time zone. None, like the four fields below, for a
+    trade recorded before settlement dates were kept; such a trade counts as settled."""
+    settlement_date: date | None = None
+    settles_at: datetime | None = None
+    settlement_cycle: str | None = None
+    settlement_basis: str | None = None
+    holidays_considered: bool = False
 
 
 class LotRecord(BaseModel):
@@ -98,6 +107,17 @@ class AdjustmentRecord(BaseModel):
     cash: DecimalStr | None = None
 
 
+class PendingRecord(BaseModel):
+    """A trade that had not settled when its instrument was last booked."""
+
+    trade_id: str
+    settles_at: datetime
+    quantity: DecimalStr
+    """Signed, and already scaled by any split or bonus since the trade."""
+    cash: DecimalStr | None = None
+    """Signed. None when the account's cash is held at a broker and not tracked."""
+
+
 class PositionRecord(BaseModel):
     """Read model: one instrument in one account after all its trades."""
 
@@ -120,6 +140,9 @@ class PositionRecord(BaseModel):
     adjustments: list[AdjustmentRecord] = []
     dividends: DecimalStr = Decimal(0)
     next_action_at: datetime | None = None
+    pending: list[PendingRecord] = []
+    """Trades not settled when the position was booked. A reader leaves out those whose
+    time has since come."""
     """When the next recorded corporate action takes effect; the position is booked again
     when it is read on or after that time."""
 

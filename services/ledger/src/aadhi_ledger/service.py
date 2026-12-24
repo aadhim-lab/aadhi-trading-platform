@@ -37,7 +37,7 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import Rounding, divide
 from pydantic import ValidationError
 
-from aadhi_ledger import book, reconcile, reports
+from aadhi_ledger import book, reconcile, reports, settlement
 from aadhi_ledger.ports import InstrumentTerms, Market, Price
 from aadhi_ledger.store import (
     AccountRecord,
@@ -48,6 +48,7 @@ from aadhi_ledger.store import (
     LedgerStore,
     LotRecord,
     OrderRecord,
+    PendingRecord,
     PositionRecord,
     ReportRecord,
     TradeRecord,
@@ -112,6 +113,49 @@ def _to_action(action: models.CorporateAction) -> book.Action:
         numerator=action.factor_numerator, denominator=action.factor_denominator,
         cash_per_share=action.cash_per_share or _ZERO,
     )  # fmt: skip
+
+
+def _settlement(terms: InstrumentTerms, executed_at: datetime) -> dict[str, Any]:
+    """The settlement fields of a trade record, fixed when the trade is recorded."""
+    found = settlement.settles(executed_at, terms.asset_class, terms.calendar)
+    return {
+        "trade_date": found.trade_date, "settlement_date": found.settlement_date,
+        "settles_at": found.settles_at, "settlement_cycle": found.cycle,
+        "settlement_basis": found.basis, "holidays_considered": found.holidays_considered,
+    }  # fmt: skip
+
+
+def _trade_cash(record: TradeRecord) -> Decimal | None:
+    """What the trade moves in tracked cash; None when its cash is held at a broker."""
+    if record.source_type == "IMPORTED_TRADE":
+        return None
+    return reconcile.expected_cash([record])
+
+
+def _pending(
+    effective: Sequence[TradeRecord], actions: Sequence[book.Action], now: datetime
+) -> list[PendingRecord]:
+    """The trades not settled at ``now``, with the quantity each will deliver. A split or
+    bonus since the trade scales what is still to come, as it scales what is held."""
+    found = []
+    for record in effective:
+        if record.settles_at is None or record.settles_at <= now:
+            continue
+        quantity = record.quantity
+        for action in sorted(actions, key=lambda a: a.effective_at):
+            if (
+                action.type is not book.ActionType.DIVIDEND
+                and record.executed_at < action.effective_at <= now
+            ):
+                quantity, _ = book.scaled(quantity, action)
+        found.append(
+            PendingRecord(
+                trade_id=record.trade_id, settles_at=record.settles_at,
+                quantity=quantity if record.side is models.Side.BUY else -quantity,
+                cash=_trade_cash(record),
+            )
+        )  # fmt: skip
+    return found
 
 
 @dataclass(slots=True)
@@ -277,6 +321,7 @@ class LedgerService:
             source_confidence=t.source_confidence, simulated=envelope.simulated,
             ordinal=t.source_row, supersedes=t.supersedes, broker_trade_id=t.broker_trade_id,
             broker_order_id=t.broker_order_id, import_id=t.import_id, recorded_at=now,
+            **_settlement(terms[t.instrument_id], t.executed_at),
         ), None  # fmt: skip
 
     def _from_fill(
@@ -303,6 +348,7 @@ class LedgerService:
             source_type="FILL", source_event_id=envelope.event_id, source_confidence=confidence,
             simulated=f.simulated, fees=fees, order_id=f.order_id, venue=f.venue,
             natural_key=f"{f.venue}|{f.account_id}|{f.venue_execution_id}", recorded_at=now,
+            **_settlement(terms[f.instrument_id], f.executed_at),
         ), None  # fmt: skip
 
     @staticmethod
@@ -756,6 +802,7 @@ class LedgerService:
                 next_action_at=min(
                     (a.effective_at for a in actions if a.effective_at > now), default=None
                 ),
+                pending=_pending(effective, list(due.values()), now),
             )
         )  # fmt: skip
         return groups
@@ -792,6 +839,8 @@ class LedgerService:
         self, record: PositionRecord, price: Price | None, now: datetime
     ) -> models.Position:
         cur = record.currency
+        pending = [p for p in record.pending if p.settles_at > now]
+        unsettled = sum((p.quantity for p in pending), _ZERO)
         data: dict[str, Any] = {
             "account_id": record.account_id, "instrument_id": record.instrument_id,
             "quantity": record.quantity, "average_cost": _money(record.average_cost, cur),
@@ -801,6 +850,8 @@ class LedgerService:
             "source_confidence": record.source_confidence, "as_of": now,
             "simulated": record.simulated, "price_stale": False, "notes": [], "absences": [],
             "dividends": _money(record.dividends, cur),
+            "unsettled_quantity": unsettled, "settled_quantity": record.quantity - unsettled,
+            "next_settlement_at": min((p.settles_at for p in pending), default=None),
             "adjustments": [
                 {
                     "corporate_action_id": a.corporate_action_id, "type": a.type,
@@ -877,6 +928,7 @@ class LedgerService:
             balances = await tx.balances(account_id)
         base = account.base_currency if account else DEFAULT_BASE_CURRENCY
         positions = await self._priced(records, authorization)
+        now = self._clock()
         absences: dict[str, models.AbsenceReason] = {}
         value = unrealized = gross = cost = realized = fees = _ZERO
         valued = 0
@@ -918,6 +970,21 @@ class LedgerService:
                 if currency != base:
                     absences[f"fx:{currency}"] = Absent.NOT_YET_AVAILABLE
             equity = cash.get(base, _ZERO) + value
+            waiting: dict[str, list[tuple[datetime, Decimal]]] = {}
+            for record in records:
+                for p in record.pending:
+                    if p.cash is not None and p.settles_at > now:
+                        waiting.setdefault(record.currency, []).append((p.settles_at, p.cash))
+            cash_settlement = [
+                {
+                    "currency": currency,
+                    "unsettled": _money(owed := sum((c for _, c in due), _ZERO), currency),
+                    "settled": _money(amount - owed, currency),
+                    "next_settlement_at": min((at for at, _ in due), default=None),
+                }
+                for currency, amount in cash.items()
+                for due in [waiting.get(currency, [])]
+            ]
             net = realized + unrealized - fees
         complete = not absences
         if not complete:
@@ -937,6 +1004,7 @@ class LedgerService:
                 "positions_value": _money(value, base) if valued else None,
                 "positions_cost": _money(cost, base), "net_pnl": _money(net, base),
                 "open_positions": open_count,
+                "cash_settlement": cash_settlement,
                 "cash_tracked": bool(cash) or kind == "PAPER" or (kind is None and not records),
                 "valuation_complete": complete,
                 "cost_basis_method": account.cost_basis_method if account else self._cost_basis.value,
@@ -977,6 +1045,51 @@ class LedgerService:
         page = rows[:limit]
         return models.OrderReconciliationPage(
             items=page, next_cursor=page[-1].reconciliation_id if len(rows) > limit else None
+        )
+
+    async def settlements(
+        self, principal: Principal, account_id: str, *, status: str | None,
+        cursor: str | None, limit: int,
+    ) -> models.SettlementPage:  # fmt: skip
+        self._may_read(principal, account_id)
+        async with self._store.transaction(principal.tenant_id) as tx:
+            records = await tx.trades(account_id)
+        superseded = {r.supersedes for r in records if r.supersedes}
+        now = self._clock()
+        rows = []
+        for r in sorted(
+            (r for r in records if r.trade_id not in superseded),
+            key=lambda r: (r.executed_at, r.ordinal, r.trade_id), reverse=True,
+        ):  # fmt: skip
+            state = "PENDING" if r.settles_at is not None and r.settles_at > now else "SETTLED"
+            if status is None or status == state:
+                rows.append((r, state))
+        if cursor is not None:
+            at = next((n for n, (r, _) in enumerate(rows) if r.trade_id == cursor), None)
+            if at is None:
+                raise ApiError.validation("The cursor is not valid.")
+            rows = rows[at + 1 :]
+        page = rows[:limit]
+        items = []
+        for r, state in page:
+            cash = _trade_cash(r)
+            items.append(
+                models.Settlement.model_validate(
+                    {
+                        "trade_id": r.trade_id, "account_id": account_id,
+                        "instrument_id": r.instrument_id, "side": r.side,
+                        "quantity": r.quantity,
+                        "cash": None if cash is None else _money(cash, r.currency),
+                        "trade_date": r.trade_date or r.executed_at.astimezone(UTC).date(),
+                        "settlement_date": r.settlement_date, "settles_at": r.settles_at,
+                        "cycle": r.settlement_cycle, "basis": r.settlement_basis,
+                        "holidays_considered": r.holidays_considered, "status": state,
+                        "simulated": r.simulated,
+                    }
+                )
+            )  # fmt: skip
+        return models.SettlementPage(
+            items=items, next_cursor=page[-1][0].trade_id if len(rows) > limit else None
         )
 
     # -- reports ------------------------------------------------------------------------

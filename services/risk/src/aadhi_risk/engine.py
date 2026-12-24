@@ -82,6 +82,8 @@ class QuoteFacts:
     volume: Decimal | None = None
     """Displayed size at the bid and the ask, and the volume traded in the session so far,
     all in units of the instrument. None when the feed does not carry them."""
+    disputed: bool = False
+    """The data service compared this price with a second source and they disagree."""
 
     @property
     def mark(self) -> Decimal | None:
@@ -418,7 +420,10 @@ def evaluate(inputs: Inputs) -> Verdict:
         limit=limits.max_quote_age_ms,
         observed=age_ms,
     )
-    mark = quote.mark if (fresh and quote) else None
+    # Two sources that disagree about the price: neither is believed. The data service also
+    # marks such a quote stale, so this check names the cause and never decides alone.
+    agreed = run.add("feeds_agree", quote is None or not quote.disputed, R.STALE_DATA)
+    mark = quote.mark if (fresh and agreed and quote) else None
     if mark is None or mark <= 0:
         if fresh:
             run.add("reference_price", False, R.STALE_DATA)

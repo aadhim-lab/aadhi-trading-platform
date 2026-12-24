@@ -80,6 +80,23 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
             principal, account_id, order_id=order_id, cursor=cursor, limit=limit
         )
 
+    @router.get(
+        "/v1/accounts/{account_id}/settlements",
+        response_model=models.SettlementPage,
+        operation_id="listSettlements",
+    )
+    async def list_settlements(
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        status: Annotated[models.SettlementStatus | None, Query()] = None,
+        cursor: Annotated[IdStr | None, Query()] = None,
+        limit: Limit = 50,
+    ) -> models.SettlementPage:
+        return await service.settlements(
+            principal, account_id, status=status.value if status else None, cursor=cursor,
+            limit=limit,
+        )  # fmt: skip
+
     @router.get("/v1/reports", response_model=models.ReportPage, operation_id="listReports")
     async def list_reports(
         principal: CurrentPrincipal, cursor: Cursor = None, limit: Limit = 50
