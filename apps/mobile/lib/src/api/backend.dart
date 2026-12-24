@@ -43,6 +43,9 @@ class ApiFailure implements Exception {
   bool get isForbidden => code == 'FORBIDDEN';
   bool get isNotFound => code == 'NOT_FOUND';
 
+  /// The change was made to an older version than the server holds now.
+  bool get isOutdated => status == HttpStatus.preconditionFailed;
+
   /// True when the server may have acted although no usable answer arrived.
   bool get isOutcomeUnknown => switch (kind) {
     ApiFailureKind.offline || ApiFailureKind.server || ApiFailureKind.unexpected => true,
@@ -626,6 +629,48 @@ class Backend {
 
   Future<api.PositionPage> positions(String accountId, {String? cursor}) =>
       _signedIn(() => _ledger.listPositions(accountId, cursor: cursor, limit: 100));
+
+  /// Everything the account holds or once held, across pages.
+  Future<List<api.Position>> everyPosition(String accountId) async {
+    final all = <api.Position>[];
+    String? cursor;
+    do {
+      final page = await _signedIn(
+        () => _ledger.listPositions(accountId, cursor: cursor, limit: 100, includeClosed: true),
+      );
+      all.addAll(page.items);
+      cursor = page.items.isEmpty ? null : page.nextCursor;
+    } while (cursor != null);
+    return all;
+  }
+
+  /// The ledger's newest comparison of a finished order with its books, or null when it made none.
+  Future<api.OrderReconciliation?> orderReconciliation(String accountId, String orderId) async =>
+      (await _signedIn(() => _ledger.listOrderReconciliations(accountId, orderId: orderId, limit: 1)))
+          .items
+          .firstOrNull;
+
+  // Notes people write about an account and its orders. Only the author changes one, and a
+  // change names the version it replaces, so nobody overwrites what they have not seen.
+
+  Future<api.JournalNotePage> journalNotes(String accountId, {String? orderId, String? tag, int limit = 20}) =>
+      _signedIn(() => _ledger.listJournalNotes(accountId, orderId: orderId, tag: tag, limit: limit));
+
+  Future<api.JournalNote> writeJournalNote(api.JournalNoteDraft draft, {required String key}) =>
+      _signedIn(() => _ledger.createJournalNote(key, draft));
+
+  Future<api.JournalNote> changeJournalNote(
+    api.JournalNote note, {
+    required String text,
+    required List<String> tags,
+    required String key,
+  }) => _signedIn(
+    () =>
+        _ledger.updateJournalNote(note.noteId, '"${note.version}"', key, api.JournalNoteChange(text: text, tags: tags)),
+  );
+
+  Future<bool> removeJournalNote(api.JournalNote note, {required String key}) =>
+      _delete(() => _ledger.deleteJournalNote(note.noteId, '"${note.version}"', key));
 
   /// A signed-in call. When the access token has expired it is renewed once and the call
   /// is repeated. Only reads and idempotent requests go through here, so a repeat is safe.

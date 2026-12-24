@@ -510,3 +510,22 @@ export const USAGE_METER: Record<Schemas["UsageMeter"], string> = {
   BACKTESTS: "Strategy tests",
   IMPORTS: "Files imported",
 };
+
+export const EVALUATION_STATUS: Record<Schemas["ExperimentResult"]["status"], string> = {
+  REGISTERED: "Waiting to start",
+  RUNNING: "Running",
+  AWAITING_SIGN_OFF: "Met its plan, not yet confirmed",
+  PASSED: "Passed and confirmed",
+  FAILED: "Did not pass",
+};
+
+export const EVALUATION_BASELINE: Record<Schemas["ExperimentProtocol"]["baseline"], string> = {
+  BUY_AND_HOLD: "Buying and holding",
+  CASH: "Keeping cash",
+  NO_TRADE: "Not trading",
+};
+
+export const EVALUATION_METRIC: Record<string, string> = {
+  NET_RETURN: "Return after costs",
+  SHARPE: "Return for the risk taken (Sharpe)",
+};

@@ -123,11 +123,7 @@ function Results({ test, inSample, version }: { test: Backtest; inSample: Metric
             <MoneyText value={judged.total_costs} />
           </Fact>
         </dl>
-        {test.data_source === "SYNTHETIC" ? (
-          <p className="mt-3 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
-            These prices are made up by the platform for practice. The result says nothing about a real market.
-          </p>
-        ) : null}
+        {test.data_source === "SYNTHETIC" ? <MadeUpPrices /> : null}
         {test.fingerprint ? (
           <p className="mt-3 text-xs text-fg-muted">
             The same rules, prices and settings always give this result. Fingerprint <span className="num break-all">{test.fingerprint}</span>
@@ -138,7 +134,15 @@ function Results({ test, inSample, version }: { test: Backtest; inSample: Metric
   );
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+export function MadeUpPrices() {
+  return (
+    <p className="mt-3 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
+      These prices are made up by the platform for practice. The result says nothing about a real market.
+    </p>
+  );
+}
+
+export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b border-line pb-2">
       <dt className="shrink-0 text-fg-muted">{label}</dt>
@@ -185,9 +189,10 @@ function CurveCard({ backtestId }: { backtestId: string }) {
   );
 }
 
-const percent = (value: string | null | undefined) => (value ? formatPercent(value) : "Not known");
+export const percent = (value: string | null | undefined) => (value ? formatPercent(value) : "Not known");
 
-const MEASURES: ReadonlyArray<{ label: string; cell: (metrics: Metrics) => ReactNode }> = [
+/** The rows of every table of results, each after costs unless it says otherwise. */
+export const MEASURES: ReadonlyArray<{ label: string; cell: (metrics: Metrics) => ReactNode }> = [
   { label: "Profit or loss after costs", cell: (m) => <PnlText value={m.net_pnl} /> },
   { label: "Before costs", cell: (m) => <PnlText value={m.gross_pnl} /> },
   { label: "Costs", cell: (m) => <MoneyText value={m.total_costs} /> },

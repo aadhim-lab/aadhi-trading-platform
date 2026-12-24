@@ -7,6 +7,8 @@ import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
+import 'adjustments.dart';
+import 'journal.dart';
 
 /// What an account holds and what it has made or lost, as the ledger service reports it.
 ///
@@ -165,6 +167,19 @@ class _PortfolioSectionState extends State<PortfolioSection> {
                   valued: portfolio.valuationComplete != false,
                 ),
               ),
+            AdjustmentsCard(
+              key: ValueKey('adjustments-${portfolio.accountId}'),
+              session: widget.session,
+              accountId: portfolio.accountId,
+              imported: !portfolio.simulated,
+              refresh: _generation,
+            ),
+            NotesCard(
+              key: ValueKey('notes-${portfolio.accountId}'),
+              session: widget.session,
+              accountId: portfolio.accountId,
+              refresh: _generation,
+            ),
           ],
         ],
       ),

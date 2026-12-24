@@ -838,6 +838,64 @@ export function useBacktests(strategyId: string) {
   });
 }
 
+const ACTIVE_EVALUATION: ReadonlySet<Schemas["ExperimentResult"]["status"]> = new Set(["REGISTERED", "RUNNING"]);
+
+/** Every final check of a strategy, newest first, also the failed ones. */
+export function useEvaluations(strategyId: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ["evaluations", strategyId] as const,
+    enabled: strategyId !== "",
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: Schemas["ExperimentResultPage"]) => page.next_cursor ?? null,
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((page) => page.items.some((item) => ACTIVE_EVALUATION.has(item.status))) ? 2_000 : false,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET("/v1/research/evaluations", {
+          params: { query: { strategy_id: strategyId, limit: 25, ...(pageParam ? { cursor: pageParam } : {}) } },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function useEvaluation(evaluationId: string) {
+  const api = useApi();
+  return useQuery<Schemas["ExperimentResult"]>({
+    queryKey: ["evaluation", evaluationId],
+    refetchInterval: (query) => (query.state.data && !ACTIVE_EVALUATION.has(query.state.data.status) ? false : 1_500),
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/research/evaluations/{evaluation_id}", { params: { path: { evaluation_id: evaluationId } }, signal })),
+  });
+}
+
+/** Fixes the plan and starts its only run. It also closes the period to every later test. */
+export function useCreateEvaluation() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["ExperimentProtocol"]; key: string }) =>
+      unwrap(await api.POST("/v1/research/evaluations", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSettled: () => Promise.all([["evaluations"], ["strategy"], ["version-comparison"]].map((queryKey) => queries.invalidateQueries({ queryKey }))),
+  });
+}
+
+export function useVersionComparison(strategyId: string, from: string, to: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["version-comparison", strategyId, from, to] as const,
+    enabled: from !== "" && to !== "" && from !== to,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/strategies/{strategy_id}/versions/compare", {
+          params: { path: { strategy_id: strategyId }, query: { from_version_id: from, to_version_id: to } },
+          signal,
+        }),
+      ),
+  });
+}
+
 export function useBacktest(backtestId: string) {
   const api = useApi();
   return useQuery<Schemas["Backtest"]>({
