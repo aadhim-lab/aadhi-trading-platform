@@ -160,6 +160,47 @@ void main() {
     expect(find.text(Strings.priceAlertsIntro), findsOneWidget);
   });
 
+  testWidgets('V3-06.13: a reached loss limit counts on the bell, and seen is not over', (tester) async {
+    final server = await open(tester, []);
+    Map<String, dynamic> notice(String kind, {String? seen, String? ended}) => {
+      'notice_id': 'ano_1',
+      'account_id': server.accounts.single['account_id'],
+      'kind': kind,
+      'status': ended == null ? 'OPEN' : 'RESOLVED',
+      'title': 'The daily loss limit was reached',
+      'detail': 'In the server’s words.',
+      'first_at': '2026-12-23T10:00:00Z',
+      'resolved_at': ended,
+      'acknowledged_at': seen,
+      'simulated': true,
+    };
+    // A kind this build has never heard of is shown all the same.
+    server.accountNotices = [notice('SOMETHING_NEW')];
+    server.answers['POST /v1/account-notices/ano_1/acknowledge'] = (_) {
+      server.accountNotices = [notice('SOMETHING_NEW', seen: '2026-12-23T10:45:00Z')];
+      return server.accountNotices.single;
+    };
+    await tester.pump(const Duration(seconds: 30));
+    await settle(tester);
+    await tap(tester, find.byTooltip(Strings.alertsUnseen(1)));
+    expect(find.text('The daily loss limit was reached'), findsOneWidget);
+    expect(find.text('In the server’s words.'), findsOneWidget);
+    expect(find.text(server.accounts.single['name'] as String), findsOneWidget);
+    await tap(tester, find.text(Strings.markSeen));
+    expect(server.calls('/acknowledge').single.headers['idempotency-key'], isNotEmpty);
+    // Still over its limit, so still listed as open.
+    expect(find.text('The daily loss limit was reached'), findsOneWidget);
+    expect(find.text(Strings.warning), findsOneWidget);
+    expect(find.text(Strings.markSeen), findsNothing);
+    server.accountNotices = [notice('SOMETHING_NEW', seen: '2026-12-23T10:45:00Z', ended: '2026-12-23T11:00:00Z')];
+    await tap(tester, find.text(Strings.alertsAll));
+    expect(find.text(Strings.alertOver), findsOneWidget);
+    await tap(tester, find.text(Strings.alertsOpen));
+    expect(find.text(Strings.noOpenAccountNotices), findsOneWidget);
+    await tap(tester, find.byType(BackButton));
+    expect(find.byTooltip(Strings.alerts), findsOneWidget);
+  });
+
   testWidgets('reached prices that cannot be read do not hide a halt', (tester) async {
     final server = await open(tester, [alertJson('2r')]);
     server.failing = {'/v1/price-notices'};

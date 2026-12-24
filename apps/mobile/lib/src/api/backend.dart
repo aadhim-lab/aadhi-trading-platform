@@ -503,6 +503,13 @@ class Backend {
   Future<api.PriceNotice> acknowledgePriceNotice(String noticeId, {required String key}) =>
       _signedIn(() => _control.acknowledgePriceNotice(noticeId, key));
 
+  /// What needs attention about the accounts this person may see, such as a reached loss limit.
+  Future<api.AccountNoticePage> accountNotices({api.AlertStatus? status, int limit = 100}) =>
+      _signedIn(() => _control.listAccountNotices(status: status, limit: limit));
+
+  Future<api.AccountNotice> acknowledgeAccountNotice(String noticeId, {required String key}) =>
+      _signedIn(() => _control.acknowledgeAccountNotice(noticeId, key));
+
   // Orders, on the simulated venue only.
 
   /// What an order would cost and whether risk would take it. Reserves and sends nothing.

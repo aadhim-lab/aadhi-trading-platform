@@ -13,8 +13,8 @@ import '../widgets/loader_card.dart';
 import 'orders.dart';
 import 'price_alerts.dart';
 
-/// The bell in the workspace's app bar, with how many open alerts nobody has marked as seen and
-/// how many watched prices were reached.
+/// The bell in the workspace's app bar, with how many open alerts and notices about accounts
+/// nobody has marked as seen, and how many watched prices were reached.
 /// When the server cannot say, the bell says that instead of showing none.
 class AlertsAction extends StatefulWidget {
   const AlertsAction({super.key, required this.session, required this.onOpen});
@@ -33,9 +33,10 @@ class _AlertsActionState extends State<AlertsAction> {
     final backend = widget.session.backend;
     final counts = await Future.wait([
       backend.alerts(status: api.AlertStatus.OPEN, limit: 1).then((page) => page.unacknowledgedCount),
+      backend.accountNotices(status: api.AlertStatus.OPEN, limit: 1).then((page) => page.unacknowledgedCount),
       backend.priceNotices(status: api.AlertStatus.OPEN, limit: 1).then((page) => page.unacknowledgedCount),
     ]);
-    return counts[0] + counts[1];
+    return counts.fold(0, (sum, count) => sum + count);
   });
   late final ForegroundTimer _timer;
   late final VoidCallback _stopListening;
@@ -81,7 +82,7 @@ class _AlertsActionState extends State<AlertsAction> {
 }
 
 /// What needs a person's attention: halts, orders with an unknown outcome and refusals. After
-/// them, the prices the person asked to watch.
+/// them, accounts that reached a loss limit, and the prices the person asked to watch.
 class AlertsSection extends StatefulWidget {
   const AlertsSection({super.key, required this.session, required this.onOpenRisk});
 
@@ -101,6 +102,16 @@ class _AlertsSectionState extends State<AlertsSection> {
     widget.session,
     () => widget.session.backend.alerts(status: _all ? null : api.AlertStatus.OPEN, limit: _limit),
   );
+  late final _accounts = Loader(
+    widget.session,
+    () => widget.session.backend.accountNotices(status: _all ? null : api.AlertStatus.OPEN),
+  );
+
+  /// The notices do not name the account. Without the names its ID is shown.
+  late final _names = Loader(
+    widget.session,
+    () async => {for (final a in await widget.session.backend.allAccounts()) a.accountId: a.name},
+  );
   late final _prices = Loader(
     widget.session,
     () => widget.session.backend.priceNotices(status: _all ? null : api.AlertStatus.OPEN),
@@ -112,6 +123,7 @@ class _AlertsSectionState extends State<AlertsSection> {
   @override
   void initState() {
     super.initState();
+    _names.load();
     _load();
     _timer = ForegroundTimer(const Duration(seconds: 30), _load);
     _stopListening = widget.session.live.listen({api.StreamTopic.alerts}, _load);
@@ -123,15 +135,22 @@ class _AlertsSectionState extends State<AlertsSection> {
     _timer.dispose();
     _seen.dispose();
     _alerts.dispose();
+    _accounts.dispose();
+    _names.dispose();
     _prices.dispose();
     super.dispose();
   }
 
-  Future<void> _load() => Future.wait([_alerts.load(), _prices.load()]);
+  Future<void> _load() => Future.wait([_alerts.load(), _accounts.load(), _prices.load()]);
 
   Future<void> _acknowledge(String alertId) async {
     await _seen.send(alertId, (key) => widget.session.backend.acknowledgeAlert(alertId, key: key));
     if (mounted) await _alerts.load();
+  }
+
+  Future<void> _acknowledgeAccount(String noticeId) async {
+    await _seen.send(noticeId, (key) => widget.session.backend.acknowledgeAccountNotice(noticeId, key: key));
+    if (mounted) await _accounts.load();
   }
 
   Future<void> _acknowledgePrice(String noticeId) async {
@@ -193,6 +212,18 @@ class _AlertsSectionState extends State<AlertsSection> {
               ],
             ),
           ),
+          LoaderCard<api.AccountNoticePage>(
+            title: Strings.accounts,
+            loader: _accounts,
+            builder: (context, page) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (page.items.isEmpty) Text(_all ? Strings.noAccountNotices : Strings.noOpenAccountNotices),
+                for (final notice in page.items) _account(context, notice),
+                if (page.nextCursor != null) const Text(Strings.moreAccountNotices),
+              ],
+            ),
+          ),
           LoaderCard<api.PriceNoticePage>(
             title: Strings.pricesReached,
             loader: _prices,
@@ -217,6 +248,53 @@ class _AlertsSectionState extends State<AlertsSection> {
       ),
     ),
   );
+
+  /// In the server's words, whatever kind it is. Seen is not over: it stays open until the
+  /// account is back inside its limit.
+  Widget _account(BuildContext context, api.AccountNotice notice) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    final open = notice.status == api.AlertStatus.OPEN;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(notice.title, style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              StatusChip(
+                open ? Strings.warning : Strings.alertOver,
+                color: open ? SemanticColors.of(context).warning : Theme.of(context).colorScheme.outline,
+              ),
+              if (notice.simulated) const SimulatedBadge(),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ListenableBuilder(
+            listenable: _names,
+            builder: (context, _) => Text(
+              _names.value?.$1[notice.accountId] ?? notice.accountId,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Text(notice.detail),
+          Text(Strings.moment(notice.firstAt), style: small),
+          if (notice.resolvedAt != null) Text(Strings.alertEnded(notice.resolvedAt!), style: small),
+          if (notice.acknowledgedAt != null) Text(Strings.alertSeen(notice.acknowledgedAt!), style: small),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton(onPressed: widget.onOpenRisk, child: const Text(Strings.seeRisk)),
+              if (open && notice.acknowledgedAt == null) _markSeen(() => _acknowledgeAccount(notice.noticeId)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _price(BuildContext context, api.PriceNotice notice) {
     final small = Theme.of(context).textTheme.bodySmall;

@@ -440,8 +440,9 @@ abstract final class Strings {
   static const alertsUnknown = 'Alerts could not be read';
   static String alertsUnseen(int count) => count == 0 ? alerts : 'Alerts, $count not seen yet';
   static const alertsIntro =
-      'Halts, orders whose outcome is not known, refused orders, and prices you asked to watch. A halt or an unknown '
-      'order stays open until it ends, even after someone has seen it.';
+      'Halts, orders whose outcome is not known, refused orders, accounts that reached a loss limit, and prices you '
+      'asked to watch. A halt, an unknown order or a reached limit stays open until it ends, even after someone has '
+      'seen it.';
   static const alertsOpen = 'Open';
   static const alertsAll = 'All';
   static const noOpenAlerts = 'Nothing needs attention';
@@ -452,6 +453,9 @@ abstract final class Strings {
   static const seePriceAlerts = 'See your price alerts';
   static const pricesReached = 'Prices reached';
   static const noNewPriceReached = 'No new price reached.';
+  static const noOpenAccountNotices = 'No account needs attention.';
+  static const noAccountNotices = 'No account has needed attention yet.';
+  static const moreAccountNotices = 'Only the newest are listed here.';
   static const noPriceReached = 'None of the prices you watch was reached yet.';
   static const markSeen = 'Mark as seen';
   static const seeRisk = 'See risk';
