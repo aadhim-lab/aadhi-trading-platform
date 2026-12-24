@@ -23,7 +23,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 
 from aadhi_contracts import models
 from aadhi_contracts.base import DecimalStr
@@ -39,6 +39,7 @@ __all__ = [
     "PendingRecord",
     "PositionRecord",
     "ReportRecord",
+    "StatementRecord",
     "TradeRecord",
     "Tx",
 ]
@@ -216,6 +217,16 @@ class OrderRecord(BaseModel):
     outcome_digest: str | None = None
 
 
+class StatementRecord(BaseModel):
+    """One comparison with a venue statement, with the statement as it was given."""
+
+    result: models.StatementReconciliation
+    idempotency_key: str
+    request_hash: str
+    created_by: str
+    statement: dict[str, Any]
+
+
 @dataclass(frozen=True, slots=True)
 class BookingRef:
     posting_group_id: str
@@ -334,6 +345,15 @@ class Tx(Protocol):
         """Newest first."""
         ...
 
+    async def statement_by_key(self, idempotency_key: str) -> StatementRecord | None: ...
+    async def add_statement(self, record: StatementRecord) -> None: ...
+    async def get_statement(self, statement_reconciliation_id: str) -> StatementRecord | None: ...
+    async def list_statements(
+        self, account_id: str, *, before: str | None, limit: int
+    ) -> list[StatementRecord]:
+        """Newest first."""
+        ...
+
 
 class LedgerStore(Protocol):
     def transaction(self, tenant_id: str) -> AbstractAsyncContextManager[Tx]: ...
@@ -360,6 +380,7 @@ class _Tenant:
     actions: dict[str, ActionRecord] = field(default_factory=dict)
     reconciliations: list[models.OrderReconciliation] = field(default_factory=list)
     note_revisions: list[NoteRevision] = field(default_factory=list)
+    statements: list[StatementRecord] = field(default_factory=list)
 
 
 class _MemoryTx:
@@ -576,6 +597,35 @@ class _MemoryTx:
             ),
             key=lambda o: o.order_id,
         )
+
+    async def statement_by_key(self, idempotency_key: str) -> StatementRecord | None:
+        return next((s for s in self._d.statements if s.idempotency_key == idempotency_key), None)
+
+    async def add_statement(self, record: StatementRecord) -> None:
+        self._d.statements.append(record)
+
+    async def get_statement(self, statement_reconciliation_id: str) -> StatementRecord | None:
+        return next(
+            (
+                s
+                for s in self._d.statements
+                if s.result.statement_reconciliation_id == statement_reconciliation_id
+            ),
+            None,
+        )
+
+    async def list_statements(
+        self, account_id: str, *, before: str | None, limit: int
+    ) -> list[StatementRecord]:
+        chosen = [
+            s
+            for s in self._d.statements
+            if s.result.account_id == account_id
+            and (before is None or s.result.statement_reconciliation_id < before)
+        ]
+        return sorted(chosen, key=lambda s: s.result.statement_reconciliation_id, reverse=True)[
+            :limit
+        ]
 
     async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
         self._d.reconciliations.append(result)

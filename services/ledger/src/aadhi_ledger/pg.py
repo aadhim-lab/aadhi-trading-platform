@@ -27,6 +27,7 @@ from aadhi_ledger.store import (
     OrderRecord,
     PositionRecord,
     ReportRecord,
+    StatementRecord,
     TradeRecord,
     Tx,
 )
@@ -489,6 +490,49 @@ class _PgTx:
             )
         ).fetchall()
         return [OrderRecord.model_validate(row["record"]) for row in rows]
+
+    async def statement_by_key(self, idempotency_key: str) -> StatementRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.statement_reconciliations WHERE idempotency_key = %s",
+                [idempotency_key],
+            )
+        ).fetchone()
+        return StatementRecord.model_validate(row["record"]) if row else None
+
+    async def add_statement(self, record: StatementRecord) -> None:
+        result = record.result
+        await self._c.execute(
+            "INSERT INTO ledger.statement_reconciliations (tenant_id, "
+            "statement_reconciliation_id, account_id, idempotency_key, status, record) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            [self._t, result.statement_reconciliation_id, result.account_id,
+             record.idempotency_key, result.status.value,
+             Jsonb(record.model_dump(mode="json", by_alias=True))],
+        )  # fmt: skip
+
+    async def get_statement(self, statement_reconciliation_id: str) -> StatementRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.statement_reconciliations "
+                "WHERE statement_reconciliation_id = %s",
+                [statement_reconciliation_id],
+            )
+        ).fetchone()
+        return StatementRecord.model_validate(row["record"]) if row else None
+
+    async def list_statements(
+        self, account_id: str, *, before: str | None, limit: int
+    ) -> list[StatementRecord]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.statement_reconciliations WHERE account_id = %s "
+                "AND (%s::text IS NULL OR statement_reconciliation_id < %s) "
+                "ORDER BY statement_reconciliation_id DESC LIMIT %s",
+                [account_id, before, before, limit],
+            )
+        ).fetchall()
+        return [StatementRecord.model_validate(row["record"]) for row in rows]
 
     async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
         await self._c.execute(

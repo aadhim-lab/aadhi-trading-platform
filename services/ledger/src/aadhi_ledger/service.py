@@ -38,6 +38,7 @@ from aadhi_sdk.money import Rounding, divide
 from pydantic import ValidationError
 
 from aadhi_ledger import book, reconcile, reports, settlement
+from aadhi_ledger import statement as statements
 from aadhi_ledger.ports import InstrumentTerms, Market, Price
 from aadhi_ledger.store import (
     AccountRecord,
@@ -51,6 +52,7 @@ from aadhi_ledger.store import (
     PendingRecord,
     PositionRecord,
     ReportRecord,
+    StatementRecord,
     TradeRecord,
     Tx,
 )
@@ -61,6 +63,9 @@ PRODUCER: Final = "ledger"
 DEFAULT_BASE_CURRENCY: Final = "INR"
 READER_SCOPES: Final = frozenset({"service:risk", "service:tca"})
 """Services that may read an account's portfolio and positions. They change nothing."""
+STATEMENT_SCOPES: Final = frozenset({"service:ingress", "service:oms"})
+"""Services that may hand in a venue statement: the import service, which reads broker
+files, and the order manager, which talks to venues."""
 _SOURCES: Final = {
     topics.IMPORT_TRADE_V1.name: "ingress",
     "import.applied/v1": "ingress",
@@ -1090,6 +1095,139 @@ class LedgerService:
             )  # fmt: skip
         return models.SettlementPage(
             items=items, next_cursor=page[-1][0].trade_id if len(rows) > limit else None
+        )
+
+    # -- venue statements ---------------------------------------------------------------
+
+    @staticmethod
+    def _may_submit(principal: Principal, account_id: str) -> None:
+        if principal.actor_type == "SERVICE":
+            if principal.scopes.isdisjoint(STATEMENT_SCOPES):
+                raise ApiError.forbidden()
+            return
+        if not principal.can_access_account(account_id):
+            raise ApiError.not_found("Account")
+
+    async def reconcile_statement(
+        self, principal: Principal, account_id: str, given: models.VenueStatement, *,
+        idempotency_key: str,
+    ) -> models.StatementReconciliation:  # fmt: skip
+        """Compare the account's books with a statement and keep the finding."""
+        self._may_submit(principal, account_id)
+        now = self._clock()
+        if given.period_end < given.period_start:
+            raise ApiError.validation("The period ends before it starts.")
+        if given.period_end > now:
+            raise ApiError.validation("A statement cannot cover a time that has not come yet.")
+        wire = given.to_wire()
+        request_hash = sha256_hex(
+            {"op": "reconcileVenueStatement", "account_id": account_id, "statement": wire}
+        )
+        async with self._store.transaction(principal.tenant_id) as tx:
+            earlier = await tx.statement_by_key(idempotency_key)
+            if earlier is not None:
+                if earlier.request_hash != request_hash or earlier.created_by != principal.subject:
+                    raise ApiError.idempotency_conflict()
+                return earlier.result
+            await tx.lock_account(account_id)
+            account = await tx.get_account(account_id)
+            if account is None:
+                # Books that do not exist cannot be compared, and a service's token names
+                # no accounts: without this, any ID would get a finding.
+                raise ApiError.not_found("Account")
+            records = await tx.trades(account_id)
+            superseded = {r.supersedes for r in records if r.supersedes}
+            counted = sorted(
+                (
+                    r for r in records
+                    if r.trade_id not in superseded
+                    and r.venue in (None, given.venue)
+                    and r.executed_at <= given.period_end
+                ),
+                key=lambda r: (r.executed_at, r.ordinal, r.trade_id),
+            )  # fmt: skip
+            method = book.CostBasis(account.cost_basis_method)
+            held: dict[str, Decimal] = {}
+            for instrument_id in sorted({r.instrument_id for r in counted}):
+                actions = [
+                    a
+                    for a in (_to_action(r.action) for r in await tx.actions(instrument_id))
+                    if a.effective_at <= given.period_end
+                ]
+                # Every trade of the instrument up to the end of the period, corrections
+                # included, so that the replay sees what the books saw.
+                mine = [
+                    _to_trade(r) for r in records
+                    if r.instrument_id == instrument_id and r.executed_at <= given.period_end
+                    and r.venue in (None, given.venue)
+                ]  # fmt: skip
+                quantity = book.replay(mine, method, actions).quantity
+                if quantity != 0:
+                    held[instrument_id] = quantity
+            cash: dict[str, Decimal] | None = None
+            if await tx.balances(account_id):
+                entries = await tx.all_entries(account_id)
+                found = {
+                    e.ledger_account.split(":", 1)[1]: _ZERO
+                    for e in entries
+                    if e.ledger_account.startswith("cash:")
+                }
+                for e in entries:
+                    if not e.ledger_account.startswith("cash:"):
+                        continue
+                    if (e.effective_at or e.posted_at) > given.period_end:
+                        continue
+                    sign = 1 if e.direction is models.EntryDirection.DEBIT else -1
+                    found[e.amount.currency] += sign * e.amount.amount
+                cash = found or None
+            in_period = [r for r in counted if r.executed_at >= given.period_start]
+            compared = statements.compare(given, statements.Books(in_period, held, cash))
+            result = models.StatementReconciliation.model_validate(
+                {
+                    "statement_reconciliation_id": new_id("reconciliation"),
+                    "account_id": account_id, "venue": given.venue, "origin": given.origin,
+                    "period_start": given.period_start, "period_end": given.period_end,
+                    "statement_sha256": sha256_hex(wire),
+                    "status": "EXCEPTION" if compared.breaks else "RECONCILED",
+                    "compared": compared.compared, "statement_trades": len(given.trades),
+                    "ledger_trades": len(in_period), "matched_trades": compared.matched,
+                    "breaks": compared.breaks, "reconciled_at": now,
+                    "simulated": given.origin is models.StatementOrigin.SIMULATED
+                    or account.kind == "PAPER"
+                    or any(r.simulated for r in in_period),
+                }
+            )  # fmt: skip
+            await tx.add_statement(
+                StatementRecord(
+                    result=result,
+                    idempotency_key=idempotency_key,
+                    request_hash=request_hash,
+                    created_by=principal.subject,
+                    statement=wire,
+                )
+            )
+        return result
+
+    async def statement_reconciliation(
+        self, principal: Principal, account_id: str, statement_reconciliation_id: str
+    ) -> models.StatementReconciliation:
+        self._may_read(principal, account_id)
+        async with self._store.transaction(principal.tenant_id) as tx:
+            record = await tx.get_statement(statement_reconciliation_id)
+        if record is None or record.result.account_id != account_id:
+            raise ApiError.not_found("Statement comparison")
+        return record.result
+
+    async def statement_reconciliations(
+        self, principal: Principal, account_id: str, *, cursor: str | None, limit: int
+    ) -> models.StatementReconciliationPage:
+        self._may_read(principal, account_id)
+        async with self._store.transaction(principal.tenant_id) as tx:
+            rows = await tx.list_statements(account_id, before=cursor, limit=limit + 1)
+        page = [r.result for r in rows[:limit]]
+        return models.StatementReconciliationPage(
+            items=page,
+            next_cursor=page[-1].statement_reconciliation_id if len(rows) > limit else None,
         )
 
     # -- reports ------------------------------------------------------------------------

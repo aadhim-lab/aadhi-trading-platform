@@ -36,7 +36,7 @@ RELIANCE, TCS, SIMBANK, NIFTYFUT, BTCUSDT = (new_id("instrument") for _ in range
 TABLES = (
     "accounts, inbox, trades, ledger_entries, trade_bookings, positions, reconciliation_cases, "
     "event_sequences, outbox, reports, journal_notes, journal_note_revisions, orders, "
-    "order_reconciliations, corporate_actions"
+    "order_reconciliations, corporate_actions, statement_reconciliations"
 )
 
 

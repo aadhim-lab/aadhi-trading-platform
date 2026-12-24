@@ -97,6 +97,49 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
             limit=limit,
         )  # fmt: skip
 
+    @router.get(
+        "/v1/accounts/{account_id}/statement-reconciliations",
+        response_model=models.StatementReconciliationPage,
+        operation_id="listStatementReconciliations",
+    )
+    async def list_statement_reconciliations(
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        cursor: Annotated[IdStr | None, Query()] = None,
+        limit: Limit = 50,
+    ) -> models.StatementReconciliationPage:
+        return await service.statement_reconciliations(
+            principal, account_id, cursor=cursor, limit=limit
+        )
+
+    @router.post(
+        "/v1/accounts/{account_id}/statement-reconciliations",
+        response_model=models.StatementReconciliation,
+        status_code=201,
+        operation_id="reconcileVenueStatement",
+    )
+    async def reconcile_venue_statement(
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        body: models.VenueStatement,
+        idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+    ) -> models.StatementReconciliation:
+        return await service.reconcile_statement(
+            principal, account_id, body, idempotency_key=idempotency_key
+        )
+
+    @router.get(
+        "/v1/accounts/{account_id}/statement-reconciliations/{statement_reconciliation_id}",
+        response_model=models.StatementReconciliation,
+        operation_id="getStatementReconciliation",
+    )
+    async def get_statement_reconciliation(
+        principal: CurrentPrincipal, account_id: IdStr, statement_reconciliation_id: IdStr
+    ) -> models.StatementReconciliation:
+        return await service.statement_reconciliation(
+            principal, account_id, statement_reconciliation_id
+        )
+
     @router.get("/v1/reports", response_model=models.ReportPage, operation_id="listReports")
     async def list_reports(
         principal: CurrentPrincipal, cursor: Cursor = None, limit: Limit = 50
