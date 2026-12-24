@@ -45,6 +45,7 @@ paths:
     get:
       operationId: getCandles
       summary: Historical OHLCV candles.
+      description: "Prices as they traded, unless adjustment=SPLITS is asked for. Then every candle before a split or bonus issue is restated in today's shares (prices divided, volume multiplied, by the exact factor on the corporate action record) and the answer names the actions it was built on. Dividends are not applied. Nothing stored is changed by asking."
       x-phase: beta
       parameters:
         - { name: instrument_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
@@ -53,6 +54,7 @@ paths:
         - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Timestamp' } }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/Limit' }
+        - { name: adjustment, in: query, required: false, schema: { $ref: '#/components/schemas/PriceAdjustmentMode' } }
       responses:
         '200': { description: Candles., content: { application/json: { schema: { $ref: '#/components/schemas/CandlePage' } } } }
   /v1/markets/connectors:
@@ -195,6 +197,7 @@ paths:
         - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Timestamp' } }
         - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Timestamp' } }
         - { $ref: '#/components/parameters/Limit' }
+        - { name: adjustment, in: query, required: false, schema: { $ref: '#/components/schemas/PriceAdjustmentMode' } }
       responses:
         '200': { description: One series per instrument in the order asked., content: { application/json: { schema: { $ref: '#/components/schemas/CandleSeriesSet' } } } }
   /v1/markets/news:
@@ -245,6 +248,8 @@ components:
         data_source: { $ref: '#/components/schemas/DataSource' }
         simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
         items: { type: array, items: { $ref: '#/components/schemas/Candle' }, description: Oldest first. Empty when the instrument has no price history. }
+        adjustment: { $ref: '#/components/schemas/PriceAdjustmentMode' }
+        adjusted_as_of: { allOf: [{ $ref: '#/components/schemas/PriceAdjustment' }], nullable: true }
     CandleSeriesSet:
       type: object
       required: [interval, from, to, as_of, series]
@@ -493,6 +498,18 @@ components:
         data_source: { $ref: '#/components/schemas/DataSource' }
         items: { type: array, items: { $ref: '#/components/schemas/Candle' } }
         next_cursor: { type: string, nullable: true }
+        adjustment: { $ref: '#/components/schemas/PriceAdjustmentMode' }
+        adjusted_as_of: { allOf: [{ $ref: '#/components/schemas/PriceAdjustment' }], nullable: true, description: Present when adjustment is SPLITS. }
+    PriceAdjustmentMode:
+      type: string
+      description: "NONE (the default when left out): prices as they traded. SPLITS: history before each split or bonus issue restated in today's shares."
+      enum: [NONE, SPLITS]
+    PriceAdjustment:
+      type: object
+      required: [corporate_action_ids, hash]
+      properties:
+        corporate_action_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: "The splits and bonus issues applied, oldest first. Empty when the instrument has none." }
+        hash: { type: string, description: "SHA-256 over the actions applied (ID, ex-date and factor). It changes when one is added, removed or corrected." }
     DataQualityIssue:
       type: object
       required: [instrument_id, kind, detected_at]

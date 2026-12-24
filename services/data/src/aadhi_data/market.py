@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -13,6 +13,7 @@ from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.errors import ApiError
 
+from aadhi_data.adjustment import ShareChanges, share_changes
 from aadhi_data.calendars import get_calendar
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.connectors import CapabilityTable
@@ -21,7 +22,9 @@ from aadhi_data.instruments import InstrumentMaster
 from aadhi_data.quality import QualityMonitor
 from aadhi_data.registry import MemoryRegistry, Registry, check_item
 
-__all__ = ["MAX_CANDLE_RANGE", "MarketService"]
+__all__ = ["MAX_CANDLE_RANGE", "MarketService", "ShareChangeSource"]
+
+ShareChangeSource = Callable[[Principal, models.Instrument], Awaitable[ShareChanges]]
 
 log = logging.getLogger("aadhi.data.market")
 
@@ -69,6 +72,11 @@ class MarketService:
         self._capabilities = CapabilityTable(master, feeds, cross_checked=set(self._check_feeds))
         self._monitor = monitor
         self._clock = clock
+        self._share_changes: ShareChangeSource | None = None
+
+    def use_share_changes(self, source: ShareChangeSource) -> None:
+        """Where splits and bonus issues come from when adjusted history is asked for."""
+        self._share_changes = source
 
     @property
     def monitor(self) -> QualityMonitor:
@@ -284,6 +292,7 @@ class MarketService:
         start: datetime,
         end: datetime,
         limit: int,
+        adjustment: str = "NONE",
     ) -> models.CandleSeriesSet:
         """Several instruments on one time axis. If any series is longer than ``limit``,
         every series is cut at the same moment, so side-by-side charts stay aligned."""
@@ -303,7 +312,7 @@ class MarketService:
             *(
                 self.get_candles(
                     principal, instrument_id=i.instrument_id, interval=interval,
-                    start=start, end=end, cursor=None, limit=limit,
+                    start=start, end=end, cursor=None, limit=limit, adjustment=adjustment,
                 )
                 for i in instruments
             )
@@ -316,6 +325,8 @@ class MarketService:
                 data_source=instrument.data_source,
                 simulated=instrument.data_source is models.DataSource.SYNTHETIC,
                 items=[c for c in page.items if cut is None or c.start < cut],
+                adjustment=page.adjustment,
+                adjusted_as_of=page.adjusted_as_of,
             )
             for instrument, page in zip(instruments, pages, strict=True)
         ]
@@ -340,6 +351,7 @@ class MarketService:
         end: datetime,
         cursor: str | None,
         limit: int,
+        adjustment: str = "NONE",
     ) -> models.CandlePage:
         instrument = await self._visible(principal, instrument_id)
         self._capabilities.require(instrument, interval)
@@ -384,12 +396,26 @@ class MarketService:
                     },
                 )
                 raise ApiError.dependency_unavailable("The price history source") from None
-        return models.CandlePage(
-            instrument_id=instrument_id,
-            interval=interval,
-            data_source=instrument.data_source,
-            items=items,
-            next_cursor=_encode_time(following) if following is not None else None,
+        basis: models.PriceAdjustment | None = None
+        if adjustment == "SPLITS":
+            # The raw page is read exactly as without the parameter, then restated. So the
+            # paging, the order and the number of candles are the same in both views.
+            changes = (
+                await self._share_changes(principal, instrument)
+                if self._share_changes is not None
+                else share_changes(instrument, [])
+            )
+            items, basis = changes.adjusted(items), changes.record()
+        return models.CandlePage.model_validate(
+            {
+                "instrument_id": instrument_id,
+                "interval": interval,
+                "data_source": instrument.data_source,
+                "items": items,
+                "next_cursor": _encode_time(following) if following is not None else None,
+                "adjustment": adjustment,
+                "adjusted_as_of": basis,
+            }
         )
 
 
