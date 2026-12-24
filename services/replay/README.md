@@ -32,9 +32,25 @@ Replay reads only the Passport service. It has no client for orders, risk, venue
 data, and it adds no event to the decision it replays. It imports VORO's rules
 (`aadhi_research.voro`) as a library, because replaying the original rules means running them.
 
+## Expected, actual and hypothetical
+
+Every replay answer carries `results` with three separate things (Version 3.0 section 27.3):
+
+- `expected`: what the signed record says the decision forecast when it was made.
+- `actual`: what the signed record says happened afterwards: orders, their last state, fills
+  and whether the books were reconciled. It has no field for an amount of money. Amounts are
+  in the reconciled books that `outcome_ref` names.
+- `hypothetical`: what the re-run worked out. It did not happen and nothing was traded on it.
+
+Each has its `kind`, a fixed `label` to show beside it, and `simulated`. A result that cannot
+be relied on or could not be worked out is absent with a reason, never guessed. The same three
+are in `replay.completed/v1` and in the report, `GET /v1/replays/{replay_id}/report`, a CSV
+with one row per result where every row carries its kind and label. A screen or document that
+shows a replay figure shows its `label` with it.
+
 ## Status
 
-Evidence replay is built and tested (`tests/acceptance/AT-20`, scenarios 01 to 05).
+Evidence replay is built and tested (`tests/acceptance/AT-20`, scenarios 01 to 06).
 Counterfactual replay is Phase 2 and is refused. It verifies VORO's own decision; a later
 decision by risk or a person is not re-run. 
 

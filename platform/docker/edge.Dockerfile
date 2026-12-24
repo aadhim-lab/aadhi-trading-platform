@@ -16,6 +16,8 @@ RUN xcaddy build "v${CADDY_VERSION}" \
 FROM caddy:${CADDY_VERSION}
 ARG COMMIT=unknown
 ENV AADHI_COMMIT=${COMMIT}
+# The base image is only rebuilt now and then: take the fixes its system published since.
+RUN apk upgrade --no-cache
 COPY --from=build /usr/bin/caddy /usr/bin/caddy
 COPY platform/edge/Caddyfile platform/edge/routes.caddy /etc/caddy/
 RUN caddy list-modules | grep -q '^http.handlers.rate_limit$' \

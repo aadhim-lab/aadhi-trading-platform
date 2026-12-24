@@ -2,13 +2,16 @@
 unverifiable.
 
 VORO, the Passport service and the replay service run together. A decision is made and
-signed, then replayed. AT-20.06 (actual and hypothetical results labelled apart) is not
-claimed here: counterfactual replay is Phase 2. A pass for the group still needs it and the
-independent reviewer.
+signed, then replayed. AT-20.06 is proven for what the beta has: what a replay works out is
+hypothetical, what the record says happened is actual, and the two are separate, labelled
+things in the answer, the event and the report. Counterfactual replay (AT-20.07) is Phase 2;
+a pass for the group still needs it and the independent reviewer.
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import pathlib
 import time
 from datetime import UTC, datetime, timedelta
@@ -19,6 +22,7 @@ import pytest
 from aadhi_contracts import models
 from aadhi_passport.keys import KeyRing, generate_signing_key
 from aadhi_passport.main import create_app as create_passport_app
+from aadhi_replay import results as replay_results
 from aadhi_replay.engine import replay_decision
 from aadhi_replay.ports import HttpPassportReader, InMemoryReplayStore
 from aadhi_replay.service import ReplayService
@@ -315,3 +319,174 @@ async def test_replay_has_no_order_side_effects_and_no_order_access(bench: Bench
         "/internal/v1/passport/events",
     ]:
         assert forbidden not in source, forbidden
+
+
+# -- AT-20.06: actual and hypothetical results are labelled apart ---------------------------
+
+MONEY_FIELDS = {"gross_edge", "net_edge", "conservative_net_edge"}
+ORDER_FIELDS = {"order_refs", "order_state", "fill_refs", "reconciliation_status", "outcome_ref"}
+
+
+def apart(job: dict[str, Any]) -> dict[str, Any]:
+    """The three results of a replay, after checking that they cannot be mistaken for one
+    another: each says what it is in fixed words, and neither has a place for the other's
+    content."""
+    models.ScenarioJob.model_validate(job)
+    found: dict[str, Any] = job["results"]
+    expected, actual, hypothetical = found["expected"], found["actual"], found["hypothetical"]
+    assert [expected["kind"], actual["kind"], hypothetical["kind"]] == [
+        "EXPECTED", "ACTUAL", "HYPOTHETICAL",
+    ]  # fmt: skip
+    labels = [lane["label"] for lane in (expected, actual, hypothetical)]
+    assert len(set(labels)) == 3 and all(labels)
+    assert labels[1].startswith("Actual") and labels[2].startswith("Hypothetical")
+    assert "not a result" in labels[0] and "not a result" in labels[2]
+    assert all(lane["simulated"] is True for lane in (expected, actual, hypothetical))
+    # What happened has no place for an amount, and what was worked out none for an order.
+    assert not MONEY_FIELDS & set(actual) and "decision_code" not in actual
+    assert not ORDER_FIELDS & set(hypothetical) and not ORDER_FIELDS & set(expected)
+    for lane in (expected, actual, hypothetical):
+        assert lane["available"] is (lane["absence_reason"] is None), "absent with a reason"
+    # A replay's own result is never reported as an outcome.
+    assert job["hypothetical_outcome"] is None and job["outcome_kind"] == "VERIFICATION"
+    return found
+
+
+def report_rows(content: bytes) -> list[dict[str, str]]:
+    rows = list(csv.DictReader(io.StringIO(content.decode("utf-8"))))
+    assert [row["result_kind"] for row in rows] == ["EXPECTED", "ACTUAL", "HYPOTHETICAL"]
+    for row in rows:
+        assert row["label"] == replay_results.LABELS[row["result_kind"]]
+        assert row["simulated"] == "true"
+    return rows
+
+
+@pytest.mark.scenario("AT-20.06")
+async def test_what_a_replay_works_out_is_never_shown_as_what_happened(bench: Bench) -> None:
+    """A record whose forecast was altered: the recorded figure, the re-run figure and what
+    happened are three separate, labelled things, and each figure is in one place only."""
+    honest = bench.hand_made()
+    doctored = bench.hand_made(net_edge={"amount": "9999.00", "currency": "INR"})
+    await bench.append(doctored["decision_id"], "CANDIDATE_ADMITTED", doctored)
+    job = await bench.replay(doctored["decision_id"])
+    assert job["status"] == "MISMATCHED"
+    found = apart(job)
+
+    expected, actual, hypothetical = found["expected"], found["actual"], found["hypothetical"]
+    assert expected["net_edge"] == {"amount": "9999.00", "currency": "INR"}, "as recorded"
+    assert hypothetical["net_edge"] == honest["net_edge"] != expected["net_edge"]
+    assert hypothetical["basis"] == "RERUN_OF_RECORDED_INPUTS"
+    assert hypothetical["decision_code"] == job["replayed_decision_code"]
+    assert "did not happen" in hypothetical["statement"]
+    # Nothing happened after this decision, and the replay does not make something up.
+    assert actual["available"] is True
+    assert (actual["order_refs"], actual["fill_refs"]) == ([], [])
+    assert (actual["order_state"], actual["reconciliation_status"]) == (None, None)
+    assert "No order" in actual["statement"]
+    assert "9999" not in str(actual) and honest["net_edge"]["amount"] not in str(actual)
+
+    # The same three reach whoever listens for the event, and the report.
+    (announced,) = await bench.store.outbox(TENANT)
+    assert announced["payload"]["results"] == found
+    rows = report_rows(await bench.replays.report(principal(), job["replay_id"]))
+    assert rows[0]["net_edge"] == "9999.00 INR"
+    assert rows[2]["net_edge"] == f"{honest['net_edge']['amount']} INR"
+    assert (rows[1]["net_edge"], rows[1]["gross_edge"], rows[1]["decision_code"]) == ("", "", "")
+    assert rows[2]["basis"] == "RERUN_OF_RECORDED_INPUTS" and rows[2]["order_refs"] == ""
+
+    # The decision's own record and its export are untouched: a replay adds nothing to them.
+    chain = await bench.events(doctored["decision_id"])
+    assert [e["event_type"] for e in chain] == ["CANDIDATE_ADMITTED"]
+
+
+@pytest.mark.scenario("AT-20.06")
+async def test_a_replay_that_cannot_be_run_gives_no_hypothetical_figure(bench: Bench) -> None:
+    candidate = bench.hand_made(quantity=None)
+    await bench.append(candidate["decision_id"], "CANDIDATE_ADMITTED", candidate)
+    job = await bench.replay(candidate["decision_id"])
+    found = apart(job)
+    hypothetical = found["hypothetical"]
+    assert job["status"] == "UNVERIFIABLE"
+    assert (hypothetical["available"], hypothetical["absence_reason"]) == (False, "NOT_PROVIDED")
+    assert all(hypothetical[name] is None for name in MONEY_FIELDS | {"decision_code"})
+    assert "never a guess" in hypothetical["statement"]
+    # What the record says was expected is still shown, as recorded.
+    assert found["expected"]["net_edge"] == candidate["net_edge"]
+
+    # A record whose signatures do not hold is relied on for nothing.
+    signed = await bench.decide()
+
+    class Altered:
+        async def verified_events(self, tenant_id: str, decision_id: str, request_key: str) -> Any:
+            return await bench.events(decision_id), {"valid": False, "status": "TAMPERED"}
+
+    replays = ReplayService(InMemoryReplayStore(), Altered())
+    body = models.ReplayRequest.model_validate(
+        {"decision_id": signed["decision_id"], "replay_type": "EVIDENCE"}
+    )
+    found = apart(await replays.create(principal(), body, bench.key()))
+    for lane in found.values():
+        assert (lane["available"], lane["absence_reason"]) == (False, "UNVERIFIABLE")
+    assert all(found[k][name] is None for k in ("expected", "hypothetical") for name in MONEY_FIELDS)  # fmt: skip
+
+
+@pytest.mark.scenario("AT-20.06")
+@pytest.mark.req("V3-27.05")
+async def test_on_the_running_platform_a_filled_order_is_actual_and_a_re_run_is_hypothetical(
+    platform: Any, organisation: Any
+) -> None:
+    """A paper order is filled and reconciled, and a separate opportunity is only judged.
+    Replaying each shows the order, its fill and the reconciliation as actual, and the
+    re-run's figures as hypothetical, in the answer and in the downloaded report."""
+    ws, who = organisation, organisation.manager
+    order = await platform.call("submitOrder", who, json=await ws.order())
+    await platform.deliver()
+    [fill] = order["fills"]
+    traded = order["intent"]["decision_id"]
+    summary = await platform.call("getDecisionPassport", who, decision_id=traded)
+    before = await platform.call("getDecisionTimeline", who, decision_id=traded)
+
+    job = await platform.call(
+        "createReplay", who, json={"decision_id": traded, "replay_type": "EVIDENCE"}
+    )
+    found = apart(job)
+    actual = found["actual"]
+    assert actual["available"] is True
+    assert (actual["order_refs"], actual["fill_refs"]) == ([order["order_id"]], [fill["fill_id"]])
+    assert actual["order_state"] == "FILLED"
+    assert (actual["reconciliation_status"], actual["outcome_ref"]) == (
+        "RECONCILED", summary["outcome_ref"],
+    )  # fmt: skip
+    # The order's price and fees are not repeated by the replay under any heading.
+    assert fill["price"]["amount"] not in str(found)
+    if not found["hypothetical"]["available"]:
+        assert all(found["hypothetical"][name] is None for name in MONEY_FIELDS)
+
+    report = await platform.call("downloadReplayReport", who, replay_id=job["replay_id"])
+    assert report.headers["content-type"].startswith("text/csv")
+    rows = report_rows(report.content)
+    assert (rows[1]["order_refs"], rows[1]["fill_refs"]) == (order["order_id"], fill["fill_id"])
+    assert (rows[1]["order_state"], rows[1]["reconciliation_status"]) == ("FILLED", "RECONCILED")
+    assert (rows[0]["order_refs"], rows[2]["order_refs"], rows[2]["fill_refs"]) == ("", "", "")
+
+    # The replay left the order's record exactly as it was.
+    assert await platform.call("getDecisionTimeline", who, decision_id=traded) == before
+
+    # An opportunity that was only judged: figures are expected and hypothetical, never actual.
+    research = await platform.service("research", ws.tenant_id)
+    judged = (await platform.call("submitOpportunity", research, json=await ws.opportunity()))[
+        "candidate"
+    ]
+    job = await platform.call(
+        "createReplay", who, json={"decision_id": judged["decision_id"], "replay_type": "EVIDENCE"}
+    )
+    found = apart(job)
+    assert job["status"] == "MATCHED"
+    assert found["hypothetical"]["available"] is True
+    assert found["hypothetical"]["net_edge"] == found["expected"]["net_edge"] == judged["net_edge"]
+    assert (found["actual"]["order_refs"], found["actual"]["fill_refs"]) == ([], [])
+    rows = report_rows(
+        (await platform.call("downloadReplayReport", who, replay_id=job["replay_id"])).content
+    )
+    assert rows[1]["net_edge"] == "" and rows[1]["statement"].startswith("No order")
+    assert rows[2]["net_edge"] == rows[0]["net_edge"] != ""

@@ -20,7 +20,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 umask 077
 
 IDENTITY="${AADHI_RESTORE_IDENTITY:-$AADHI_ETC/restore-test.agekey}"
-IMAGE="${AADHI_POSTGRES_IMAGE:-timescale/timescaledb:2.17.2-pg16}"
+IMAGE="${AADHI_POSTGRES_IMAGE:-timescale/timescaledb:2.32.3-pg16}"
 [ -s "$IDENTITY" ] || die "$IDENTITY is missing"
 
 backup="${1:-}"

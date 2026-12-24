@@ -55,6 +55,8 @@ class ReplayOutcome:
     unverifiable_reason: str | None = None
     differences: tuple[str, ...] = field(default=())
     account_scope: str | None = None
+    # The candidate the re-run produced. None when the decision could not be re-run.
+    replayed: Mapping[str, Any] | None = None
 
 
 def _time(text: str) -> datetime:
@@ -173,10 +175,11 @@ def replay_decision(events: Sequence[Mapping[str, Any]], seed: int = 0) -> Repla
             "MISMATCHED", manifest_hash,
             f"The recorded inputs and rules do not reproduce: {', '.join(differences)}.",
             original_decision_code=original_code, replayed_decision_code=final[0],
-            differences=tuple(differences), account_scope=account,
+            differences=tuple(differences), account_scope=account, replayed=replayed,
         )  # fmt: skip
     return ReplayOutcome(
         "MATCHED", manifest_hash,
         "The recorded inputs and rules reproduce the recorded numbers and decision.",
         original_decision_code=original_code, replayed_decision_code=final[0], account_scope=account,
+        replayed=replayed,
     )  # fmt: skip
