@@ -120,6 +120,7 @@ class _OpportunityListState extends State<_OpportunityList> {
                   ),
                   if (_decision == null) const Text(Strings.noOpportunitiesDetail),
                 ],
+                for (final notice in {for (final i in page.items) ?i.sharingNotice}) SharingNotice(notice),
                 for (final item in page.items) _tile(context, item),
                 if (page.nextCursor != null && _limit < 500)
                   TextButton(
@@ -270,6 +271,7 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
           if (evidence.simulated) const SimulatedBadge(),
         ],
       ),
+      SharingNotice(evidence.sharingNotice ?? c.sharingNotice),
       title(Strings.whatWasDecided),
       Text(c.decisionCode == api.DecisionCode.PROPOSED ? evidence.plainReason : '$code.'),
       for (final reason in c.reasonCodes)

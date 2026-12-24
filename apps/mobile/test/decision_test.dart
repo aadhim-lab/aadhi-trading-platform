@@ -140,6 +140,21 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('V3-14.05: the line about figures not for sharing is with the record, its events and a check', (
+    tester,
+  ) async {
+    const line = 'Contains figures derived from CoinDCX prices. Not for sharing.';
+    await open(tester, (s) {
+      s.passport = {...s.passport, 'sharing_notice': line};
+      s.timeline = {...s.timeline, 'sharing_notice': line};
+      s.answers['/v1/replays'] = (_) => {...job('MATCHED'), 'sharing_notice': line};
+    });
+    expect(find.text(line), findsNWidgets(2));
+    await check(tester);
+    await settle(tester);
+    expect(find.text(line), findsNWidgets(3));
+  });
+
   testWidgets('V3-13.15: checking a decision again waits for the answer and says it came out the same', (tester) async {
     var answer = job('RUNNING');
     final server = await open(tester, (s) {
@@ -235,6 +250,18 @@ void main() {
       await tester.tap(find.text(text));
       await settle(tester);
     }
+
+    testWidgets('V3-14.05: says before it is handed on that its figures are not for sharing', (tester) async {
+      const line = 'Contains figures derived from CoinDCX prices. Not for sharing.';
+      await make(
+        tester,
+        arrange: (s) {
+          s.answers['/v1/decisions/$decisionId/exports'] = (_) => {...copy('READY'), 'sharing_notice': line};
+          s.answers['/v1/exports/exp_1'] = (_) => {...copy('READY'), 'sharing_notice': line};
+        },
+      );
+      expect(find.text(line), findsOneWidget);
+    });
 
     testWidgets('is made, checked as it was received, and handed on byte for byte', (tester) async {
       final server = await make(tester);
