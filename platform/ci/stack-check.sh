@@ -226,7 +226,9 @@ until [ -s "/var/backups/aadhi/log/wal/$piece.gz.age" ]; do
   sleep 10
   "$AADHI_REPO/platform/backup/ship-log.sh"
 done
-say "A change was safe after $(($(date +%s) - changed_at)) seconds, and up to 60 more for the timer."
+safe_after="$(($(date +%s) - changed_at))"
+say "A change was safe after $safe_after seconds, and up to 60 more for the timer."
+[ "$((safe_after + 60))" -le 300 ] || die "a change was not safe within 5 minutes"
 lost_at="$(date +%s)"
 docker ps -q --filter label=com.docker.compose.project=aadhi-quant | xargs docker rm -f >/dev/null
 docker volume rm aadhi-quant_pgdata >/dev/null
