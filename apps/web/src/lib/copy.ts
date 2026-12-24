@@ -33,6 +33,7 @@ export const copy = {
   paperOnly: "Paper trading only",
   liveOff: "Live trading is off",
   notAvailableYet: "Not available yet",
+  notInRole: "Not part of your role",
   emergencyStop: "Emergency stop",
 } as const;
 

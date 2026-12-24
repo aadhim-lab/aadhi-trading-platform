@@ -15,7 +15,7 @@ import { Freshness } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { ASSET_CLASS, DATA_SOURCE, copy } from "@/lib/copy";
-import { formatDateTime, formatQuantity } from "@/lib/format";
+import { formatDateTime, formatQuantity, priced } from "@/lib/format";
 import { CorporateActionsCard } from "./corporate-actions";
 import { IntervalPicker } from "./interval-picker";
 import { NewsCard } from "./news";
@@ -191,7 +191,7 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
   const instrument = useInstrument(instrumentId);
   const quotes = useQuotes([instrumentId]);
   const [interval, setInterval] = useState<Interval>("15m");
-  const quote = quotes.data?.[0];
+  const quote = priced(quotes.data?.[0]);
   const back = (
     <Link href="/markets" className="mb-3 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-text hover:underline sm:min-h-0">
       <ArrowLeft aria-hidden="true" className="size-4" />

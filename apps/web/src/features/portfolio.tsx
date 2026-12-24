@@ -38,7 +38,7 @@ const LEDGER_ACCOUNT: Record<string, string> = {
   realized_pnl: "Realised profit or loss",
   fees: "Fees",
   taxes: "Taxes",
-  equity: "Opening balance",
+  opening_equity: "Opening balance",
   income: "Dividends",
   suspense: "Cost waiting for the company's cash",
 };

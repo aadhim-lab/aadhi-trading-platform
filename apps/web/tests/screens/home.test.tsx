@@ -36,6 +36,17 @@ describe("home screen (V3-03.13)", () => {
     expect(within(await screen.findByRole("region", { name: "Needs your attention" })).getByText(/A loss limit is reached/)).toBeInTheDocument();
   });
 
+  it("tells what a role does not include from what does not exist yet", async () => {
+    const api = createFakeApi();
+    api.state.me.surfaces = [
+      { surface: "audit_trail", enabled: false, reason_code: "ROLE_NOT_PERMITTED" },
+      { surface: "broker_connections", enabled: false, reason_code: "NOT_IN_BETA" },
+    ];
+    renderScreen(<HomeScreen />, api);
+    expect((await screen.findByText("Audit trail")).closest("li")).toHaveTextContent("Not part of your role");
+    expect(screen.getByText("Broker connections").closest("li")).toHaveTextContent("Not available yet");
+  });
+
   it("never shows an unknown loss as zero", async () => {
     const api = createFakeApi();
     api.state.riskStatus = { state: "UNKNOWN", unknown_reason: "ACCOUNT_VALUE_UNAVAILABLE", daily_loss: null, day_pnl: null, day_start_equity: null, equity: null, drawdown_pct: null };
