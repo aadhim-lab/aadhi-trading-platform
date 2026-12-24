@@ -164,6 +164,7 @@ async def test_no_page_breaks_an_automated_accessibility_rule(
         "strategies": (await p.call("listStrategies", who))["items"][0]["strategy_id"],
         "backtests": (await p.call("listBacktests", who))["items"][0]["backtest_id"],
         "bots": (await p.call("listBots", who))["items"][0]["bot_id"],
+        "evaluations": (await p.call("listEvaluations", who))["items"][0]["evaluation_id"],
         "opportunities": (await p.call("listOpportunities", who))["items"][0],
     }
     candidate = first["opportunities"]
@@ -173,10 +174,14 @@ async def test_no_page_breaks_an_automated_accessibility_rule(
         "/markets/[instrumentId]": f"/markets/{ws.instrument}",
         "/markets/compare": f"/markets/compare?ids={ws.instrument}",
         "/strategies/[strategyId]": f"/strategies/{first['strategies']}",
+        "/strategies/[strategyId]/compare": f"/strategies/{first['strategies']}/compare",
+        "/strategies/evaluations/[evaluationId]": f"/strategies/evaluations/{first['evaluations']}",
         "/strategies/backtests/[backtestId]": f"/strategies/backtests/{first['backtests']}",
         "/strategies/opportunities/[candidateId]": f"/strategies/opportunities/{candidate['candidate_id']}",
         "/decisions/[decisionId]": f"/decisions/{candidate['decision_id']}",
     }
+    missing = [route for route in _pages() if "[" in ids.get(route, route)]
+    assert missing == [], "a new page needs an example in `ids` above"
     size = {"width": width, "height": 844}
     look = {"viewport": size, "color_scheme": theme, "reduced_motion": "reduce"}
     manager = await site.signed_in(who, "/", **look)
@@ -188,7 +193,6 @@ async def test_no_page_breaks_an_automated_accessibility_rule(
         page = {"/people": admin, "/audit": admin}.get(route, manager)
         page = stranger if route in {"/sign-in", "/accept-invitation"} else page
         await page.goto(ids.get(route, route))
-        assert "[" not in ids.get(route, route), f"{route} needs an example here"
         await expect(page.get_by_role("heading", level=1).first).to_be_visible()
         await expect(page.locator("[aria-busy=true]")).to_have_count(0)
         await page.evaluate(script)
