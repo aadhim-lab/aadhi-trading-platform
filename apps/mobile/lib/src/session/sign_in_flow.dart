@@ -20,6 +20,9 @@ class SignInFlow extends ChangeNotifier {
 
   SignInStep _step = SignInStep.credentials;
   bool _busy = false;
+
+  /// Signing in closes the sign-in screen, and this with it, before the last request returns.
+  bool _disposed = false;
   ApiFailure? _failure;
   String? _mfaToken;
   api.TotpEnrolment? _enrolment;
@@ -90,7 +93,13 @@ class SignInFlow extends ChangeNotifier {
       _failure = failure;
     } finally {
       _busy = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }
