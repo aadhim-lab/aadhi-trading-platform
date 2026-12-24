@@ -57,14 +57,18 @@ def put(body: Any, path: tuple[Any, ...], value: Any) -> Any:
     return changed
 
 
-def names(value: Any) -> Iterator[str]:
+def credentials(value: Any) -> Iterator[str]:
+    """The fields of an answer that are named like a credential, except a usage count that
+    is a whole number."""
     if isinstance(value, dict):
         for key, inner in value.items():
-            yield key
-            yield from names(inner)
+            is_count = key in MODEL_USAGE_COUNTS and type(inner) in (int, type(None))
+            if CREDENTIAL.search(key) and not is_count:
+                yield key
+            yield from credentials(inner)
     elif isinstance(value, list):
         for inner in value:
-            yield from names(inner)
+            yield from credentials(inner)
 
 
 class Contract:
@@ -110,6 +114,16 @@ class Contract:
                     yield f"{where}.{key}"
 
 
+@pytest.mark.req("V3-15.03")
+def test_a_usage_count_is_allowed_only_as_a_number() -> None:
+    """A field named like a credential is reported wherever it is, also under the name of a
+    usage count when it holds text."""
+    fine = {"input_tokens": 12, "usage": [{"tokens_remaining": None}]}
+    assert not list(credentials(fine))
+    bad = {"input_tokens": "eyJhbGciOi", "a": [{"token_limit": True}, {"access_token": 1}]}
+    assert list(credentials(bad)) == ["input_tokens", "token_limit", "access_token"]
+
+
 @pytest.mark.req("V3-15.01", "V3-15.03")
 async def test_answers_contain_what_the_contract_says_and_no_secret(
     platform: Any, organisation: Any, monkeypatch: pytest.MonkeyPatch
@@ -152,11 +166,7 @@ async def test_answers_contain_what_the_contract_says_and_no_secret(
             continue
         body = answer.json()
         if not issues:
-            problems += [
-                f"{name} has a field {n}"
-                for n in names(body)
-                if CREDENTIAL.search(n) and n not in MODEL_USAGE_COUNTS
-            ]
+            problems += [f"{name} has a field {n}" for n in credentials(body)]
         declared = contract.answers[name].get(str(answer.status_code))
         if declared is None:
             problems.append(f"{name} answers {answer.status_code}, which is not in the contract")

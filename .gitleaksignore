@@ -3,3 +3,5 @@
 bf0711aee9a163efff03d5147d511a96e4666228:services/control/src/aadhi_control/settings.py:generic-api-key:42
 bf0711aee9a163efff03d5147d511a96e4666228:services/control/src/aadhi_control/settings.py:generic-api-key:70
 3244496cd9dfe42ab05daa402ac75e3a252b8454:services/control/src/aadhi_control/settings.py:generic-api-key:40
+# An idempotency key written out in a test ("evaluation-key-000001"), since replaced. No secret.
+10d17413859b616128c3f134014c6537e4d81358:services/research/tests/test_evaluations.py:generic-api-key:54

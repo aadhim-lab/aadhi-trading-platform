@@ -1,9 +1,10 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { AccountsScreen } from "@/features/accounts";
 import { AuditScreen } from "@/features/audit";
 import { SettingsScreen } from "@/features/settings";
+import { createFakeApi } from "../support/fake-api";
 import { renderScreen } from "../support/render";
 
 describe("accounts screen (V3-03.01)", () => {
@@ -71,6 +72,19 @@ describe("settings", () => {
     await user.click(await screen.findByRole("button", { name: "Sign out Pixel 9" }));
     await waitFor(() => expect(api.state.sessions).toHaveLength(1));
     expect(screen.queryByRole("button", { name: /Sign out Chrome/ })).not.toBeInTheDocument();
+  });
+
+  it("shows an administrator what the workspace used, and nobody else (V3-06.21)", async () => {
+    const { unmount } = renderScreen(<SettingsScreen theme="system" />);
+    const card = (await screen.findByRole("heading", { name: "Use in the last 30 days" })).closest("section")!;
+    expect(await within(card).findByText("Simulated fills", { selector: "dt" })).toBeInTheDocument();
+    expect(within(card).getAllByText("1,200").length).toBeGreaterThan(0);
+    unmount();
+    const api = createFakeApi();
+    api.state.me.membership.roles = ["RETAIL_TRADER"];
+    renderScreen(<SettingsScreen theme="system" />, api);
+    expect(await screen.findByText("Rao Capital")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Use in the last/ })).not.toBeInTheDocument();
   });
 
   it("switches the theme and remembers it", async () => {

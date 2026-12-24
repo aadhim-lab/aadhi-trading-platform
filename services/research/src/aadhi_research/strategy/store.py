@@ -67,6 +67,18 @@ class ResearchStore(Protocol):
         """Newest first."""
         ...
 
+    async def put_evaluation(self, tenant_id: str, evaluation: models.ExperimentResult) -> None: ...
+
+    async def get_evaluation(
+        self, tenant_id: str, evaluation_id: str
+    ) -> models.ExperimentResult | None: ...
+
+    async def list_evaluations(
+        self, tenant_id: str, strategy_id: str | None = None
+    ) -> list[models.ExperimentResult]:
+        """Newest first."""
+        ...
+
     async def add_event(self, envelope: models.EventEnvelope) -> None: ...
 
 
@@ -96,6 +108,7 @@ class InMemoryResearchStore:
         self._strategies: dict[tuple[str, str], models.Strategy] = {}
         self._backtests: dict[tuple[str, str], models.Backtest] = {}
         self._curves: dict[tuple[str, str], dict[str, Any]] = {}
+        self._evaluations: dict[tuple[str, str], models.ExperimentResult] = {}
         self._outbox: list[models.EventEnvelope] = []
 
     async def ping(self) -> bool:
@@ -179,6 +192,26 @@ class InMemoryResearchStore:
             if tenant == tenant_id and (strategy_id is None or b.strategy_id == strategy_id)
         ]
         return sorted(found, key=lambda b: b.backtest_id, reverse=True)
+
+    async def put_evaluation(self, tenant_id: str, evaluation: models.ExperimentResult) -> None:
+        with self._lock:
+            self._evaluations[(tenant_id, evaluation.evaluation_id)] = evaluation.model_copy(deep=True)  # fmt: skip
+
+    async def get_evaluation(
+        self, tenant_id: str, evaluation_id: str
+    ) -> models.ExperimentResult | None:
+        found = self._evaluations.get((tenant_id, evaluation_id))
+        return found.model_copy(deep=True) if found is not None else None
+
+    async def list_evaluations(
+        self, tenant_id: str, strategy_id: str | None = None
+    ) -> list[models.ExperimentResult]:
+        found = [
+            e.model_copy(deep=True)
+            for (tenant, _), e in self._evaluations.items()
+            if tenant == tenant_id and (strategy_id is None or e.strategy_id == strategy_id)
+        ]
+        return sorted(found, key=lambda e: e.evaluation_id, reverse=True)
 
     async def add_event(self, envelope: models.EventEnvelope) -> None:
         with self._lock:

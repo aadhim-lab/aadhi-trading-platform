@@ -142,6 +142,43 @@ async def test_a_backtest_its_curve_and_its_place_in_the_list_are_kept(
     assert await store.list_backtests(sample.tenant, new_id("strategy")) == []
 
 
+@pytest.mark.req("V3-13.17")
+async def test_an_evaluation_is_kept_listed_and_hidden_from_other_tenants(
+    store: ResearchStore, sample: Sample
+) -> None:
+    await store.put_strategy(sample.strategy)
+    version = sample.strategy.versions[0]
+
+    def evaluation(status: str) -> models.ExperimentResult:
+        return models.ExperimentResult.model_validate(
+            {
+                "evaluation_id": new_id("evaluation"), "protocol_hash": "a" * 64, "status": status,
+                "strategy_id": sample.strategy.strategy_id, "simulated": True, "reasons": [],
+                "protocol": {
+                    "strategy_version_id": version.strategy_version_id, "baseline": "CASH",
+                    "primary_metric": "NET_RETURN", "holdout_from": "2025-01-01T00:00:00Z",
+                    "holdout_to": "2025-06-01T00:00:00Z", "min_days": 60,
+                },
+            }
+        )  # fmt: skip
+
+    first, second = evaluation("REGISTERED"), evaluation("FAILED")
+    await store.put_evaluation(sample.tenant, first)
+    await store.put_evaluation(sample.tenant, second)
+    assert await store.get_evaluation(sample.tenant, first.evaluation_id) == first
+    first.status = type(first.status)("AWAITING_SIGN_OFF")
+    await store.put_evaluation(sample.tenant, first)
+    assert await store.get_evaluation(sample.tenant, first.evaluation_id) == first
+    listed = await store.list_evaluations(sample.tenant, sample.strategy.strategy_id)
+    assert [e.evaluation_id for e in listed] == sorted(
+        [first.evaluation_id, second.evaluation_id], reverse=True
+    )
+    assert await store.list_evaluations(sample.tenant, new_id("strategy")) == []
+    stranger = new_id("tenant")
+    assert await store.get_evaluation(stranger, first.evaluation_id) is None
+    assert await store.list_evaluations(stranger) == []
+
+
 async def test_a_key_names_one_request_for_ever(store: ResearchStore) -> None:
     tenant = new_id("tenant")
     assert await store.seen(tenant, "research-key-0001", "hash") is None

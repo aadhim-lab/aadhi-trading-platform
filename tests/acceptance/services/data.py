@@ -1,0 +1,26 @@
+"""The data service, with a simulated price feed that tests can move and break."""
+
+from __future__ import annotations
+
+from aadhi_contracts import models
+from aadhi_data.instruments import load_seed
+from aadhi_data.main import create_app
+from aadhi_data.registry import PostgresRegistry
+from aadhi_data.synthetic import SyntheticFeed
+from aadhi_sdk.outbox import OutboxTable
+
+from .._platform import Feed
+from . import Kit
+
+
+async def start(kit: Kit) -> None:
+    p, master = kit.platform, load_seed()
+    p.feed = Feed(SyntheticFeed(master, clock=p.market_clock))
+    database = kit.db("data")
+    p.apps["data"] = create_app(
+        token_verifier=kit.verifier(), master=master, registry=PostgresRegistry(database),
+        clock=p.market_clock, feeds={models.DataSource.SYNTHETIC: p.feed},
+    )  # fmt: skip
+    # Before the ledger's own relay: a corporate action a person recorded reaches the
+    # ledger, which applies it to what they hold.
+    kit.relay("data", database, OutboxTable(), place=45)

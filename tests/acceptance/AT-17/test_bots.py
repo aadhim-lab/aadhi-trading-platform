@@ -26,7 +26,7 @@ BUY_EVERY_CANDLE = {
 
 def noon(platform: Any) -> None:
     """On to the next noon. The simulated market counts a day's volume from midnight UTC,
-    and risk refuses an order for more than has traded, so a bot that decides in the first
+    and risk refuses an order while nothing has traded, so a bot that decides in the first
     seconds of a day is rightly refused. These tests are about something else."""
     now = platform.market_clock()
     target = now.replace(hour=12, minute=0, second=1, microsecond=0)
