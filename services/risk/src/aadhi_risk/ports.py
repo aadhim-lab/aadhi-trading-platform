@@ -212,11 +212,14 @@ class HttpDecisionRecord(ServiceClient):
             raise Unavailable(path) from exc
         if response.status_code != 201:
             raise Unavailable(f"{path}: {response.status_code}")
-        signed: list[dict[str, Any]] = response.json().get("events") or []
-        if len(signed) != len(events) or not all(
-            event.get("signature") and event.get("event_hash") for event in signed
-        ):
-            raise Unavailable(f"{path}: an event came back unsigned")
+        try:
+            signed: list[dict[str, Any]] = response.json()["events"]
+            kept = [(event["decision_id"], event["event_type"]) for event in signed]
+            whole = all(event["signature"] and event["event_hash"] for event in signed)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise Unavailable(f"{path}: the answer cannot be read") from exc
+        if not whole or kept != [(decision_id, event_type) for event_type, _ in events]:
+            raise Unavailable(f"{path}: the answer is not the signed events that were sent")
         return signed
 
 

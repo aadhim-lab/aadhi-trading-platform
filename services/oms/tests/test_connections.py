@@ -69,7 +69,7 @@ async def other() -> AsyncIterator[Other]:
 
 EVENT: dict[str, Any] = {"decision_id": "d", "event_type": "FILL", "payload": {}}
 BATCH: dict[str, Any] = {"decision_id": "d", "events": [("RISK_DECIDED", {})]}
-SIGNED = {"signature": "s", "event_hash": "h"}
+SIGNED = {"decision_id": "d", "event_type": "RISK_DECIDED", "signature": "s", "event_hash": "h"}
 
 
 def as_risk(address: str) -> Any:
