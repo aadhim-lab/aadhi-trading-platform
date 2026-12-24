@@ -339,6 +339,46 @@ def test_long_ranges_are_read_page_by_page_from_the_start(exchange: Exchange) ->
     assert (page, following, len(exchange.requests) - before) == ([], minute(80), 8)
 
 
+def test_five_minute_candles_are_built_from_one_minute_candles(exchange: Exchange) -> None:
+    """The exchange answers 422 for its own 5m interval, so it is never asked for it."""
+    exchange.now = minute(60)
+
+    def answer(request: httpx.Request) -> Any:
+        if request.url.params["interval"] != "1m":
+            return httpx.Response(422, content=b"{}")
+        rows = {
+            0: '"open":10,"high":12,"low":9,"close":11,"volume":1.5',
+            1: '"open":11,"high":15.5,"low":11,"close":14,"volume":0.25',
+            4: '"open":14,"high":14,"low":8.75,"close":9,"volume":2',
+            # Nothing traded from minute 5 to minute 9: no candle for that span.
+            10: '"open":9,"high":9.5,"low":9,"close":9.5,"volume":0.1',
+            20: '"open":7,"high":7,"low":7,"close":7,"volume":1',  # the range ends inside it
+        }
+        return join(candle_json(n, body) for n, body in reversed(rows.items()))
+
+    exchange.candles = answer
+    feed = exchange.feed()
+    M5 = models.CandleInterval.field_5m
+    candles, following = run(
+        feed.get_candles_page(BTC.instrument_id, M5, minute(0), minute(22), limit=500)
+    )
+    assert following is None
+    assert [c.start for c in candles] == [minute(0), minute(10)]
+    built = candles[0]
+    assert [str(v) for v in (built.open, built.high, built.low, built.close, built.volume)] == [
+        "10", "15.5", "8.75", "9", "3.75",
+    ]  # fmt: skip
+    asked = dict(exchange.requests[-1].url.params)
+    assert (asked["interval"], asked["limit"]) == ("1m", "1000")
+
+    # A long range is still read page by page: 200 five-minute candles per request at most.
+    exchange.now = minute(5000)
+    _, following = run(
+        feed.get_candles_page(BTC.instrument_id, M5, minute(0), minute(4000), limit=500)
+    )
+    assert following == minute(1000)
+
+
 def test_only_markets_the_exchange_lists_as_active_have_candles(exchange: Exchange) -> None:
     bad = instrument("BADINR")
     feed = exchange.feed(BTC, GONE, bad)
@@ -406,8 +446,8 @@ async def test_the_live_check_reports_without_prices_and_only_reads(exchange: Ex
     assert all(not r.content and "authorization" not in r.headers for r in exchange.requests)
     quoted = by_name["quotes for every seeded market"]
     assert quoted["markets_asked"] == 2 and quoted["markets_quoted"] >= 1
-    assert by_name["5m candles for BTCINR"] == {
-        "check": "5m candles for BTCINR", "passed": False, "candles": 0,
+    assert by_name["15m candles for BTCINR"] == {
+        "check": "15m candles for BTCINR", "passed": False, "candles": 0,
         "problem": "no candles came back",
     }  # fmt: skip
     assert report["passed"] is False  # one failed check fails the report
@@ -419,5 +459,6 @@ async def test_the_live_check_reports_without_prices_and_only_reads(exchange: Ex
     down = await check.run(exchange.feed(BTC), [BTC], clock=exchange.clock, pause=pause)
     assert down["passed"] is False
     assert all("no usable answer" in c["problem"] for c in down["checks"][:2])
-    assert not any(c["passed"] for c in down["checks"])
+    # The exchange is left alone after the failures, so the next check fails without a call.
+    assert not any(c["passed"] for c in down["checks"][:3])
     assert len(check.MARKETS) == 6 and len(check._instruments()) == 6
