@@ -201,8 +201,35 @@ grep -q "Check: 1$" "$WORK/recovery.log" || die "the newest workspace did not co
 
 say "NEXT RELEASE"
 export AADHI_RELEASE="$second"
-"$AADHI_REPO/platform/server/deploy.sh" "$second"
+# approve <commit>: what merging a change of platform/release does. The timer that starts
+# follow-release.sh belongs to systemd and does not run here.
+approve() {
+  printf '%s\n' "$1" > "$ORIGIN/platform/release"
+  git_check add platform/release
+  git_check commit -q -m "release $1"
+}
+approve "$second"
+"$AADHI_REPO/platform/server/follow-release.sh"
+[ "$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2)" = "$second" ] || die "the approved release is not running"
 working
+
+say "A RELEASE THAT DOES NOT START"
+git_check commit -q --allow-empty -m "stack check, broken release"
+broken="$(git_check rev-parse HEAD)"
+for image in $AADHI_SERVICES web edge; do
+  from="$AADHI_REGISTRY/$image:$second"
+  [ "$image" != control ] || from="$REGISTRY_IMAGE" # not a service at all
+  docker tag "$from" "$AADHI_REGISTRY/$image:$broken"
+  docker push -q "$AADHI_REGISTRY/$image:$broken" >/dev/null
+done
+approve "$broken"
+! "$AADHI_REPO/platform/server/follow-release.sh" || die "a broken release was reported as running"
+[ "$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2-)" = "$second --rollback" ] \
+  || die "the server did not go back to the release before the broken one"
+working
+grep -q "^aadhi_release_not_running 1$" "$AADHI_STATE/metrics/release.prom" || die "the alert would stay silent"
+"$AADHI_REPO/platform/server/follow-release.sh" # does not try the broken one again
+[ "$(wc -l < "$AADHI_STATE/releases.log")" = 3 ] || die "the broken release was tried again"
 
 say "ROLL BACK"
 export AADHI_RELEASE="$first"

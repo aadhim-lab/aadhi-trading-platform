@@ -1,7 +1,7 @@
-# First deployment on the new server
+# First deployment on a new server
 
-For the owner and whoever operates the beta server. Nothing in this repository deploys by
-itself: every step below is run by a person, on the **new** server bought for this platform.
+For the owner and whoever operates the beta server. The same steps move the platform to
+another provider: nothing here depends on one.
 
 > Never run any of this on a server of the existing AADHI platform. `bootstrap.sh` refuses a
 > machine that already hosts a web server, a database or containers, but the rule comes
@@ -14,76 +14,59 @@ turn live trading on.
 
 | What | Why |
 |---|---|
-| A new Ubuntu 24.04 server, 8 GB memory or more, with your SSH public key installed for `root` | Everything runs on this one machine during the beta |
+| A new Ubuntu 24.04 server, 16 GB memory | Everything runs on this one machine during the beta. All memory limits together are about 12 GB |
+| Your SSH public key | The only way in after the preparation |
 | Two DNS records pointing at the server's address: the domain in `packages/brand/brand.json`, and `api.` in front of it | The web app and the API for the mobile apps. Certificates are issued automatically once these resolve |
 | An email address for certificate notices | Let's Encrypt contacts it if a certificate cannot be renewed |
 | An `age` key pair made on **your own computer**: `age-keygen -o aadhi-backup.agekey` | Backups are encrypted for this key. Keep the file offline; only its public key (`age1...`) goes to the server |
-| A read-only registry token (GitHub: a token with `read:packages`), only if the images are private | The server pulls the images the pipeline built. They are public while the repository is, and then no token is needed |
-| A read-only deploy key for this repository | The server checks out the commit being deployed |
-| Where alerts should go (an SMTP account) | So a failure reaches a person |
+| A mailbox that sends alerts, and its password | So a failure reaches a person |
 | A second place for backups (any S3-compatible bucket), optional on day one | A backup that exists only on the server does not survive losing the server |
 
 ## Steps
 
-1. **Copy the preparation script to the server and run it** (as `root`, once):
+1. **Print the script the new server runs by itself**, with a commit on `main`:
 
    ```
-   scp -r platform root@<server>:/root/platform
-   ssh root@<server> bash /root/platform/server/bootstrap.sh --new-server
+   platform/server/make-first-boot.sh --repository <owner>/<repository> --commit <full commit> \
+     --ssh-key "<your public key>" --notices <address for certificate notices>
    ```
 
-   From now on sign in as `aadhi` with your SSH key. `root` sign-in and passwords are off.
+   It holds no secret.
 
-2. **Check out the repository** with the deploy key:
+2. **Install Ubuntu 24.04 with that script** as the provider's post-install (or "user data")
+   script. Without such a feature, sign in as `root` and run it there. It installs your key,
+   fetches the repository and runs `bootstrap.sh`, which closes every port except SSH, 80 and
+   443. Its output is in the provider's log, and `/var/lib/aadhi/bootstrapped` exists when it
+   finished. From now on sign in as `aadhi` with your SSH key; `root` sign-in and passwords are off.
 
-   ```
-   git clone git@github.com:<owner>/<repository>.git /opt/aadhi/repo
-   ```
+3. **Point the two DNS records** at the server's address.
 
-3. **Write the server's settings** to `/etc/aadhi/server.env` (as root, mode 0640). None of
-   these is a secret:
-
-   ```
-   AADHI_REGISTRY=ghcr.io/<owner>/<repository>
-   AADHI_ACME_EMAIL=<address for certificate notices>
-   # AADHI_BACKUP_REMOTE=offsite:<bucket>     once /etc/aadhi/rclone.conf exists
-   ```
-
-4. **Only if the images are private, sign in to the image registry** as root: `docker login ghcr.io -u <user>` and paste the
-   read-only token.
-
-5. **Give the server your backup public key**: put the `age1...` line in
-   `/etc/aadhi/backup-recipients.txt`. The first deployment adds the server's own
-   restore-test key next to it. Backups refuse to run until your key is there.
-
-6. **Say where alerts go**: copy `platform/monitoring/alertmanager.example.yml` to
-   `/etc/aadhi/alertmanager/alertmanager.yml`, fill it in, and put the SMTP password in
-   `/etc/aadhi/alertmanager/smtp-password` (owner 65534, mode 0400). A deployment refuses to
-   start without this file, so that the platform never runs unwatched.
-
-7. **Deploy** the newest commit of `main`. First build its images: on GitHub open Actions,
-   Images, **Run workflow**, branch `main`, and wait until it has finished (a few minutes).
-   Then, with the commit shown on that run:
+4. **Give the server what only you have**, from your own computer:
 
    ```
-   sudo /opt/aadhi/repo/platform/server/deploy.sh <full commit>
+   ssh -t aadhi@<server> sudo /opt/aadhi/repo/platform/server/finish-setup.sh \
+     --mailbox <address> --smtp <mail server>:587
    ```
 
-   It makes every secret on the server (they never leave it unencrypted), starts the
-   database, runs the migrations, starts everything and waits until every service says it is
-   ready.
+   It asks for the public backup key and the mailbox password, and sends a test message before it
+   saves anything. A deployment refuses to start without the mailbox, so that the platform never
+   runs unwatched, and backups refuse to run without your key.
 
-8. **Prove the backup works**, the same day:
+5. **Approve the first release** as in [deploy-and-rollback.md](deploy-and-rollback.md): build the
+   images, then put the commit into `platform/release`. The server makes every secret itself (they
+   never leave it unencrypted), starts the database, runs the migrations, starts everything
+   and waits until every service says it is ready.
+
+6. **Prove the backup works**, the same day:
 
    ```
    sudo /opt/aadhi/repo/platform/backup/backup.sh
    sudo /opt/aadhi/repo/platform/backup/restore-test.sh
    ```
 
-   The second command must end with "restores correctly". This is the first time the
-   restore runs against the real database image, so do not skip it.
+   The second command must end with "restores correctly". Do not skip it.
 
-9. **Create the first workspace**:
+7. **Create the first workspace**:
 
    ```
    sudo /opt/aadhi/repo/platform/server/operator.sh create-workspace \
@@ -91,6 +74,9 @@ turn live trading on.
    ```
 
    It prints a one-time invitation. Open `https://<domain>/accept-invitation?token=<token>`.
+
+If the repository or its images become private, the server also needs a read-only deploy key and
+`docker login ghcr.io` with a token that has `read:packages`.
 
 ## Check from outside
 

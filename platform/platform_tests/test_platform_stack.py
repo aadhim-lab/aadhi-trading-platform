@@ -211,7 +211,7 @@ def test_every_alert_says_what_it_means_and_what_to_do() -> None:
     # The timestamps the backup alerts read are the ones the scripts write.
     scripts = "".join(
         p.read_text()
-        for folder in ("backup", "monitoring")
+        for folder in ("backup", "monitoring", "server")
         for p in (PLATFORM / folder).iterdir()
         if p.suffix in {".sh", ".sql"}
     )
@@ -239,7 +239,7 @@ def test_the_database_hands_over_its_log_often_enough_for_the_recovery_target() 
     # Every timer is installed, switched on, and runs a script that exists.
     bootstrap = (PLATFORM / "server" / "bootstrap.sh").read_text()
     enabled = next(
-        line for line in bootstrap.splitlines() if line.startswith("systemctl enable aadhi-")
+        line for line in bootstrap.splitlines() if line.startswith("systemctl enable --now aadhi-")
     )
     for timer in backup.glob("*.timer"):
         assert timer.name in enabled and bootstrap.count(timer.name) == 2, timer.name

@@ -42,9 +42,16 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 say "Updating the system"
-apt-get update -q
-apt-get -y -q dist-upgrade
-apt-get -y -q install ca-certificates curl gnupg ufw fail2ban unattended-upgrades apt-listchanges \
+# A new server is often still updating itself: wait for that instead of failing, and keep
+# our own settings files when a package brings a newer one.
+APT=(-y -q -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  if apt-get "${APT[@]}" update; then break; fi
+  [ "$attempt" -lt 10 ] || die "the package lists could not be updated"
+  sleep 30
+done
+apt-get "${APT[@]}" dist-upgrade
+apt-get "${APT[@]}" install ca-certificates curl gnupg ufw fail2ban unattended-upgrades apt-listchanges \
   chrony git python3 age rclone jq postgresql-client
 
 say "Turning on automatic security updates"
@@ -69,7 +76,7 @@ if [ ! -s /home/aadhi/.ssh/authorized_keys ] && [ -s /root/.ssh/authorized_keys 
 fi
 # The operator may run the platform's own scripts as root, and nothing else.
 cat > /etc/sudoers.d/aadhi <<'CONF'
-aadhi ALL=(root) NOPASSWD: /opt/aadhi/repo/platform/server/deploy.sh, /opt/aadhi/repo/platform/server/rollback.sh, /opt/aadhi/repo/platform/server/init-secrets.sh, /opt/aadhi/repo/platform/server/status.sh, /opt/aadhi/repo/platform/server/operator.sh, /opt/aadhi/repo/platform/server/product-report.sh, /opt/aadhi/repo/platform/backup/backup.sh, /opt/aadhi/repo/platform/backup/restore-test.sh, /opt/aadhi/repo/platform/backup/ship-log.sh, /opt/aadhi/repo/platform/backup/recover-to-latest.sh, /opt/aadhi/repo/platform/monitoring/write-monitors.sh
+aadhi ALL=(root) NOPASSWD: /opt/aadhi/repo/platform/server/deploy.sh, /opt/aadhi/repo/platform/server/rollback.sh, /opt/aadhi/repo/platform/server/init-secrets.sh, /opt/aadhi/repo/platform/server/status.sh, /opt/aadhi/repo/platform/server/operator.sh, /opt/aadhi/repo/platform/server/finish-setup.sh, /opt/aadhi/repo/platform/server/product-report.sh, /opt/aadhi/repo/platform/backup/backup.sh, /opt/aadhi/repo/platform/backup/restore-test.sh, /opt/aadhi/repo/platform/backup/ship-log.sh, /opt/aadhi/repo/platform/backup/recover-to-latest.sh, /opt/aadhi/repo/platform/monitoring/write-monitors.sh
 CONF
 chmod 0440 /etc/sudoers.d/aadhi
 visudo -cf /etc/sudoers.d/aadhi >/dev/null
@@ -89,8 +96,11 @@ AllowAgentForwarding no
 ClientAliveInterval 300
 ClientAliveCountMax 2
 CONF
+  # On a new server nobody has signed in yet: SSH is only started by the first connection,
+  # so its folder may be missing and there may be nothing to reload.
+  install -d -m 0755 /run/sshd
   sshd -t
-  systemctl reload ssh
+  systemctl try-reload-or-restart ssh
 else
   say "WARNING: no SSH key found for root, so password sign-in was left as it is."
   say "WARNING: add your public key to /home/aadhi/.ssh/authorized_keys and run this again."
@@ -154,8 +164,8 @@ if ! command -v docker >/dev/null 2>&1; then
   chmod a+r /etc/apt/keyrings/docker.asc
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
     > /etc/apt/sources.list.d/docker.list
-  apt-get update -q
-  apt-get -y -q install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  apt-get "${APT[@]}" update
+  apt-get "${APT[@]}" install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 fi
 install -d -m 0755 /etc/docker
 cat > /etc/docker/daemon.json <<'CONF'
@@ -177,16 +187,19 @@ install -d -m 0711 -o root -g root "$AADHI_SECRETS_DIR"
 install -d -m 0755 -o root -g root "$AADHI_ETC/alertmanager"
 install -d -m 0755 "$AADHI_STATE" "$AADHI_STATE/metrics" "$AADHI_STATE/prometheus-targets"
 install -d -m 0700 /var/backups/aadhi
-install -d -m 0755 -o aadhi -g aadhi /opt/aadhi
+# Owned by root: the operator may run these scripts as root, so must not be able to change them.
+install -d -m 0755 -o root -g root /opt/aadhi
 
-say "Installing the timers for backups and monitoring"
+say "Installing the timers for backups, monitoring and releases"
 install -m 0644 "$HERE/../backup/aadhi-backup.service" "$HERE/../backup/aadhi-backup.timer" \
   "$HERE/../backup/aadhi-restore-test.service" "$HERE/../backup/aadhi-restore-test.timer" \
   "$HERE/../backup/aadhi-log.service" "$HERE/../backup/aadhi-log.timer" \
   "$HERE/../backup/aadhi-log-base.service" "$HERE/../backup/aadhi-log-base.timer" \
-  "$HERE/../monitoring/aadhi-monitors.service" "$HERE/../monitoring/aadhi-monitors.timer" /etc/systemd/system/
+  "$HERE/../monitoring/aadhi-monitors.service" "$HERE/../monitoring/aadhi-monitors.timer" \
+  "$HERE/aadhi-release.service" "$HERE/aadhi-release.timer" /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable aadhi-backup.timer aadhi-restore-test.timer aadhi-log.timer aadhi-log-base.timer aadhi-monitors.timer >/dev/null
+# Started now too: enabling alone would wait for the next restart.
+systemctl enable --now aadhi-backup.timer aadhi-restore-test.timer aadhi-log.timer aadhi-log-base.timer aadhi-monitors.timer aadhi-release.timer >/dev/null
 
 date -u +%Y-%m-%dT%H:%M:%SZ > "$MARK"
-say "Done. Next: docs/runbooks/first-deploy.md, step 3."
+say "Done. Next: docs/runbooks/first-deploy.md."
