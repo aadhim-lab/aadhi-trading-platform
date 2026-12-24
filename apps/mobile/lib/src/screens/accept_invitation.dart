@@ -15,7 +15,7 @@ String? invitationToken(String pasted) {
   // has a known shape and length, so it is found among them, and words copied after it are not
   // taken for a part of it.
   final joined = pasted.replaceAll(RegExp('[\\s\u200b-\u200d\u2060"\'<>]'), '');
-  final whole = RegExp(r'inv\.\w+\.\w+\.[\w-]{43}').stringMatch(joined);
+  final whole = RegExp(r'inv\d*\.\w+\.\w+\.[\w-]{43}').stringMatch(joined);
   if (whole != null) return whole;
   final text = pasted.trim();
   if (text.isEmpty) return null;
