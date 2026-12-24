@@ -161,3 +161,25 @@ def test_incoming_events_with_bad_payload_or_missing_tenant_are_refused() -> Non
         events.parse_event({**good, "payload": {**good["payload"], "intended_quantity": 10.5}})
     with pytest.raises(ValueError):
         events.parse_event({**good, "unexpected": 1})
+
+
+def test_a_derived_id_is_the_same_everywhere_and_differs_by_name_time_and_entity() -> None:
+    from aadhi_sdk.ids import derived_id
+
+    at = datetime(2026, 11, 27, 3, 45, tzinfo=UTC)
+    first = derived_id("instrument", at, "SIM:SIMINDEX27FEBFUT")
+    assert first == derived_id("instrument", at, "SIM:SIMINDEX27FEBFUT")
+    assert first == "ins_" + first[4:] and is_valid_id(first, "instrument")
+    assert id_timestamp(first) == at
+    others = {
+        derived_id("instrument", at, "SIM:SIMINDEX27FEBFUT "),
+        derived_id("instrument", at + timedelta(milliseconds=1), "SIM:SIMINDEX27FEBFUT"),
+        derived_id("order", at, "SIM:SIMINDEX27FEBFUT")[4:],
+    }
+    assert len(others | {first, first[4:]}) == 5
+    with pytest.raises(ValueError):
+        derived_id("nothing", at, "x")
+    with pytest.raises(ValueError):
+        derived_id("instrument", at.replace(tzinfo=None), "x")
+    with pytest.raises(ValueError):
+        derived_id("instrument", datetime(1960, 1, 1, tzinfo=UTC), "x")

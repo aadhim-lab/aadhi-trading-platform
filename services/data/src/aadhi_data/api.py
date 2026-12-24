@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from aadhi_contracts import models
 from aadhi_contracts.base import IdStr
@@ -38,12 +38,16 @@ def build_router(service: MarketService) -> APIRouter:
         q: Annotated[str | None, Query(max_length=64)] = None,
         asset_class: models.AssetClass | None = None,
         venue: Annotated[str | None, Query(max_length=32)] = None,
+        underlying_instrument_id: IdStr | None = None,
+        status: Literal["ACTIVE", "SUSPENDED", "DELISTED"] | None = None,
         cursor: Annotated[str | None, Query(max_length=512)] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 50,
     ) -> models.InstrumentPage:
         return await service.list_instruments(
-            principal, q=q, asset_class=asset_class, venue=venue, cursor=cursor, limit=limit
-        )
+            principal, q=q, asset_class=asset_class, venue=venue,
+            underlying_instrument_id=underlying_instrument_id, status=status,
+            cursor=cursor, limit=limit,
+        )  # fmt: skip
 
     @router.post(
         "/instruments",

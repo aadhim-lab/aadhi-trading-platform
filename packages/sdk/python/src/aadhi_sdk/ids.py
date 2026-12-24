@@ -6,13 +6,14 @@ UUIDv7 in lowercase Crockford base32. IDs sort by creation time and reveal nothi
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import threading
 import time
 from datetime import UTC, datetime
 
-__all__ = ["ID_PATTERN", "PREFIXES", "id_timestamp", "is_valid_id", "new_id"]
+__all__ = ["ID_PATTERN", "PREFIXES", "derived_id", "id_timestamp", "is_valid_id", "new_id"]
 
 _ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 ID_PATTERN = re.compile(r"^[a-z]{2,5}_[0-9a-hjkmnp-tv-z]{26}$")
@@ -78,6 +79,37 @@ def new_id(entity: str) -> str:
             f"unknown entity {entity!r}; register its prefix in ids.PREFIXES"
         ) from None
     return f"{prefix}_{_encode(_uuid7_int())}"
+
+
+def derived_id(entity: str, at: datetime, name: str) -> str:
+    """The ID of a record that a rule creates, not a request: the same on every machine.
+
+    For reference records that come into being on a schedule, such as the contract of a
+    month on the simulated exchange, where every service must arrive at the same ID without
+    asking anyone. ``at`` is when the record came into being and ``name`` is its natural key
+    within the entity. Everything else gets ``new_id``.
+    """
+    try:
+        prefix = PREFIXES[entity]
+    except KeyError:
+        raise ValueError(
+            f"unknown entity {entity!r}; register its prefix in ids.PREFIXES"
+        ) from None
+    if at.tzinfo is None:
+        raise ValueError("a derived ID needs a time with a time zone")
+    millis = int(at.timestamp() * 1000)
+    if not 0 <= millis < 1 << 48:
+        raise ValueError("the time of a derived ID is out of range")
+    digest = int.from_bytes(hashlib.sha256(f"{entity}|{name}".encode()).digest()[:10], "big")
+    rest = digest & ((1 << 74) - 1)
+    value = (
+        (millis << 80)
+        | (0x7 << 76)
+        | ((rest >> 62) << 64)
+        | (0b10 << 62)
+        | (rest & ((1 << 62) - 1))
+    )
+    return f"{prefix}_{_encode(value)}"
 
 
 def is_valid_id(value: object, entity: str | None = None) -> bool:

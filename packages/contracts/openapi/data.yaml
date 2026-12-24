@@ -10,6 +10,8 @@ paths:
         - { name: q, in: query, required: false, schema: { type: string, maxLength: 64 } }
         - { name: asset_class, in: query, required: false, schema: { $ref: '#/components/schemas/AssetClass' } }
         - { name: venue, in: query, required: false, schema: { type: string } }
+        - { name: underlying_instrument_id, in: query, required: false, description: Only futures and options written on this instrument., schema: { $ref: '#/components/schemas/Id' } }
+        - { name: status, in: query, required: false, description: "Only instruments in this state. A future or option that has expired is DELISTED, and is listed only when this asks for DELISTED.", schema: { type: string, enum: [ACTIVE, SUSPENDED, DELISTED] } }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/Limit' }
       responses:
@@ -397,6 +399,18 @@ components:
       type: string
       description: Where prices come from. SYNTHETIC is generated data; LICENSED needs a data licence on file.
       enum: [SYNTHETIC, USER_HISTORY, EXCHANGE_PUBLIC_INTERNAL, LICENSED]
+    OptionType:
+      type: string
+      description: 'CALL: the right to buy the underlying at the strike. PUT: the right to sell it.'
+      enum: [CALL, PUT]
+    ExerciseStyle:
+      type: string
+      description: 'EUROPEAN: exercised only at expiry. AMERICAN: on any day up to expiry.'
+      enum: [EUROPEAN, AMERICAN]
+    SettlementType:
+      type: string
+      description: 'CASH: at expiry the difference is paid in money and nothing is delivered. PHYSICAL: the underlying is delivered.'
+      enum: [CASH, PHYSICAL]
     Instrument:
       type: object
       required: [instrument_id, symbol, venue, asset_class, quote_currency, tick_size, lot_size, status, data_source]
@@ -415,6 +429,12 @@ components:
         min_notional: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
         contract_multiplier: { $ref: '#/components/schemas/DecimalString' }
         expiry: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        underlying_instrument_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The instrument a future or option is written on. Null for anything else. }
+        option_type: { allOf: [{ $ref: '#/components/schemas/OptionType' }], nullable: true, description: Null unless the instrument is an option. }
+        strike: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "Strike price of an option, in the quote currency per unit of the underlying." }
+        exercise_style: { allOf: [{ $ref: '#/components/schemas/ExerciseStyle' }], nullable: true, description: Null unless the instrument is an option. }
+        settlement_type: { allOf: [{ $ref: '#/components/schemas/SettlementType' }], nullable: true, description: How a future or option ends at expiry. Null for anything else. }
+        listed_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: When a future or option was first listed. It has no prices before this time. }
         calendar: { type: string, example: XNSE, description: Trading calendar ID. `24x7` for crypto. }
         status: { type: string, enum: [ACTIVE, SUSPENDED, DELISTED] }
         data_source: { $ref: '#/components/schemas/DataSource' }

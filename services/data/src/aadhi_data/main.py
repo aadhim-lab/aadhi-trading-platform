@@ -32,6 +32,7 @@ from aadhi_data.corporate_actions import (
     PostgresActionStore,
     UnavailableActionStore,
 )
+from aadhi_data.derivatives import Listing
 from aadhi_data.events import EventSink, MarketEvents, MemoryEventSink
 from aadhi_data.instruments import InstrumentMaster, load_seed
 from aadhi_data.market import MarketService
@@ -61,6 +62,7 @@ def create_app(
     action_store: ActionStore | None = None,
     news_source: NewsSource | None = None,
     check_feeds: Mapping[models.DataSource, Any] | None = None,
+    listing: Listing | None = None,
     clock: Clock = system_clock,
 ) -> FastAPI:
     """Build the app.
@@ -77,9 +79,11 @@ def create_app(
     exchange_feed: CoinDCXFeed | None = None
     if feeds is None:
         seed = os.environ.get("AADHI_DATA_SYNTHETIC_SEED", "aadhi-synthetic-market")
-        feeds = {
-            models.DataSource.SYNTHETIC: SyntheticFeed(master, SyntheticMarket(seed), clock=clock)
-        }
+        market = SyntheticMarket(seed)
+        # Futures and options of the simulated exchange are listed by rule as time passes.
+        listing = Listing(master, market)
+        listing.roll(clock())
+        feeds = {models.DataSource.SYNTHETIC: SyntheticFeed(master, market, clock=clock)}
         if os.environ.get("AADHI_DATA_COINDCX_ENABLED", "").strip().lower() == "true":
             # Off unless switched on. Its prices are served only to callers holding the
             # internal scope (entitlements.py), whatever this switch says.
@@ -99,8 +103,9 @@ def create_app(
     # No second source is set up by default: the simulated market has only one, and the
     # exchange connector has no lawful free second source yet (decision record 0039).
     service = MarketService(
-        master, feeds, monitor, registry=registry, check_feeds=check_feeds, clock=clock
-    )
+        master, feeds, monitor, registry=registry, check_feeds=check_feeds, listing=listing,
+        clock=clock,
+    )  # fmt: skip
 
     personal = PersonalService(service, personal_store, clock=clock)
     if action_store is None:
