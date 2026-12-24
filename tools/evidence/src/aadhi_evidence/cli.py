@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -24,12 +25,15 @@ DEFAULT_OUT = tracker.REPO / ".evidence"
 
 
 def _evidence(args: argparse.Namespace) -> tuple[status.Evidence, records.Build]:
+    if args.promised and os.environ.get("CI"):
+        raise SystemExit("--promised is for a developer's machine: the pipeline has the results")
     known = tracker.load()
     build = records.Build.current(tracker.REPO)
     found = report.load_records([Path(p) for p in args.records])
     for option, items, read in (
         ("--junit", args.junit, junit.read),
         ("--flutter", args.flutter, junit.read_flutter),
+        ("--promised", args.promised, junit.read_promised),
     ):
         for item in items:
             runner, _, path = item.partition("=")
@@ -47,6 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("--records", action="append", default=None)
         sub.add_argument("--junit", action="append", default=[])
         sub.add_argument("--flutter", action="append", default=[])
+        sub.add_argument("--promised", action="append", default=[])
         sub.add_argument("--out", default=str(DEFAULT_OUT))
         sub.add_argument("--strict", action="store_true")
     commands.add_parser("verify").add_argument("file")

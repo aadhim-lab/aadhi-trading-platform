@@ -71,6 +71,19 @@ def read(
     return _records(cases, runner, known, build, _bracketed)
 
 
+def read_promised(
+    path: Path, runner: str, known: tracker.Tracker, build: records.Build
+) -> list[records.Record]:
+    """What a check that only the pipeline can run says it proves: the lines ``proven "..."``
+    of its script. Nothing ran, so this only fills in the tracker. The pipeline reads the
+    results of the real run and refuses a tracker that says more."""
+    names = re.findall(r'^\s*proven "([^"]+)"$', path.read_text(encoding="utf-8"), re.M)
+    if not names:
+        raise JUnitError(f"{path}: has no line that says what it proves")
+    cases = [Case(path.stem, name, records.PASSED, "") for name in names]
+    return _records(cases, runner, known, build, _bracketed)
+
+
 def read_flutter(
     path: Path, runner: str, known: tracker.Tracker, build: records.Build
 ) -> list[records.Record]:

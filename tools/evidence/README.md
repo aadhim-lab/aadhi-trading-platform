@@ -51,6 +51,13 @@ The tracker counts phone tests, so run them before `make tracker-sync`, or the s
 requirements that only they prove. `make evidence` runs them when Flutter is on the path and
 says so when it is not.
 
+The stack check (`platform/ci/stack-check.sh`) needs a machine it may throw away, so it runs in
+the pipeline only. It writes JUnit results, and only when everything in it worked:
+`--junit stack=.evidence/stack.xml`. On a developer's machine `--promised
+stack=platform/ci/stack-check.sh` reads from the script what it would prove, so that
+`make tracker-sync` can fill in the tracker. The pipeline refuses `--promised`, and refuses a
+tracker that the real run does not bear out.
+
 ## Modules
 
 | Module | Purpose |
