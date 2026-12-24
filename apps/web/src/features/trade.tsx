@@ -75,7 +75,7 @@ export function Notice({ children }: { children: ReactNode }) {
 }
 
 /** Says why no order can be placed, when that is already known. The server decides either way. */
-function TicketGate({ account, children }: { account: Account; children: ReactNode }) {
+export function TicketGate({ account, children }: { account: Account; children: ReactNode }) {
   const me = useMe();
   const halts = useHalts();
   const policy = useRiskPolicy(account.account_id);

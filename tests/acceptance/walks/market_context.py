@@ -1,4 +1,4 @@
-"""Market regimes and correlations (VORO, WP-10)."""
+"""Market regimes, indicators, correlations and events (VORO, WP-10)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,12 @@ async def walk(ws: Workspace) -> None:
         "getMarketContext", ws.manager,
         params={"instrument_ids": ws.instrument, "interval": "1m", "bars": 31},
     )  # fmt: skip
-    assert described["instruments"][0]["data_version"], described
+    [one] = described["instruments"]
+    assert one["data_version"] and all(i["value"] for i in one["indicators"]), described
+    # Both event feeds were read from the market data service with the person's own token.
+    feeds = {feed["feed"]: feed for feed in described["event_feeds"]}
+    assert feeds["CORPORATE_ACTIONS"]["available"] is True, described
+    assert feeds["NEWS"]["reason"] != "SOURCE_UNAVAILABLE", described
 
 
 WALK = Walk(

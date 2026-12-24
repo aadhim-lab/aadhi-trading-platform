@@ -543,6 +543,15 @@ export function usePreviewOrder() {
   });
 }
 
+/** Orders that would bring an account to target weights. Asking places and reserves nothing. */
+export function useProposeRebalance() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["RebalanceRequest"]; key: string }) =>
+      unwrap(await api.POST("/v1/rebalances/proposal", { params: { header: { "Idempotency-Key": key } }, body })),
+  });
+}
+
 /** Everything that shows orders reads again after one is placed, changed or cancelled. */
 function useOrdersChanged(): (order?: Schemas["Order"]) => Promise<void> {
   const queries = useQueryClient();

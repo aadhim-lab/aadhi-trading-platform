@@ -2,6 +2,7 @@
 
 import type { Schemas } from "@aadhi/contracts";
 import { Upload } from "lucide-react";
+import type { Route } from "next";
 import Link from "next/link";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
@@ -13,7 +14,8 @@ import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { ACCOUNT_KIND, ENTRY_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
-import { useLedgerEntries, usePortfolio, usePositions } from "@/lib/queries";
+import { useLedgerEntries, useMe, usePortfolio, usePositions } from "@/lib/queries";
+import { canTrade } from "@/lib/roles";
 import { AdjustmentsCard } from "./adjustments";
 import { InstrumentName } from "./instrument-name";
 import { JournalCard } from "./journal";
@@ -60,6 +62,7 @@ function Missing({ position }: { position: Position }) {
 
 export function PortfolioScreen() {
   const { account, isLoading, error, retry } = useAccount();
+  const me = useMe();
   if (isLoading) return <Loading rows={6} label="Loading the account" />;
   if (error) return <Failure error={error} onRetry={retry} what="accounts" />;
   if (!account) {
@@ -91,6 +94,10 @@ export function PortfolioScreen() {
             <Link href="/import" className={buttonClass("primary")}>
               <Upload aria-hidden="true" className="size-4" />
               {copy.importTrades}
+            </Link>
+          ) : canTrade(me.data?.membership.roles ?? []) ? (
+            <Link href={"/portfolio/rebalance" as Route} className={buttonClass("secondary")}>
+              Rebalance
             </Link>
           ) : null
         }
