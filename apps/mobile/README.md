@@ -83,6 +83,15 @@ An interim build therefore cannot be published by accident. When the name is fin
 identifiers in `brand.json`, set `PRODUCT_BUNDLE_IDENTIFIER` in the Xcode project, and supply
 signing outside the repository (`android/key.properties` for Android, which is ignored by git).
 
+## Installing on an Android phone without a store
+
+Actions, "Android build to install", Run workflow on main, builds the release app for the brand's
+own server address and checks on an emulator that it starts. It leaves the file in a draft
+release, which the public cannot see. The file is unsigned, because this repository is public and
+holds no key. Whoever hands it to testers signs it outside the repository, always with the same
+test key, or phones refuse it as an update, and then deletes the draft. The test key is not the
+later store key, and the placeholder identifier means that the store app installs beside this one.
+
 ## Not done yet
 
 - Opening an invitation link straight into the app, which needs the final app identifiers. For

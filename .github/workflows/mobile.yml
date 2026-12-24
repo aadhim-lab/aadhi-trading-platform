@@ -63,13 +63,18 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          # Without this every run downloads every build library, and Maven Central then
-          # answers "too many requests". This file is in the key because it names Flutter's version.
-          cache: gradle
-          cache-dependency-path: |
-            apps/mobile/android/**/*.gradle.kts
-            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
-            .github/workflows/mobile.yml
+      # Without this every run downloads every build library, and Maven Central then answers
+      # "too many requests". After a change the nearest older set is used, so only what is new
+      # is downloaded.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-debug-${{ env.FLUTTER_VERSION }}-${{ hashFiles('apps/mobile/android/**/*.gradle.kts', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-debug-
+            gradle-
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -118,3 +123,5 @@ jobs:
           cache: true
       - name: iPhone simulator build (no signing)
         run: make -C apps/mobile build-ios
+      - name: iPhone release build for a real phone (no signing, so it cannot be installed yet)
+        run: make -C apps/mobile build-ios-release BUILD_NUMBER=${{ github.run_number }}

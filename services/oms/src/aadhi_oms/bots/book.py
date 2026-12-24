@@ -74,6 +74,9 @@ class Book:
     # Per instrument, the corporate actions its price history was last restated for. What
     # the book holds and what the strategy remembers are in the shares of that moment.
     basis: dict[str, str] = field(default_factory=dict)
+    # True from the moment the bot was halted with its orders to be taken out of the market,
+    # until a person switches it on again. While it is set, a cancel that failed is repeated.
+    withdrawn: bool = False
     rejections: int = 0
     """Orders risk refused in a row."""
 
@@ -190,6 +193,7 @@ class Book:
             },
             "strategy_state": self.strategy_state,
             "basis": self.basis,
+            "withdrawn": self.withdrawn,
         }  # fmt: skip
 
     @classmethod
@@ -214,4 +218,5 @@ class Book:
             },
             strategy_state=dict(data.get("strategy_state", {})),
             basis=dict(data.get("basis", {})),
+            withdrawn=bool(data.get("withdrawn", False)),
         )  # fmt: skip

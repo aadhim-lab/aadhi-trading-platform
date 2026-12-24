@@ -176,6 +176,23 @@ def _far_apart(close: Decimal, quote: models.Quote) -> bool:
     return traded / close > _APART or close / traded > _APART
 
 
+NOT_APPROVED: Final = (
+    "This strategy version has not been approved, so no bot runs it. Approve the version "
+    "under Strategies first; in an organisation a second person does that."
+)
+
+
+def _not_approved(detail: models.StrategyVersionDetail) -> str | None:
+    """Why the version may not be run for want of an approval, or None.
+
+    The approval must be for exactly the specification the version holds now.
+    """
+    review = detail.version.review
+    if review is None or review.status.value != "APPROVED" or review.spec_hash != detail.version.spec_hash:  # fmt: skip
+        return NOT_APPROVED
+    return None
+
+
 # Telling research is never allowed to hold anything up, and a strategy version without a
 # tested forecast is not asked about again for a while.
 SIGNAL_TIMEOUT: Final = 3.0
@@ -482,6 +499,13 @@ class Bots:
                 raise ApiError.dependency_unavailable("The risk service") from exc
             if halted is not None:
                 raise ApiError.conflict(f"{halted} The bot stays as it is.")
+            # Only an approved version of a strategy that is not suspended is switched on.
+            try:
+                stopped = await self._strategy_stopped(row)
+            except Unavailable as exc:
+                raise ApiError.dependency_unavailable("The strategy registry") from exc
+            if stopped is not None:
+                raise ApiError.conflict(f"{stopped} The bot stays as it is.")
         now = self.clock()
         async with self.oms.db.tenant(tenant) as conn:
             row = await self._row(conn, bot_id, lock=True)
@@ -501,6 +525,7 @@ class Bots:
                 if state in ("PAUSED", "HALTED"):
                     book = Book.from_json(row["book"])
                     book.rejections = 0
+                    book.withdrawn = False
                     row = await self._change_state(
                         conn, row, "RUNNING", "Resumed by a person.", next_run_at=now, failures=0,
                         book=Jsonb(book.to_json()),
@@ -603,7 +628,12 @@ class Bots:
             else:
                 row = await self._update(conn, row, next_run_at=now + LEASE, last_heartbeat_at=now)
         if row["state"] != "RUNNING":
-            await self.settle(tenant_id, bot_id)
+            waiting = Book.from_json(row["book"])
+            if waiting.working and (row["state"] == "STOPPED" or (row["state"] == "HALTED" and waiting.withdrawn)):  # fmt: skip
+                # Its orders were to leave the market and some are still there: ask again.
+                await self.cancel_resting(tenant_id, bot_id)
+            else:
+                await self.settle(tenant_id, bot_id)
             return "SETTLED"
         try:
             return await self._pass(row, now)
@@ -660,6 +690,14 @@ class Bots:
         await self._cancel_unprocessed(row)
         return state
 
+    async def _halt_and_withdraw(self, row: Row, book: Book, reason: str) -> str:
+        """Halt the bot and take its resting orders out of the market. The book remembers
+        that this was asked, so a cancel that fails is asked for again on every later visit."""
+        book.withdrawn = True
+        await self._stop_running(row, book, "HALTED", reason)
+        await self.cancel_resting(row["tenant_id"], row["bot_id"])
+        return "HALTED"
+
     async def _recent_candles(
         self, tenant: str, instrument_id: str, name: str, interval: timedelta, lookback: int, now: datetime
     ) -> tuple[list[models.Candle], str]:  # fmt: skip
@@ -714,14 +752,25 @@ class Bots:
         spec = _spec_of(row)
         interval = timedelta(seconds=SECONDS[spec.interval.value])
 
+        # A version nobody approved, or a suspended strategy, stops the bot on any pass, also
+        # one that would only idle because the market is closed or no candle is new. When
+        # research cannot be asked here, the paths that send anything ask again and fail
+        # closed there; idling sends nothing.
+        try:
+            stopped = await self._strategy_stopped(row)
+        except Unavailable:
+            stopped = None
+        if stopped is not None:
+            # Orders resting at the venue could still fill for a version nobody approved or
+            # a strategy that was just switched off.
+            return await self._halt_and_withdraw(row, book, stopped)
+
         # A split or bonus issue since the bot last decided: what it holds, what it remembers
         # and any plan it stored are in the old shares. Checked before a stored plan is sent
         # and also when the market is closed.
         moved = await self._basis_moved(row, book, spec.interval.value, interval, now)
         if any(book.exposed(instrument_id) for instrument_id in moved):
-            await self._stop_running(row, book, "HALTED", SHARES_CHANGED)
-            await self.cancel_resting(tenant, bot_id)
-            return "HALTED"
+            return await self._halt_and_withdraw(row, book, SHARES_CHANGED)
 
         async with self.oms.db.tenant(tenant) as conn:
             pending = await (
@@ -762,9 +811,7 @@ class Bots:
         # in the old shares. Checked before anything else is done with the new history.
         for instrument_id in instrument_ids:
             if book.basis.get(instrument_id, basis[instrument_id]) != basis[instrument_id] and book.exposed(instrument_id):  # fmt: skip
-                await self._stop_running(row, book, "HALTED", SHARES_CHANGED)
-                await self.cancel_resting(tenant, bot_id)
-                return "HALTED"
+                return await self._halt_and_withdraw(row, book, SHARES_CHANGED)
         if not bars:
             return await self._idle(row, book, fills, now)
         latest = max(series[-1].start for series in bars.values())
@@ -841,7 +888,7 @@ class Bots:
             return "The strategy version of this bot can no longer be found unchanged."
         if detail.status.value in ("SUSPENDED", "RETIRED"):
             return "The strategy was suspended, so the bot stopped deciding."
-        return None
+        return _not_approved(detail)
 
     async def _cancel_unprocessed(self, row: Row) -> None:
         """Cancel orders of the bot that were created and never processed. They have not
