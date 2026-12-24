@@ -2,6 +2,8 @@
 Description=Encrypted backup of the AADHI Quant AI beta server
 After=docker.service
 Requires=docker.service
+# Nothing to do before the first deployment.
+ConditionPathExists=/var/lib/aadhi/releases.log
 
 [Service]
 Type=oneshot

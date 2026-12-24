@@ -109,6 +109,36 @@ def test_each_service_signs_in_to_the_database_as_itself(etc: Path) -> None:
         )
 
 
+def test_the_servers_key_is_of_the_owners_kind_so_a_backup_opens_with_either(
+    tmp_path: Path,
+) -> None:
+    """Newer versions of age make post-quantum keys (age1pq1...), and no file can be encrypted
+    for one of those and an ordinary key together."""
+    for name in ["age", "age-keygen", "openssl"]:
+        tool(name)
+    owner = tmp_path / "owner.agekey"
+    made = subprocess.run(["age-keygen", "-pq", "-o", str(owner)], capture_output=True)
+    if made.returncode != 0:
+        missing("an age that knows post-quantum keys (platform/server/install-age.sh)")
+    root = tmp_path / "etc"
+    (root / "secrets").mkdir(parents=True)
+    (root / "secrets" / "passport_keys").write_text("{}\n")
+    public = subprocess.run(["age-keygen", "-y", str(owner)], check=True, capture_output=True)
+    recipients = root / "backup-recipients.txt"
+    recipients.write_bytes(public.stdout)
+    done = _as_root("bash", str(SCRIPT), env={"AADHI_ETC": str(root)})
+    assert done.returncode == 0, done.stderr + done.stdout
+    _as_root("chmod", "-R", "a+rX", str(root), env={})
+    sealed = subprocess.run(
+        ["age", "-R", str(recipients)], input=b"a backup", check=True, capture_output=True
+    ).stdout
+    for identity in (owner, root / "restore-test.agekey"):
+        opened = subprocess.run(
+            ["age", "-d", "-i", str(identity)], input=sealed, check=True, capture_output=True
+        )
+        assert opened.stdout == b"a backup"
+
+
 def test_the_server_becomes_a_reader_of_backups_without_replacing_the_owner(etc: Path) -> None:
     recipients = (etc / "backup-recipients.txt").read_text()
     assert recipients.count("age1") == 1

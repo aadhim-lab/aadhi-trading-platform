@@ -85,7 +85,11 @@ fi
 # The key that lets this server prove its own backups can be restored. Backups are also
 # encrypted for the owner's key, which is never on the server (docs/runbooks/backups.md).
 if [ ! -s "$AADHI_ETC/restore-test.agekey" ]; then
-  age-keygen -o "$AADHI_ETC/restore-test.agekey" 2>/dev/null
+  # A backup cannot be encrypted for a post-quantum key and an ordinary one together, so the
+  # server's key is of the owner's kind.
+  kind=()
+  if grep -q '^age1pq1' "$AADHI_ETC/backup-recipients.txt" 2>/dev/null; then kind=(-pq); fi
+  age-keygen "${kind[@]}" -o "$AADHI_ETC/restore-test.agekey" 2>/dev/null || die "could not make the restore-test key"
   chmod 0400 "$AADHI_ETC/restore-test.agekey"
   made=$((made + 1))
   say "made the restore-test key"

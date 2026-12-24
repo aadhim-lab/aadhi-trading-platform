@@ -2,6 +2,8 @@
 Description=Prove that the newest backup can be restored
 After=docker.service
 Requires=docker.service
+# Nothing to do before the first deployment.
+ConditionPathExists=/var/lib/aadhi/releases.log
 
 [Service]
 Type=oneshot

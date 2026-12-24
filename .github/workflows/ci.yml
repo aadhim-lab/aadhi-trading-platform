@@ -298,7 +298,7 @@ jobs:
       - run: uv run python packages/contracts/scripts/generate.py python
       - run: uv run python packages/contracts/scripts/generate.py ts
       - run: make edge-routes
-      - run: sudo apt-get update -q && sudo apt-get install -y -q age
+      - run: sudo platform/server/install-age.sh
       - run: mkdir -p .evidence
       - name: Deploy, back up, restore, upgrade, roll back and recover
         run: sudo STACK_RESULTS="$PWD/.evidence/stack.xml" platform/ci/stack-check.sh --throwaway-machine

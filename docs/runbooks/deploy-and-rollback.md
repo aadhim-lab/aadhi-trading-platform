@@ -8,7 +8,12 @@
    branch `main`. It builds, signs and stores one image per service, the web app and the edge,
    tagged with the newest commit on `main`. Wait until it has finished and use the commit
    shown on that run. A roll back needs no new build: those images are already stored.
-3. On the server:
+3. Put that commit into `platform/release`, through a pull request. Within about five minutes
+   after the merge the server moves to it. If it does not start, the server goes back to the
+   release before it, does not try that commit again, and the alert **ReleaseNotRunning** fires.
+
+To watch it: `journalctl -u aadhi-release.service -f`. A person can still deploy by hand; then change
+`platform/release` to the same commit, or the server moves away again when that file changes:
 
    ```
    sudo /opt/aadhi/repo/platform/server/deploy.sh <full commit>
@@ -29,6 +34,9 @@ previous containers of the other services keep running. Look at
 ```
 sudo /opt/aadhi/repo/platform/server/rollback.sh
 ```
+
+After a deployment that failed, this returns to the release that ran before it. Then put the commit
+that should run into `platform/release`.
 
 This starts the images of the release that ran before. It does **not** undo database
 migrations. That is safe because of one rule every migration follows:
