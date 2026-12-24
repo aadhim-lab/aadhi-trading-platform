@@ -114,6 +114,8 @@ class FakeServer {
   Map<String, List<Map<String, dynamic>>> candles = {};
   List<Map<String, dynamic>> alerts = [];
   List<Map<String, dynamic>> priceNotices = [];
+  List<Map<String, dynamic>> reconciliations = [reconciliationJson()];
+  List<Map<String, dynamic>> notes = [];
   Map<String, dynamic> portfolio = portfolioJson();
   List<Map<String, dynamic>> positions = [positionJson()];
 
@@ -363,6 +365,18 @@ class FakeServer {
       if (tokensWithoutAccount.contains(validAccess)) return _problem(403, code: 'FORBIDDEN');
       return _json(200, path.endsWith('/portfolio') ? portfolio : {'items': positions, 'next_cursor': null});
     }
+    if (path.startsWith('/v1/accounts/') && path.endsWith('/reconciliations')) {
+      if (!authorised) return _problem(401);
+      final id = request.url.queryParameters['order_id'];
+      return _json(200, {
+        'items': [
+          for (final r in reconciliations)
+            if (r['order_id'] == id) r,
+        ],
+        'next_cursor': null,
+      });
+    }
+    if (path.startsWith('/v1/journal/notes')) return authorised ? _journal(request, path, body) : _problem(401);
     if (path.startsWith('/v1/risk/') || path.startsWith('/v1/mandates')) {
       if (!authorised) return _problem(401);
       final posted = request.method == 'POST';
@@ -495,6 +509,44 @@ class FakeServer {
     }
     return _problem(404);
   });
+
+  /// The ledger's rules for notes: only the author changes one, and only its current version.
+  http.Response _journal(http.Request request, String path, Map<String, dynamic> body) {
+    final query = request.url.queryParameters;
+    if (path == '/v1/journal/notes') {
+      if (request.method == 'POST') {
+        final note = noteJson(id: 'jnl_${notes.length + 1}', text: body['text'] as String);
+        for (final field in ['account_id', 'order_id', 'instrument_id', 'tags']) {
+          note[field] = body[field];
+        }
+        notes = [note, ...notes];
+        return _json(201, note);
+      }
+      final found = [
+        for (final n in notes)
+          if ((query['order_id'] == null || n['order_id'] == query['order_id']) &&
+              (query['tag'] == null || (n['tags'] as List).contains(query['tag'])))
+            n,
+      ];
+      final limit = int.parse(query['limit']!);
+      return _json(200, {'items': found.take(limit).toList(), 'next_cursor': found.length > limit ? 'more' : null});
+    }
+    final note = notes.where((n) => path.endsWith(n['note_id'] as String)).firstOrNull;
+    if (note == null) return _problem(404, code: 'NOT_FOUND');
+    if (note['author_id'] != (me['user'] as Map)['user_id']) return _problem(403, code: 'FORBIDDEN');
+    if (request.headers['If-Match'] != '"${note['version']}"') return _problem(412, code: 'CONFLICT');
+    if (request.method == 'DELETE') {
+      notes = [
+        for (final n in notes)
+          if (n != note) n,
+      ];
+      return http.Response('', 204);
+    }
+    final changed = {...note, ...body, 'version': (note['version'] as int) + 1};
+    notes = [for (final n in notes) n == note ? changed : n];
+    if (loseAnswerOnce.remove(path)) throw http.ClientException('connection closed');
+    return _json(200, changed);
+  }
 
   static http.Response _json(int status, Object body) =>
       http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
@@ -964,6 +1016,50 @@ Map<String, dynamic> positionJson({bool valued = true, bool simulated = true}) =
         ],
   'as_of': '2026-12-23T10:15:00Z',
   'simulated': simulated,
+};
+
+Map<String, dynamic> noteJson({
+  String id = 'jnl_1',
+  String text = 'Bought the breakout.',
+  String author = 'usr_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  String? orderId,
+  List<String> tags = const [],
+}) => {
+  'note_id': id,
+  'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'trade_id': null,
+  'order_id': orderId,
+  'instrument_id': orderId == null ? null : relianceId,
+  'text': text,
+  'tags': tags,
+  'author_id': author,
+  'created_at': '2026-12-23T10:15:00Z',
+  'updated_at': '2026-12-23T10:15:00Z',
+  'version': 1,
+  'simulated': true,
+};
+
+Map<String, dynamic> reconciliationJson({String? cashFound}) => {
+  'reconciliation_id': 'rec_1',
+  'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'order_id': 'ord_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'decision_id': decisionId,
+  'instrument_id': relianceId,
+  'status': cashFound == null ? 'RECONCILED' : 'EXCEPTION',
+  'order_state': 'FILLED',
+  'checks': [
+    {'name': 'FILL', 'agrees': true, 'expected': '10', 'found': '10', 'detail': null},
+    {'name': 'POSITION', 'agrees': true, 'expected': '10', 'found': '10', 'detail': null},
+    {
+      'name': 'CASH',
+      'agrees': cashFound == null,
+      'expected': '-24531.90',
+      'found': cashFound ?? '-24531.90',
+      'detail': cashFound == null ? null : 'A charge is missing.',
+    },
+  ],
+  'reconciled_at': '2026-12-23T10:15:02Z',
+  'simulated': true,
 };
 
 /// Keeps what was handed to the phone's share panel, or fails as a phone without one does.
