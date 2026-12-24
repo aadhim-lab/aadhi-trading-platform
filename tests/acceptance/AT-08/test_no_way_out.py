@@ -59,6 +59,7 @@ async def test_every_request_that_names_a_mode_or_venue_refuses_a_live_one(
     callers = {
         "createMandate": busy.manager,
         "submitOpportunity": await platform.service("research", busy.tenant_id),
+        "submitSignal": await platform.service("oms", busy.tenant_id),
         "previewRisk": await platform.service("oms", busy.tenant_id),
         "reserveRisk": await platform.service("oms", busy.tenant_id),
         "createAccount": busy.manager,
@@ -109,8 +110,9 @@ async def test_every_request_that_names_a_mode_or_venue_refuses_a_live_one(
                 answer = await platform.send(again, callers[name], headers)
                 if (
                     answer.is_success
-                    and name == "submitOpportunity"
+                    and name in {"submitOpportunity", "submitSignal"}
                     and change.get("venue_id") in fees.ZERODHA_EQUITY.venues
+                    and answer.json().get("cost_basis")  # costed at all; otherwise the answer is no
                 ):
                     await _only_an_estimate(platform, busy, answer.json())
                     costed.add(change["venue_id"])

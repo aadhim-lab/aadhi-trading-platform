@@ -183,3 +183,24 @@ up in time. Missing bars are left out, never filled in. Prices are read with the
 own token, so the market data service applies the caller's entitlements.
 
 It describes the past. It is not a forecast, and VORO's decisions do not read it.
+
+## Signals from running strategies
+
+The bot runtime sends what a running strategy decided at the close of a candle to
+`POST /internal/v1/signals` (caller `service:oms`): account, strategy version, instrument,
+venue, side, size, candle time and expiry. It sends no forecast and no confidence, and a
+request that tries to is refused.
+
+VORO takes the forecast from the strategy version's newest walk-forward run that passed
+the research gate (`BacktestService.trade_evidence`), using only its out-of-sample trades
+for the instrument and side (`voro/forecast.py`, rules `backtest-evidence@1`): the average
+move before costs, its range over 2,000 seeded resamples, the median holding time, and as
+confidence the lower end of the 90 % range of the share of trades that made money after
+costs. The run's ID is the candidate's `calibration_ref`. Without such a run, a complete
+trade list and at least 30 such trades, the answer is 422 `NO_TESTED_FORECAST` and nothing
+is kept. Eligibility comes from the instrument master. Everything else is VORO's usual
+path: the served quote, costs, the decision, the Passport record, and one candidate per
+signal.
+
+The answer is shown on the Opportunities screen. It never places, changes or cancels an
+order; bots keep to the bot-rules route. What a backtest showed is not a promise.
