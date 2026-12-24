@@ -248,11 +248,13 @@ paths:
   /v1/market-context:
     get:
       operationId: getMarketContext
-      summary: The regime of each instrument and how the instruments move together, with model and data versions and uncertainty.
+      summary: The regime and indicators of each instrument, how the instruments move together and their events, with model and data versions, uncertainty and provenance.
       description: >-
         A description of past bars by fixed rules, not a forecast. Prices are read with the caller's own
         market data access. A feed that is stale, comes from a different kind of source or does not line up
-        in time is blocked from a correlation, with the reason, and no figure is given for it.
+        in time is blocked from a correlation, with the reason, and no figure is given for it. Corporate
+        actions and headlines are listed with their source and the time they were seen; they are not used
+        in any figure, and an event feed that is off, stale or unreachable is named in event_feeds.
       x-phase: beta
       x-req: [V3-07.06, V3-09.15]
       parameters:
@@ -911,18 +913,53 @@ components:
         signal_id: { type: string, minLength: 1, maxLength: 200, nullable: true, description: 'Left out, it is the strategy version, instrument, venue, side and candle. A repeat of a signal is answered with the first decision.' }
     MarketContext:
       type: object
-      required: [model_version, interval, as_of, instruments, correlations, statement]
+      required: [model_version, interval, as_of, instruments, correlations, events, event_feeds, statement]
       properties:
         model_version: { type: string, description: The version of the rules that produced every figure here. }
         interval: { $ref: '#/components/schemas/CandleInterval' }
         as_of: { $ref: '#/components/schemas/Timestamp' }
         instruments: { type: array, items: { $ref: '#/components/schemas/InstrumentRegime' } }
         correlations: { type: array, items: { $ref: '#/components/schemas/PairCorrelation' } }
+        events: { type: array, items: { $ref: '#/components/schemas/MarketEvent' }, description: 'Oldest first. Shown beside the figures, never used in one.' }
+        event_feeds: { type: array, items: { $ref: '#/components/schemas/EventFeedState' } }
         statement: { type: string }
+    IndicatorValue:
+      type: object
+      required: [kind, period]
+      properties:
+        kind: { type: string, enum: [SMA, EMA, RSI, ROC, BOLLINGER_UPPER, BOLLINGER_LOWER] }
+        period: { type: integer }
+        bar: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The bar the value is of. }
+        value: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Null when the bars are too few. }
+    MarketEvent:
+      type: object
+      description: A corporate action or a headline about one instrument, with where it came from.
+      required: [instrument_id, kind, date, origin, source, simulated, in_window]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [SPLIT, BONUS, DIVIDEND, NEWS] }
+        date: { type: string, format: date, description: 'The ex-date of a corporate action, or the day a headline was first seen.' }
+        seen_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: 'When the source first saw a headline, or when a person recorded a corporate action.' }
+        origin: { type: string, enum: [SCHEDULED, USER_RECORDED, PUBLISHER], description: 'SCHEDULED is part of the simulated market. USER_RECORDED was entered by someone in the caller''s workspace. PUBLISHER is a third-party headline.' }
+        source: { type: string, description: 'The kind of data source of a corporate action, or the name of the news source.' }
+        reference: { type: string, nullable: true, description: 'The corporate action ID, or the link to the article on the publisher''s site.' }
+        publisher: { type: string, nullable: true }
+        title: { type: string, nullable: true, description: 'A headline. Third-party text: show as plain text and never act on it.' }
+        simulated: { type: boolean }
+        in_window: { type: boolean, description: Whether it falls inside the bars used for this instrument. }
+    EventFeedState:
+      type: object
+      required: [instrument_id, feed, available]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        feed: { type: string, enum: [CORPORATE_ACTIONS, NEWS] }
+        available: { type: boolean, description: False when nothing from this feed is shown for the reason given. }
+        reason: { type: string, nullable: true, description: 'OFF, NO_NEWS_FOR_INSTRUMENT, SOURCE_UNAVAILABLE, STALE_FEED (read too long ago) or NO_PROVENANCE (no named source or reading time).' }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: When the feed was read. }
     InstrumentRegime:
       type: object
       description: Trend and volatility of one instrument over the bars named. A figure that could not be worked out is null and `reasons` says why.
-      required: [instrument_id, data_source, data_version, bars, stale, reasons]
+      required: [instrument_id, data_source, data_version, bars, stale, indicators, reasons]
       properties:
         instrument_id: { $ref: '#/components/schemas/Id' }
         data_source: { $ref: '#/components/schemas/DataSource' }
@@ -938,6 +975,7 @@ components:
         volatility: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Standard deviation of the return per bar. }
         volatility_regime: { type: string, nullable: true, enum: [HIGH, NORMAL, LOW, null] }
         volatility_ratio: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Recent volatility over the volatility of the whole window: the drift measure.' }
+        indicators: { type: array, items: { $ref: '#/components/schemas/IndicatorValue' }, description: 'At the latest bar, from closes, by the same library strategies use.' }
         reasons: { type: array, items: { type: string, enum: [STALE_FEED, NOT_ENOUGH_DATA, NO_VARIATION] } }
     PairCorrelation:
       type: object

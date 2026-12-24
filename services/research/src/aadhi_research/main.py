@@ -36,7 +36,7 @@ from aadhi_research.voro.calibration import (
     PostgresCalibrationStore,
 )
 from aadhi_research.voro.calibration import build_router as build_calibration_router
-from aadhi_research.voro.context_api import MarketContextService
+from aadhi_research.voro.context_api import EventFeed, HttpEventFeed, MarketContextService
 from aadhi_research.voro.context_api import build_router as build_context_router
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import (
@@ -128,6 +128,7 @@ def create_app(
     trade_evidence: TradeEvidence | None = None,
     store: ResearchStore | None = None,
     market: MarketData | None = None,
+    events: EventFeed | None = None,
     token_verifier: TokenVerifier | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
@@ -147,7 +148,11 @@ def create_app(
 
     Without a ``store`` strategies and backtests are kept where ``research_store_from_env``
     says. Without a ``market`` prices are read from the data service named by
-    ``AADHI_DATA_SERVICE_URL`` (``backtest_market_from_env``)."""
+    ``AADHI_DATA_SERVICE_URL`` (``backtest_market_from_env``).
+
+    The market-context view reads corporate actions and headlines from ``events``. Without
+    it they come from the same data service when prices do; with a ``market`` given and no
+    ``events``, the view reports both event feeds as unavailable."""
     client: httpx.AsyncClient | None = None
     market_client: httpx.AsyncClient | None = None
     candidate_store: CandidateStore | None = None
@@ -186,6 +191,8 @@ def create_app(
     research_store = store or research_store_from_env(candidate_store)
     if market is None:
         market = backtest_market_from_env()
+        if events is None and isinstance(market, HttpMarketData):
+            events = HttpEventFeed(os.environ.get(DATA_URL_ENV, "").strip() or DEFAULT_DATA_URL)
     options: dict[str, Any] = {"clock": clock} if clock is not None else {}
     strategies = StrategyService(research_store, **options)
     backtests = BacktestService(research_store, strategies, market, **options)
@@ -197,7 +204,7 @@ def create_app(
             build_voro_router(voro_service),
             build_calibration_router(calibrations),
             build_signal_router(SignalService(voro_service, trade_evidence or backtests)),
-            build_context_router(MarketContextService(market, **options)),
+            build_context_router(MarketContextService(market, events=events, **options)),
             strategy_api.build_router(strategies),
             backtest_api.build_router(backtests, evaluations),
         ],

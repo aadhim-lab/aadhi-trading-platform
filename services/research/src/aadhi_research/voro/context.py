@@ -18,6 +18,14 @@ Correlation of two instruments, from returns over the bars both have at the same
 - its decay: the correlation of the earlier half and of the recent half, and whether the
   two differ by more than chance allows.
 
+Indicators of one instrument, at its latest bar, from the same closes: the moving averages,
+RSI, rate of change and Bollinger bands of ``INDICATORS``, worked out by the strategy
+library (``strategy/indicators.py``) so a chart, a strategy and this answer agree.
+
+Events of one instrument (``events``): corporate actions and headlines as the market data
+service gave them, each with where it came from and when it was seen. They are shown beside
+the figures and never enter one. Headlines read too long ago are held back as stale.
+
 A feed that cannot be compared is blocked, with the reason, and no figure is given: one of
 the two is stale, the two come from different kinds of source, or too few of their bars
 fall at the same times. Nothing is filled in.
@@ -27,14 +35,18 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, localcontext
 from itertools import combinations, pairwise
 from typing import Any, Final
 
+from aadhi_contracts import models
 from aadhi_sdk import canonical
 
+from aadhi_research.strategy import indicators as library
+
 __all__ = [
+    "INDICATORS",
     "INTERVAL",
     "MIN_RETURNS",
     "MODEL_VERSION",
@@ -42,10 +54,24 @@ __all__ = [
     "Series",
     "correlation",
     "describe",
+    "events",
+    "indicators",
     "regime",
 ]
 
-MODEL_VERSION: Final = "market-context@1"
+MODEL_VERSION: Final = "market-context@2"
+INDICATORS: Final = (
+    ("SMA", 20),
+    ("EMA", 20),
+    ("RSI", 14),
+    ("ROC", 10),
+    ("BOLLINGER_UPPER", 20),
+    ("BOLLINGER_LOWER", 20),
+)
+"""Kind and period. The bands are two standard deviations wide. Indicators that need the
+high and low of a bar are left out: only closes are read here."""
+NEWS_STALE_AFTER: Final = timedelta(hours=24)
+"""Headlines read from their source longer ago than this are not shown."""
 MIN_RETURNS: Final = 30
 """Fewer returns than this give no regime and no correlation."""
 MIN_HALF: Final = 15
@@ -72,7 +98,8 @@ _ZERO: Final = Decimal(0)
 _ONE: Final = Decimal(1)
 STATEMENT: Final = (
     "A description of the bars named here, by fixed rules. It is not a forecast and not "
-    "advice, and it says nothing about what any strategy will earn."
+    "advice, and it says nothing about what any strategy will earn. Events are shown with "
+    "their source and are not used in any figure; headlines are third-party text."
 )
 
 
@@ -119,6 +146,104 @@ def _stale(series: Series, interval: str, now: datetime) -> bool:
     return now - (series.bars[-1][0] + INTERVAL[interval]) > _STALE_AFTER[interval]
 
 
+def indicators(series: Series) -> list[dict[str, Any]]:
+    """Each indicator of ``INDICATORS`` at the latest bar. None when the bars are too few."""
+    closes = [close for _, close in series.bars]
+    found = []
+    for kind, period in INDICATORS:
+        values = library.compute(kind, period, source=closes, high=closes, low=closes, close=closes)
+        latest = values[-1] if values else None
+        found.append(
+            {
+                "kind": kind,
+                "period": period,
+                "bar": series.bars[-1][0] if series.bars else None,
+                "value": format(latest, "f") if latest is not None else None,
+            }
+        )
+    return found
+
+
+def events(
+    series: Series,
+    interval: str,
+    now: datetime,
+    actions: Sequence[models.CorporateAction] | None,
+    news: models.NewsList | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The events of one instrument and the state of the two feeds they came from.
+
+    ``None`` for a feed means it could not be read. Nothing is filled in for it.
+    """
+    first = series.bars[0][0] if series.bars else None
+    last = series.bars[-1][0] + INTERVAL[interval] if series.bars else None
+    rows: list[dict[str, Any]] = []
+    feeds: list[dict[str, Any]] = []
+
+    def feed(name: str, reason: str | None, as_of: datetime | None = None) -> None:
+        feeds.append(
+            {
+                "instrument_id": series.instrument_id,
+                "feed": name,
+                "available": reason is None,
+                "reason": reason,
+                "as_of": as_of,
+            }
+        )
+
+    if actions is None:
+        feed("CORPORATE_ACTIONS", "SOURCE_UNAVAILABLE")
+    else:
+        feed("CORPORATE_ACTIONS", None, now)
+        for action in actions:
+            day: date = action.ex_date
+            rows.append(
+                {
+                    "instrument_id": series.instrument_id,
+                    "kind": action.type.value,
+                    "date": day,
+                    "seen_at": action.recorded_at,
+                    "origin": action.origin.value,
+                    "source": action.data_source.value,
+                    "reference": action.corporate_action_id,
+                    "publisher": None,
+                    "title": None,
+                    "simulated": action.simulated,
+                    "in_window": first is not None
+                    and last is not None
+                    and first.date() <= day <= last.date(),
+                }
+            )
+    if news is None:
+        feed("NEWS", "SOURCE_UNAVAILABLE")
+    elif not news.available:
+        feed("NEWS", news.reason or "SOURCE_UNAVAILABLE", news.as_of)
+    elif news.source is None or news.as_of is None or now - news.as_of > NEWS_STALE_AFTER:
+        # Without a named source or a reading time there is no provenance to show.
+        feed("NEWS", "STALE_FEED" if news.source and news.as_of else "NO_PROVENANCE", news.as_of)
+    else:
+        feed("NEWS", None, news.as_of)
+        for item in news.items:
+            seen = item.seen_at.astimezone(UTC)
+            rows.append(
+                {
+                    "instrument_id": series.instrument_id,
+                    "kind": "NEWS",
+                    "date": seen.date(),
+                    "seen_at": seen,
+                    "origin": "PUBLISHER",
+                    "source": news.source.name,
+                    "reference": item.url,
+                    "publisher": item.publisher,
+                    "title": item.title,
+                    "simulated": False,
+                    "in_window": first is not None and last is not None and first <= seen <= last,
+                }
+            )
+    rows.sort(key=lambda row: (row["date"], row["kind"], row["reference"] or ""))
+    return rows, feeds
+
+
 def regime(series: Series, interval: str, now: datetime) -> dict[str, Any]:
     closes = [close for _, close in series.bars]
     returns = _returns(closes)
@@ -138,6 +263,7 @@ def regime(series: Series, interval: str, now: datetime) -> dict[str, Any]:
         "volatility": None,
         "volatility_regime": None,
         "volatility_ratio": None,
+        "indicators": indicators(series),
         "reasons": ["STALE_FEED"] if stale else [],
     }
     if len(returns) < MIN_RETURNS:
@@ -265,12 +391,26 @@ def correlation(a: Series, b: Series, interval: str, now: datetime) -> dict[str,
     return answer
 
 
-def describe(series: Sequence[Series], interval: str, now: datetime) -> dict[str, Any]:
+def describe(
+    series: Sequence[Series],
+    interval: str,
+    now: datetime,
+    found: Sequence[tuple[Sequence[models.CorporateAction] | None, models.NewsList | None]] = (),
+) -> dict[str, Any]:
+    """``found`` holds, per series, what the two event feeds gave. Left out, no feed was read."""
+    rows: list[dict[str, Any]] = []
+    feeds: list[dict[str, Any]] = []
+    for one, (actions, news) in zip(series, found or [(None, None)] * len(series), strict=True):
+        more_rows, more_feeds = events(one, interval, now, actions, news)
+        rows += more_rows
+        feeds += more_feeds
     return {
         "model_version": MODEL_VERSION,
         "interval": interval,
         "as_of": now,
         "instruments": [regime(one, interval, now) for one in series],
         "correlations": [correlation(a, b, interval, now) for a, b in combinations(series, 2)],
+        "events": rows,
+        "event_feeds": feeds,
         "statement": STATEMENT,
     }
