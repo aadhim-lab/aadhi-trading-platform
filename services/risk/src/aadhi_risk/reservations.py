@@ -402,6 +402,8 @@ async def _evaluate(
                 WHERE account_id = %(a)s AND status = 'LOCKED_UNKNOWN') AS unknown,
               (SELECT count(*) FROM external_trades
                 WHERE account_id = %(a)s AND status = 'PARKED') AS parked,
+              (SELECT count(*) FROM reconciliation_cases
+                WHERE account_id = %(a)s AND status = 'OPEN') AS cases,
               (SELECT count(*) FROM risk_decisions
                 WHERE account_id = %(a)s AND client_order_id = %(c)s
                   AND outcome = 'APPROVED') AS duplicates
@@ -431,6 +433,7 @@ async def _evaluate(
             orders_last_minute=int(counts["recent"]),
             unknown_orders=int(counts["unknown"]),
             uncounted_external_trades=int(counts["parked"]),
+            open_reconciliation_cases=int(counts["cases"]),
             duplicate=int(counts["duplicates"]) > 0,
             conduct=conduct,
         )

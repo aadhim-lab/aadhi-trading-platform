@@ -23,7 +23,7 @@ from aadhi_research.voro.service import VoroService
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 from fastapi.testclient import TestClient
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 pytestmark = [pytest.mark.req("V3-07.06", "V3-09.15")]
@@ -215,8 +215,21 @@ def test_too_few_shared_bars_or_a_flat_feed_give_no_figure() -> None:
 moves = st.lists(st.decimals(min_value=-5, max_value=5, places=2), min_size=35, max_size=70)
 
 
+def test_a_feed_flat_through_one_half_gets_a_correlation_but_no_drift_verdict() -> None:
+    flat_then_moving = [Decimal(0)] * 20 + wave(20)
+    answer = context.correlation(series(flat_then_moving), series(wave(40), instrument=B), "1h", NOW)  # fmt: skip
+    assert answer["blocked"] is False and answer["reasons"] == []
+    assert answer["correlation"] is not None
+    assert answer["drift"] == "NOT_ENOUGH_DATA"
+    assert (answer["earlier"], answer["recent"], answer["change"]) == (None, None, None)
+
+
 @settings(max_examples=60, deadline=None)
 @given(a=moves, b=moves, scale=st.decimals(min_value="0.5", max_value=50, places=1))
+# Found by a run of the evidence build: one side flat through its first half.
+@example(a=[Decimal(0)] * 20 + wave(20), b=wave(40), scale=Decimal("1.0"))
+@example(a=wave(40), b=wave(20) + [Decimal(0)] * 20, scale=Decimal("2.5"))
+@example(a=[Decimal(0)] * 35, b=[Decimal(0)] * 35, scale=Decimal("0.5"))
 def test_correlation_is_bounded_symmetric_and_blind_to_price_level(
     a: list[Decimal], b: list[Decimal], scale: Decimal
 ) -> None:
@@ -234,7 +247,12 @@ def test_correlation_is_bounded_symmetric_and_blind_to_price_level(
     # The same returns at another price level are the same correlation.
     priced = series(b[:n], instrument=B, start_price=format(100 * scale, "f"))
     assert context.correlation(one, priced, "1h", NOW)["correlation"] == forward["correlation"]
-    assert forward["drift"] in {"STABLE", "DRIFT"}
+    # A feed that is flat through one half has no correlation there, so drift cannot be judged.
+    if forward["earlier"] is None or forward["recent"] is None:
+        assert forward["drift"] == "NOT_ENOUGH_DATA"
+        assert (forward["earlier"], forward["recent"], forward["change"]) == (None, None, None)
+    else:
+        assert forward["drift"] in {"STABLE", "DRIFT"}
 
 
 @settings(max_examples=40, deadline=None)
