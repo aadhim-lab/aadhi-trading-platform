@@ -399,7 +399,7 @@ async def create_invitation(
         replay = await idempotency.begin(conn, caller.tenant_id, key, "createInvitation", body)
         if replay is not None:
             return replay.response()
-        tenant = await (await conn.execute("SELECT kind FROM tenants FOR UPDATE")).fetchone()
+        tenant = await (await conn.execute("SELECT kind FROM tenants FOR NO KEY UPDATE")).fetchone()
         roles = policy.check_roles(tenant["kind"] if tenant else "", body.roles)
         pending = await (
             await conn.execute(
