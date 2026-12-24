@@ -49,7 +49,9 @@ _COMMON_PASSWORDS = frozenset({
     "admin1234567", "administrator", "welcome12345", "changeme1234", "trustno12345",
     "abcdefghijkl", "abcd12345678", "111111111111", "000000000000", "aaaaaaaaaaaa",
 })  # fmt: skip
-_EMAIL = re.compile(r"^[^@\s,;:<>()\"\[\]]{1,64}@[^@\s,;:<>()\"\[\]]{1,189}\.[^\W_]{2,}$")
+_EMAIL = re.compile(
+    r"^[^@\s,;:<>()\"\[\]]{1,64}@[^@\s,;:<>()\"\[\]]{1,189}\.[^@\s.,;:<>()\"\[\]]{2,}$"
+)
 
 
 def normalise_email(email: str) -> str:

@@ -65,6 +65,9 @@ def _stand_in(name: str) -> tuple[ThreadingHTTPServer, int]:
                 self.wfile.write(f"{name} {self.path}\n".encode())
                 self.close_connection = True
                 return
+            if "broken=1" in self.path:  # as when a service is being restarted
+                self.close_connection = True
+                return
             length = int(self.headers.get("Content-Length") or 0)
             if length:
                 self.rfile.read(length)
@@ -267,6 +270,7 @@ def test_the_live_connection_reaches_its_service_and_its_ticket_is_not_logged(
 def test_an_invitation_is_not_logged(edge: Edge) -> None:
     page = "/accept-invitation?token=inv1.ten_x.inv_x.part-of-a-tester"
     assert edge.call(edge.web, "GET", page)[0] == 200
+    assert edge.call(edge.web, "GET", f"{page}&broken=1")[0] == 503
     assert edge.call(edge.web, "GET", "/after-it", {"Referer": f"http://127.0.0.1{page}"})[0] == 200
     deadline = time.monotonic() + 10
     while "/after-it" not in (text := edge.log.read_text()) and time.monotonic() < deadline:

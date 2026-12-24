@@ -13,7 +13,8 @@ link works once and for seven days. The person opens it, reads and agrees to the
 password and sets up an authenticator app. After that they sign in on the web or in the phone app.
 
 If a link has run out, or went to the wrong person, invite them again: the
-earlier link stops working.
+earlier link stops working. If the wrong person has already used the link, remove the person first,
+then invite them again.
 A lost authenticator: `operator.sh reset-mfa --email a@example.com`.
 
 ## Remove

@@ -57,6 +57,10 @@ def test_a_typing_error_in_one_address_invites_nobody(world: World, wrong: str) 
     assert world.admin_sql("SELECT 1 FROM invitations WHERE email = 'careful@example.com'") == []
 
 
+def test_addresses_of_every_script_are_accepted(world: World) -> None:
+    assert len(invite(world, "a@example.xn--h2brj9c", "b@example.भारत")) == 2
+
+
 def test_a_tester_joins_only_after_agreeing_to_the_current_notice(world: World) -> None:
     shown = world.client.get("/v1/auth/invitations/notice")
     assert shown.status_code == 200, "it is readable before anybody has an account"

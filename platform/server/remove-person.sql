@@ -28,7 +28,8 @@ BEGIN
      OR EXISTS (SELECT 1 FROM control.tenants x WHERE x.tenant_id = tenant AND x.kind <> 'INDIVIDUAL') THEN
     RAISE EXCEPTION 'this is not a personal workspace';
   END IF;
-  people := ARRAY(SELECT m.user_id FROM control.memberships m WHERE m.tenant_id = tenant);
+  people := ARRAY(SELECT m.user_id FROM control.memberships m
+                  WHERE m.tenant_id = tenant AND m.status = 'ACTIVE');
   FOR t IN
     SELECT n.nspname, c.relname FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
