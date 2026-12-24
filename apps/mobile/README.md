@@ -61,6 +61,8 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 - The Evidence Card of a strategy version shows one result: the newest final check with figures,
   or else the newest test on unseen prices, or else the newest test. Never the best looking one,
   and never the result of another version. It is on the strategy and where a bot is set up.
+- A signed copy of a decision record is handed on byte for byte, and sent to be checked as it was
+  received, because its signatures cover the exact text.
 - Which screens are opened is counted only while the person allows it in Settings, where the
   server's notice is shown. Only a name from the contract's closed list is sent. A count that does
   not arrive is dropped, never kept for later or shown as a problem.
@@ -83,4 +85,3 @@ signing outside the repository (`android/key.properties` for Android, which is i
 - Opening an invitation link straight into the app, which needs the final app identifiers. For
   now the link opens the web app, or is pasted into the app.
 - Signed store builds, which wait for the Google and Apple developer accounts.
-- Copies of a decision record and checking their signatures; the web app has them.

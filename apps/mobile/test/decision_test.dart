@@ -13,7 +13,10 @@ import 'support/fakes.dart';
 void main() {
   final brand = loadBrand();
 
+  late FakeSharer sharer;
+
   Future<FakeServer> open(WidgetTester tester, void Function(FakeServer) arrange) async {
+    sharer = FakeSharer();
     tester.view.physicalSize = const Size(900, 5000);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
@@ -22,7 +25,7 @@ void main() {
       orderJson(state: 'RISK_REJECTED', reasons: ['RISK_LIMIT']),
     ];
     arrange(t.server);
-    await tester.pumpWidget(AadhiApp(brand: brand, session: t.session, picker: FakePicker()));
+    await tester.pumpWidget(AadhiApp(brand: brand, session: t.session, picker: FakePicker(), sharer: sharer));
     await tester.runAsync(t.session.restore);
     await settle(tester);
     await openSection(tester, Strings.trade);
@@ -186,5 +189,113 @@ void main() {
     expect(find.text('It cannot be checked'), findsOneWidget);
     expect(find.textContaining('does not hold the inputs'), findsOneWidget);
     expect(find.text('It came out the same'), findsNothing);
+  });
+
+  group('AT-31.03, V3-28.08: a signed copy', () {
+    Map<String, dynamic> copy(String status) => {
+      'export_id': 'exp_1',
+      'decision_id': decisionId,
+      'status': status,
+      'download_urls': {
+        if (status == 'READY')
+          for (final format in ['JSON_MANIFEST', 'CSV']) format: '/v1/exports/exp_1/files/$format',
+      },
+      'created_at': '2026-12-23T10:00:00Z',
+    };
+    // Times to the microsecond, a null and an unusual key order: what is signed is this exact text.
+    final manifest = {
+      'signature': 'c2ln',
+      'manifest_version': 1,
+      'events': [
+        {'event_time': '2026-12-23T10:00:00.123450Z', 'previous_hash': null, 'sequence': 0},
+      ],
+      'exported_at': '2026-12-23T10:00:00.000001Z',
+    };
+
+    Future<FakeServer> make(
+      WidgetTester tester, {
+      String status = 'READY',
+      String verdict = 'VALID',
+      void Function(FakeServer)? arrange,
+    }) async {
+      final server = await open(tester, (s) {
+        s.answers['/v1/decisions/$decisionId/exports'] = (_) => copy(status);
+        s.answers['/v1/exports/exp_1'] = (_) => copy(status);
+        s.answers['/v1/exports/exp_1/files/JSON_MANIFEST'] = (_) => manifest;
+        s.answers['/v1/passport/verify'] = (_) => {'valid': verdict == 'VALID', 'status': verdict, 'checked_events': 5};
+        arrange?.call(s);
+      });
+      await tester.tap(find.text(Strings.makeCopy));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+      return server;
+    }
+
+    Future<void> tap(WidgetTester tester, String text) async {
+      await tester.tap(find.text(text));
+      await settle(tester);
+    }
+
+    testWidgets('is made, checked as it was received, and handed on byte for byte', (tester) async {
+      final server = await make(tester);
+      final asked = server.calls('/v1/decisions/$decisionId/exports').single;
+      expect(jsonDecode(asked.body), {
+        'formats': ['JSON_MANIFEST', 'PDF', 'CSV'],
+      });
+      expect(asked.headers['Idempotency-Key'], isNotEmpty);
+      // Only what the server offers: this record may not be had as a PDF.
+      expect(find.text('PDF'), findsNothing);
+      expect(find.text('CSV'), findsOneWidget);
+      await tap(tester, Strings.checkSignatures);
+      expect(server.calls('/v1/passport/verify').single.body, jsonEncode(manifest));
+      expect(find.text('Every signature is valid and nothing is missing. 5 events checked.'), findsOneWidget);
+      await tap(tester, 'Signed record (JSON)');
+      expect(sharer.shared.single.bytes, utf8.encode(jsonEncode(manifest)));
+      expect(sharer.shared.single.name, '$decisionId.json');
+      expect(sharer.shared.single.type, 'application/json');
+    });
+
+    testWidgets('that was altered is never called valid', (tester) async {
+      await make(tester, verdict: 'TAMPERED');
+      await tap(tester, Strings.checkSignatures);
+      expect(find.text('An event was altered after it was signed. 5 events checked.'), findsOneWidget);
+      expect(find.byIcon(Icons.verified_user_outlined), findsNothing);
+    });
+
+    testWidgets('that could not be checked says so', (tester) async {
+      await make(tester, arrange: (s) => s.failing = {'/v1/passport/verify'});
+      await tap(tester, Strings.checkSignatures);
+      expect(find.text('The server had a problem'), findsOneWidget);
+      expect(find.byIcon(Icons.verified_user_outlined), findsNothing);
+    });
+
+    testWidgets('is waited for until it is ready', (tester) async {
+      final server = await make(tester, status: 'QUEUED');
+      expect(find.text(Strings.checkSignatures), findsNothing);
+      expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, Strings.makeCopy)).onPressed, isNull);
+      server.answers['/v1/exports/exp_1'] = (_) => copy('READY');
+      await tester.pump(const Duration(seconds: 2));
+      await settle(tester);
+      expect(find.text(Strings.checkSignatures), findsOneWidget);
+    });
+
+    testWidgets('that has expired meanwhile can be made again', (tester) async {
+      final server = await make(tester);
+      server.failing = {'/v1/exports/exp_1/files/JSON_MANIFEST'};
+      server.answers['/v1/exports/exp_1'] = (_) => copy('EXPIRED');
+      await tap(tester, Strings.checkSignatures);
+      expect(find.text(Strings.copyExpired), findsOneWidget);
+      await tap(tester, Strings.makeCopy);
+      final keys = {for (final r in server.calls('/v1/decisions/$decisionId/exports')) r.headers['Idempotency-Key']};
+      expect(keys, hasLength(2));
+      expect(find.text(Strings.checkSignatures), findsOneWidget);
+    });
+
+    testWidgets('the phone could not hand on is said', (tester) async {
+      await make(tester);
+      sharer.broken = true;
+      await tap(tester, 'Signed record (JSON)');
+      expect(find.text(Strings.fileNotShared), findsOneWidget);
+    });
   });
 }
