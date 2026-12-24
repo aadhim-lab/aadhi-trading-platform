@@ -29,7 +29,8 @@ export function DataList<Row>({
   const primary = columns.find((column) => column.primary) ?? columns[0];
   return (
     <>
-      <div className="hidden overflow-x-auto md:block">
+      {/* "relative" keeps the text for screen readers inside the box that scrolls, so it cannot widen the page. */}
+      <div className="relative hidden overflow-x-auto md:block">
         <table className="w-full border-collapse text-sm">
           <caption className="sr-only">{caption}</caption>
           <thead>

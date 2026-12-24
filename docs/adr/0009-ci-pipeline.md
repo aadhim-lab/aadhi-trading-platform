@@ -16,7 +16,8 @@ Every pull request and every push to `main` runs, in GitHub Actions:
 2. **python**: lint, format check, type check, and all tests including the repository guards.
 3. **typescript**: type check and tests.
 4. **dart**: money tests and analysis of the generated mobile client.
-5. **security**: secret scan of the full history and dependency audit.
+5. **security**: secret scan of the full history. The scan of the packages for known
+   vulnerabilities is an acceptance test (AT-09.06) and blocks the merge.
 
 Actions are pinned to major versions for now. Images are built by commit, never `latest`.
 

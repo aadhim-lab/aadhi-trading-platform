@@ -31,7 +31,7 @@ scenarios:
   - id: AT-17.07
     proves: "A lapsed entitlement stops new exposure from the affected features without stranding open orders"
     evidence: automated
-    due: beta
+    due: later # moved on 24 December 2026, see docs/tracker/README.md
   - id: AT-17.08
     proves: "After a crash the state is restored with no duplicate order"
     evidence: automated
