@@ -168,13 +168,20 @@ reviewed and released like any other change. The registry serves totals and aver
 ## Market regimes and correlations
 
 `GET /v1/market-context?instrument_ids=a,b&interval=1h&bars=120` describes up to eight
-instruments from their latest closed bars (`voro/context.py`, rules `market-context@1`):
+instruments from their latest closed bars (`voro/context.py`, rules `market-context@2`):
 
 - per instrument, the trend (UP, DOWN or SIDEWAYS, from the average return and its 90 %
   range) and the volatility regime (recent volatility over the window's);
 - per pair, the correlation of returns over the bars both have at the same times, its 90 %
   range, and its decay: the earlier half against the recent half, flagged DRIFT when the
   two differ by more than chance allows.
+- per instrument, indicators at the latest bar (SMA 20, EMA 20, RSI 14, ROC 10 and the
+  Bollinger bands of 20 bars), from the same library strategies use;
+- events: corporate actions and headlines as the market data service serves them, each
+  with its source, origin and the time it was seen, and whether it falls inside the bars
+  used. Events never enter a figure. Headlines read more than 24 hours ago, or without a
+  named source, are held back, and `event_feeds` says which feed gave nothing and why. An
+  event feed that does not answer does not stop the figures.
 
 Every answer carries the rule version and, per instrument, the data source and a hash of
 exactly the bars used. A pair is blocked, with the reason and no figure, when a feed is
