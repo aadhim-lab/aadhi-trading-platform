@@ -48,8 +48,14 @@ network, the clock of the market and the simulated price feed are under the test
 | `organisation` | A workspace with an administrator, a risk officer and a portfolio manager with a funded paper account and limits |
 | `busy` | A workspace that has used every implemented operation once, with the requests kept in `sent` |
 
-**When a service gains an operation, add it to `Workspace.exercise`.** The role, tenant,
-account, mode and token tests repeat every request made there as somebody who must be
-refused, and they fail while an implemented operation is missing. A new service is added to
-`SERVICES` and `running()`. An operation that is open to every role is named in
-`test_a_role_without_the_permission_is_refused`, so that opening one is a decision.
+Nothing here is a shared list, so work on two services does not meet in one file:
+
+| Folder | One file per | Add one when |
+|---|---|---|
+| `services/` | service, saying how its application is started | A service is new |
+| `walks/` | area, using its operations once and naming their rules | An area is new; an operation of an area that exists goes into its file |
+
+**When a service gains an operation, use it in a walk.** The role, tenant, account, mode and
+token tests repeat every request made there as somebody who must be refused, and they fail
+while an implemented operation is missing. An operation that is open to every role is named
+in `everyone` of its walk, so that opening one is a decision.
