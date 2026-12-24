@@ -115,7 +115,21 @@ export function BotsScreen() {
         ) : bots.isError ? (
           <Failure error={bots.error} onRetry={() => void bots.refetch()} what="bots" />
         ) : bots.data.length === 0 ? (
-          <Empty title="No bots on this account" action={create}>
+          <Empty
+            title="No bots on this account"
+            action={
+              mayAct ? (
+                <span className="flex flex-wrap justify-center gap-2">
+                  <Link href="/start" className={buttonClass("primary")}>
+                    {copy.guidedStart}
+                  </Link>
+                  <Link href="/bots/new" className={buttonClass("secondary")}>
+                    New bot
+                  </Link>
+                </span>
+              ) : null
+            }
+          >
             {account.kind === "PAPER"
               ? "You choose the strategy, the instruments and how much it may use and lose. Every order still passes the risk check."
               : "This account holds imported history. Choose a paper account at the top of the page to run a bot."}

@@ -66,3 +66,7 @@ scenarios:
     proves: "An order with an unknown outcome is unknown to every client and is never sent to the venue again"
     evidence: automated
     due: beta
+  - id: AT-17.16
+    proves: "A guided start suggests nothing that did not pass its test, and a bot started from it runs only after the person's own approval, inside the limits derived from the loss they accept"
+    evidence: automated
+    due: beta

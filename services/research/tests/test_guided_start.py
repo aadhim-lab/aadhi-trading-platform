@@ -1,0 +1,415 @@
+"""Guided start: an amount and an accepted loss in, tested candidates and at most one
+suggestion out, by fixed rules that never look at a return."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from decimal import Decimal
+from typing import Any
+
+import httpx
+import pytest
+from aadhi_contracts import models
+from aadhi_research import cli
+from aadhi_research.guided import rules
+from aadhi_research.guided.ports import (
+    HttpInstrumentFinder,
+    InMemoryGuidedStore,
+    PostgresGuidedStore,
+)
+from aadhi_research.guided.service import STALE_AFTER
+from aadhi_research.main import create_app
+from aadhi_research.strategy.sdk import Bar
+from aadhi_research.strategy.store import InMemoryResearchStore
+from aadhi_sdk import testing
+from aadhi_sdk.db import Database, migrate
+from aadhi_sdk.errors import ApiError
+from aadhi_sdk.ids import new_id
+from aadhi_sdk.testing import TokenFactory
+from fastapi.testclient import TestClient
+from hypothesis import given
+from hypothesis import strategies as st
+
+from .conftest import NOW, Market, make_bars
+
+D = Decimal
+R = models.Role
+pytestmark = [pytest.mark.req("V3-08.10", "V3-25.01"), pytest.mark.at("AT-04", "AT-14")]
+START = NOW.replace(hour=0, minute=0) - timedelta(days=rules.LOOKBACK_DAYS)
+
+
+class Finder:
+    """Finds instruments in the test market, as the data service would for this caller."""
+
+    def __init__(self, market: Market) -> None:
+        self.market = market
+        self.hidden: set[str] = set()
+
+    async def find(self, token: str, venue: str, symbol: str) -> models.Instrument | None:
+        if self.market.down:
+            raise ApiError.dependency_unavailable("The market data service")
+        for instrument in self.market.instruments.values():
+            if instrument.venue == venue and instrument.symbol == symbol and symbol not in self.hidden:  # fmt: skip
+                return instrument
+        return None
+
+
+class Guided:
+    def __init__(self, *, crypto: list[Bar] | None = None, shares: list[Bar] | None = None) -> None:
+        self.market = Market()
+        self.btc = self.market.add(
+            "BTCINR", crypto if crypto is not None else make_bars(rules.LOOKBACK_DAYS, start=START, price="5000000", tick="1", seed=3),
+            asset_class="CRYPTO_SPOT", tick_size="1", lot_size="0.00001", min_quantity="0.00001",
+            min_notional={"amount": "100", "currency": "INR"},
+        )  # fmt: skip
+        self.etf = self.market.add(
+            "SIMINDEXETF", shares if shares is not None else make_bars(rules.LOOKBACK_DAYS, start=START, price="250", tick="0.01", seed=5),
+            asset_class="ETF", tick_size="0.01",
+        )  # fmt: skip
+        self.finder = Finder(self.market)
+        self.tokens = TokenFactory()
+        self.tenant, self.user = new_id("tenant"), new_id("user")
+        self.now = NOW
+        self.store = InMemoryResearchStore()
+        app = create_app(
+            store=self.store, market=self.market, token_verifier=self.tokens.verifier(),
+            clock=lambda: self.now, guided_instruments=self.finder,
+        )  # fmt: skip
+        self.client = TestClient(app)
+        self._keys = 0
+
+    def headers(self, role: models.Role = R.RETAIL_TRADER, *, key: str | None = "", subject: str | None = None, tenant: str | None = None) -> dict[str, str]:  # fmt: skip
+        token = self.tokens.token(tenant_id=tenant or self.tenant, roles=[role], subject=subject or self.user)  # fmt: skip
+        headers = {"Authorization": f"Bearer {token}"}
+        if key is not None:
+            self._keys += 1
+            headers["Idempotency-Key"] = key or f"guided-test-key-{self._keys:08d}"
+        return headers
+
+    def post(self, amount: str = "10000", loss: str = "10", **extra: Any) -> httpx.Response:
+        headers = extra.pop("headers", None) or self.headers()
+        body = {"amount": {"amount": amount, "currency": extra.pop("currency", "INR")}, "max_loss_pct": loss, **extra}  # fmt: skip
+        return self.client.post("/v1/guided-start/plans", json=body, headers=headers)
+
+    def plan(self, amount: str = "10000", loss: str = "10", **extra: Any) -> dict[str, Any]:
+        """Ask for a plan and return it as it stands once its tests have run."""
+        accepted = self.post(amount, loss, **extra)
+        assert accepted.status_code == 202, accepted.text
+        assert accepted.json()["status"] == "TESTING"
+        return self.read(accepted.json()["guided_start_id"])
+
+    def read(self, plan_id: str, **kwargs: Any) -> dict[str, Any]:
+        found = self.client.get(f"/v1/guided-start/plans/{plan_id}", headers=self.headers(key=None, **kwargs))  # fmt: skip
+        assert found.status_code == 200, found.text
+        return found.json()  # type: ignore[no-any-return]
+
+
+@pytest.fixture
+def guided() -> Guided:
+    return Guided()
+
+
+def candidate(**values: Any) -> models.GuidedStartCandidate:
+    base: dict[str, Any] = {
+        "candidate_id": "c", "market": "CRYPTO_SPOT", "template_id": "t", "title": "T",
+        "description": "", "risks": [], "instrument_id": new_id("instrument"), "symbol": "BTCINR",
+        "strategy_id": new_id("strategy"), "strategy_version_id": new_id("strategy_version"),
+        "spec_hash": "0" * 64, "status": "TESTED", "checks": [], "simulated": True,
+        "verdict": "PASSES_RESEARCH_GATE", "worst_fall_pct": "5", "trades": 40,
+    }  # fmt: skip
+    made = models.GuidedStartCandidate.model_validate({**base, **values})
+    made.checks = rules.checks(made, D(10))
+    made.suitable = all(check.passed for check in made.checks)
+    return made
+
+
+# -- the limits -----------------------------------------------------------------------------
+
+
+def test_the_accepted_loss_becomes_money_and_two_limits_that_each_take_half() -> None:
+    limits = rules.limits(models.Money(amount=D("10000"), currency="INR"), D(10))
+    assert limits.possible_loss.amount == D("1000.00")
+    assert limits.loss_limit.amount == D("500.00") and limits.stop_loss_pct == D(5)
+    assert limits.capital.amount == D("10000")
+    assert limits.bot_capital.amount == D("9523.80")
+    assert "not a guarantee" in limits.statement and "9523.80" in limits.statement
+
+
+@given(
+    amount=st.decimals(min_value=D("1"), max_value=D("100000000"), places=2),
+    pct=st.decimals(min_value=D("2"), max_value=D("30"), places=2),
+)
+def test_limits_never_exceed_what_the_person_accepts(amount: Decimal, pct: Decimal) -> None:
+    """Rounding only ever goes the cautious way, whatever the amount."""
+    limits = rules.limits(models.Money(amount=amount, currency="INR"), pct)
+    assert limits.possible_loss.amount <= amount * pct / 100
+    assert limits.loss_limit.amount * 2 <= limits.possible_loss.amount
+    assert limits.loss_limit.amount <= amount and limits.stop_loss_pct * 2 == pct
+    assert limits.possible_loss.amount == limits.possible_loss.amount.quantize(D("0.01"))
+    # A buy of the bot's whole budget, counted 5% above the price, still fits the permission.
+    assert limits.bot_capital.amount * D("1.05") <= amount
+    assert limits.bot_capital.amount > amount * D("0.95") - D("0.01")
+
+
+def test_an_amount_too_small_for_a_loss_limit_is_refused_in_plain_words(guided: Guided) -> None:
+    """Risk refuses a permission whose loss limit is zero, so the plan is not made at all."""
+    refused = guided.post(amount="0.50", loss="2")
+    assert refused.status_code == 422 and refused.json()["code"] == "VALIDATION_FAILED"
+    assert "too small" in refused.text
+
+
+def test_a_candidate_is_its_template_with_only_the_stop_changed() -> None:
+    for template_id in rules.TEMPLATE_IDS:
+        original = rules.template(template_id).spec
+        changed = rules.candidate_spec(template_id, D("2.5"))
+        assert changed["risk"]["stop_loss_pct"] == "2.5"
+        assert {k: v for k, v in changed.items() if k != "risk"} == {k: v for k, v in original.items() if k != "risk"}  # fmt: skip
+        assert original["risk"]["stop_loss_pct"] != "2.5", "the template itself is left alone"
+
+
+# -- the choice -----------------------------------------------------------------------------
+
+
+def test_the_choice_is_the_suitable_candidate_that_fell_least_never_the_one_that_made_most() -> (
+    None
+):
+    richer = candidate(candidate_id="richer", worst_fall_pct="9", return_pct="80")
+    calmer = candidate(candidate_id="calmer", worst_fall_pct="4", return_pct="3")
+    failed = candidate(candidate_id="failed", worst_fall_pct="1", verdict="BASELINE_STRONGER", return_pct="200")  # fmt: skip
+    assert rules.choose([richer, calmer, failed]) == ("SUGGESTED", "calmer", None)
+
+
+def test_a_fall_beyond_the_accepted_loss_is_not_suitable_even_when_the_gate_passed() -> None:
+    deep = candidate(worst_fall_pct="10.01")
+    assert deep.suitable is False
+    assert [c.code for c in deep.checks if not c.passed] == ["FALL_WITHIN_ACCEPTED_LOSS"]
+    assert candidate(worst_fall_pct="10").suitable is True
+
+
+def test_when_none_is_suitable_nothing_is_suggested_and_practice_is_the_one_that_fell_least() -> (
+    None
+):
+    a = candidate(candidate_id="a", verdict="NOT_PROFITABLE_AFTER_COSTS", worst_fall_pct="30")
+    b = candidate(candidate_id="b", verdict="BASELINE_STRONGER", worst_fall_pct="12")
+    idle = candidate(candidate_id="idle", verdict="NOT_ENOUGH_EVIDENCE", worst_fall_pct="0", trades=0)  # fmt: skip
+    untested = candidate(candidate_id="x", status="NOT_TESTED", verdict=None, worst_fall_pct=None)
+    assert rules.choose([a, b, idle, untested]) == ("NONE_SUITABLE", None, "b")
+    assert rules.choose([untested]) == ("NONE_SUITABLE", None, None)
+
+
+@given(
+    st.lists(
+        st.tuples(
+            st.sampled_from(["PASSES_RESEARCH_GATE", "BASELINE_STRONGER", "NOT_ENOUGH_EVIDENCE"]),
+            st.decimals(min_value=0, max_value=60, places=2),
+            st.decimals(min_value=-90, max_value=900, places=2),
+        ),
+        min_size=1, max_size=6,
+    )
+)  # fmt: skip
+def test_the_choice_does_not_change_when_only_returns_change(rows: list[tuple[str, Decimal, Decimal]]) -> None:  # fmt: skip
+    made = [candidate(candidate_id=str(i), verdict=v, worst_fall_pct=f, return_pct=r) for i, (v, f, r) in enumerate(rows)]  # fmt: skip
+    flat = [candidate(candidate_id=str(i), verdict=v, worst_fall_pct=f, return_pct="0") for i, (v, f, _) in enumerate(rows)]  # fmt: skip
+    outcome, suggested, practice = rules.choose(made)
+    assert rules.choose(flat) == (outcome, suggested, practice)
+    if suggested is not None:
+        chosen = made[int(suggested)]
+        assert chosen.verdict is models.BacktestVerdict.PASSES_RESEARCH_GATE
+        assert chosen.worst_fall_pct is not None and chosen.worst_fall_pct <= 10
+
+
+# -- over HTTP ------------------------------------------------------------------------------
+
+
+def test_a_plan_tests_every_candidate_of_both_markets_and_reports_each(guided: Guided) -> None:
+    plan = guided.plan("10000", "10")
+    assert plan["status"] == "DONE" and plan["simulated"] is True
+    assert plan["rules_version"] == "guided-start@1" and plan["candidates_tried"] == 6
+    assert [c["candidate_id"] for c in plan["candidates"]] == [
+        f"{market}:{template}" for market in ("CRYPTO_SPOT", "SHARES") for template in rules.TEMPLATE_IDS
+    ]  # fmt: skip
+    assert plan["limits"]["possible_loss"] == {"amount": "1000.00", "currency": "INR"}
+    assert plan["limits"]["loss_limit"] == {"amount": "500.00", "currency": "INR"}
+    assert len(plan["notes"]) == 3 and "not a forecast" in plan["notes"][0]
+    for item in plan["candidates"]:
+        assert item["simulated"] is True and item["status"] == "TESTED", item
+        assert item["checks"][0] == {"code": "TESTED", "passed": True, "plain": item["checks"][0]["plain"]}  # fmt: skip
+        assert item["worst_fall"]["currency"] == "INR" and item["costs"] is not None
+        # Each test is a walk-forward test of the person's own amount, read from the registry.
+        backtest = guided.client.get(f"/v1/backtests/{item['backtest_id']}", headers=guided.headers(key=None)).json()  # fmt: skip
+        assert backtest["request"]["mode"] == "WALK_FORWARD" and backtest["request"]["holdout_from"] is None  # fmt: skip
+        assert backtest["request"]["initial_capital"] == {"amount": "10000", "currency": "INR"}
+        assert backtest["request"]["strategy_version_id"] == item["strategy_version_id"]
+        assert backtest["spec_hash"] == item["spec_hash"]
+        version = guided.client.get(f"/v1/strategy-versions/{item['strategy_version_id']}", headers=guided.headers(key=None)).json()  # fmt: skip
+        assert version["version"]["spec"]["risk"]["stop_loss_pct"] == "5"
+        assert version["version"].get("review") is None, "a guided start approves nothing"
+        assert item["suitable"] == (item["verdict"] == "PASSES_RESEARCH_GATE" and D(item["worst_fall_pct"]) <= 10)  # fmt: skip
+
+
+def test_random_prices_give_no_suggestion_and_say_so_first(guided: Guided) -> None:
+    """Prices without a pattern: the honest answer is that nothing passed."""
+    plan = guided.plan()
+    assert plan["outcome"] == "NONE_SUITABLE" and plan["suggested_candidate_id"] is None
+    assert plan["plain_reason"].startswith("No strategy passed.")
+    assert "6 were tested" in plan["plain_reason"]
+    practice = next(c for c in plan["candidates"] if c["candidate_id"] == plan["practice_candidate_id"])  # fmt: skip
+    assert practice["suitable"] is False and practice["trades"] > 0
+    traded = [c for c in plan["candidates"] if c["trades"]]
+    assert D(practice["worst_fall_pct"]) == min(D(c["worst_fall_pct"]) for c in traded)
+
+
+def test_no_wording_promises_a_result(guided: Guided) -> None:
+    plan = guided.plan()
+    text = " ".join(
+        [plan["plain_reason"], plan["limits"]["statement"], *plan["notes"]]
+        + [check["plain"] for c in plan["candidates"] for check in c["checks"]]
+    ).lower()
+    for phrase in ("guarantee", "will make", "be profitable", "assured", "safe"):
+        assert phrase not in text.replace("not a guarantee", "").replace("does not mean a strategy will make money", ""), phrase  # fmt: skip
+
+
+def test_one_market_can_be_asked_for_and_a_hidden_instrument_is_not_offered(guided: Guided) -> None:
+    plan = guided.plan(market="CRYPTO_SPOT")
+    assert {c["market"] for c in plan["candidates"]} == {"CRYPTO_SPOT"} and plan["candidates_tried"] == 3  # fmt: skip
+    guided.finder.hidden.add("BTCINR")
+    assert {c["market"] for c in guided.plan()["candidates"]} == {"SHARES"}
+    refused = guided.post(market="CRYPTO_SPOT")
+    assert refused.status_code == 422 and refused.json()["code"] == "UNSUPPORTED_OPERATION"
+
+
+def test_an_amount_too_small_to_trade_is_tested_and_found_unsuitable() -> None:
+    world = Guided(shares=make_bars(rules.LOOKBACK_DAYS, start=START, price="5000", seed=5))
+    plan = world.plan("900", "10", market="SHARES")
+    assert plan["outcome"] == "NONE_SUITABLE" and plan["practice_candidate_id"] is None
+    assert all(c["trades"] == 0 and c["suitable"] is False for c in plan["candidates"])
+
+
+def test_too_little_history_is_said_plainly_and_nothing_is_suggested() -> None:
+    world = Guided(crypto=make_bars(30, start=NOW - timedelta(days=40), price="5000000", tick="1"))
+    plan = world.plan(market="CRYPTO_SPOT")
+    assert plan["status"] == "DONE" and plan["outcome"] == "NONE_SUITABLE"
+    assert plan["plain_reason"] == "No strategy could be tested, so none is suggested."
+    for item in plan["candidates"]:
+        assert item["status"] == "NOT_TESTED" and item["not_tested_reason"] and item["suitable"] is False  # fmt: skip
+
+
+def test_the_same_request_again_is_the_same_plan_and_tests_nothing_twice(guided: Guided) -> None:
+    headers = guided.headers(key="guided-test-repeat-0001")
+    first = guided.post(headers=headers).json()
+    again = guided.post(headers=headers).json()
+    assert again["guided_start_id"] == first["guided_start_id"] and again["status"] == "DONE"
+    listed = guided.client.get("/v1/backtests", headers=guided.headers(key=None)).json()["items"]
+    assert len(listed) == 6
+    other = guided.post("20000", headers=headers)
+    assert other.status_code == 409
+
+
+def test_a_second_guided_start_reuses_the_strategies_and_counts_the_earlier_attempts(guided: Guided) -> None:  # fmt: skip
+    first = guided.plan("10000", "10", market="SHARES")
+    same = guided.plan("10000", "10", market="SHARES")
+    other = guided.plan("10000", "20", market="SHARES")
+    strategies = guided.client.get("/v1/strategies", headers=guided.headers(key=None)).json()["items"]  # fmt: skip
+    assert len(strategies) == 3 and all(s["name"].startswith("Guided start: ") for s in strategies)
+    for a, b, c in zip(first["candidates"], same["candidates"], other["candidates"], strict=True):
+        assert a["strategy_version_id"] == b["strategy_version_id"] != c["strategy_version_id"]
+        assert a["strategy_id"] == c["strategy_id"]
+        assert (a["attempts_before_this"], b["attempts_before_this"], c["attempts_before_this"]) == (0, 1, 2)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("amount", "loss", "currency"),
+    [("0", "10", "INR"), ("-5", "10", "INR"), ("1000", "1.99", "INR"), ("1000", "30.01", "INR"),
+     ("1000", "5.001", "INR"), ("1000", "10", "USDT"), ("100000001", "10", "INR")],
+)  # fmt: skip
+def test_requests_outside_the_rules_are_refused_and_keep_nothing(guided: Guided, amount: str, loss: str, currency: str) -> None:  # fmt: skip
+    assert guided.post(amount, loss, currency=currency).status_code == 422
+    assert guided.client.get("/v1/strategies", headers=guided.headers(key=None)).json()["items"] == []  # fmt: skip
+
+
+def test_a_number_as_a_float_or_a_tenant_in_the_body_is_refused(guided: Guided) -> None:
+    body = {"amount": {"amount": "1000", "currency": "INR"}, "max_loss_pct": "10", "tenant_id": new_id("tenant")}  # fmt: skip
+    assert guided.client.post("/v1/guided-start/plans", json=body, headers=guided.headers()).status_code == 422  # fmt: skip
+
+
+def test_only_a_person_who_may_build_strategies_starts_one_and_a_key_is_needed(guided: Guided) -> None:  # fmt: skip
+    assert guided.post(headers=guided.headers(R.RISK_OFFICER)).status_code == 403
+    assert guided.post(headers=guided.headers(key=None)).status_code == 400
+    path = f"/v1/guided-start/plans/{new_id('guided_start')}"
+    assert guided.client.get(path).status_code == 401
+    assert guided.client.post("/v1/guided-start/plans", json={}, headers={"Idempotency-Key": "guided-test-no-token-01"}).status_code == 401  # fmt: skip
+
+
+def test_a_plan_belongs_to_its_tenant_and_its_author(guided: Guided) -> None:
+    plan = guided.plan(market="CRYPTO_SPOT")
+    path = f"/v1/guided-start/plans/{plan['guided_start_id']}"
+    assert guided.client.get(path, headers=guided.headers(key=None, tenant=new_id("tenant"))).status_code == 404  # fmt: skip
+    assert guided.client.get(path, headers=guided.headers(key=None, subject=new_id("user"))).status_code == 404  # fmt: skip
+    assert guided.read(plan["guided_start_id"], role=R.RISK_OFFICER, subject=new_id("user"))["status"] == "DONE"  # fmt: skip
+
+
+def test_a_data_service_that_is_down_refuses_the_plan(guided: Guided) -> None:
+    guided.market.down = True
+    assert guided.post().status_code == 503
+
+
+async def test_a_plan_cut_off_before_its_tests_finished_reads_as_failed(guided: Guided) -> None:
+    accepted = guided.post(market="CRYPTO_SPOT").json()
+    stored = guided.client.app.state.guided_plans  # type: ignore[attr-defined]
+    plan = await stored.get(guided.tenant, accepted["guided_start_id"])
+    await stored.put(guided.tenant, models.GuidedStartPlan.model_validate({**plan.model_dump(by_alias=True), "status": "TESTING"}))  # fmt: skip
+    assert guided.read(accepted["guided_start_id"])["status"] == "TESTING"
+    guided.now = NOW + STALE_AFTER + timedelta(seconds=1)
+    late = guided.read(accepted["guided_start_id"])
+    assert late["status"] == "FAILED" and "cut off" in late["plain_reason"]
+
+
+# -- ports ----------------------------------------------------------------------------------
+
+
+async def test_the_finder_asks_with_the_callers_token_and_wants_the_exact_symbol() -> None:
+    seen: list[httpx.Request] = []
+    instrument = Guided().market.instruments
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        items = [i.model_dump(mode="json", by_alias=True) for i in instrument.values()]
+        return httpx.Response(200, json={"items": items})
+
+    finder = HttpInstrumentFinder("http://data", transport=httpx.MockTransport(answer))
+    found = await finder.find("caller-token", "SIM", "BTCINR")
+    assert found is not None and found.symbol == "BTCINR"
+    assert seen[0].headers["authorization"] == "Bearer caller-token"
+    assert dict(seen[0].url.params) == {"venue": "SIM", "q": "BTCINR", "limit": "100"}
+    assert await finder.find("caller-token", "SIM", "BTC") is None
+    assert await finder.find("caller-token", "COINDCX", "BTCINR") is None
+    down = HttpInstrumentFinder("http://data", transport=httpx.MockTransport(lambda _: httpx.Response(500)))  # fmt: skip
+    with pytest.raises(ApiError):
+        await down.find("t", "SIM", "BTCINR")
+
+
+@pytest.fixture(scope="module")
+def database() -> testing.TestDatabase:
+    db = testing.postgres().create_database()
+    asyncio.run(migrate(db.service_dsn("research"), service="research", directory=cli.migrations_directory()))  # fmt: skip
+    return db
+
+
+@pytest.mark.parametrize("kind", ["memory", "postgres"])
+async def test_plans_are_kept_per_tenant_in_memory_and_in_postgres(kind: str, database: testing.TestDatabase, guided: Guided) -> None:  # fmt: skip
+    plan = models.GuidedStartPlan.model_validate(guided.plan(market="SHARES"))
+    pg = Database(database.service_dsn("research"), service="research") if kind == "postgres" else None  # fmt: skip
+    store = PostgresGuidedStore(pg) if pg is not None else InMemoryGuidedStore()
+    tenant, other = new_id("tenant"), new_id("tenant")
+    try:
+        await store.put(tenant, plan)
+        assert await store.get(tenant, plan.guided_start_id) == plan
+        assert await store.get(other, plan.guided_start_id) is None
+        changed = plan.model_copy(update={"plain_reason": "changed"})
+        await store.put(tenant, changed)
+        kept = await store.get(tenant, plan.guided_start_id)
+        assert kept is not None and kept.plain_reason == "changed"
+    finally:
+        if pg is not None:
+            await pg.close()
