@@ -114,15 +114,19 @@ paths:
   /internal/v1/risk/events:
     post:
       operationId: applyRiskEvents
-      summary: Deliver imported trades to risk. Service callers only; the tenant comes from the token.
+      summary: Deliver imported trades and reconciliation cases to risk. Service callers only; the tenant comes from the token.
       description: >-
+        Accepts `reconcile.exception/v1` and `reconcile.resolved/v1` envelopes from the ledger
+        service: while an account has an open case, new exposure in it is refused, and orders that
+        only reduce a position still pass. The resolved event lifts the block for that case. One
+        service's events per delivery.
         Accepts `import.trade/v1` envelopes from the ingress service. A trade placed outside the
         platform then counts in the positions that limits are checked on. Delivery is idempotent
         by event ID and by trade ID. A trade whose instrument terms are not known is kept and
         counted as parked; until it is counted, new exposure in its account is refused.
       x-phase: beta
       x-internal: true
-      x-req: [V3-01.12]
+      x-req: [V3-01.12, V3-12.02]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RiskEventBatch' } } } }
       responses:
         '200': { description: What happened to the events., content: { application/json: { schema: { $ref: '#/components/schemas/RiskEventResult' } } } }
@@ -139,7 +143,7 @@ paths:
   /internal/v1/risk/limit-checks:
     post:
       operationId: checkLossLimits
-      summary: Internal. The order manager asks which accounts have reached a loss limit now and which of their resting orders would add exposure. Risk also runs the same check on a timer.
+      summary: Internal. The order manager asks which accounts have reached a loss limit, or have books that do not reconcile, and which of their resting orders would add exposure. Risk also runs the same check on a timer.
       description: >-
         Looks at every account of the tenant that holds a position or has an order in flight. A limit
         that is newly reached is stored as a breach and published once as `risk.limit/v1`; a breach
@@ -235,7 +239,7 @@ components:
       required: [received, applied, duplicates, parked]
       properties:
         received: { type: integer }
-        applied: { type: integer, description: Trades now counted in a position. Includes trades parked earlier that could be counted now. }
+        applied: { type: integer, description: 'Trades now counted in a position, including trades parked earlier that could be counted now. For reconciliation cases, the cases opened or resolved.' }
         duplicates: { type: integer, description: Events or trades already delivered before. }
         parked: { type: integer, description: Trades kept but not counted yet. New exposure in their accounts is refused meanwhile. }
     RiskStatus:
@@ -464,7 +468,7 @@ components:
       additionalProperties: false
       properties:
         account_id: { $ref: '#/components/schemas/Id' }
-        limits: { type: array, items: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT] } }
+        limits: { type: array, description: Empty when the account is listed only because its books do not reconcile., items: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT] } }
         intent_ids: { type: array, description: Intents of orders in flight that would add exposure. Orders that only reduce a position are left out., items: { $ref: '#/components/schemas/Id' } }
     LossLimitCheck:
       type: object

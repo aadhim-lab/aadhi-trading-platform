@@ -173,6 +173,8 @@ class Inputs:
     duplicate: bool = False
     conduct: Conduct = Conduct()
     uncounted_external_trades: int = 0
+    open_reconciliation_cases: int = 0
+    """Differences the ledger found in this account's books and has not resolved."""
     """Imported trades of the account that risk holds but could not count in a position."""
 
 
@@ -475,6 +477,9 @@ def evaluate(inputs: Inputs) -> Verdict:
     run.add("external_trades_counted",
             not adds_exposure or inputs.uncounted_external_trades == 0, R.INCOMPLETE_EVIDENCE,
             limit=0, observed=inputs.uncounted_external_trades)  # fmt: skip
+    run.add("books_reconciled",
+            not adds_exposure or inputs.open_reconciliation_cases == 0, R.INCOMPLETE_EVIDENCE,
+            limit=0, observed=inputs.open_reconciliation_cases)  # fmt: skip
     run.add("unknown_orders", not adds_exposure or inputs.unknown_orders == 0, R.UNKNOWN_ORDER,
             limit=0, observed=inputs.unknown_orders)  # fmt: skip
     run.add("max_order_notional", notional <= limits.max_order_notional, R.RISK_LIMIT,
