@@ -35,7 +35,7 @@ _SUBMISSION_FIELDS: Final = (
     "quote", "forecast_range", "confidence", "calibration_ref", "funding_rate",
     "funding_interval_seconds", "eligibility_status", "observation_time", "expiry_time",
     "feature_snapshot_id", "feature_pipeline_hash", "model_version", "original_model_output_ref",
-    "source_signal_id", "benchmark_ref", "mode",
+    "source_signal_id", "benchmark_ref", "mode", "price_sources",
 )  # fmt: skip
 _NEEDED: Final = ("quantity", "asset_class", "currency", "side", "policy_version")
 _COMPARED: Final = (

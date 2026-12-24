@@ -742,7 +742,11 @@ def test_an_export_is_a_signed_manifest_anyone_can_verify(world: Any) -> None:
     csv_file = get(world, export["download_urls"]["CSV"])
     assert csv_file.headers["content-type"].startswith("text/csv")
     rows = csv_file.text.strip().split("\r\n")
-    assert len(rows) == 7 and rows[0].startswith("sequence,event_type,event_time,knowledge_time")
+    assert len(rows) == 7 and rows[0].startswith(
+        "sharing_notice,sequence,event_type,event_time,knowledge_time"
+    )
+    # Nothing here is worked out from restricted prices, so no copy carries a notice.
+    assert all(row.startswith(",") for row in rows[1:]) and export["sharing_notice"] is None
     assert all(event["event_hash"] in csv_file.text for event in manifest["events"])
 
     pdf = get(world, export["download_urls"]["PDF"])
@@ -827,7 +831,7 @@ def test_a_spreadsheet_never_runs_an_exported_cell() -> None:
         "signature": "-abc", "payload": {"note": "=1+1"}, "simulated": True, "previous_hash": None,
     }  # fmt: skip
     row = exports.render_csv([event]).decode().split("\r\n")[1]
-    assert row.startswith("0,'=cmd(),'+1,'@x,")
+    assert row.startswith(",0,'=cmd(),'+1,'@x,")
     assert ",'-abc,true," in row and ",," in row
 
 

@@ -64,6 +64,21 @@ With `AADHI_DATABASE_URL` set, jobs and their events are kept in PostgreSQL (`pg
 schema with `uv run python -m aadhi_replay.cli migrate`. Without a database, memory is used
 in development and tests only; elsewhere replay refuses requests and reports not ready.
 
+## Prices that are not for sharing
+
+Some providers let us use their prices but not show them, or anything worked out from them,
+to third parties (CoinDCX is one). The market data service says which, with a `price_source`
+(provider, venue, data_source, sharing) on what it serves. One rule, `aadhi_sdk.sharing`,
+reads a record and words the line its copies must carry:
+
+    Contains figures derived from CoinDCX prices. Not for sharing.
+
+It fails closed: a source is open only if it says so or is generated or the user's own
+history. A restricted source without a usable name gives "exchange prices".
+
+A replay of such a record carries the same `sharing_notice`, and its report has the line as
+the first cell of every row and `-NOT-FOR-SHARING` in its file name.
+
 ## Run
 
 ```

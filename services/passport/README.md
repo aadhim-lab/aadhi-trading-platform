@@ -109,6 +109,26 @@ Has its own signing identity and no path to an order. If a required event cannot
 Every contract operation is built and tested (`make conformance`). Open: the relay that
 publishes the outbox to the bus, which needs a way to read the outbox across tenants.
 
+## Prices that are not for sharing
+
+Some providers let us use their prices but not show them, or anything worked out from them,
+to third parties (CoinDCX is one). The market data service says which, with a `price_source`
+(provider, venue, data_source, sharing) on what it serves. One rule, `aadhi_sdk.sharing`,
+reads a record and words the line its copies must carry:
+
+    Contains figures derived from CoinDCX prices. Not for sharing.
+
+It fails closed: a source is open only if it says so or is generated or the user's own
+history. A restricted source without a usable name gives "exchange prices".
+
+Here the line is `sharing_notice` on the Passport, the timeline and the export answer; the
+first cell of every row of the CSV; the top of every page of the PDF; and the file name
+(`-NOT-FOR-SHARING`) and a `Sharing-Notice` header of every download. Every event is read,
+superseded ones too. The JSON manifest keeps its fixed, signed form: the line is inside it
+when the candidate carries it (VORO's do), where it is signed and cannot be removed.
+Verification answers with a status, a count and a reason, never with anything from the
+record, and no copy of a record is served without a sign-in.
+
 ## Run
 
 ```
