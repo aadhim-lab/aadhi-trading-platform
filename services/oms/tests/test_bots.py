@@ -20,6 +20,7 @@ from aadhi_oms.testing import OmsHarness
 from aadhi_research.strategy.spec import parse_spec
 from aadhi_sdk import canonical, testing
 from aadhi_sdk.ids import new_id
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 R = models.Role
@@ -240,9 +241,21 @@ class BotWorld:
         return self.h.rows(self.tenant, "SELECT * FROM bot_runs WHERE bot_id = %s ORDER BY run_id", bot_id)  # fmt: skip
 
 
+def _early_in_the_minute(harness: OmsHarness, second: float = 5) -> None:
+    """Moves the test clock forward to just after the next minute begins.
+
+    The clock runs on real time, and these tests lay candles out by the minute and then
+    act. A minute that turned in between made the candles one minute older than the test
+    meant, which once failed a test that counts reads. A test now has 55 seconds.
+    """
+    now = harness.clock()
+    harness.clock.advance(seconds=60 - now.second - now.microsecond / 1e6 + second)
+
+
 @pytest.fixture
 def world(database: testing.TestDatabase) -> Iterator[BotWorld]:
     harness = OmsHarness(database)
+    _early_in_the_minute(harness)
     yield BotWorld(harness)
     harness.close()
 
@@ -1057,7 +1070,35 @@ def test_a_version_without_a_tested_forecast_is_not_asked_about_again_for_an_hou
     bot_id = world.started(DCA)["bot_id"]
     assert [world.tick(bot_id), world.step(bot_id, "100")] == ["ORDERED", "ORDERED"]
     assert len(world.signals.told) == 1
+    assert len(world.bots._untested) == 1
     world.h.clock.advance(minutes=61)
     world.history("100", "100")
+    world.signals.known = True
     assert world.tick(bot_id) == "ORDERED"
     assert len(world.signals.told) == 2
+    assert world.bots._untested == {}  # the passed hour is forgotten, not kept for ever
+
+
+@pytest.mark.req("V3-09.16")
+def test_shutdown_lets_a_signal_on_its_way_arrive(world: BotWorld) -> None:
+    class Slow(Signals):
+        async def submit(self, tenant_id: str, signal: dict[str, Any], key: str) -> bool:
+            await asyncio.sleep(0.05)
+            return await super().submit(tenant_id, signal, key)
+
+    world.bots.signals = world.signals = Slow()
+    world.history("100", "100")
+    bot_id = world.started(DCA)["bot_id"]
+    app = FastAPI()
+    worker.attach_scheduler(app, world.bots, interval_seconds=3600)
+
+    async def run() -> None:
+        async with world.h.db.tenant(world.tenant) as conn:
+            await conn.execute("UPDATE bots SET next_run_at = %s WHERE bot_id = %s", [world.h.clock(), bot_id])  # fmt: skip
+        assert await world.bots.tick(world.tenant, bot_id) == "ORDERED"
+        assert world.signals.told == []  # the pass did not wait for research
+        for stop in app.router.on_shutdown:
+            await stop()
+
+    asyncio.run(run())
+    assert len(world.signals.told) == 1

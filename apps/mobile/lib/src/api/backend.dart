@@ -625,6 +625,10 @@ class Backend {
     return response.bodyBytes;
   }, limit: uploadTimeout);
 
+  /// The orders that would bring the account to the wanted shares. Places nothing.
+  Future<api.RebalanceProposal> proposeRebalance(api.RebalanceRequest request, {required String key}) =>
+      _signedIn(() => _oms.proposeRebalance(key, request));
+
   Future<api.Portfolio> portfolio(String accountId) => _signedIn(() => _ledger.getPortfolio(accountId));
 
   Future<api.PositionPage> positions(String accountId, {String? cursor}) =>
