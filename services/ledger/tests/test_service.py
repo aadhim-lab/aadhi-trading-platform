@@ -63,10 +63,12 @@ def assert_groups_balance(entries: list[dict[str, Any]]) -> None:
     assert groups and all(value == 0 for value in groups.values())
 
 
-def open_account(world: World, cash: str | None = "1000000", kind: str = "PAPER") -> None:
+def open_account(
+    world: World, cash: str | None = "1000000", kind: str = "PAPER", base: str = "INR"
+) -> None:
     opened = models.AccountOpened.model_validate(
         {
-            "account_id": ACCOUNT, "tenant_id": TENANT_A, "kind": kind, "base_currency": "INR",
+            "account_id": ACCOUNT, "tenant_id": TENANT_A, "kind": kind, "base_currency": base,
             "mode": "PAPER" if kind == "PAPER" else "RESEARCH", "simulated": kind == "PAPER",
             "starting_cash": {"amount": cash, "currency": "INR"} if cash else None,
             "opened_at": T0,
@@ -406,6 +408,23 @@ def test_an_event_that_cannot_be_booked_is_parked_and_reported(world: World) -> 
     assert all(
         e.payload["kind"] == "UNKNOWN_FILL" and e.payload["status"] == "OPEN" for e in exceptions
     )
+
+
+@pytest.mark.req("V3-12.01")
+def test_an_account_announced_after_its_trades_takes_its_base_currency_from_the_announcement(
+    world: World,
+) -> None:
+    """A tradebook imported at once can reach the ledger before account.opened/v1. Until
+    then the first trade's currency stands in; the announcement then decides, once."""
+    world.apply(world.imported(RELIANCE, "BUY", "10", "2500"))
+    assert world.portfolio()["base_currency"] == "INR"
+    open_account(world, cash=None, kind="IMPORTED", base="USD")
+    portfolio = world.portfolio()
+    assert (portfolio["base_currency"], portfolio["mode"]) == ("USD", "RESEARCH")
+    # The rupee position is now another currency: left out and named, not relabelled.
+    assert portfolio["valuation_complete"] is False
+    assert {"field": "fx:INR", "reason": "NOT_YET_AVAILABLE"} in portfolio["absences"]
+    assert world.positions()[0]["average_cost"] == {"amount": "2500", "currency": "INR"}
 
 
 @pytest.mark.req("V3-12.02")

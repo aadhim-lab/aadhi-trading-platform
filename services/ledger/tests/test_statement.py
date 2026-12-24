@@ -128,6 +128,31 @@ def test_a_statement_without_fees_does_not_compare_fees() -> None:
 
 
 @REQ
+def test_a_time_printed_in_whole_seconds_is_compared_to_the_second() -> None:
+    """A fill carries a fraction of a second; a statement usually prints none."""
+    trade = record(1).model_copy(
+        update={"executed_at": T0 + timedelta(minutes=1, microseconds=437291)}
+    )
+    whole = (T0 + timedelta(minutes=1)).isoformat()
+    assert (
+        compare(statement([row(trade, executed_at=whole)]), Books([trade], {}, None)).breaks == []
+    )
+    # The next second is a different time, and so is a different fraction when one is given.
+    for other in (timedelta(minutes=1, seconds=1), timedelta(minutes=1, microseconds=437292)):
+        found = compare(
+            statement([row(trade, executed_at=(T0 + other).isoformat())]),
+            Books([trade], {}, None),
+        ).breaks
+        assert kinds(found) == [("TRADE_DIFFERS", "executed_at")]
+    # The same holds for a trade paired without a venue ID.
+    bare = record(2, execution=False).model_copy(
+        update={"executed_at": T0 + timedelta(minutes=2, microseconds=5)}
+    )
+    line = row(bare, 2, executed_at=(T0 + timedelta(minutes=2)).isoformat())
+    assert compare(statement([line]), Books([bare], {}, None)).matched == 1
+
+
+@REQ
 def test_a_trade_without_a_venue_id_is_paired_by_what_it_is() -> None:
     known, other = record(1, execution=False), record(2, execution=False)
     found = compare(

@@ -70,6 +70,14 @@ def _break(kind: str, detail: str, **fields: Any) -> dict[str, Any]:
     } | fields  # fmt: skip
 
 
+def _same_time(mine: datetime, theirs: datetime) -> bool:
+    """A statement usually prints whole seconds while a fill carries a fraction: a time
+    given without a fraction is compared to the second, one with a fraction exactly."""
+    if theirs.microsecond == 0:
+        return mine.replace(microsecond=0) == theirs
+    return mine == theirs
+
+
 def _same(mine: TradeRecord, theirs: models.StatementTrade) -> bool:
     return (
         mine.instrument_id == theirs.instrument_id
@@ -77,7 +85,7 @@ def _same(mine: TradeRecord, theirs: models.StatementTrade) -> bool:
         and mine.quantity == theirs.quantity
         and mine.price == theirs.price.amount
         and mine.currency == theirs.price.currency
-        and mine.executed_at == theirs.executed_at
+        and _same_time(mine.executed_at, theirs.executed_at)
     )
 
 
@@ -93,7 +101,7 @@ def _differences(mine: TradeRecord, theirs: models.StatementTrade) -> list[dict[
         pairs.append(("price", _text(mine.price), _text(theirs.price.amount)))
     if mine.currency != theirs.price.currency:
         pairs.append(("currency", mine.currency, theirs.price.currency))
-    if mine.executed_at != theirs.executed_at:
+    if not _same_time(mine.executed_at, theirs.executed_at):
         pairs.append(("executed_at", mine.executed_at.isoformat(), theirs.executed_at.isoformat()))
     if theirs.fees is not None:
         fees = sum((amount for _, amount in mine.fees), _ZERO)
