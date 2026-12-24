@@ -388,7 +388,10 @@ async def test_what_a_replay_works_out_is_never_shown_as_what_happened(bench: Be
     # The same three reach whoever listens for the event, and the report.
     (announced,) = await bench.store.outbox(TENANT)
     assert announced["payload"]["results"] == found
-    rows = report_rows(await bench.replays.report(principal(), job["replay_id"]))
+    content, restricted = await bench.replays.report(principal(), job["replay_id"])
+    assert restricted is False and job["sharing_notice"] is None
+    rows = report_rows(content)
+    assert all(row["sharing_notice"] == "" for row in rows)
     assert rows[0]["net_edge"] == "9999.00 INR"
     assert rows[2]["net_edge"] == f"{honest['net_edge']['amount']} INR"
     assert (rows[1]["net_edge"], rows[1]["gross_edge"], rows[1]["decision_code"]) == ("", "", "")

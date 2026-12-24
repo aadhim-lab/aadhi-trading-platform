@@ -311,6 +311,7 @@ components:
         rights_policy_id: { type: string, nullable: true }
         absences: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Typed reason for every null field. }
         plain_reason: { type: string, description: Plain-language reason built from the deterministic records. }
+        sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
         simulated: { type: boolean }
     DecisionTimeline:
@@ -321,6 +322,7 @@ components:
         decision_id: { $ref: '#/components/schemas/Id' }
         events: { type: array, items: { $ref: '#/components/schemas/PassportEvent' } }
         complete: { type: boolean, description: False while a terminal decision or reconciliation is still pending. }
+        sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         simulated: { type: boolean }
     PassportManifest:
       type: object
@@ -335,6 +337,15 @@ components:
         signing_key_id: { type: string }
         signature: { type: string }
         exported_at: { $ref: '#/components/schemas/Timestamp' }
+    PriceSource:
+      type: object
+      description: 'Where a price came from and whether it may be shown to third parties. The market data service is the authority; a record carries this along with every figure worked out from the price.'
+      required: [provider, venue, data_source, sharing]
+      properties:
+        provider: { type: string, description: 'The provider''s name as it is printed, for example CoinDCX.' }
+        venue: { type: string, example: COINDCX }
+        data_source: { type: string, description: 'The kind of source, as the market data service names it.' }
+        sharing: { type: string, enum: [OPEN, NOT_FOR_SHARING], description: 'NOT_FOR_SHARING: the provider''s terms forbid showing its prices, or anything worked out from them, to third parties.' }
     PassportExportRequest:
       type: object
       required: [formats]
@@ -353,6 +364,7 @@ components:
         created_at: { $ref: '#/components/schemas/Timestamp' }
         created_by: { type: string, description: Who asked for the export. }
         failure_reason: { type: string, nullable: true }
+        sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
     PassportKey:
       type: object
       required: [key_id, algorithm, public_key, valid_from, status]

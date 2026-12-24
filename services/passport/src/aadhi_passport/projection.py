@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 from aadhi_contracts import models
+from aadhi_sdk import sharing
 
 from aadhi_passport.rules import FINAL_DECISIONS, effective_payloads
 
@@ -58,6 +59,13 @@ _REASON_TEXT: Final = {
     "LIVE_TRADING_DISABLED": "live trading is disabled",
     "MANUAL_OVERRIDE": "a person overrode the decision",
 }
+
+
+def sharing_notice(events: Sequence[Mapping[str, Any]]) -> str | None:
+    """The line every copy of this record must carry, when any of its events holds figures
+    worked out from prices that their provider forbids sharing. Every event is read,
+    superseded ones too, because every event is in the export."""
+    return sharing.notice(event.get("payload") for event in events)
 
 
 def account_of(events: Sequence[Mapping[str, Any]]) -> str:
@@ -202,9 +210,12 @@ def build_passport(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "rights_policy_id": None,
         "absences": absences,
         "plain_reason": plain_reason(decision_code, reason_codes),
+        "sharing_notice": sharing_notice(events),
         "mode": candidate["mode"],
         "simulated": True,
     }
+    if passport["sharing_notice"] is None:
+        absences.append({"field": "sharing_notice", "reason": A.NOT_APPLICABLE.value})
     absences.append({"field": "rights_policy_id", "reason": A.NOT_APPLICABLE.value})
     if latest["previous_hash"] is None:
         absences.append({"field": "previous_hash", "reason": A.NOT_APPLICABLE.value})
@@ -224,5 +235,6 @@ def build_timeline(decision_id: str, events: Sequence[Mapping[str, Any]]) -> dic
         "decision_id": decision_id,
         "events": [dict(event) for event in events],
         "complete": complete,
+        "sharing_notice": passport["sharing_notice"],
         "simulated": True,
     }

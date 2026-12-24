@@ -310,6 +310,7 @@ class PassportService:
             raise ApiError.dependency_unavailable("The Passport store") from None
         now = self._clock()
         manifest = signer.sign_manifest(decision_id, events, now)
+        notice = projection.sharing_notice(events)
         export_id = new_id("export")
         files: dict[str, bytes] = {}
         failure: str | None = None
@@ -317,13 +318,14 @@ class PassportService:
             # The manifest is always made: the other formats are copies of it.
             files["JSON_MANIFEST"] = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
             if "CSV" in wanted:
-                files["CSV"] = exports.render_csv(events)
+                files["CSV"] = exports.render_csv(events, notice)
             if "PDF" in wanted:
                 files["PDF"] = exports.render_pdf(
                     projection.build_passport(events),
                     manifest,
                     product_name=str(self._brand.get("product_name") or ""),
                     legal_notice=str(self._brand.get("legal_notice") or ""),
+                    sharing_notice=notice,
                 )
         except Exception:
             # A rendering fault fails this export only. It touches no event and blocks nothing.
@@ -339,6 +341,8 @@ class PassportService:
             "created_at": chain.wire_time(now),
             "created_by": principal.subject,
             "failure_reason": failure,
+            # Every file of this export holds the record's figures, whatever its format.
+            "sharing_notice": notice,
         }
         export = StoredExport(
             tenant_id=principal.tenant_id,
@@ -385,7 +389,8 @@ class PassportService:
 
     async def export_file(
         self, principal: Principal, export_id: str, export_format: str
-    ) -> tuple[bytes, str]:
+    ) -> tuple[bytes, str, str | None]:
+        """The file, its media type, and the sharing notice of the record it was made from."""
         export = await self._export(principal, export_id)
         view = self._export_view(export)
         if view["status"] == "EXPIRED":
@@ -398,4 +403,8 @@ class PassportService:
             "passport export downloaded",
             extra={"fields": {"export_id": export_id, "format": export_format}},
         )
-        return export.files[export_format], export.media_types[export_format]
+        return (
+            export.files[export_format],
+            export.media_types[export_format],
+            export.record.get("sharing_notice"),
+        )

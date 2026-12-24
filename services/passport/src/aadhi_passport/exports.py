@@ -21,6 +21,7 @@ MEDIA_TYPES: Final = {
     "PDF": "application/pdf",
     "CSV": "text/csv; charset=utf-8",
 }
+_NOTICE_COLUMN: Final = "sharing_notice"
 _CSV_COLUMNS: Final = (
     "sequence", "event_type", "event_time", "knowledge_time", "supersedes_sequence",
     "payload_hash", "previous_hash", "event_hash", "signing_key_id", "signature", "simulated",
@@ -34,13 +35,15 @@ def _cell(value: Any) -> str:
     return "'" + text if text.startswith(_FORMULA_START) else text
 
 
-def render_csv(events: Sequence[Mapping[str, Any]]) -> bytes:
+def render_csv(events: Sequence[Mapping[str, Any]], sharing_notice: str | None = None) -> bytes:
+    """One row per event. The sharing notice is the first cell of every row, so no row can
+    be passed on without it; it is empty for a record that is free to share."""
     out = io.StringIO(newline="")
     writer = csv.writer(out, lineterminator="\r\n")
-    writer.writerow([*_CSV_COLUMNS, "payload"])
+    writer.writerow([_NOTICE_COLUMN, *_CSV_COLUMNS, "payload"])
     for event in events:
         row = [_cell(event.get(column)) for column in _CSV_COLUMNS]
-        writer.writerow([*row, _cell(canonical_json(event["payload"]))])
+        writer.writerow([_cell(sharing_notice), *row, _cell(canonical_json(event["payload"]))])
     return out.getvalue().encode("utf-8")
 
 
@@ -60,8 +63,10 @@ def _pdf_text(line: str) -> bytes:
     return safe.encode("latin-1")
 
 
-def _pdf(lines: Sequence[str]) -> bytes:
-    pages = [lines[i : i + _LINES_PER_PAGE] for i in range(0, len(lines), _LINES_PER_PAGE)] or [[]]
+def _pdf(lines: Sequence[str], header: Sequence[str] = ()) -> bytes:
+    """``header`` is repeated at the top of every page."""
+    size = _LINES_PER_PAGE - len(header)
+    pages = [[*header, *lines[i : i + size]] for i in range(0, len(lines), size)] or [[*header]]
     objects: list[bytes] = []
     page_ids = [4 + 2 * index for index in range(len(pages))]
     kids = b" ".join(b"%d 0 R" % page_id for page_id in page_ids)
@@ -108,8 +113,10 @@ def render_pdf(
     *,
     product_name: str = "",
     legal_notice: str = "",
+    sharing_notice: str | None = None,
 ) -> bytes:
-    """A readable copy of the Passport and its events."""
+    """A readable copy of the Passport and its events. A sharing notice is printed at the
+    top of every page."""
     title = f"{product_name} Trade Decision Passport".strip()
     lines: list[str] = [title, "SIMULATED: no real order was placed and no real money moved.", ""]
     if legal_notice:
@@ -155,4 +162,5 @@ def render_pdf(
             "record that can be verified: check it against the published signing keys."
         ),
     ]
-    return _pdf(lines)
+    header = [*_wrapped(sharing_notice.upper()), ""] if sharing_notice else []
+    return _pdf(lines, header)

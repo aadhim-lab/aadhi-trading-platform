@@ -98,15 +98,19 @@ def build_router(service: PassportService) -> APIRouter:
     async def download_passport_export_file(
         export_id: str, export_format: models.PassportExportFormat, principal: CurrentPrincipal
     ) -> Response:
-        content, media_type = await service.export_file(principal, export_id, export_format.value)
-        extension = {"JSON_MANIFEST": "json", "PDF": "pdf", "CSV": "csv"}[export_format.value]
-        return Response(
-            content,
-            media_type=media_type,
-            headers={
-                "Content-Disposition": f'attachment; filename="passport-{export_id}.{extension}"'
-            },
+        content, media_type, notice = await service.export_file(
+            principal, export_id, export_format.value
         )
+        extension = {"JSON_MANIFEST": "json", "PDF": "pdf", "CSV": "csv"}[export_format.value]
+        # The manifest's form is fixed and signed, so for it the file's name carries the
+        # warning; the CSV and PDF also carry the line inside.
+        marked = "-NOT-FOR-SHARING" if notice else ""
+        headers = {
+            "Content-Disposition": f'attachment; filename="passport-{export_id}{marked}.{extension}"'
+        }
+        if notice:
+            headers["Sharing-Notice"] = notice
+        return Response(content, media_type=media_type, headers=headers)
 
     @router.get("/v1/passport/keys", responses=_problem_free(models.PassportKeyList))
     async def list_passport_keys() -> JSONResponse:

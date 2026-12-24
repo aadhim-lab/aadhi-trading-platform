@@ -806,6 +806,7 @@ components:
         strategy_version: { type: string, minLength: 1, maxLength: 120 }
         instrument_id: { $ref: '#/components/schemas/Id' }
         venue_id: { type: string, minLength: 1, maxLength: 40 }
+        price_sources: { type: array, nullable: true, items: { $ref: '#/components/schemas/PriceSource' }, description: 'Where the prices behind this opportunity came from. VORO replaces it with what the market data service says whenever it prices against that service.' }
         asset_class: { $ref: '#/components/schemas/AssetClass' }
         side: { $ref: '#/components/schemas/Side' }
         quantity: { $ref: '#/components/schemas/DecimalString' }
@@ -840,6 +841,8 @@ components:
         strategy_version: { type: string }
         instrument_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
         venue_ids: { type: array, items: { type: string } }
+        price_sources: { type: array, nullable: true, items: { $ref: '#/components/schemas/PriceSource' }, description: 'Providers of the prices this candidate was worked out from whose terms forbid sharing. Left out when there are none.' }
+        sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         side: { allOf: [{ $ref: '#/components/schemas/Side' }], nullable: true }
         observation_time: { $ref: '#/components/schemas/Timestamp' }
         expiry_time: { $ref: '#/components/schemas/Timestamp' }
@@ -909,6 +912,7 @@ components:
         attestation: { allOf: [{ $ref: '#/components/schemas/ValidationAttestation' }], nullable: true }
         risk_decision: { allOf: [{ $ref: '#/components/schemas/RiskDecision' }], nullable: true }
         plain_reason: { type: string }
+        sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         duplicate: { type: boolean, nullable: true, description: 'True when the submission repeated a signal that was already submitted (same account, strategy version, instrument, side and source_signal_id). The evidence is that of the first submission; no second candidate, decision or Passport event exists.' }
         cost_basis: { type: string, nullable: true, description: 'Where the fee rates behind the cost estimate come from. They are published or assumed rates, not confirmed by the account owner; the estimate is not the charge.' }
         simulated: { type: boolean }

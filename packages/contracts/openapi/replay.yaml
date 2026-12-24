@@ -63,6 +63,7 @@ components:
         detail: { type: string, description: Plain statement of what the replay found. }
         hypothetical_outcome: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Counterfactual estimate. Never a realised result or a missed loss. }
         results: { $ref: '#/components/schemas/ReplayResults' }
+        sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         simulated: { type: boolean }
