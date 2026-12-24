@@ -27,7 +27,8 @@ the Passport refuse every deletion by design.
 
 ## Consequences
 
-- Backups made before a removal still hold the person until they are 14 days old.
+- Backups made before a removal still hold the person until those are deleted: after 14 days on
+  the server, and after 35 days in a second location.
 - The notice is our own plain text. A lawyer should read it, and the platform's handling of
   personal data, before the beta is opened beyond people the owner knows.
 - Testers see generated prices only. An exchange's prices need the permission of ADR 0044, which
