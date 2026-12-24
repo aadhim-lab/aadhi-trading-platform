@@ -147,6 +147,13 @@ class _MarketsSectionState extends State<MarketsSection> {
                   const SizedBox(height: 48),
                   Text(Strings.noInstruments, style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
                 ],
+                for (final notice in {
+                  for (final instrument in _instruments) ...[
+                    ?instrument.sharingNotice,
+                    ?_quotes[instrument.instrumentId]?.sharingNotice,
+                  ],
+                })
+                  SharingNotice(notice),
                 for (final instrument in _instruments)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -361,6 +368,7 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
               ),
               if (_loading) const LinearProgressIndicator(minHeight: 2),
               if (_failure != null) FailureView(failure: _failure!, onRetry: _load, compact: true),
+              SharingNotice(quote?.sharingNotice ?? instrument.sharingNotice),
               if (quote != null) ...[
                 Text(Strings.lastPrice, style: theme.textTheme.labelMedium),
                 Text(

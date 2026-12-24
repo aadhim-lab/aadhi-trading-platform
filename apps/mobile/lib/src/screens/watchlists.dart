@@ -230,6 +230,10 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
       Text('${Strings.asOf} ${Strings.moment(_list.readAt!)}', style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 8),
       if (ids.isEmpty) const Text(Strings.emptyList),
+      for (final notice in {
+        for (final id in ids) ...[?shown.instruments[id]?.sharingNotice, ?shown.quotes[id]?.sharingNotice],
+      })
+        SharingNotice(notice),
       for (final (index, id) in ids.indexed)
         if (shown.instruments[id] case final instrument?)
           Row(

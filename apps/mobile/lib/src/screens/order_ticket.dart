@@ -484,6 +484,7 @@ class _ChosenInstrumentState extends State<_ChosenInstrument> {
                 ValueRow(Strings.ask, Strings.amount(quote.ask, quote.currency)),
                 ValueRow(Strings.lastPrice, Strings.amount(quote.last, quote.currency)),
                 PriceSourceLabel(source: quote.dataSource, stale: quote.stale),
+                SharingNotice(quote.sharingNotice),
                 if (quote.stale) const WarningNote(Strings.staleDetail),
                 Row(
                   children: [

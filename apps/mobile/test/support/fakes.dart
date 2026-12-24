@@ -119,6 +119,7 @@ class FakeServer {
   List<Map<String, dynamic>> instruments = [instrumentJson()];
   List<Map<String, dynamic>> quotes = [quoteJson()];
   Map<String, List<Map<String, dynamic>>> candles = {};
+  String? candlesSharingNotice;
   List<Map<String, dynamic>> alerts = [];
   List<Map<String, dynamic>> priceNotices = [];
   List<Map<String, dynamic>> accountNotices = [];
@@ -390,6 +391,7 @@ class FakeServer {
           'instrument_id': request.url.queryParameters['instrument_id'],
           'interval': interval,
           'data_source': 'SYNTHETIC',
+          'sharing_notice': candlesSharingNotice,
           'items': candles[interval] ?? const <Object>[],
           'next_cursor': null,
         });
