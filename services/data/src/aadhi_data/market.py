@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -55,12 +55,18 @@ class MarketService:
         monitor: QualityMonitor,
         *,
         registry: Registry | None = None,
+        check_feeds: Mapping[models.DataSource, Any] | None = None,
         clock: Clock = system_clock,
     ) -> None:
         self._registry: Registry = registry or MemoryRegistry()
         self._master = master
         self._feeds = feeds
-        self._capabilities = CapabilityTable(master, feeds)
+        # A second, independent source per data source, read only to be compared with the
+        # first. Its prices are never served.
+        self._check_feeds = dict(check_feeds or {})
+        if set(self._check_feeds) - set(feeds):
+            raise ValueError("a check feed needs a feed to be compared with")
+        self._capabilities = CapabilityTable(master, feeds, cross_checked=set(self._check_feeds))
         self._monitor = monitor
         self._clock = clock
 
@@ -209,6 +215,27 @@ class MarketService:
                 if target is None or quote.data_source is not source:
                     continue  # a feed may only speak for its own instruments and source
                 self._monitor.observe(quote, now=now, open_since=self._open_since(target, now))
+            await self._cross_check(source, wanted, now)
+
+    async def _cross_check(
+        self, source: models.DataSource, wanted: dict[str, models.Instrument], now: datetime
+    ) -> None:
+        """Compare what was just read with the second source, where there is one. A second
+        source that fails or is late changes nothing: a dispute already raised stays."""
+        check = self._check_feeds.get(source)
+        if check is None:
+            return
+        try:
+            quotes = await asyncio.wait_for(check.get_quotes(list(wanted)), _FEED_TIMEOUT_SECONDS)
+        except Exception as error:
+            log.warning(
+                "second source did not answer",
+                extra={"fields": {"source": source.value, "error": type(error).__name__}},
+            )
+            return
+        for quote in quotes:
+            if quote.instrument_id in wanted:
+                self._monitor.compare(quote, now=now)
 
     def _open_since(self, instrument: models.Instrument, now: datetime) -> datetime | None:
         session = get_calendar(instrument.calendar or "24x7").session_at(now)

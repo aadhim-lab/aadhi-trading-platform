@@ -29,6 +29,9 @@ Built (WP-04 and decision record 0016): all 21 contract operations. WP-06: the C
   Session hours for equities, 24x7 for crypto. Never returns the future.
 - **Data quality** (`quality.py`): gap, out-of-order, stale, crossed book, outlier and
   reconnect checks. Bad quotes are quarantined; stale quotes are served marked.
+  Where a second source is set up, the two are compared: a difference of more than 1%
+  marks the instrument `disputed` and `stale`, which blocks new orders, until they agree
+  three times in a row. No connector has a second source in the beta (decision record 0039).
 - **Entitlement** (`entitlements.py`): exchange prices only for callers with the scope
   `marketdata:exchange-internal`.
 - **Registered instruments** (`registry.py`, `migrations/`): `POST /v1/markets/instruments`

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Mapping
 from typing import Any
 
 from aadhi_adapter_coindcx import VENUE as COINDCX
@@ -59,6 +60,7 @@ def create_app(
     personal_store: PersonalStore | None = None,
     action_store: ActionStore | None = None,
     news_source: NewsSource | None = None,
+    check_feeds: Mapping[models.DataSource, Any] | None = None,
     clock: Clock = system_clock,
 ) -> FastAPI:
     """Build the app.
@@ -94,7 +96,11 @@ def create_app(
     own_store = personal_store is None
     if personal_store is None:
         personal_store = _default_personal_store(database)
-    service = MarketService(master, feeds, monitor, registry=registry, clock=clock)
+    # No second source is set up by default: the simulated market has only one, and the
+    # exchange connector has no lawful free second source yet (decision record 0039).
+    service = MarketService(
+        master, feeds, monitor, registry=registry, check_feeds=check_feeds, clock=clock
+    )
 
     personal = PersonalService(service, personal_store, clock=clock)
     if action_store is None:
