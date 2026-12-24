@@ -1,4 +1,4 @@
-"""The order manager with its bots, and the simulated venue."""
+"""The order manager with its bots and rebalancing proposals, and the simulated venue."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ from aadhi_oms.main import OUTBOX, create_app
 from aadhi_oms.orders import worker
 from aadhi_oms.orders.core import Oms
 from aadhi_oms.orders.ports import HttpMarket, HttpPassport, HttpRisk
+from aadhi_oms.rebalance.core import Rebalancer
+from aadhi_oms.rebalance.ports import HttpBooks, HttpMandates, HttpTerms
 
 from . import Kit
 
@@ -31,7 +33,13 @@ async def start(kit: Kit) -> None:
             strategies=HttpStrategies("http://research", own, transport=kit.route("research")),
             prices=HttpPrices("http://data", own, transport=kit.route("data")),
         )
-        p.apps["oms"] = create_app(p.oms, bots)
+        proposals = Rebalancer(
+            p.oms, market=quotes,
+            mandates=HttpMandates("http://risk", own, transport=kit.route("risk")),
+            books=HttpBooks("http://ledger", transport=kit.route("ledger")),
+            terms=HttpTerms("http://data", own, transport=kit.route("data")),
+        )  # fmt: skip
+        p.apps["oms"] = create_app(p.oms, bots, rebalancer=proposals)
         await worker.recover(p.oms)
 
     p.restart_oms = start_oms

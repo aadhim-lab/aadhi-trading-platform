@@ -65,6 +65,15 @@ async def walk(ws: Workspace) -> None:
     ws.twins[mandates[0]] = mandates[1]
     ws.own(*mandates)
     await p.call("approveMandate", officer, mandate_id=mandates[0])
+    # A rebalancing proposal stays inside that approved mandate. It places nothing.
+    proposal = await p.call(
+        "proposeRebalance", who,
+        json={"account_id": ws.account, "mandate_id": mandates[0],
+              "strategy_version_id": terms["strategy_version_ids"][0],
+              "targets": [{"instrument_id": ws.instrument, "weight_pct": "10"}]},
+    )  # fmt: skip
+    assert proposal["simulated"] is True and len(proposal["lines"]) == 1, proposal
+    assert proposal["lines"][0]["action"] in ("BUY", "SELL", "NONE"), proposal
     await p.call("revokeMandate", who, mandate_id=mandates[0])
     await p.call("listMandates", who)
 

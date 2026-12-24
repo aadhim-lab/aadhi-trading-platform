@@ -18,6 +18,9 @@ Every intent passes risk before the paper venue. An ambiguous submission becomes
 
 ## Status
 
+Rebalancing proposals are built too (`rebalance/`, `proposeRebalance`): the orders that would
+bring an account to target weights inside an approved mandate. A proposal places nothing.
+
 Orders are built (WP-13, ADR 0024): preview, submit, list, get, cancel and replace, with the
 whole lifecycle against the simulated venue. Bots are built (WP-15, WP-16, ADR 0025): create,
 list, get, start, pause, resume and stop, for trend, momentum, mean reversion, breakout,
