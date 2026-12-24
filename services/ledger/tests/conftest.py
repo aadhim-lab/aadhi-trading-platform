@@ -36,7 +36,7 @@ RELIANCE, TCS, SIMBANK, NIFTYFUT, BTCUSDT = (new_id("instrument") for _ in range
 TABLES = (
     "accounts, inbox, trades, ledger_entries, trade_bookings, positions, reconciliation_cases, "
     "event_sequences, outbox, reports, journal_notes, journal_note_revisions, orders, "
-    "order_reconciliations"
+    "order_reconciliations, corporate_actions"
 )
 
 
@@ -236,12 +236,41 @@ class World:
             correlation_id=order_id, sequence=self._next(account),
         )  # fmt: skip
 
+    def action(
+        self, instrument: str, kind: str, ex_date: str, *, new: int = 1, old: int = 1,
+        cash: str | None = None, action_id: str | None = None, removed: bool = False,
+        tenant: str = TENANT_A,
+    ) -> models.EventEnvelope:  # fmt: skip
+        """The data service's corporate action event, with the factor ``new`` over ``old``:
+        a 1 into 5 split is new=5; one bonus share for two held is new=3, old=2."""
+        payload = models.CorporateAction.model_validate(
+            {
+                "corporate_action_id": action_id or new_id("corporate_action"),
+                "instrument_id": instrument, "type": kind, "ex_date": ex_date,
+                "factor_numerator": new, "factor_denominator": old, "cash_per_share": cash,
+                "currency": "INR", "origin": "USER_RECORDED", "data_source": "USER_HISTORY",
+                "simulated": False,
+            }
+        )  # fmt: skip
+        topic = (
+            topics.MARKET_CORPORATE_ACTION_REMOVED_V1
+            if removed
+            else topics.MARKET_CORPORATE_ACTION_RECORDED_V1
+        )
+        return new_event(
+            topic, payload, producer="data", tenant_id=tenant,
+            correlation_id=payload.corporate_action_id, sequence=self._next(instrument),
+            simulated=False,
+        )  # fmt: skip
+
     def deliver(
         self, *events: models.EventEnvelope, by: str | None = None, tenant: str = TENANT_A
     ) -> Any:
+        kind = events[0].event_type
         owner = by or (
-            "oms" if events[0].event_type in ("trade.fill/v1", "order.state/v1") else "ingress"
-        )
+            "oms" if kind in ("trade.fill/v1", "order.state/v1")
+            else "data" if kind.startswith("market.") else "ingress"
+        )  # fmt: skip
         return self.client.post(
             "/internal/v1/ledger/events",
             json={"events": [e.to_wire() for e in events]},
