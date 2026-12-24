@@ -76,7 +76,8 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   of a period and, when it has them, the holdings and cash at the end of it) and lists
   every difference from the books: an execution on one side only, the same execution with
   a different quantity, price, side, fees or time, an execution listed twice, and holdings
-  or cash that differ. The books are taken as they stood at the end of the period. A
+  or cash that differ. A time the statement gives in whole seconds is compared to the
+  second, because a fill carries a fraction and a statement usually prints none. The books are taken as they stood at the end of the period. A
   section the statement lacks is not compared and is not named in `compared`. Each finding
   is kept with the statement as given and is never changed; nothing is adjusted to make
   the two sides agree. The statement shape is the platform's own: no broker file format
@@ -90,7 +91,10 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   statements show it, opens a reconciliation case, is announced as
   `reconcile.exception/v1` and is listed by `GET /v1/accounts/{id}/external-activity`.
   The ledger does not book it. It is cleared when a later statement shows that the books
-  have the trade, or that cash or the holding agree again. The portfolio's
+  have the trade (BOOKED), or that cash or the holding agree again (AGREES_AGAIN), or,
+  for a trade, when a later statement from the same venue covers its time and no longer
+  lists it (NOT_IN_LATER_STATEMENT): otherwise a mistyped execution could never be
+  withdrawn. The item keeps the reason and the statement that cleared it. The portfolio's
   `reconciliation_status` is EXCEPTION while a case is open or the newest statement
   differed, RECONCILED when the newest statement agreed, and NOT_APPLICABLE before any
   statement. When a case closes, the same case (same `case_id`, status RESOLVED) is

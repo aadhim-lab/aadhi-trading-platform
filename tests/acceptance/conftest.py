@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from . import _browser, _phone
+from ._books import Books
 from ._platform import Platform, Workspace, migrated, running
 
 SERVICES = sorted({operation.owner for operation in operations.OPERATIONS})
@@ -157,3 +158,9 @@ def emulated_phone(phone: _phone.Phone) -> _phone.Phone:
     """``phone`` for a scenario that names an emulator: the pipeline runs it on one, with
     ``AADHI_PHONE_DEVICE``. On a developer's machine it may run without."""
     return phone
+
+
+@pytest.fixture
+def ledger_books() -> type[Books]:
+    """The ledger on its own from a stated moment (see ``_books.py``)."""
+    return Books

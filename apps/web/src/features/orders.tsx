@@ -21,6 +21,7 @@ import { InstrumentName } from "./instrument-name";
 import { OrderNotes } from "./journal";
 import { OrderBooks } from "./order-books";
 import { Charges, OrderTerms } from "./order-ticket";
+import { RefusedBecause } from "./risk-checks";
 
 type Order = Schemas["Order"];
 type OrderState = Schemas["OrderState"];
@@ -148,9 +149,10 @@ function OrderDetail({ orderId, onOpen }: { orderId: string; onOpen: (orderId: s
       <div className="flex flex-wrap items-center gap-2" role="status">
         <StateBadge state={order.state} />
         {order.simulated ? <SimulatedBadge /> : null}
-        {reasons.length > 0 ? <span className="text-sm">{reasons.map(reasonText).join(", ")}</span> : null}
+        {reasons.length > 0 && order.state !== "RISK_REJECTED" ? <span className="text-sm">{reasons.map(reasonText).join(", ")}</span> : null}
       </div>
       {STATE_NOTE[order.state] ? <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">{STATE_NOTE[order.state]}</p> : null}
+      {order.state === "RISK_REJECTED" ? <RefusedBecause order={order} /> : null}
       <OrderTerms terms={order.intent} />
       <dl className="grid grid-cols-3 gap-3 border-t border-line pt-3 text-sm">
         <Figure label="Filled">{formatQuantity(order.filled_quantity)}</Figure>
