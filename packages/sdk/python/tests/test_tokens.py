@@ -231,3 +231,12 @@ def test_a_service_caches_its_own_token_per_tenant() -> None:
     with pytest.raises(ApiError) as refused:
         asyncio.run(broken.token_for(TENANT))
     assert refused.value.status == 503
+
+    for body in (b"<html>", b"{}"):
+        garbled = tokens.ServiceTokenClient(
+            "http://control.test", service="oms", secret="s" * 40,
+            transport=httpx.MockTransport(lambda _, body=body: httpx.Response(200, content=body)),
+        )  # fmt: skip
+        with pytest.raises(ApiError) as unreadable:
+            asyncio.run(garbled.token_for(TENANT))
+        assert unreadable.value.status == 503

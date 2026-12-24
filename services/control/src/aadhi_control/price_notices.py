@@ -26,7 +26,11 @@ async def record(conn: Connection, tenant_id: str, at: datetime, alert: models.P
     reached = (
         f"{alert.triggered_price:f} {alert.currency}, {kind}" if alert.triggered_price else kind
     )
-    detail = f"The price was {reached}." + (f" Your note: {alert.note}" if alert.note else "")
+    detail = f"The price was {reached}."
+    if alert.sharing_notice:  # the line stays with the price wherever it is shown (V3-14.05)
+        detail += f" {alert.sharing_notice}"
+    if alert.note:
+        detail += f" Your note: {alert.note}"
     await conn.execute(
         """
         INSERT INTO price_notices (notice_id, tenant_id, user_id, price_alert_id, instrument_id,
