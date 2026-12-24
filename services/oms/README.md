@@ -58,13 +58,16 @@ candle, whether or not any app is open.
   not while a halt stands. Three failed passes move it to `ERROR`. A candle that is too old
   or still forming is never acted on. Each of these is recorded with `alert: true` and
   published as `bot.state/v1`.
-- **Splits and bonus issues.** A bot reads its history restated in today's shares
-  (`adjustment=SPLITS`), so a split is not read as a fall. Before it orders it checks that
-  this history ends in the price as it trades now, and sizes and prices on that. If the
-  history was restated for an action that has not taken effect, it decides nothing and
-  halts. If the actions on record change while the bot holds the instrument or has orders
+- **Splits and bonus issues.** A bot reads its history restated in the shares that trade
+  today (`adjustment=SPLITS`), so a split is not read as a fall, and sizes and prices its
+  orders on the newest close of that history. As a guard it holds that close against the
+  live quote; if they are more than a factor of 1.4 apart, as when a split shows in one and
+  not in the other, it decides nothing and halts. The bot remembers which corporate actions
+  its history was restated for. If they change while it holds the instrument or has orders
   in it, its own record is in the old shares: it halts, cancels its resting orders and says
-  that a new bot must be set up. A bot that holds nothing carries on.
+  that a new bot must be set up. This is checked on every pass, before a stored plan is
+  sent and while the market is closed; a stored plan from before the change is dropped. A
+  bot that holds nothing carries on in the new shares.
 - **Telling research.** After a pass has finished and is stored, the runtime tells the
   research service what the rules decided (`POST /internal/v1/signals`), so that a person can
   see it under Opportunities when the strategy version has a tested forecast. The message

@@ -33,6 +33,10 @@ class PricePort(Protocol):
         """Candles with ``start <= candle.start < end``, as they traded."""
         ...
 
+    async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
+        """The latest quote, or None when there is none to be had."""
+        ...
+
     async def adjusted_candles(
         self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime
     ) -> tuple[list[models.Candle], str]:
@@ -86,6 +90,17 @@ class HttpPrices(_Client):
                 return None
             raise Unavailable(f"instrument: {refused.status}") from refused
         return _parse(models.Instrument, body)
+
+    async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
+        try:
+            data = await self._call(tenant_id, "GET", "/v1/markets/quotes", params={"instrument_ids": instrument_id})  # fmt: skip
+        except (Refused, Unavailable):
+            return None
+        for item in data.get("items", []) if isinstance(data, dict) else []:
+            quote = _parse(models.Quote, item)
+            if quote.instrument_id == instrument_id:
+                return quote
+        return None
 
     async def candles(
         self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime

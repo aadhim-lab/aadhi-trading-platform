@@ -154,11 +154,27 @@ SHARES_CHANGED: Final = (
     "has orders in. Its own record is in the old shares, so it stopped and its resting orders "
     "were cancelled. Stop this bot and set up a new one; the holding stays in the account."
 )
-NOT_YET_IN_EFFECT: Final = (
-    "The price history of an instrument is restated for a split or bonus issue that has not "
-    "taken effect yet, so it does not end in the price as it trades now. The bot decided "
-    "nothing and stopped."
+NOT_TODAYS_SHARES: Final = (
+    "The price history of an instrument ends far from the price it trades at now, as it does "
+    "when a split or bonus issue shows in one of them and not in the other. An order sized on "
+    "it could be several times too large or too small, so the bot decided nothing and stopped."
 )
+# The smallest common share change is three for two. A candle's close and the quote that
+# follows it are never this far apart in ordinary trading.
+_APART: Final = Decimal("1.4")
+
+
+def _far_apart(close: Decimal, quote: models.Quote) -> bool:
+    if quote.bid is not None and quote.ask is not None:
+        traded = (quote.bid + quote.ask) / 2
+    elif quote.last is not None:
+        traded = quote.last
+    else:
+        return False
+    if traded <= 0 or close <= 0:
+        return True
+    return traded / close > _APART or close / traded > _APART
+
 
 # Telling research is never allowed to hold anything up, and a strategy version without a
 # tested forecast is not asked about again for a while.
@@ -672,6 +688,19 @@ class Bots:
                 return [found[at] for at in sorted(found)], basis
             end, window = start, window * 2
 
+    async def _basis_moved(
+        self, row: Row, book: Book, name: str, interval: timedelta, now: datetime
+    ) -> list[str]:
+        """The instruments whose corporate actions on record are no longer the ones the
+        bot last decided on. One small read each; none for a bot that never decided."""
+        assert self.prices is not None
+        moved = []
+        for instrument_id, known in book.basis.items():
+            _, said = await self.prices.adjusted_candles(row["tenant_id"], instrument_id, name, now - interval, now)  # fmt: skip
+            if said != known:
+                moved.append(instrument_id)
+        return moved
+
     async def _pass(self, row: Row, now: datetime) -> str:
         tenant, bot_id = row["tenant_id"], row["bot_id"]
         book = Book.from_json(row["book"])
@@ -685,6 +714,15 @@ class Bots:
         spec = _spec_of(row)
         interval = timedelta(seconds=SECONDS[spec.interval.value])
 
+        # A split or bonus issue since the bot last decided: what it holds, what it remembers
+        # and any plan it stored are in the old shares. Checked before a stored plan is sent
+        # and also when the market is closed.
+        moved = await self._basis_moved(row, book, spec.interval.value, interval, now)
+        if any(book.exposed(instrument_id) for instrument_id in moved):
+            await self._stop_running(row, book, "HALTED", SHARES_CHANGED)
+            await self.cancel_resting(tenant, bot_id)
+            return "HALTED"
+
         async with self.oms.db.tenant(tenant) as conn:
             pending = await (
                 await conn.execute(
@@ -697,6 +735,8 @@ class Bots:
             # it has grown old or the strategy was suspended meanwhile. Then it is dropped.
             if fills:
                 self._strategy(row, book, fills)
+            if moved:
+                return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: a split or bonus issue changed the shares it was sized in.")  # fmt: skip
             if _too_old(pending["bar_at"], interval, now):
                 return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: it was too old to send.")  # fmt: skip
             reason = await self._strategy_stopped(row)
@@ -743,14 +783,14 @@ class Bots:
                 raise Unavailable("an instrument of the bot is no longer listed")
             rules[instrument_id] = _rules(instrument)
 
-        # Orders are sized and priced on the price as it trades now. The restated history
-        # ends in that price unless it was restated for an action that has not taken effect;
-        # then the two are in different shares, and nothing is decided on them.
+        # Orders are sized and priced on the newest close, which the data service gives in
+        # the shares that trade today. As a guard that does not rest on the same service's
+        # arithmetic, it is held against the live quote: if the two are far apart, as after
+        # a split one of them does not show, nothing is decided on them.
         for instrument_id, series in bars.items():
-            traded = await self.prices.candles(tenant, instrument_id, spec.interval.value, series[-1].start, series[-1].start + interval)  # fmt: skip
-            last = series[-1]
-            if not any(c.start.astimezone(UTC) == last.start and (c.open, c.high, c.low, c.close) == (last.open, last.high, last.low, last.close) for c in traded):  # fmt: skip
-                return await self._stop_running(row, book, "HALTED", NOT_YET_IN_EFFECT)
+            quote = await self.prices.quote(tenant, instrument_id)
+            if quote is not None and _far_apart(series[-1].close, quote):
+                return await self._stop_running(row, book, "HALTED", NOT_TODAYS_SHARES)
         book.basis = basis
 
         views: dict[str, View] = {}

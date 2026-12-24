@@ -110,6 +110,9 @@ class Candles:
             raise Unavailable("data")
         return self.h.market.instruments.get(instrument_id)
 
+    async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
+        return (await self.h.market.quotes(tenant_id, [instrument_id])).get(instrument_id)
+
     async def candles(self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime) -> list[models.Candle]:  # fmt: skip
         if self.down:
             raise Unavailable("data")
@@ -1181,9 +1184,49 @@ def test_a_bot_that_holds_nothing_carries_on_in_the_new_shares(world: BotWorld) 
 
 
 @pytest.mark.req("V3-04.12")
-def test_history_restated_for_a_split_that_has_not_happened_yet_is_not_acted_on(world: BotWorld) -> None:  # fmt: skip
-    """The restated history then ends at half the price the share trades at now. An order
-    sized on it would be twice too large, so the bot decides nothing and stops."""
+def test_on_the_day_of_a_split_before_a_candle_closes_in_the_new_shares_nothing_stops(world: BotWorld) -> None:  # fmt: skip
+    """The ex-date is reached, every closed candle is from before it and is restated, and
+    the share already trades at the new price. A bot that holds nothing is not halted."""
+    world.history("100", "100", "100", "100", "100")
+    seasoned = world.started(TREND)["bot_id"]
+    assert world.tick(seasoned) == "NO_ACTION"
+    after_newest = world.prices.series[world.instrument][-1].start + MINUTE
+    world.prices.splits[world.instrument] = [(after_newest, Decimal(2))]
+    world.h.market.set_price(world.instrument, "49.95", "50.05")
+    fresh = world.started(TREND)["bot_id"]
+    assert world.tick(fresh) == "NO_ACTION" and world.get(fresh)["state"] == "RUNNING"
+    assert (
+        world.tick(seasoned) in ("IDLE", "NO_ACTION") and world.get(seasoned)["state"] == "RUNNING"
+    )
+    assert world.step(fresh, "52") == "ORDERED"
+    (holding,) = world.get(fresh)["holdings"]
+    assert holding["quantity"] == "956"  # half of 100,000 at 52 x 1.005, the price that trades
+
+
+@pytest.mark.req("V3-04.12")
+def test_a_plan_stored_before_a_split_is_dropped_not_sent(world: BotWorld, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    bot_id = cut_off(world, monkeypatch)
+    _split_from_the_newest_candle(world)
+    assert world.tick(bot_id) == "DROPPED"
+    nothing_was_sent(world, bot_id)
+    assert any("split or bonus issue changed the shares" in run["summary"] for run in world.runs(bot_id))  # fmt: skip
+    assert world.get(bot_id)["state"] == "RUNNING"
+
+
+@pytest.mark.req("V3-04.12")
+def test_a_holding_bot_stops_for_a_split_even_while_its_market_is_closed(world: BotWorld) -> None:
+    world.history("100", "100", "100", "100", "100")
+    bot_id = world.started(TREND)["bot_id"]
+    assert [world.tick(bot_id), world.step(bot_id, "104")] == ["NO_ACTION", "ORDERED"]
+    _split_from_the_newest_candle(world)  # recorded with no new candle: the bot would idle
+    assert world.tick(bot_id) == "HALTED"
+    assert "changed the number of shares" in world.get(bot_id)["state_reason"]
+
+
+@pytest.mark.req("V3-04.12")
+def test_history_that_ends_far_from_the_price_that_trades_now_is_not_acted_on(world: BotWorld) -> None:  # fmt: skip
+    """As when history is restated for a split the quote does not show. An order sized on
+    it would be twice too large, so the bot decides nothing and stops."""
     world.history("100", "100", "100", "100", "100")
     bot_id = world.started(TREND)["bot_id"]
     assert world.tick(bot_id) == "NO_ACTION"
@@ -1191,4 +1234,7 @@ def test_history_restated_for_a_split_that_has_not_happened_yet_is_not_acted_on(
     world.prices.splits[world.instrument] = [(world.h.clock() + timedelta(days=1), Decimal(2))]
     assert world.tick(bot_id) == "HALTED"
     shown = world.get(bot_id)
-    assert "has not taken effect yet" in shown["state_reason"] and world.orders(bot_id) == []
+    assert (
+        "ends far from the price it trades at now" in shown["state_reason"]
+        and world.orders(bot_id) == []
+    )
