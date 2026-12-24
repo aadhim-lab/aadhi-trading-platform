@@ -6,7 +6,7 @@ import asyncio
 import base64
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from aadhi_contracts import models
@@ -212,6 +212,29 @@ class MarketService:
                 )
             )
         return models.InstrumentRegistrationResult(items=outcomes)
+
+    async def list_settlement_prices(
+        self, principal: Principal, *, instrument_id: str, first: date, last: date
+    ) -> models.SettlementPriceList:
+        """What a contract was settled at on each completed session, and at expiry. These
+        are stated once and do not change, so another service may record them as facts."""
+        instrument = await self._visible(principal, instrument_id)
+        if last < first:
+            raise ApiError.validation("'to' may not be before 'from'.")
+        if last - first > MAX_SETTLEMENT_RANGE:
+            raise ApiError.validation("The range is too long. Ask for at most 400 days.")
+        feed = self._feeds.get(instrument.data_source)
+        items: list[models.SettlementPrice] = []
+        if feed is not None and hasattr(feed, "get_settlement_prices"):
+            try:
+                items = await feed.get_settlement_prices(instrument_id, first, last)
+            except Exception as error:
+                log.warning(
+                    "settlement prices unavailable",
+                    extra={"fields": {"error": type(error).__name__}},
+                )
+                raise ApiError.dependency_unavailable("The settlement price source") from None
+        return models.SettlementPriceList(instrument_id=instrument_id, items=items)
 
     # -- quotes -----------------------------------------------------------------------
 
@@ -445,6 +468,7 @@ class MarketService:
         )
 
 
+MAX_SETTLEMENT_RANGE = timedelta(days=400)
 MAX_SERIES = 8
 
 

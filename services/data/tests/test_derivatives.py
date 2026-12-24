@@ -578,3 +578,80 @@ def test_simulated_history_begins_with_three_months_on_the_board() -> None:
     w = World(datetime(ANCHOR.year, ANCHOR.month, ANCHOR.day, 3, 45, tzinfo=UTC))
     assert sorted({c.symbol[8:13] for c in w.contracts()}) == ["22FEB", "22JAN", "22MAR"]
     assert date(2022, 1, 27) == expiry_of("XSIM", 2022, 1).astimezone(IST).date()
+
+
+# -- settlement prices ----------------------------------------------------------------
+
+
+def settlements(w: World, contract: models.Instrument, first: date, last: date) -> list[Any]:
+    return asyncio.run(w.feed.get_settlement_prices(contract.instrument_id, first, last))
+
+
+def test_a_future_is_settled_every_session_at_its_close_and_at_expiry_at_the_underlying() -> None:
+    expiry = datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
+    w = World(expiry + timedelta(days=4))
+    future = next(c for c in w.contracts() if c.expiry == expiry and c.asset_class is A.FUTURE)
+    assert future.listed_at is not None
+    found = settlements(w, future, date(2026, 9, 1), date(2027, 1, 31))
+    daily = w.candles(future, Bar.field_1d, future.listed_at, expiry)
+    assert [s.trading_date for s in found] == [c.start.astimezone(IST).date() for c in daily]
+    assert [s.kind.value for s in found] == ["DAILY"] * (len(found) - 1) + ["FINAL"]
+    assert all(s.settled_at.astimezone(IST).hour == 15 for s in found)
+    # Every day before the last is the closing price of that day's candle.
+    assert [s.price for s in found[:-1]] == [c.close for c in daily[:-1]]
+    assert all(s.underlying_price is None for s in found[:-1])
+    # The last day is the closing price of the underlying itself, not rounded to the tick.
+    under = w.candles(w.under, Bar.field_1d, expiry - timedelta(hours=8), expiry)[-1]
+    last = found[-1]
+    assert last.settled_at == expiry and last.price == last.underlying_price == under.close
+    assert {s.currency for s in found} == {"INR"}
+    assert {s.data_source for s in found} == {models.DataSource.SYNTHETIC}
+    # A narrower range is the same facts, cut.
+    assert settlements(w, future, date(2026, 12, 30), date(2026, 12, 31)) == found[-2:]
+    assert settlements(w, future, date(2027, 1, 1), date(2027, 1, 31)) == []
+
+
+def test_an_option_ends_at_what_exercising_it_pays_which_may_be_nothing() -> None:
+    expiry = datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
+    w = World(expiry + timedelta(days=4))
+    worthless = paying = 0
+    for option in (c for c in w.contracts() if c.expiry == expiry and c.asset_class is A.OPTION):
+        (final,) = settlements(w, option, date(2026, 12, 31), date(2026, 12, 31))
+        assert final.kind.value == "FINAL" and option.strike is not None
+        assert final.underlying_price is not None
+        call = option.option_type is models.OptionType.CALL
+        paid = final.underlying_price - option.strike if call else option.strike - final.underlying_price  # fmt: skip
+        assert final.price == max(paid, D(0))
+        worthless += final.price == 0
+        paying += final.price > 0
+    assert worthless and paying and worthless + paying == PER_MONTH - 1
+
+
+def test_only_completed_sessions_are_settled_and_only_contracts(world: World) -> None:
+    future = world.get("SIMINDEX27JANFUT")
+    found = settlements(world, future, date(2026, 12, 1), date(2027, 3, 1))
+    # The clock stands inside the session of 23 December, which has not closed.
+    assert found[-1].trading_date == date(2026, 12, 22)
+    assert {s.kind.value for s in found} == {"DAILY"}
+    assert settlements(world, world.under, date(2026, 12, 1), date(2026, 12, 22)) == []
+    again = World()
+    assert settlements(again, future, date(2026, 12, 1), date(2027, 3, 1)) == found
+
+
+def test_settlement_prices_over_http(served: dict[str, Any], trader: dict[str, str]) -> None:
+    client, w = served["client"], served["world"]
+    put = w.get("SIMINDEX27JAN310PE")
+    path = f"/v1/markets/instruments/{put.instrument_id}/settlement-prices"
+    answer = client.get(f"{path}?from=2026-12-21&to=2026-12-23", headers=trader).json()
+    assert answer["instrument_id"] == put.instrument_id
+    assert [(i["trading_date"], i["kind"], i["currency"], i["data_source"]) for i in answer["items"]] == [
+        ("2026-12-21", "DAILY", "INR", "SYNTHETIC"),
+        ("2026-12-22", "DAILY", "INR", "SYNTHETIC"),
+    ]  # fmt: skip
+    assert answer["items"][0]["settled_at"] == "2026-12-21T10:00:00Z"
+    assert D(answer["items"][0]["price"]) > 0 and answer["items"][0]["underlying_price"] is None
+    for query, status in (("from=2026-12-23&to=2026-12-21", 422), ("from=2025-01-01&to=2026-12-21", 422), ("from=2026-12-21", 422)):  # fmt: skip
+        assert client.get(f"{path}?{query}", headers=trader).status_code == status
+    assert client.get(f"{path}?from=2026-12-21&to=2026-12-23").status_code == 401
+    unknown = "/v1/markets/instruments/ins_00000000000000000000000000/settlement-prices"
+    assert client.get(f"{unknown}?from=2026-12-21&to=2026-12-23", headers=trader).status_code == 404
