@@ -22,6 +22,7 @@ env:
   NODE_VERSION: "22"
   PNPM_VERSION: "10.28.0"
   PYTHON_VERSION: "3.12"
+  FLUTTER_VERSION: "3.50.4" # the same as in mobile.yml
 
 jobs:
   contracts:
@@ -109,12 +110,58 @@ jobs:
           path: test-results/
           retention-days: 30
 
-  acceptance:
-    name: Acceptance evidence
-    # What this build proves, linked to the requirement tracker (tools/evidence, ADR 0011).
-    # Fails when a linked test fails or is skipped, or when docs/tracker says more than the
-    # tests prove. The web tests are read from their JUnit results; WP-18 adds the mobile
-    # ones here with `--junit`.
+  phone:
+    name: Phone tests
+    # The tests of the Android and iPhone app, recorded for the evidence report. The app's own
+    # workflow (mobile.yml) checks format and builds it, and only when the app changes; the
+    # tracker needs the results of every build.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: uv sync --all-packages --frozen
+      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/openapi-generator
+      - run: uv run python packages/contracts/scripts/generate.py dart
+      - name: Run every phone test and record one result per test
+        run: |
+          make -C apps/mobile brand
+          mkdir -p .evidence
+          cd apps/mobile
+          flutter test --machine > ../../.evidence/mobile.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-test-results-${{ github.sha }}
+          path: .evidence/mobile.json
+          include-hidden-files: true
+          retention-days: 90
+
+  acceptance-tests:
+    name: Acceptance tests
+    # Every Python and web test, with one record per test. The report on them and on the phone
+    # tests is the next job, so that the two run side by side.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -142,9 +189,42 @@ jobs:
         run: uv run pytest -q --evidence-out .evidence/pytest.json
       - name: Run every web test and record one result per test
         run: pnpm --filter @aadhi/web run test --reporter=default --reporter=junit --outputFile.junit=../../.evidence/web.xml
-      - name: Report what this build proves and refuse false claims
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: uv run python -m aadhi_evidence report --strict --junit web=.evidence/web.xml
+        with:
+          name: test-records-${{ github.sha }}
+          path: .evidence/
+          include-hidden-files: true
+          retention-days: 90
+
+  acceptance:
+    name: Acceptance evidence
+    # What this build proves, linked to the requirement tracker (tools/evidence, ADR 0011).
+    # Fails when a linked test fails or is skipped, when a test run left no results, or when
+    # docs/tracker says more than the tests prove.
+    needs: [acceptance-tests, phone]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync --all-packages --frozen
+      - run: uv run python packages/contracts/scripts/generate.py python
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-records-${{ github.sha }}
+          path: .evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: phone-test-results-${{ github.sha }}
+          path: .evidence
+      - name: Report what this build proves and refuse false claims
+        run: uv run python -m aadhi_evidence report --strict --junit web=.evidence/web.xml --flutter mobile=.evidence/mobile.json
       - name: Show the report on the run page
         if: always()
         run: test -f .evidence/evidence.md && cat .evidence/evidence.md >> "$GITHUB_STEP_SUMMARY"

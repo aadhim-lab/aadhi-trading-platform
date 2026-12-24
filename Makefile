@@ -57,13 +57,19 @@ acceptance: ## Acceptance tests only (tests/acceptance, one folder per group)
 decisions: ## List the decision records
 	@head -qn 1 docs/adr/[0-9]*.md
 
-evidence: ## Run every Python and web test and report what this build proves (written to .evidence/)
+# The results of the web tests, and of the phone tests when they were run.
+CLIENT_RESULTS = --junit web=.evidence/web.xml $(if $(shell command -v flutter),--flutter mobile=.evidence/mobile.json)
+
+evidence: ## Run every Python, web and phone test and report what this build proves (written to .evidence/)
 	$(UV) run pytest -q --evidence-out .evidence/pytest.json
 	pnpm --filter @aadhi/web run test --reporter=default --reporter=junit --outputFile.junit=../../.evidence/web.xml
-	$(UV) run python -m aadhi_evidence report --strict --junit web=.evidence/web.xml
+	@if command -v flutter >/dev/null; then cd apps/mobile && flutter test --machine > ../../.evidence/mobile.json; \
+	else rm -f .evidence/mobile.json; echo "Flutter is not installed: the phone tests are left out of the evidence"; fi
+	$(UV) run python -m aadhi_evidence report $(if $(shell command -v flutter),--strict) $(CLIENT_RESULTS)
 
 tracker-sync: evidence ## Set the status and evidence columns of docs/tracker from the tests
-	$(UV) run python -m aadhi_evidence sync --junit web=.evidence/web.xml
+	@command -v flutter >/dev/null || { echo "Install Flutter first: without the phone tests the tracker would lose what they prove"; exit 1; }
+	$(UV) run python -m aadhi_evidence sync $(CLIENT_RESULTS)
 
 check: contracts-check lint typecheck test ## Everything CI runs except Dart
 

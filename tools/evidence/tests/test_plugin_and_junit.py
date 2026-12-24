@@ -191,3 +191,62 @@ def test_report_command_writes_the_bundle_and_strict_mode_fails_on_problems(tmp_
     (out / "evidence.json").write_text(json.dumps(body), encoding="utf-8")
     assert main(["verify", str(out / "evidence.json")]) == 1
     assert main(["sync", "--records", str(source)]) == 1, "never sync from a run with failures"
+
+
+def flutter_events(*tests: tuple[str, dict[str, object]], end: bool = True) -> str:
+    """What ``flutter test --machine`` prints, with a line of its own that is not an event."""
+    events: list[dict[str, object]] = [
+        {"type": "suite", "suite": {"id": 0, "path": "/app/test/session_test.dart"}},
+        {"type": "testStart", "test": {"id": 1, "name": "loading session_test.dart", "suiteID": 0}},
+        {"type": "testDone", "testID": 1, "result": "success", "hidden": True, "skipped": False},
+    ]
+    for number, (name, outcome) in enumerate(tests, start=2):
+        events.append({"type": "testStart", "test": {"id": number, "name": name, "suiteID": 0}})
+        if "error" in outcome:
+            events.append({"type": "error", "testID": number, "error": outcome["error"]})
+        if outcome.get("result"):
+            done = {"type": "testDone", "testID": number, "hidden": False, "skipped": False}
+            events.append({**done, "result": outcome["result"], **outcome})
+    if end:
+        events.append({"type": "done", "success": True})
+    return "Resolving dependencies...\n" + "\n".join(json.dumps(e) for e in events)
+
+
+def test_phone_results_are_read_from_the_flutter_events(tmp_path: Path) -> None:
+    path = tmp_path / "mobile.json"
+    ok = {"result": "success"}
+    path.write_text(
+        flutter_events(
+            ("V3-04.13: a stored session is sent as a bearer token", ok),
+            ("V3-04.11 app lock asks again after a while", {"result": "failure", "error": "boom"}),
+            ("V3-04.02 and V3-07.04: a chart", {"result": "success", "skipped": True}),
+            ("V3-04.09: it hangs", {}),
+            ("formats a date", ok),
+        ),
+        encoding="utf-8",
+    )
+    build = records.Build("0" * 40, False, "main", "")
+    found = junit.read_flutter(path, "mobile", tracker.load(), build)
+    assert [(r.requirements, r.actual) for r in found] == [
+        (("V3-04.13",), records.PASSED),
+        (("V3-04.11",), records.FAILED),
+        (("V3-04.02", "V3-07.04"), records.SKIPPED),
+        (("V3-04.09",), records.FAILED),
+        ((), records.PASSED),
+    ]
+    assert found[0].test.startswith("mobile:session_test.dart::") and found[1].detail == "boom"
+    assert all(r.verify() and not r.acceptance for r in found)
+
+
+def test_a_phone_run_that_broke_off_or_names_an_unknown_id_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "mobile.json"
+    build = records.Build("0" * 40, False, "main", "")
+    ok = {"result": "success"}
+    for events in (
+        flutter_events(("V3-04.13: a stored session", ok), end=False),
+        flutter_events(("V3-99.99: no such requirement", ok)),
+        "",
+    ):
+        path.write_text(events, encoding="utf-8")
+        with pytest.raises(junit.JUnitError):
+            junit.read_flutter(path, "mobile", tracker.load(), build)

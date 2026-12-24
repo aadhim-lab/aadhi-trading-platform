@@ -44,14 +44,16 @@ async def test_returns_follow_their_formulas_and_starting_cash_is_not_profit(
     half = str(Decimal(bought["filled_quantity"]) / 2)
     sold = await platform.call("submitOrder", who, json=await ws.order(side="SELL", quantity=half))
     assert (bought["state"], sold["state"]) == ("FILLED", "FILLED"), sold
-    after = await portfolio()
+    with platform.market_standing_still():  # the total and the position at the same price
+        after = await portfolio()
+        held = await platform.call("listPositions", who, account_id=ws.account)
     fills = bought["fills"] + sold["fills"]
     cost = {
         side: sum(Decimal(f["quantity"]) * money(f["price"]) for f in fills if f["side"] == side)
         for side in ("BUY", "SELL")
     }
     fees = sum(Decimal(f["fees"]["total"]) for f in fills)
-    [position] = (await platform.call("listPositions", who, account_id=ws.account))["items"]
+    [position] = held["items"]
     left = Decimal(position["quantity"])
     assert left == Decimal(half)
     entry = cost["BUY"] / Decimal(bought["filled_quantity"])
