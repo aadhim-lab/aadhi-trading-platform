@@ -107,6 +107,26 @@ paths:
         - { name: statement_reconciliation_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
       responses:
         '200': { description: The comparison., content: { application/json: { schema: { $ref: '#/components/schemas/StatementReconciliation' } } } }
+  /v1/accounts/{account_id}/external-activity:
+    get:
+      operationId: listExternalActivity
+      summary: Trades, cash movements and holding changes that a venue statement shows and the platform did not make, newest first.
+      description: >-
+        Found when a statement is compared with the books. A trade is external when the statement
+        lists an execution the books do not have. A deposit, withdrawal or holding change is
+        reported only when every trade agrees, so that the difference cannot come from trading.
+        Each item opens a reconciliation case and is announced as `reconcile.exception/v1`. The
+        ledger does not book external activity: the item stays OPEN until a later statement shows
+        that the books and the venue agree on it.
+      x-phase: beta
+      x-req: [V3-12.02]
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/ExternalActivityStatus' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: External activity., content: { application/json: { schema: { $ref: '#/components/schemas/ExternalActivityPage' } } } }
   /v1/reports:
     get:
       operationId: listReports
@@ -287,7 +307,10 @@ components:
       enum: [FILL, IMPORTED_TRADE, FEE, TAX, DEPOSIT, WITHDRAWAL, ADJUSTMENT, CORRECTION]
     ReconciliationStatus:
       type: string
-      description: NOT_APPLICABLE when there is no venue statement to reconcile against, as for imported files and paper trading.
+      description: >-
+        NOT_APPLICABLE when no venue statement has been compared with the books. RECONCILED when
+        the newest statement agreed and no case is open. EXCEPTION when a case is open or the
+        newest statement differed.
       enum: [RECONCILED, PENDING, EXCEPTION, NOT_APPLICABLE]
     ReconciliationCaseKind:
       type: string
@@ -551,6 +574,7 @@ components:
         ledger_trades: { type: integer, description: Trades of the period in the books for this venue. }
         matched_trades: { type: integer, description: 'Executions found on both sides, whether or not every field agrees.' }
         breaks: { type: array, items: { $ref: '#/components/schemas/StatementBreak' } }
+        external_activity_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: 'Activity outside the platform that this comparison found, new or already known.' }
         reconciled_at: { $ref: '#/components/schemas/Timestamp' }
         simulated: { type: boolean }
     StatementReconciliationPage:
@@ -558,6 +582,43 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/StatementReconciliation' } }
+        next_cursor: { type: string, nullable: true }
+    ExternalActivityKind:
+      type: string
+      enum: [TRADE, DEPOSIT, WITHDRAWAL, HOLDING_CHANGE]
+    ExternalActivityStatus:
+      type: string
+      enum: [OPEN, RESOLVED]
+    ExternalActivity:
+      type: object
+      description: Something a venue statement shows that the platform did not do.
+      x-carries-results: true
+      required: [external_activity_id, account_id, kind, venue, status, statement_reconciliation_id, case_id, as_of, detected_at, detail, simulated]
+      properties:
+        external_activity_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        kind: { $ref: '#/components/schemas/ExternalActivityKind' }
+        venue: { type: string }
+        status: { $ref: '#/components/schemas/ExternalActivityStatus' }
+        statement_reconciliation_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: The comparison that first found it. }
+        case_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: The reconciliation case opened for it. }
+        instrument_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        venue_execution_id: { type: string, nullable: true }
+        side: { allOf: [{ $ref: '#/components/schemas/Side' }], nullable: true }
+        quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'For a trade, the quantity executed. For a holding change, the statement holding less the books holding.' }
+        price: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        amount: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: The cash deposited or withdrawn. Never negative. }
+        occurred_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: 'When a trade was executed. Null for the other kinds: the statement does not give their time.' }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: The end of the statement period in which it was found. }
+        detected_at: { $ref: '#/components/schemas/Timestamp' }
+        resolved_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        detail: { type: string }
+        simulated: { type: boolean }
+    ExternalActivityPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ExternalActivity' } }
         next_cursor: { type: string, nullable: true }
     ReconciliationCase:
       type: object
@@ -568,6 +629,7 @@ components:
         kind: { $ref: '#/components/schemas/ReconciliationCaseKind' }
         status: { $ref: '#/components/schemas/ReconciliationCaseStatus' }
         source_event_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        external_activity_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: Set when the case was opened for activity outside the platform. }
         detail: { type: string }
         opened_at: { $ref: '#/components/schemas/Timestamp' }
     OrderReconciliation:

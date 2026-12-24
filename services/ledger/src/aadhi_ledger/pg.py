@@ -21,6 +21,7 @@ from aadhi_ledger.store import (
     AccountRecord,
     ActionRecord,
     BookingRef,
+    ExternalRecord,
     InboxRow,
     NoteRecord,
     NoteRevision,
@@ -533,6 +534,49 @@ class _PgTx:
             )
         ).fetchall()
         return [StatementRecord.model_validate(row["record"]) for row in rows]
+
+    async def resolve_case(self, case_id: str) -> None:
+        await self._c.execute(
+            "UPDATE ledger.reconciliation_cases SET status = 'RESOLVED', "
+            "record = jsonb_set(record, '{status}', '\"RESOLVED\"') "
+            "WHERE case_id = %s AND status = 'OPEN'",
+            [case_id],
+        )
+
+    async def external_by_key(self, account_id: str, key: str) -> ExternalRecord | None:
+        row = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.external_activity "
+                "WHERE account_id = %s AND activity_key = %s",
+                [account_id, key],
+            )
+        ).fetchone()
+        return ExternalRecord.model_validate(row["record"]) if row else None
+
+    async def put_external(self, record: ExternalRecord) -> None:
+        item = record.item
+        await self._c.execute(
+            "INSERT INTO ledger.external_activity (tenant_id, external_activity_id, account_id, "
+            "activity_key, status, record) VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (tenant_id, external_activity_id) DO UPDATE "
+            "SET status = EXCLUDED.status, record = EXCLUDED.record",
+            [self._t, item.external_activity_id, item.account_id, record.key,
+             item.status.value, Jsonb(record.model_dump(mode="json", by_alias=True))],
+        )  # fmt: skip
+
+    async def list_external(
+        self, account_id: str, *, status: str | None, before: str | None, limit: int | None
+    ) -> list[ExternalRecord]:
+        rows = await (
+            await self._c.execute(
+                "SELECT record FROM ledger.external_activity WHERE account_id = %s "
+                "AND (%s::text IS NULL OR status = %s) "
+                "AND (%s::text IS NULL OR external_activity_id < %s) "
+                "ORDER BY external_activity_id DESC LIMIT %s",
+                [account_id, status, status, before, before, limit],
+            )
+        ).fetchall()
+        return [ExternalRecord.model_validate(row["record"]) for row in rows]
 
     async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
         await self._c.execute(

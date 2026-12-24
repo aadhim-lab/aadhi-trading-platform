@@ -34,6 +34,7 @@ PREFIXES: dict[str, str] = {
     "watchlist": "wl", "price_alert": "pal", "corporate_action": "cact",
     "assistant_run": "run",
     "limit_breach": "lbr",
+    "external_activity": "xact",
 }  # fmt: skip
 
 _lock = threading.Lock()

@@ -22,7 +22,7 @@ from aadhi_sdk.money import to_wire
 
 from aadhi_ledger.store import TradeRecord
 
-__all__ = ["Books", "Comparison", "compare", "execution_id"]
+__all__ = ["Books", "Comparison", "Outside", "compare", "execution_id", "outside"]
 
 _ZERO: Final = Decimal(0)
 
@@ -227,3 +227,82 @@ def compare(statement: models.VenueStatement, books: Books) -> Comparison:
                 )  # fmt: skip
 
     return Comparison(breaks, compared, matched)
+
+
+# -- activity outside the platform ------------------------------------------------------
+
+_TRADE_BREAKS: Final = frozenset(
+    {"TRADE_NOT_IN_LEDGER", "TRADE_NOT_IN_STATEMENT", "TRADE_DIFFERS", "DUPLICATE_IN_STATEMENT"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Outside:
+    """Something the statement shows that the platform did not do."""
+
+    key: str
+    """The same for the same activity in every statement that shows it."""
+    kind: str  # TRADE, DEPOSIT, WITHDRAWAL or HOLDING_CHANGE
+    case_kind: str
+    detail: str
+    instrument_id: str | None = None
+    venue_execution_id: str | None = None
+    side: models.Side | None = None
+    quantity: Decimal | None = None
+    price: models.Money | None = None
+    amount: models.Money | None = None
+    occurred_at: datetime | None = None
+
+
+def outside(statement: models.VenueStatement, breaks: Sequence[Mapping[str, Any]]) -> list[Outside]:
+    """The differences that can only be activity outside the platform.
+
+    An execution the books do not have is a trade made elsewhere. A cash or holding
+    difference is called a deposit, a withdrawal or a holding change only when every trade
+    agrees: otherwise it may simply follow from the trade differences, and it stays an
+    ordinary break."""
+    rows = {row.venue_execution_id: row for row in reversed(statement.trades)}
+    found: list[Outside] = []
+    trades_agree = not any(b["kind"] in _TRADE_BREAKS for b in breaks)
+    end = statement.period_end.isoformat()
+    for b in breaks:
+        if b["kind"] == "TRADE_NOT_IN_LEDGER":
+            row = rows[b["venue_execution_id"]]
+            found.append(
+                Outside(
+                    key=f"TRADE|{statement.venue}|{row.venue_execution_id}", kind="TRADE",
+                    case_kind="UNKNOWN_FILL",
+                    detail=f"The statement of {statement.venue} lists execution "
+                    f"{row.venue_execution_id}, which the platform did not make or record.",
+                    instrument_id=row.instrument_id, venue_execution_id=row.venue_execution_id,
+                    side=row.side, quantity=row.quantity, price=row.price,
+                    occurred_at=row.executed_at,
+                )
+            )  # fmt: skip
+        elif b["kind"] == "CASH_DIFFERS" and trades_agree:
+            change = Decimal(b["statement"]) - Decimal(b["ledger"])
+            kind = "DEPOSIT" if change > 0 else "WITHDRAWAL"
+            currency = b["field"]
+            found.append(
+                Outside(
+                    key=f"{kind}|{statement.venue}|{currency}|{end}|{_text(abs(change))}",
+                    kind=kind, case_kind="CASH_MISMATCH",
+                    detail=f"Every trade agrees, yet the statement shows {_text(abs(change))} "
+                    f"{currency} {'more' if change > 0 else 'less'} cash than the books: "
+                    f"money was {'paid in' if change > 0 else 'taken out'} outside the platform.",
+                    amount=models.Money(amount=abs(change), currency=currency),
+                )
+            )  # fmt: skip
+        elif b["kind"] == "POSITION_DIFFERS" and trades_agree:
+            change = Decimal(b["statement"]) - Decimal(b["ledger"])
+            found.append(
+                Outside(
+                    key=f"HOLDING_CHANGE|{statement.venue}|{b['instrument_id']}|{end}|{_text(change)}",
+                    kind="HOLDING_CHANGE", case_kind="POSITION_MISMATCH",
+                    detail=f"Every trade agrees, yet the statement holds {_text(abs(change))} "
+                    f"{'more' if change > 0 else 'fewer'} than the books: the holding changed "
+                    "outside the platform, for example by a transfer.",
+                    instrument_id=b["instrument_id"], quantity=change,
+                )
+            )  # fmt: skip
+    return found

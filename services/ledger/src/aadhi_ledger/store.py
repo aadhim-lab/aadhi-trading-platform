@@ -32,6 +32,7 @@ from pydantic import BaseModel
 __all__ = [
     "AccountRecord",
     "BookingRef",
+    "ExternalRecord",
     "InboxRow",
     "LedgerStore",
     "LotRecord",
@@ -227,6 +228,13 @@ class StatementRecord(BaseModel):
     statement: dict[str, Any]
 
 
+class ExternalRecord(BaseModel):
+    """Activity outside the platform, with the key that recognises it in a later statement."""
+
+    item: models.ExternalActivity
+    key: str
+
+
 @dataclass(frozen=True, slots=True)
 class BookingRef:
     posting_group_id: str
@@ -355,6 +363,19 @@ class Tx(Protocol):
         ...
 
 
+    async def resolve_case(self, case_id: str) -> None: ...
+    async def external_by_key(self, account_id: str, key: str) -> ExternalRecord | None: ...
+    async def put_external(self, record: ExternalRecord) -> None:
+        """Insert the item, or replace it when its status changes."""
+        ...
+
+    async def list_external(
+        self, account_id: str, *, status: str | None, before: str | None, limit: int | None
+    ) -> list[ExternalRecord]:
+        """Newest first."""
+        ...
+
+
 class LedgerStore(Protocol):
     def transaction(self, tenant_id: str) -> AbstractAsyncContextManager[Tx]: ...
     async def ready(self) -> bool: ...
@@ -381,6 +402,7 @@ class _Tenant:
     reconciliations: list[models.OrderReconciliation] = field(default_factory=list)
     note_revisions: list[NoteRevision] = field(default_factory=list)
     statements: list[StatementRecord] = field(default_factory=list)
+    external: dict[str, ExternalRecord] = field(default_factory=dict)
 
 
 class _MemoryTx:
@@ -626,6 +648,39 @@ class _MemoryTx:
         return sorted(chosen, key=lambda s: s.result.statement_reconciliation_id, reverse=True)[
             :limit
         ]
+
+    async def resolve_case(self, case_id: str) -> None:
+        self._d.cases = [
+            c.model_copy(update={"status": models.ReconciliationCaseStatus.RESOLVED})
+            if c.case_id == case_id
+            else c
+            for c in self._d.cases
+        ]
+
+    async def external_by_key(self, account_id: str, key: str) -> ExternalRecord | None:
+        return next(
+            (
+                r
+                for r in self._d.external.values()
+                if r.item.account_id == account_id and r.key == key
+            ),
+            None,
+        )
+
+    async def put_external(self, record: ExternalRecord) -> None:
+        self._d.external[record.item.external_activity_id] = record
+
+    async def list_external(
+        self, account_id: str, *, status: str | None, before: str | None, limit: int | None
+    ) -> list[ExternalRecord]:
+        chosen = [
+            r
+            for r in self._d.external.values()
+            if r.item.account_id == account_id
+            and (status is None or r.item.status.value == status)
+            and (before is None or r.item.external_activity_id < before)
+        ]
+        return sorted(chosen, key=lambda r: r.item.external_activity_id, reverse=True)[:limit]
 
     async def add_reconciliation(self, result: models.OrderReconciliation) -> None:
         self._d.reconciliations.append(result)
