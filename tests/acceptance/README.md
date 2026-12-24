@@ -57,6 +57,12 @@ script error and every script the content policy blocked, and should end empty. 
 order worker and the price alerts run by themselves, as on the server. It needs `pnpm install`
 and Chrome or Chromium (`AADHI_CHROME` names one that is not on the path).
 
+## The load test
+
+`tools/load/load_test.py` measures a running platform from outside (ADR 0043).
+`test_load_program.py` here only shows that the program works, small and short. It claims no
+scenario: AT-10.01 needs the run on the beta server.
+
 ## The phone app beside it
 
 The `phone` fixture (`_phone.py`) starts the real Flutter app on a screen of a phone's size,
