@@ -14,10 +14,20 @@ import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { copy } from "@/lib/copy";
 import { formatDateTime } from "@/lib/format";
-import { useAcknowledgeAlert, useAcknowledgeNotice, useAlertCount, useAlerts, usePriceNotices } from "@/lib/queries";
+import {
+  useAccountNotices,
+  useAccounts,
+  useAcknowledgeAccountNotice,
+  useAcknowledgeAlert,
+  useAcknowledgeNotice,
+  useAlertCount,
+  useAlerts,
+  usePriceNotices,
+} from "@/lib/queries";
 
 type Alert = Schemas["Alert"];
 type Notice = Schemas["PriceNotice"];
+type AccountNotice = Schemas["AccountNotice"];
 
 const SEVERITY: Record<Alert["severity"], { text: string; tone: Tone }> = {
   CRITICAL: { text: "Urgent", tone: "negative" },
@@ -57,7 +67,7 @@ export function AlertsScreen() {
   return (
     <>
       <PageHeader title={copy.alerts}>
-        <span>What needs a person: trading stopped, orders with an unknown outcome, refused orders and prices that were too old. Prices you asked to watch are here too.</span>
+        <span>What needs a person: a loss limit reached, trading stopped, orders with an unknown outcome, refused orders and prices that were too old. Prices you asked to watch are here too.</span>
       </PageHeader>
       <Card flush>
         <div className="border-b border-line p-4">
@@ -74,7 +84,7 @@ export function AlertsScreen() {
         ) : alerts.isError ? (
           <Failure error={alerts.error} onRetry={() => void alerts.refetch()} what="alerts" />
         ) : rows.length === 0 ? (
-          <Empty title={status === "OPEN" ? "Nothing needs you now" : "No alerts here"} />
+          <Empty title={status === "OPEN" ? "No open alerts about trading" : "No alerts about trading here"} />
         ) : (
           <ul aria-label={copy.alerts} className="divide-y divide-line">
             {rows.map((alert) => (
@@ -90,8 +100,78 @@ export function AlertsScreen() {
           </div>
         ) : null}
       </Card>
+      <AccountNoticesCard status={status} />
       <NoticesCard status={status} />
     </>
+  );
+}
+
+/** What needs attention about an account. The server words each one, so a kind that is new to this app still reads well. */
+function AccountNoticesCard({ status }: { status: Alert["status"] | "" }) {
+  const notices = useAccountNotices(status);
+  const accounts = useAccounts();
+  const rows = notices.data?.pages.flatMap((page) => page.items) ?? [];
+  if (!notices.isError && rows.length === 0) return null;
+  return (
+    <Card title="About your accounts" className="mt-4" flush>
+      {notices.isError ? (
+        <Failure error={notices.error} onRetry={() => void notices.refetch()} what="account notices" />
+      ) : (
+        <ul aria-label="Account notices" className="divide-y divide-line">
+          {rows.map((notice) => (
+            <AccountNoticeRow key={notice.notice_id} notice={notice} account={accounts.data?.find((item) => item.account_id === notice.account_id)?.name} />
+          ))}
+        </ul>
+      )}
+      {notices.hasNextPage ? (
+        <div className="flex justify-center border-t border-line p-3">
+          <Button size="sm" busy={notices.isFetchingNextPage} onClick={() => void notices.fetchNextPage()}>
+            Show more
+          </Button>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+function AccountNoticeRow({ notice, account }: { notice: AccountNotice; account: string | undefined }) {
+  const acknowledge = useAcknowledgeAccountNotice();
+  const { keyFor } = useIdempotencyKey();
+  const open = notice.status === "OPEN";
+  return (
+    <li className="space-y-2 p-4 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone={open ? "warning" : "neutral"}>{open ? "Still open" : "Closed"}</Badge>
+        <h3 className="font-semibold">{notice.title}</h3>
+        {notice.simulated ? <SimulatedBadge /> : null}
+      </div>
+      {account ? <p className="break-words text-fg-muted">{account}</p> : null}
+      <p className="break-words">{notice.detail}</p>
+      <p className="text-xs text-fg-muted">
+        <span className="num">{formatDateTime(notice.first_at)}</span>
+        {notice.acknowledged_at ? ". Seen " : ""}
+        {notice.acknowledged_at ? <span className="num">{formatDateTime(notice.acknowledged_at)}</span> : null}
+        {notice.acknowledged_at && open ? ". It stays here until it ends" : ""}
+        {notice.resolved_at ? ". Closed " : ""}
+        {notice.resolved_at ? <span className="num">{formatDateTime(notice.resolved_at)}</span> : null}
+      </p>
+      <FormError error={acknowledge.error} />
+      <div className="flex flex-wrap gap-2">
+        <Link href="/risk" className={buttonClass("secondary", "sm")}>
+          See the limits
+        </Link>
+        {open && !notice.acknowledged_at ? (
+          <Button
+            size="sm"
+            busy={acknowledge.isPending}
+            aria-label={`Mark as seen: ${notice.title}`}
+            onClick={() => acknowledge.mutate({ noticeId: notice.notice_id, key: keyFor(notice.notice_id) })}
+          >
+            Mark as seen
+          </Button>
+        ) : null}
+      </div>
+    </li>
   );
 }
 

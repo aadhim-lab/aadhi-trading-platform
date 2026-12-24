@@ -89,6 +89,7 @@ export interface FakeState {
   costReports: Record<string, S["TcaReport"][]>;
   alerts: S["Alert"][];
   notices: S["PriceNotice"][];
+  accountNotices: S["AccountNotice"][];
   notes: S["JournalNote"][];
   reconciliations: S["OrderReconciliation"][];
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
@@ -302,6 +303,7 @@ export function seed(): FakeState {
     costReports: {},
     alerts: [],
     notices: [],
+    accountNotices: [],
     notes: [],
     reconciliations: [],
     assistant: {
@@ -1072,6 +1074,21 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         if (!notice) return problem(404, "NOT_FOUND", "Notice not found");
         const seen: S["PriceNotice"] = { ...notice, status: "RESOLVED", acknowledged_at: T0 };
         state.notices[index] = seen;
+        return remember(seen, 200);
+      }
+      if (path === "/v1/account-notices" && method === "GET") {
+        const wanted = url.searchParams.get("status");
+        return json({
+          items: state.accountNotices.filter((item) => !wanted || item.status === wanted),
+          unacknowledged_count: state.accountNotices.filter((item) => item.status === "OPEN" && !item.acknowledged_at).length,
+        } satisfies S["AccountNoticePage"]);
+      }
+      if ((found = match(/^\/v1\/account-notices\/([^/]+)\/acknowledge$/)) && method === "POST") {
+        const index = state.accountNotices.findIndex((item) => item.notice_id === found![1]);
+        const notice = state.accountNotices[index];
+        if (!notice) return problem(404, "NOT_FOUND", "Notice not found");
+        const seen: S["AccountNotice"] = { ...notice, acknowledged_at: T0 };
+        state.accountNotices[index] = seen;
         return remember(seen, 200);
       }
       if (path === "/v1/alerts" && method === "GET") {

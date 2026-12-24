@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { AlertBell, AlertsScreen } from "@/features/alerts";
-import { createFakeApi, type FakeApi } from "../support/fake-api";
+import { IDS, createFakeApi, type FakeApi } from "../support/fake-api";
 import { renderScreen } from "../support/render";
 
 const T0 = "2026-12-24T09:15:00Z";
@@ -63,6 +63,33 @@ describe("alerts (V3-06.13, V3-17.12)", () => {
     await user.click(list.getByRole("button", { name: "Mark as seen: BTCINR is above 9000000 INR" }));
     await waitFor(() => expect(screen.queryByText("BTCINR is above 9000000 INR")).not.toBeInTheDocument());
     expect(await screen.findByRole("link", { name: "Alerts, 2 not seen yet" })).toBeInTheDocument();
+  });
+
+  it("keeps a reached loss limit open after it is seen, whatever its kind, and takes it off the bell's number (V3-06.10)", async () => {
+    const user = userEvent.setup();
+    const api = withAlerts();
+    const notice = { account_id: IDS.paper, status: "OPEN" as const, first_at: T0, simulated: true };
+    api.state.accountNotices = [
+      { ...notice, notice_id: "ntc_1", kind: "MAX_DAILY_LOSS", title: "An account reached its daily loss limit", detail: "The loss today was 26000 INR and the limit is 25000 INR." },
+      { ...notice, notice_id: "ntc_2", kind: "SOMETHING_NEW", title: "An account needs a look", detail: "A kind this app does not know." },
+    ];
+    renderScreen(
+      <>
+        <AlertBell />
+        <AlertsScreen />
+      </>,
+      api,
+    );
+    expect(await screen.findByRole("link", { name: "Alerts, 4 not seen yet" })).toBeInTheDocument();
+    const list = within(await screen.findByRole("list", { name: "Account notices" }));
+    expect(list.getByText("The loss today was 26000 INR and the limit is 25000 INR.")).toBeInTheDocument();
+    expect(list.getByText("An account needs a look")).toBeInTheDocument();
+    expect(list.getAllByText("Simulated")).toHaveLength(2);
+    await user.click(list.getByRole("button", { name: "Mark as seen: An account reached its daily loss limit" }));
+    expect(await screen.findByRole("link", { name: "Alerts, 3 not seen yet" })).toBeInTheDocument();
+    expect(list.getByText(/It stays here until it ends/)).toBeInTheDocument();
+    expect(list.getAllByText("Still open")).toHaveLength(2);
+    expect(list.queryByRole("button", { name: "Mark as seen: An account reached its daily loss limit" })).not.toBeInTheDocument();
   });
 
   it("keeps an unknown order open after it is seen, and closes a refusal", async () => {
