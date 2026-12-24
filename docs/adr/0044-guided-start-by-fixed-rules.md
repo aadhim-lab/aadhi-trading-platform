@@ -22,6 +22,10 @@ nothing if nothing clears the gate).
   the stop of every candidate (it limits one position) and half is the mandate's limit on
   closed losses (after it the bot can buy no more). Together they aim at the accepted loss.
   The answer says that this is an aim and not a guarantee.
+  The mandate's capital is the amount; the bot's own budget is the amount divided by 1.05,
+  because risk counts a market order at the worst price its collar allows (5 percent unless
+  the account's policy says otherwise) and a buy of the whole budget must still fit. An
+  amount so small that the loss limit rounds to zero is refused.
 - **A fixed list of candidates.** One named instrument per market on the simulated venue
   (BTC/INR for crypto spot, the broad market ETF for shares) and three templates that sell
   at a stop (trend, breakout, mean reversion). Each candidate is its template with only the

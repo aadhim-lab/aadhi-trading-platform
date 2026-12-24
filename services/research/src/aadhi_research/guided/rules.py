@@ -35,6 +35,10 @@ LOOKBACK_DAYS: Final = 1095
 FOLDS: Final = 5
 PERMISSION_DAYS: Final = 30
 _HALF: Final = Decimal(2)
+RISK_COLLAR_PCT: Final = Decimal(5)
+"""Risk counts a market order at the worst price its collar allows, and 5 percent is the
+collar of a policy that sets none. The bot's own budget is the amount less that margin, so a
+buy of the whole budget still fits inside a mandate for the amount."""
 
 G = models.GuidedMarket
 
@@ -82,14 +86,18 @@ def limits(amount: models.Money, max_loss_pct: Decimal) -> models.GuidedStartLim
     possible = quantize_to_step(amount.amount * max_loss_pct / 100, step, Rounding.DOWN)
     loss_limit = quantize_to_step(possible / _HALF, step, Rounding.DOWN)
     stop = max_loss_pct / _HALF
+    budget = quantize_to_step(amount.amount * 100 / (100 + RISK_COLLAR_PCT), step, Rounding.DOWN)
     return models.GuidedStartLimits(
         capital=amount,
+        bot_capital=models.Money(amount=budget, currency=amount.currency),
         possible_loss=models.Money(amount=possible, currency=amount.currency),
         loss_limit=models.Money(amount=loss_limit, currency=amount.currency),
         stop_loss_pct=stop,
         permission_days=PERMISSION_DAYS,
         statement=(
             f"The bot can use at most {amount.amount} {amount.currency} and cannot spend more. "
+            f"It sizes its orders with {budget} {amount.currency}; the rest is a margin, because "
+            "the risk check counts an order at the worst price it allows. "
             f"Each position is sold when its price is {stop.normalize():f}% below what it cost. "
             f"Once closed trades have lost {loss_limit} {amount.currency} the bot can buy no more. "
             f"Together they aim at a loss of at most {possible} {amount.currency}. That is an aim, "

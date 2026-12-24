@@ -73,6 +73,7 @@ function plan(over: Partial<Schemas["GuidedStartPlan"]> = {}): Schemas["GuidedSt
     request: { amount: inr("10000"), max_loss_pct: "10" },
     limits: {
       capital: inr("10000"),
+      bot_capital: inr("9523.80"),
       possible_loss: inr("1000.00"),
       loss_limit: inr("500.00"),
       stop_loss_pct: "5",
@@ -190,7 +191,7 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     await user.click(screen.getByLabelText(/I understand this is practice with rules that did not pass/));
     await user.click(start);
     await waitFor(() => expect(api.state.bots[0]?.state).toBe("RUNNING"));
-    expect(api.state.bots[0]).toMatchObject({ name: "Practice: Breakout on SIMINDEXETF", strategy_version_id: "stv_g2", schedule: { kind: "MARKET_HOURS" }, parameters: { capital: inr("10000") } });
+    expect(api.state.bots[0]).toMatchObject({ name: "Practice: Breakout on SIMINDEXETF", strategy_version_id: "stv_g2", schedule: { kind: "MARKET_HOURS" }, parameters: { capital: inr("9523.80") } });
     expect(api.requests.find((item) => item.path.endsWith("/decision"))!.body).toMatchObject({ decision: "APPROVE", note: "Practice run: these rules did not pass the research gate." });
   });
 
@@ -250,6 +251,25 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     await waitFor(() => expect(api.state.bots[0]?.state).toBe("RUNNING"));
     expect(api.state.mandates).toHaveLength(1);
     expect(api.state.mandates[0]!.status).toBe("APPROVED");
+  });
+
+  it("keeps the form and the way to carry on when the start and the reload after it both lose the connection", async () => {
+    const user = userEvent.setup();
+    const api = world(suggestedPlan());
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await user.click(await screen.findByLabelText(/I have read the rules and the evidence/));
+    api.failNext("POST", "/v1/bots", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    api.failNext("GET", "/v1/strategies/stg_g1", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    api.failNext("GET", "/v1/strategy-versions/stv_g1", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    await user.click(screen.getByRole("button", { name: "Start the bot" }));
+    expect(await screen.findByText(/Steps already done are kept/)).toBeInTheDocument();
+    await waitFor(() => expect(api.requests.filter((item) => item.method === "GET" && item.path === "/v1/strategies/stg_g1").length).toBeGreaterThan(1));
+    expect(screen.queryByText(/Nothing has been started/)).not.toBeInTheDocument();
+    expect(screen.getByText("Evidence Card")).toBeInTheDocument();
+    expect(api.state.mandates).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Start the bot" }));
+    await waitFor(() => expect(api.state.bots[0]?.state).toBe("RUNNING"));
+    expect(api.state.mandates).toHaveLength(1);
   });
 
   it("says when the bot was created but could not be started", async () => {

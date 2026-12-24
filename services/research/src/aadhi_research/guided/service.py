@@ -109,6 +109,12 @@ class GuidedStartService:
             return await self.get(principal, existing), False
         self._check(body)
         limits = rules.limits(body.amount, body.max_loss_pct)
+        if limits.loss_limit.amount <= 0 or limits.bot_capital.amount <= 0:
+            # Risk refuses a permission whose loss limit is zero, so nothing could be started.
+            raise ApiError.validation(
+                "The amount is too small for this loss: the loss limit would be zero. "
+                "Enter a larger amount or accept a larger loss."
+            )
         candidates: list[models.GuidedStartCandidate] = []
         for market in rules.MARKETS:
             if body.market is not None and body.market is not market.market:

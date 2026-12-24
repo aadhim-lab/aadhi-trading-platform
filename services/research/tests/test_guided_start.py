@@ -132,7 +132,8 @@ def test_the_accepted_loss_becomes_money_and_two_limits_that_each_take_half() ->
     assert limits.possible_loss.amount == D("1000.00")
     assert limits.loss_limit.amount == D("500.00") and limits.stop_loss_pct == D(5)
     assert limits.capital.amount == D("10000")
-    assert "not a guarantee" in limits.statement
+    assert limits.bot_capital.amount == D("9523.80")
+    assert "not a guarantee" in limits.statement and "9523.80" in limits.statement
 
 
 @given(
@@ -146,6 +147,16 @@ def test_limits_never_exceed_what_the_person_accepts(amount: Decimal, pct: Decim
     assert limits.loss_limit.amount * 2 <= limits.possible_loss.amount
     assert limits.loss_limit.amount <= amount and limits.stop_loss_pct * 2 == pct
     assert limits.possible_loss.amount == limits.possible_loss.amount.quantize(D("0.01"))
+    # A buy of the bot's whole budget, counted 5% above the price, still fits the permission.
+    assert limits.bot_capital.amount * D("1.05") <= amount
+    assert limits.bot_capital.amount > amount * D("0.95") - D("0.01")
+
+
+def test_an_amount_too_small_for_a_loss_limit_is_refused_in_plain_words(guided: Guided) -> None:
+    """Risk refuses a permission whose loss limit is zero, so the plan is not made at all."""
+    refused = guided.post(amount="0.50", loss="2")
+    assert refused.status_code == 422 and refused.json()["code"] == "VALIDATION_FAILED"
+    assert "too small" in refused.text
 
 
 def test_a_candidate_is_its_template_with_only_the_stop_changed() -> None:

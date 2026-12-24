@@ -63,6 +63,7 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     )  # fmt: skip
     assert accepted["limits"]["possible_loss"] == {"amount": "2000.00", "currency": "INR"}
     assert accepted["limits"]["loss_limit"] == {"amount": "1000.00", "currency": "INR"}
+    assert accepted["limits"]["bot_capital"] == {"amount": "19047.61", "currency": "INR"}
     plan = await finished(p, person, accepted)
     assert plan["status"] == "DONE" and plan["simulated"] is True, plan
     assert plan["candidates_tried"] == 6 and len(plan["candidates"]) == 6
@@ -103,7 +104,7 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
         "createBot", person,
         json={"name": "Practice: guided", "account_id": account, "strategy_version_id": version,
               "mandate_id": mandate["mandate_id"], "instrument_ids": [chosen["instrument_id"]],
-              "schedule": {"kind": "CONTINUOUS"}, "parameters": {"capital": plan["limits"]["capital"]}},
+              "schedule": {"kind": "CONTINUOUS"}, "parameters": {"capital": plan["limits"]["bot_capital"]}},
     )  # fmt: skip
     refused = await p.ask("controlBot", person, bot_id=bot["bot_id"], action="start")
     assert refused.status_code in {409, 422}, refused.text
@@ -118,7 +119,7 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     assert review["status"] == "APPROVED" and review["independent"] is False
     started = await p.call("controlBot", person, bot_id=bot["bot_id"], action="start")
     assert started["state"] == "RUNNING" and started["simulated"] is True
-    assert started["capital"] == plan["limits"]["capital"]
+    assert started["capital"] == plan["limits"]["bot_capital"]
 
     # Days pass with nobody there. The bot decides on each closed candle and stays inside its money.
     for _ in range(3):
@@ -144,3 +145,70 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     assert (await p.call("getBot", person, bot_id=bot["bot_id"]))["state"] == "HALTED"
     after = (await p.call("listOrders", person, params={"account_id": account}))["items"]
     assert len(after) == len(orders)
+
+
+def buy_everything_at_once(budget: str) -> dict[str, Any]:
+    """Rules that put the whole budget into the first candle, as a template does on its signal."""
+    return {
+        "spec_version": 1, "kind": "DCA", "interval": "15m",
+        "params": {"amount": budget, "every_bars": 1, "max_buys": 1, "take_profit_pct": None},
+        "risk": {"stop_loss_pct": None, "take_profit_pct": None, "trailing_stop_pct": None},
+        "tunable": {},
+    }  # fmt: skip
+
+
+@pytest.mark.scenario("AT-17.16")
+@pytest.mark.req("V3-08.10", "V3-11.10")
+@pytest.mark.parametrize("budget, state", [("bot_capital", "FILLED"), ("capital", "RISK_REJECTED")])
+async def test_the_bots_budget_from_the_plan_lets_its_first_full_buy_pass_the_risk_check(
+    platform: Any, budget: str, state: str
+) -> None:
+    """Risk counts a market order at the worst price it allows. A bot that buys with the
+    budget the plan gives fits inside a permission for the amount; one given the whole
+    amount as its budget is refused, which is why the plan gives the smaller figure."""
+    p = platform
+    person, account = await newcomer(p)
+    accepted = await p.call(
+        "planGuidedStart", person,
+        json={"amount": {"amount": "20000", "currency": "INR"}, "max_loss_pct": "10", "market": "CRYPTO_SPOT"},
+    )  # fmt: skip
+    plan = await finished(p, person, accepted)
+    limits_, instrument = plan["limits"], plan["candidates"][0]["instrument_id"]
+    money = limits_[budget]
+    made = await p.call(
+        "createStrategy", person,
+        json={"name": "Whole budget at once", "kind": "DCA", "spec": buy_everything_at_once(money["amount"])},
+    )  # fmt: skip
+    version = await p.call(
+        "createStrategyVersion", person, strategy_id=made["strategy_id"],
+        json={"spec": buy_everything_at_once(money["amount"])},
+    )  # fmt: skip
+    await p.call(
+        "decideStrategyVersion", person, strategy_version_id=version["strategy_version_id"],
+        json={"spec_hash": version["spec_hash"], "decision": "APPROVE"},
+    )  # fmt: skip
+    mandate = await p.call(
+        "createMandate", person,
+        json={"account_id": account, "strategy_version_ids": [version["strategy_version_id"]],
+              "instrument_ids": [instrument], "mode": "PAPER",
+              "max_capital": limits_["capital"], "max_loss": limits_["loss_limit"],
+              "expires_at": (p.market_clock() + timedelta(days=limits_["permission_days"])).isoformat()},
+    )  # fmt: skip
+    await p.call("approveMandate", person, mandate_id=mandate["mandate_id"])
+    now = p.market_clock()
+    target = now.replace(hour=12, minute=0, second=1, microsecond=0)
+    p.advance(seconds=((target - now) % timedelta(days=1)).total_seconds())
+    bot = await p.call(
+        "createBot", person,
+        json={"name": "Whole budget", "account_id": account, "strategy_version_id": version["strategy_version_id"],
+              "mandate_id": mandate["mandate_id"], "instrument_ids": [instrument],
+              "schedule": {"kind": "CONTINUOUS"}, "parameters": {"capital": money}},
+    )  # fmt: skip
+    await p.call("controlBot", person, bot_id=bot["bot_id"], action="start")
+    for _ in range(2):
+        p.advance(minutes=15)
+        await worker.pump(p.apps["oms"].state.bots)
+        await p.deliver()
+    [order] = (await p.call("listOrders", person, params={"account_id": account}))["items"]
+    assert order["state"] == state and order["simulated"] is True, order
+    assert order["intent"]["mandate_id"] == mandate["mandate_id"]

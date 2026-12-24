@@ -1334,9 +1334,10 @@ components:
     GuidedStartLimits:
       type: object
       description: The limits the service derived from the amount and the accepted loss. The clients send them on unchanged; they never calculate them.
-      required: [capital, possible_loss, loss_limit, stop_loss_pct, permission_days, statement]
+      required: [capital, bot_capital, possible_loss, loss_limit, stop_loss_pct, permission_days, statement]
       properties:
-        capital: { allOf: [{ $ref: '#/components/schemas/Money' }], description: The capital of the bot and of its mandate. }
+        capital: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'The amount the person entered. The mandate''s max_capital: the most that may be in use.' }
+        bot_capital: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'What the bot sizes its orders with: the bot''s parameters.capital. Below the capital, because the risk check counts a market order at the worst price its price collar allows, and that must still fit inside the mandate.' }
         possible_loss: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'The accepted loss in money. What the limits aim at, not a guarantee.' }
         loss_limit: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'The mandate''s max_loss: once closed trades have lost this much the bot can buy no more. Half the accepted loss.' }
         stop_loss_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'The stop of every candidate. It limits one position, not the account. Half the accepted loss.' }

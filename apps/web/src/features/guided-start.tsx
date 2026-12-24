@@ -313,7 +313,8 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
     { query: strategy, what: "the evidence" },
     { query: policy, what: "the risk limits" },
   ];
-  const failed = needed.find((item) => item.query.isError);
+  // A later reload that fails keeps what was read: the form stays, with its message about steps already done.
+  const failed = needed.find((item) => item.query.isError && item.query.data === undefined);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -333,7 +334,8 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
       strategy_version_id: candidate.strategy_version_id,
       instrument_ids: [candidate.instrument_id],
       schedule: { kind: candidate.market === "SHARES" ? ("MARKET_HOURS" as const) : ("CONTINUOUS" as const), timezone: "Asia/Kolkata" },
-      parameters: { capital: plan.limits.capital },
+      // The bot's own budget, set by the service a little below the permission so that its first full buy passes the risk check.
+      parameters: { capital: plan.limits.bot_capital },
     };
     // The keys belong to this exact bot: after a lost connection the same steps are asked again and none is done twice.
     const whole = { plan: plan.guided_start_id, mandate, bot };
