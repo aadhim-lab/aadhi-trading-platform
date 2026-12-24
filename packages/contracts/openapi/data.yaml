@@ -45,7 +45,7 @@ paths:
     get:
       operationId: getCandles
       summary: Historical OHLCV candles.
-      description: "Prices as they traded, unless adjustment=SPLITS is asked for. Then every candle before a split or bonus issue is restated in today's shares (prices divided, volume multiplied, by the exact factor on the corporate action record) and the answer names the actions it was built on. Dividends are not applied. Nothing stored is changed by asking."
+      description: "Prices as they traded, unless adjustment=SPLITS is asked for. Then every candle before a split or bonus issue whose ex-date has been reached is restated in the shares that trade today (prices divided, volume multiplied, by the exact factor on the corporate action record) and the answer names the actions it was built on. Dividends are not applied. Nothing stored is changed by asking."
       x-phase: beta
       parameters:
         - { name: instrument_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }

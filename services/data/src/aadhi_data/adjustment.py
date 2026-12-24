@@ -5,7 +5,8 @@ same history exist, and the caller chooses:
 
 - **raw** (the default): prices as they traded on the day. This is what was always served
   and it is never rewritten, so earlier backtest results stay reproducible.
-- **split-adjusted**: every candle before an ex-date is restated in today's shares. Its
+- **split-adjusted**: every candle before an ex-date that has been reached is restated in
+  the shares that trade today. An action whose ex-date is still ahead is not applied. Its
   prices are divided by the share factor of the actions after it and its volume is
   multiplied by it, so the series has no jump that is only a change of unit.
 

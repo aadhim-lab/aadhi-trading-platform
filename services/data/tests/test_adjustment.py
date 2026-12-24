@@ -253,3 +253,42 @@ def test_the_quote_today_is_not_restated(world: dict[str, Any], trader: dict[str
         retail, master.profile(retail.instrument_id), now=world["clock"]()
     )
     assert generated is not None and D(quote["last"]) == generated.last
+
+
+def test_an_action_with_an_ex_date_still_ahead_is_not_applied_until_that_day(
+    clock: Any, verifier: Any, trader: dict[str, str]
+) -> None:
+    """Asked the day before the bonus issue of 2025, the adjusted view is in the shares of
+    that day: only the split of 2024 is applied, and the newest candle is the price as
+    traded. From the ex-date on, the bonus issue is applied too and the hash is another."""
+    master = load_seed()
+    retail = master.by_symbol("SIM", "SIMRETAIL")
+    assert retail is not None
+
+    def view(now: datetime, mode: str) -> dict[str, Any]:
+        moved = type(clock)(now)
+        app = create_app(
+            token_verifier=verifier, master=master, clock=moved,
+            feeds={models.DataSource.SYNTHETIC: SyntheticFeed(master, clock=moved)},
+        )  # fmt: skip
+        response = TestClient(app).get(
+            f"{URL}?instrument_id={retail.instrument_id}&interval=1d"
+            f"&from=2024-07-08T00:00:00Z&to=2025-09-20T00:00:00Z&limit=500{mode}",
+            headers=trader,
+        )
+        assert response.status_code == 200, response.text
+        return response.json()  # type: ignore[no-any-return]
+
+    eve = datetime(2025, 9, 12, 12, 0, tzinfo=UTC)
+    raw, adjusted = view(eve, ""), view(eve, "&adjustment=SPLITS")
+    schedule = sorted(load_schedule()[retail.instrument_id], key=lambda a: a.ex_date)
+    assert adjusted["adjusted_as_of"]["corporate_action_ids"] == [schedule[0].corporate_action_id]
+    assert adjusted["items"][-1] == raw["items"][-1], "it ends at the price that trades"
+    first_raw, first = raw["items"][0], adjusted["items"][0]
+    assert D(first["close"]) == (D(first_raw["close"]) / 2).quantize(D("0.0001"))
+
+    day = datetime(2025, 9, 15, 12, 0, tzinfo=UTC)
+    after = view(day, "&adjustment=SPLITS")
+    assert after["adjusted_as_of"]["corporate_action_ids"] == [a.corporate_action_id for a in schedule]  # fmt: skip
+    assert after["adjusted_as_of"]["hash"] != adjusted["adjusted_as_of"]["hash"]
+    assert view(day, "")["items"][: len(raw["items"])] == raw["items"], "raw is never rewritten"
