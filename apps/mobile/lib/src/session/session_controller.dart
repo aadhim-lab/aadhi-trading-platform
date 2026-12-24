@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/backend.dart';
 import '../api/live_feed.dart';
+import 'screen_counter.dart';
 import 'stores.dart';
 
 enum SessionStatus {
@@ -36,6 +37,7 @@ class SessionController extends ChangeNotifier {
     this.lockAfter = const Duration(minutes: 1),
   }) : _clock = clock ?? DateTime.now {
     live = LiveFeed(this, liveConnector);
+    screens = ScreenCounter(this);
   }
 
   final SessionStore _store;
@@ -45,6 +47,9 @@ class SessionController extends ChangeNotifier {
 
   /// Says when something changed on the server. Without a connector it stays silent.
   late final LiveFeed live;
+
+  /// Counts which screens are opened, for a person who allowed it.
+  late final ScreenCounter screens;
 
   /// Time in the background after which the app locks again.
   final Duration lockAfter;

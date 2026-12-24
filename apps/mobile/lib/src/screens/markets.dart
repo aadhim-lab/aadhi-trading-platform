@@ -273,6 +273,7 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
   @override
   void initState() {
     super.initState();
+    widget.session.screens.opened(api.ProductScreen.INSTRUMENT);
     _load();
   }
 

@@ -32,6 +32,7 @@ class _DecisionScreenState extends State<DecisionScreen> {
   @override
   void initState() {
     super.initState();
+    widget.session.screens.opened(api.ProductScreen.DECISION);
     _refresh();
   }
 

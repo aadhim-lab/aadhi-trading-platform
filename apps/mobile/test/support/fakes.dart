@@ -101,6 +101,13 @@ class FakePicker implements TradebookPicker {
 PickedTradebook tradebook({String name = 'tradebook-EQ.csv', String text = 'symbol,isin\nRELIANCE,INE002A01018\n'}) =>
     PickedTradebook(name: name, bytes: Uint8List.fromList(utf8.encode(text)));
 
+/// What the signed-in person answered about counting the screens they open.
+class Consent {
+  bool allowed = false;
+  int version = 1;
+  bool eventsFail = false;
+}
+
 /// A stand-in control service that behaves as the contract and the real service do:
 /// password, then a second factor, single-use refresh tokens, 401 for anything refused.
 class FakeServer {
@@ -116,6 +123,7 @@ class FakeServer {
   List<Map<String, dynamic>> priceNotices = [];
   List<Map<String, dynamic>> reconciliations = [reconciliationJson()];
   List<Map<String, dynamic>> notes = [];
+  final consent = Consent();
   Map<String, dynamic> portfolio = portfolioJson();
   List<Map<String, dynamic>> positions = [positionJson()];
 
@@ -377,6 +385,23 @@ class FakeServer {
       });
     }
     if (path.startsWith('/v1/journal/notes')) return authorised ? _journal(request, path, body) : _problem(401);
+    if (path == '/v1/me/product-analytics') {
+      if (!authorised) return _problem(401);
+      if (request.method == 'PUT') {
+        if (body['notice_version'] != consent.version) return _problem(409, code: 'CONFLICT');
+        consent.allowed = body['allowed'] as bool;
+      }
+      return _json(200, {
+        'allowed': consent.allowed,
+        'notice_version': consent.version,
+        'notice': 'Notice ${consent.version}',
+        'decided_at': null,
+      });
+    }
+    if (path == '/v1/product-events') {
+      if (!authorised) return _problem(401);
+      return consent.eventsFail ? _problem(500) : _json(200, {'counted': consent.allowed ? 1 : 0});
+    }
     if (path.startsWith('/v1/risk/') || path.startsWith('/v1/mandates')) {
       if (!authorised) return _problem(401);
       final posted = request.method == 'POST';

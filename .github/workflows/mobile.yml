@@ -63,6 +63,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          # Without this every run downloads every build library, and Maven Central then
+          # answers "too many requests". This file is in the key because it names Flutter's version.
+          cache: gradle
+          cache-dependency-path: |
+            apps/mobile/android/**/*.gradle.kts
+            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
+            .github/workflows/mobile.yml
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}

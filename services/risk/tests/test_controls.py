@@ -337,3 +337,29 @@ def test_an_account_halt_is_listed_only_to_those_with_the_account_or_oversight(
         scopes(world.trader) == scopes(world.officer) == scopes(world.oms) == ["ACCOUNT", "TENANT"]
     )
     assert scopes(world.h.user(new_id("tenant"), R.TENANT_ADMIN)) == []
+
+
+@pytest.mark.req("V3-11.12", "V3-13.11")
+def test_the_halt_list_can_be_asked_for_one_state_only(world: World) -> None:
+    world.set_policy()
+    ok = {"approval_note": "Reconciled against the venue.", "reconciliation_confirmed": True}
+    lifted = world.halt().json()
+    resumed = world.client.post(
+        f"/v1/risk/halts/{lifted['halt_id']}/resume", headers=world.officer | world.key(), json=ok
+    )
+    assert resumed.status_code == 200, resumed.text
+    active = world.halt().json()
+
+    def listed(**params: str) -> list[tuple[str, str]]:
+        response = world.client.get("/v1/risk/halts", headers=world.oms, params=params)
+        assert response.status_code == 200, response.text
+        return [(h["halt_id"], h["status"]) for h in response.json()["items"]]
+
+    # Halts of the whole platform, made by other tests, are listed for every workspace too.
+    assert (active["halt_id"], "ACTIVE") in listed(status="ACTIVE")
+    assert (lifted["halt_id"], "RESUMED") in listed(status="RESUMED")
+    assert {state for _, state in listed(status="ACTIVE")} == {"ACTIVE"}
+    assert {state for _, state in listed(status="RESUMED")} == {"RESUMED"}
+    assert sorted(listed()) == sorted(listed(status="ACTIVE") + listed(status="RESUMED"))
+    wrong = world.client.get("/v1/risk/halts", headers=world.oms, params={"status": "PAUSED"})
+    assert wrong.status_code == 422

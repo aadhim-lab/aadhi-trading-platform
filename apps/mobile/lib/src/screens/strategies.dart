@@ -13,6 +13,7 @@ import '../widgets/loader_card.dart';
 import 'backtest.dart';
 import 'backtest_form.dart';
 import 'emergency_stop.dart';
+import 'evidence_card.dart';
 import 'strategy_form.dart';
 
 /// The workspace's strategies: their rules, their tests on past prices, and stopping one.
@@ -155,6 +156,7 @@ class _StrategyScreenState extends State<StrategyScreen> {
   late final _tests = Loader(widget.session, () => widget.session.backend.backtests(widget.strategyId, limit: _limit));
 
   late final _version = Submission(widget.session);
+  final _evidence = GlobalKey<EvidenceCardState>();
 
   @override
   void initState() {
@@ -170,7 +172,7 @@ class _StrategyScreenState extends State<StrategyScreen> {
     super.dispose();
   }
 
-  Future<void> _refresh() => Future.wait([_strategy.load(), _tests.load()]);
+  Future<void> _refresh() => Future.wait([_strategy.load(), _tests.load(), ?_evidence.currentState?.reload()]);
 
   /// Reads everything again on the way back: a stop without an answer may have worked.
   Future<void> _open(Widget screen) async {
@@ -237,6 +239,13 @@ class _StrategyScreenState extends State<StrategyScreen> {
                     ),
                   ],
                   LoaderCard<api.Strategy>(title: Strings.theRules, loader: _strategy, builder: _rules),
+                  if (strategy != null && strategy.versions.isNotEmpty)
+                    EvidenceCard(
+                      key: _evidence,
+                      session: widget.session,
+                      strategyId: strategy.strategyId,
+                      versions: strategy.versions,
+                    ),
                   LoaderCard<api.BacktestPage>(
                     title: Strings.testsSoFar,
                     simulated: true,

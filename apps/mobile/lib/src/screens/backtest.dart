@@ -64,6 +64,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
   @override
   void initState() {
     super.initState();
+    widget.session.screens.opened(api.ProductScreen.BACKTEST);
     _test.addListener(_follow);
     _test.load();
   }

@@ -193,6 +193,28 @@ export function useRevokeSession() {
   });
 }
 
+/** Whether this person lets us count which screens they open, and the notice to show with the question. */
+export function useProductAnalytics() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["product-analytics"] as const,
+    staleTime: 300_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/me/product-analytics", { signal })),
+  });
+}
+
+export function useSetProductAnalytics() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["ProductAnalyticsChoice"]; key: string }) =>
+      unwrap(await api.PUT("/v1/me/product-analytics", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSuccess: (choice) => queries.setQueryData(["product-analytics"], choice),
+    // Refused because the notice changed, or the answer was lost: what stands is asked again.
+    onError: () => queries.invalidateQueries({ queryKey: ["product-analytics"] }),
+  });
+}
+
 export function useAuditIntegrity() {
   const api = useApi();
   // Runs only when asked: it recomputes the whole hash chain on the server.

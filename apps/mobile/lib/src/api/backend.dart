@@ -169,6 +169,22 @@ class Backend {
 
   Future<api.Me> me() => _signedIn(() => _control.getMe());
 
+  /// Whether this person allowed counting which screens they open, and the notice to show.
+  Future<api.ProductAnalytics> productAnalytics() => _signedIn(_control.getProductAnalytics);
+
+  Future<api.ProductAnalytics> setProductAnalytics({
+    required bool allowed,
+    required int noticeVersion,
+    required String key,
+  }) => _signedIn(
+    () => _control.setProductAnalytics(key, api.ProductAnalyticsChoice(allowed: allowed, noticeVersion: noticeVersion)),
+  );
+
+  /// Counts one opened screen. Only for a person who allowed it.
+  Future<void> recordScreen(api.ProductClient client, api.ProductScreen screen) => _signedIn(
+    () => _control.recordProductEvents(newIdempotencyKey(), api.ProductEvents(client: client, screens: [screen])),
+  );
+
   Future<api.AccountPage> accounts({String? cursor}) => _signedIn(() => _control.listAccounts(cursor: cursor));
 
   /// Every account the caller may see, across pages.
@@ -573,8 +589,12 @@ class Backend {
   Future<api.Backtest> createBacktest(api.BacktestRequest request, {required String key}) =>
       _signedIn(() => _research.createBacktest(key, request));
 
-  Future<api.BacktestPage> backtests(String strategyId, {int limit = 25}) =>
-      _signedIn(() => _research.listBacktests(strategyId: strategyId, limit: limit));
+  Future<api.BacktestPage> backtests(String strategyId, {String? cursor, int limit = 25}) =>
+      _signedIn(() => _research.listBacktests(strategyId: strategyId, cursor: cursor, limit: limit));
+
+  /// The final checks of a strategy on prices held back from every test, newest first.
+  Future<api.ExperimentResultPage> evaluations(String strategyId, {String? cursor, int limit = 25}) =>
+      _signedIn(() => _research.listEvaluations(strategyId: strategyId, cursor: cursor, limit: limit));
 
   Future<api.Backtest> backtest(String backtestId) => _signedIn(() => _research.getBacktest(backtestId));
 

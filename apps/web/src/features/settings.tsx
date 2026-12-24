@@ -4,13 +4,14 @@ import { ThemeToggle } from "@/components/shell/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { CheckboxField } from "@/components/ui/field";
 import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { brand } from "@/lib/brand";
 import { MODE, ROLE, copy } from "@/lib/copy";
 import { formatDateTime } from "@/lib/format";
-import { useIdempotencyKey } from "@/lib/api";
-import { useMe, useRevokeSession, useSessions } from "@/lib/queries";
+import { isProblem, useIdempotencyKey } from "@/lib/api";
+import { useMe, useProductAnalytics, useRevokeSession, useSessions, useSetProductAnalytics } from "@/lib/queries";
 import { OVERSIGHT } from "@/lib/roles";
 import type { Theme } from "@/lib/theme";
 import { UsageCard } from "./usage";
@@ -26,6 +27,7 @@ export function SettingsScreen({ theme }: { theme: Theme }) {
           <ThemeToggle initial={theme} />
         </Card>
         <SessionsCard />
+        <ScreenCountingCard />
         {roles.some((role) => OVERSIGHT.includes(role)) ? <UsageCard /> : null}
         <Card title="About">
           <p className="text-sm leading-relaxed text-fg-muted">{brand.legalNotice}</p>
@@ -123,6 +125,42 @@ function SessionsCard() {
           <FormError error={revoke.error} />
         </div>
       ) : null}
+    </Card>
+  );
+}
+
+/** Off until the person turns it on here. Nothing else in the app asks for it. */
+function ScreenCountingCard() {
+  const choice = useProductAnalytics();
+  const save = useSetProductAnalytics();
+  const { keyFor, reset } = useIdempotencyKey();
+  return (
+    <Card title="Help improve the product">
+      {choice.isPending ? (
+        <Loading label="Loading your choice" />
+      ) : choice.isError ? (
+        <Failure error={choice.error} onRetry={() => void choice.refetch()} what="your choice" />
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-fg-muted">{choice.data.notice}</p>
+          <CheckboxField
+            label="Count which screens I open"
+            checked={choice.data.allowed}
+            disabled={save.isPending}
+            onChange={(event) => {
+              const body = { allowed: event.target.checked, notice_version: choice.data.notice_version };
+              save.mutate({ body, key: keyFor(body) }, { onSuccess: reset });
+            }}
+          />
+          {isProblem(save.error, "CONFLICT") ? (
+            <p role="alert" className="text-sm text-warning">
+              This notice has changed, so your choice was not saved. Read it again, then choose.
+            </p>
+          ) : (
+            <FormError error={save.error} />
+          )}
+        </div>
+      )}
     </Card>
   );
 }

@@ -13,6 +13,7 @@ import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/order_parts.dart';
 import 'emergency_stop.dart';
+import 'evidence_card.dart';
 import 'mandate_form.dart';
 import 'risk_forms.dart';
 
@@ -193,6 +194,12 @@ class _BotFormScreenState extends State<BotFormScreen> {
         ValueRow(Strings.capitalAtMost, Strings.money(chosen.mandate.terms.maxCapital)),
         ValueRow(Strings.largestLoss, Strings.money(chosen.mandate.terms.maxLoss)),
         ValueRow(Strings.until, Strings.moment(chosen.mandate.terms.expiresAt)),
+        EvidenceCard(
+          key: ValueKey(chosen.strategy.version.strategyVersionId),
+          session: widget.session,
+          strategyId: chosen.strategy.strategyId,
+          versions: [chosen.strategy.version],
+        ),
         gap,
         TextField(
           controller: _name,
