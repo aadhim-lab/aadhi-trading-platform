@@ -417,3 +417,50 @@ def test_the_gains_report_lists_each_days_settlement_and_adds_up(world: World) -
     assert [r["closing_trade_id"] for r in rows[:2]] == [
         f"daily:{SIMFUT}:2026-12-23", f"daily:{SIMFUT}:2026-12-24",
     ]  # fmt: skip
+
+
+@pytest.mark.req("V3-12.01", "V3-12.05")
+@pytest.mark.parametrize("ended", [False, True])
+def test_late_fills_book_the_earlier_days_of_a_contract_that_is_no_longer_held(
+    world: World, ended: bool
+) -> None:
+    """500 bought at 310 on the 25th, then closed at 312 or ended at 312: +1,000 and nothing
+    is held. Then both sides of an older trade arrive: 500 bought at 300 on the 22nd and sold
+    at 307 on the 24th, +3,500. The older days are asked for although nothing is held any
+    more: 500 x 5 = 2,500 on the 22nd and 500 x 1 = 500 on the 23rd. The rest, 500 x 1 =
+    500, comes with the sale."""
+    open_account(world)
+    for day, price in {22: "305", 23: "306", 24: "308", 25: "312"}.items():
+        world.market.settle(SIMFUT, date(2026, 12, day), price)
+    world.clock.advance(days=2, minutes=45)  # 25 December, after the close
+    world.apply(world.fill(SIMFUT, "BUY", "500", "310", at=T0 + timedelta(days=2)))
+    if ended:
+        world.market.settle(SIMFUT, date(2026, 12, 31), "312", final=True)
+        world.clock.advance(days=7)
+    else:
+        closed = world.fill(SIMFUT, "SELL", "500", "312", at=T0 + timedelta(days=2, minutes=5))
+        world.apply(closed)
+    for _ in range(2):
+        world.clock.advance(minutes=2)
+        assert cash(world) == OPENING + 1000
+    asked = len(world.market.settlement_calls)
+    world.clock.advance(minutes=2)
+    assert cash(world) == OPENING + 1000
+    assert len(world.market.settlement_calls) == asked, "nothing new, so nothing is asked"
+
+    world.apply(world.fill(SIMFUT, "BUY", "500", "300", at=T0 - timedelta(days=1)))
+    world.apply(world.fill(SIMFUT, "SELL", "500", "307", at=T0 + timedelta(days=1)))
+    world.clock.advance(minutes=2)
+    assert cash(world) == OPENING + 4500
+    by_day: dict[str, Decimal] = {}
+    for e in settlement_entries(world):
+        if e["ledger_account"] == "cash:INR":
+            signed = money(e["amount"]) * (1 if e["direction"] == "DEBIT" else -1)
+            by_day[e["source_id"]] = by_day.get(e["source_id"], D(0)) + signed
+    assert by_day[f"daily:{SIMFUT}:2026-12-22"] == D(2500)
+    assert by_day[f"daily:{SIMFUT}:2026-12-23"] == D(500)
+    # And then it is quiet again.
+    entries, asked = len(world.entries()), len(world.market.settlement_calls)
+    world.clock.advance(minutes=5)
+    assert cash(world) == OPENING + 4500 and len(world.entries()) == entries
+    assert len(world.market.settlement_calls) == asked

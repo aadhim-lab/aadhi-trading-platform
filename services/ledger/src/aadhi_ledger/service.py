@@ -983,14 +983,19 @@ class LedgerService:
                 r.instrument_id: r
                 for r in await tx.positions(account_id)
                 if r.settles
-                and r.final_settlement is None
                 and r.first_trade_at is not None
                 and (
                     r.settlement_checked_at is None
                     or (
                         now - r.settlement_checked_at >= _SETTLEMENT_RECHECK
-                        # Nothing held since the last trade: no later day changes anything.
-                        and (r.quantity != 0 or r.settlement_checked_at < r.last_trade_at)
+                        and (
+                            # Something was booked since the prices were last asked for. A
+                            # late fill can bring days before the first trade with it, also
+                            # when the contract is closed by now or has ended.
+                            r.settlement_checked_at < r.updated_at
+                            # Otherwise only a contract still held has days to come.
+                            or (r.quantity != 0 and r.final_settlement is None)
+                        )
                     )
                 )
             }
