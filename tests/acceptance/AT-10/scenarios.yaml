@@ -33,3 +33,19 @@ scenarios:
     evidence: external
     due: later
     needs: "Production-grade infrastructure with a second site"
+  - id: AT-10.08
+    proves: "In the test build a risk decision with its reservation takes at most 50 ms at p95, at twenty a second"
+    evidence: automated
+    due: beta
+  - id: AT-10.09
+    proves: "In the test build an accepted order is handed to the venue within 150 ms at p95, the venue's own time measured apart"
+    evidence: automated
+    due: beta
+  - id: AT-10.10
+    proves: "In the test build a stored halt has the cancel of every resting order on its way within a second at p99, however slow the venue is"
+    evidence: automated
+    due: beta
+  - id: AT-10.11
+    proves: "In the test build every read operation answers within 300 ms at p95"
+    evidence: automated
+    due: beta

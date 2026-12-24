@@ -9,6 +9,10 @@ One pass (``pump``) does, in order:
    venue about UNKNOWN orders, repeats cancels the venue has not confirmed, cancels the
    resting orders of every active halt, and delivers follow-ups to risk and the Passport.
 
+Halts do not wait for that pass, which takes as long as its slowest order: ``watch_halts``
+looks for them on its own, four times a second, so a stop reaches resting orders within a
+second (V3-17.09) even while the venue or another service is slow.
+
 Every step is safe to repeat and safe to run in more than one process: each change is made
 under the order's row lock and only from the state it expects.
 """
@@ -27,13 +31,15 @@ from fastapi import FastAPI
 from aadhi_oms.orders.core import AT_VENUE, FINAL, Oms, Row, order_model
 from aadhi_oms.orders.ports import Refused, Unavailable
 
-__all__ = ["attach_worker", "deliver", "enforce_halts", "pump", "recover"]
+__all__ = ["attach_worker", "deliver", "enforce_halts", "pump", "recover", "watch_halts"]
 
 log = logging.getLogger("aadhi.oms.worker")
 _FINAL_SQL = "('FILLED', 'CANCELED', 'REJECTED', 'EXPIRED', 'RISK_REJECTED')"
 _SETTLED_REFUSALS = (404, 409, 410, 422, 423)
 STALE_SUBMIT = timedelta(seconds=5)
 STALE_REPLACE = timedelta(seconds=30)
+HALT_CHECK_SECONDS = 0.25
+HALT_CHECKS_AT_ONCE = 8
 
 
 async def _tenants_with_work(oms: Oms) -> list[str]:
@@ -207,8 +213,22 @@ async def pump(oms: Oms) -> None:
         await _guarded(f"the pass for {tenant_id}", _tenant_pass(oms, tenant_id))
 
 
+async def watch_halts(oms: Oms) -> None:
+    """Enforce the active halts of every tenant with open orders, and do nothing else."""
+    if oms.database is None or oms.venue is None:
+        return
+    at_once = asyncio.Semaphore(HALT_CHECKS_AT_ONCE)
+
+    async def check(tenant_id: str) -> None:
+        async with at_once:
+            await _guarded(f"enforcing halts of {tenant_id}", enforce_halts(oms, tenant_id))
+
+    await asyncio.gather(*(check(t) for t in await _tenants_with_work(oms)))
+
+
 def attach_worker(app: FastAPI, oms: Oms, *, interval_seconds: float = 1.0) -> None:
-    """Run ``recover`` once and then ``pump`` for as long as the app runs."""
+    """Run ``recover`` once and then ``pump``, with ``watch_halts`` beside it, for as long as
+    the app runs."""
     tasks: list[asyncio.Task[None]] = []
 
     async def run() -> None:
@@ -225,8 +245,14 @@ def attach_worker(app: FastAPI, oms: Oms, *, interval_seconds: float = 1.0) -> N
                 log.exception("order manager worker pass failed")
             await asyncio.sleep(interval_seconds)
 
+    async def watch() -> None:
+        while True:
+            await _guarded("looking for halts", watch_halts(oms))
+            await asyncio.sleep(HALT_CHECK_SECONDS)
+
     async def start() -> None:
         tasks.append(asyncio.create_task(run()))
+        tasks.append(asyncio.create_task(watch()))
 
     async def stop() -> None:
         for task in tasks:
