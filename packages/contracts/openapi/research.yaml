@@ -361,6 +361,27 @@ paths:
       parameters: [{ name: evaluation_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Evaluation., content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResult' } } } }
+  /v1/guided-start/plans:
+    post:
+      operationId: planGuidedStart
+      summary: >-
+        Guided start. From an amount and the loss the person accepts, the service sets the limits, tests a
+        fixed list of template strategies with that amount and names at most one by fixed rules. It places
+        nothing and approves nothing. Never a forecast of profit.
+      x-phase: beta
+      x-req: [V3-08.10, V3-25.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartRequest' } } } }
+      responses:
+        '202': { description: Plan accepted. The tests run afterwards., content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartPlan' } } } }
+  /v1/guided-start/plans/{guided_start_id}:
+    get:
+      operationId: getGuidedStartPlan
+      summary: A guided start with the state of its tests, every candidate tried and the outcome once all are tested.
+      x-phase: beta
+      x-req: [V3-08.10, V3-25.01]
+      parameters: [{ name: guided_start_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Plan., content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartPlan' } } } }
 components:
   schemas:
     StrategyKind:
@@ -1298,6 +1319,100 @@ components:
         status: { type: string, enum: [PENDING, APPROVED, REJECTED] }
         requested_by: { $ref: '#/components/schemas/Id' }
         decided_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+    GuidedMarket:
+      type: string
+      description: What a guided start may trade. Spot only; no derivatives.
+      enum: [CRYPTO_SPOT, SHARES]
+    GuidedStartRequest:
+      type: object
+      required: [amount, max_loss_pct]
+      additionalProperties: false
+      properties:
+        amount: { allOf: [{ $ref: '#/components/schemas/Money' }], description: The simulated money the bot may use. }
+        max_loss_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'The share of the amount the person accepts to lose, 2 to 30, at most two decimals.' }
+        market: { allOf: [{ $ref: '#/components/schemas/GuidedMarket' }], nullable: true, description: 'Left out, every market of the rules is tested.' }
+    GuidedStartLimits:
+      type: object
+      description: The limits the service derived from the amount and the accepted loss. The clients send them on unchanged; they never calculate them.
+      required: [capital, bot_capital, possible_loss, loss_limit, stop_loss_pct, permission_days, statement]
+      properties:
+        capital: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'The amount the person entered. The mandate''s max_capital: the most that may be in use.' }
+        bot_capital: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'What the bot sizes its orders with: the bot''s parameters.capital. Below the capital, because the risk check counts a market order at the worst price its price collar allows, and that must still fit inside the mandate.' }
+        possible_loss: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'The accepted loss in money. What the limits aim at, not a guarantee.' }
+        loss_limit: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'The mandate''s max_loss: once closed trades have lost this much the bot can buy no more. Half the accepted loss.' }
+        stop_loss_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'The stop of every candidate. It limits one position, not the account. Half the accepted loss.' }
+        permission_days: { type: integer, description: How long the mandate should run. }
+        statement: { type: string, description: 'What the limits do and what they cannot do, in plain words.' }
+    GuidedStartCheck:
+      type: object
+      required: [code, passed, plain]
+      properties:
+        code: { type: string, enum: [TESTED, RESEARCH_GATE, FALL_WITHIN_ACCEPTED_LOSS] }
+        passed: { type: boolean }
+        plain: { type: string }
+    GuidedStartCandidate:
+      type: object
+      description: One strategy the guided start tried, with what its walk-forward test showed out of sample and after costs. Shown whether it passed or not.
+      x-carries-results: true
+      required: [candidate_id, market, template_id, title, description, risks, instrument_id, symbol, strategy_id, strategy_version_id, spec_hash, status, checks, simulated]
+      properties:
+        candidate_id: { type: string }
+        market: { $ref: '#/components/schemas/GuidedMarket' }
+        template_id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        risks: { type: array, items: { type: string }, description: When this kind of strategy loses money. }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        symbol: { type: string }
+        strategy_id: { $ref: '#/components/schemas/Id' }
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        spec_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], description: The hash an approval of this version must name. }
+        backtest_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        status: { type: string, enum: [WAITING, TESTING, TESTED, NOT_TESTED] }
+        not_tested_reason: { type: string, nullable: true }
+        verdict: { allOf: [{ $ref: '#/components/schemas/BacktestVerdict' }], nullable: true }
+        gate_reason: { type: string, nullable: true, description: The research gate's own words. }
+        suitable: { type: boolean, nullable: true, description: True only when every check passed. Not a promise of any result. }
+        checks: { type: array, items: { $ref: '#/components/schemas/GuidedStartCheck' } }
+        tested_from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        tested_to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        result_after_costs: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'Out-of-sample result on the amount, after every cost.' }
+        costs: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        return_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        return_low_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        return_high_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        buy_and_hold_return_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        worst_fall_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Largest fall from a high in the test. }
+        worst_fall: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: The same fall on the amount. }
+        trades: { type: integer, nullable: true }
+        attempts_before_this: { type: integer, nullable: true, description: Earlier tests of the same strategy. }
+        data_source: { allOf: [{ $ref: '#/components/schemas/DataSource' }], nullable: true }
+        simulated: { type: boolean }
+    GuidedStartPlan:
+      type: object
+      description: >-
+        A guided start. SUGGESTED names the one candidate that passed every check and fell least in its test.
+        NONE_SUITABLE is the answer when none passed; `practice_candidate_id` then names the tested candidate
+        that fell least, which a person may choose to run as practice with simulated money only.
+      x-carries-results: true
+      required: [guided_start_id, status, request, limits, rules_version, candidates, candidates_tried, plain_reason, notes, created_by, created_at, simulated]
+      properties:
+        guided_start_id: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: [TESTING, DONE, FAILED] }
+        request: { $ref: '#/components/schemas/GuidedStartRequest' }
+        limits: { $ref: '#/components/schemas/GuidedStartLimits' }
+        rules_version: { type: string }
+        candidates: { type: array, items: { $ref: '#/components/schemas/GuidedStartCandidate' } }
+        candidates_tried: { type: integer, description: How many strategies were tried. One picked from several looks better than it is. }
+        outcome: { type: string, enum: [SUGGESTED, NONE_SUITABLE, null], nullable: true }
+        suggested_candidate_id: { type: string, nullable: true }
+        practice_candidate_id: { type: string, nullable: true }
+        plain_reason: { type: string }
+        notes: { type: array, items: { type: string }, description: What the tests do not prove. }
+        created_by: { $ref: '#/components/schemas/Id' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        simulated: { type: boolean }
 x-events:
   opportunity.candidate/v1:
     description: A candidate was admitted. No automatic venue send.

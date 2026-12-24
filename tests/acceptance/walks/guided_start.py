@@ -1,0 +1,40 @@
+"""A guided start: the manager gives an amount and an accepted loss, and the research
+service tests its candidates. It approves and starts nothing, so the walk ends there."""
+
+from __future__ import annotations
+
+import asyncio
+
+from .._platform import R, Workspace
+from . import Walk
+
+
+async def walk(ws: Workspace) -> None:
+    p, who = ws.platform, ws.manager
+    accepted = await p.call(
+        "planGuidedStart", who,
+        json={"amount": {"amount": "20000", "currency": "INR"}, "max_loss_pct": "10",
+              "market": "CRYPTO_SPOT"},
+    )  # fmt: skip
+    assert accepted["simulated"] is True and accepted["candidates_tried"] == 3, accepted
+    ws.own(accepted["guided_start_id"], account=False)
+    for item in accepted["candidates"]:
+        ws.own(item["strategy_id"], item["strategy_version_id"], account=False)
+    plan = accepted
+    for _ in range(200):
+        plan = await p.call("getGuidedStartPlan", who, guided_start_id=accepted["guided_start_id"])
+        if plan["status"] != "TESTING":
+            break
+        await asyncio.sleep(0.05)
+    assert plan["status"] == "DONE" and plan["outcome"] in {"SUGGESTED", "NONE_SUITABLE"}, plan
+    for item in plan["candidates"]:
+        if item["backtest_id"]:
+            ws.own(item["backtest_id"], account=False)
+
+
+WALK = Walk(
+    order=55,
+    run=walk,
+    # A plan is read by its author and by those who oversee the workspace; nobody else.
+    lacks={"planGuidedStart": R.RISK_OFFICER},
+)

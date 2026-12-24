@@ -1604,3 +1604,83 @@ export function useUsage(period: { from: string; to: string }) {
     queryFn: async ({ signal }) => unwrap(await api.GET("/v1/usage", { params: { query: period }, signal })),
   });
 }
+
+export function useCreateGuidedStart() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["GuidedStartRequest"]; key: string }) =>
+      unwrap(await api.POST("/v1/guided-start/plans", { params: { header: { "Idempotency-Key": key } }, body })),
+  });
+}
+
+/** A guided start, asked again while its tests run. */
+export function useGuidedStart(planId: string | null) {
+  const api = useApi();
+  return useQuery<Schemas["GuidedStartPlan"]>({
+    queryKey: ["guided-start", planId],
+    enabled: planId !== null,
+    refetchInterval: (query) => (query.state.data && query.state.data.status !== "TESTING" ? false : 1_500),
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/guided-start/plans/{guided_start_id}", { params: { path: { guided_start_id: planId! } }, signal })),
+  });
+}
+
+export const GUIDED_NOTE = "Approved in the guided start.";
+export const GUIDED_PRACTICE_NOTE = "Practice run: these rules did not pass the research gate.";
+
+export interface GuidedBotSetup {
+  /** The version the person read and agreed to, named by its hash. */
+  version: { id: string; specHash: string };
+  /** True when the rules did not pass their test and the person chose to run them as practice. */
+  practice: boolean;
+  mandate: Schemas["MandateCreate"];
+  bot: Omit<Schemas["BotCreate"], "mandate_id">;
+  /** One key for each step, so that asking again never does a step twice. */
+  keys: { decide: string; propose: string; approve: string; create: string; start: string };
+}
+
+/**
+ * The person's own steps after a guided start, in order: approve the version they read,
+ * propose and approve the bot's bounds, create the bot, start it. Each step is the same
+ * operation the Strategies, Risk and Bots screens use. A bot that was created but could
+ * not be started is returned with the reason, never left unsaid.
+ */
+export function useStartGuidedBot() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ version, practice, mandate, bot, keys: use }: GuidedBotSetup): Promise<{ bot: Schemas["Bot"]; notStarted: unknown }> => {
+      unwrap(
+        await api.POST("/v1/strategy-versions/{strategy_version_id}/decision", {
+          params: { path: { strategy_version_id: version.id }, header: { "Idempotency-Key": use.decide } },
+          // The approval record says what was approved: rules that passed, or rules run as practice although they did not.
+          body: { spec_hash: version.specHash, decision: "APPROVE", note: practice ? GUIDED_PRACTICE_NOTE : GUIDED_NOTE },
+        }),
+      );
+      const proposed = unwrap(await api.POST("/v1/mandates", { params: { header: { "Idempotency-Key": use.propose } }, body: mandate }));
+      const path = { mandate_id: proposed.mandate_id };
+      unwrap(await api.POST("/v1/mandates/{mandate_id}/approve", { params: { path, header: { "Idempotency-Key": use.approve } } }));
+      let made: Schemas["Bot"];
+      try {
+        made = unwrap(await api.POST("/v1/bots", { params: { header: { "Idempotency-Key": use.create } }, body: { ...bot, mandate_id: proposed.mandate_id } }));
+      } catch (error) {
+        // A refusal leaves no permission without a bot. A lost connection leaves the outcome open: the same keys settle it.
+        if (error instanceof ApiProblemError && error.status < 500) {
+          await api.POST("/v1/mandates/{mandate_id}/revoke", { params: { path, header: { "Idempotency-Key": newIdempotencyKey() } } });
+        }
+        throw error;
+      }
+      try {
+        const started = unwrap(
+          await api.POST("/v1/bots/{bot_id}/{action}", { params: { path: { bot_id: made.bot_id, action: "start" }, header: { "Idempotency-Key": use.start } } }),
+        );
+        return { bot: started, notStarted: null };
+      } catch (error) {
+        return { bot: made, notStarted: error };
+      }
+    },
+    onSettled: async () => {
+      await Promise.all([["bots"], ["mandates"], ["strategies"], ["strategy"], ["strategy-version"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
+    },
+  });
+}
