@@ -860,7 +860,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/strategy-versions\/([^/]+)$/)) && method === "GET") {
         for (const item of state.strategies) {
           const version = item.versions.find((v) => v.strategy_version_id === found![1]);
-          if (version) return json({ strategy_id: item.strategy_id, name: item.name, kind: item.kind, status: item.status, version } satisfies S["StrategyVersionDetail"]);
+          if (version) return json({ strategy_id: item.strategy_id, name: item.name, kind: item.kind, status: item.status, version, summary: `Version ${version.version} buys when the fast average crosses above the slow one.` } satisfies S["StrategyVersionDetail"]);
         }
         return problem(404, "NOT_FOUND", "Strategy version not found");
       }

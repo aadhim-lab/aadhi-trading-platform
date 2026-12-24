@@ -51,6 +51,7 @@ describe("approving a strategy version (V3-08.07)", () => {
     await user.click(await screen.findByRole("button", { name: "Review version 1" }));
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText(/recorded as your own review, not an independent one/)).toBeInTheDocument();
+    expect(await dialog.findByText(/^Version 1 buys when the fast average/)).toBeInTheDocument();
     expect(await dialog.findByText("No finished test found")).toBeInTheDocument();
     await user.type(dialog.getByLabelText("Note (optional)"), "Read it twice.");
     await user.click(dialog.getByRole("button", { name: "Approve version 1" }));
@@ -66,6 +67,13 @@ describe("approving a strategy version (V3-08.07)", () => {
     renderScreen(<StrategyScreen strategyId="stg_1" />, api("TENANT_ADMIN", [version(1)]));
     expect(await screen.findByText(/a risk officer or workspace administrator who did not write it/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review version 1" })).not.toBeInTheDocument();
+  });
+
+  it("counts a person who saved the same rules again as their author", async () => {
+    renderScreen(<StrategyScreen strategyId="stg_1" />, api("RISK_OFFICER", [version(1, { created_by: OTHER }), version(2, { spec_hash: hash(1) }), version(3, { created_by: OTHER })]));
+    expect(await screen.findByRole("button", { name: "Review version 3" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review version 1" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review version 2" })).not.toBeInTheDocument();
   });
 
   it("lets a second person decide, and shows a refusal in the server's own words", async () => {

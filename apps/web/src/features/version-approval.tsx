@@ -10,7 +10,7 @@ import { TextAreaField } from "@/components/ui/field";
 import { FormError } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { formatDateTime, shorten } from "@/lib/format";
-import { useBacktests, useDecideVersion, useEvaluations, useMe, useRollBack } from "@/lib/queries";
+import { useBacktests, useDecideVersion, useEvaluations, useMe, useRollBack, useStrategyVersion } from "@/lib/queries";
 import { canSetLimits } from "@/lib/roles";
 import { evidenceFor } from "./evidence-card";
 
@@ -51,7 +51,9 @@ export function ApprovalCard({ strategy }: { strategy: Strategy }) {
   const personal = roles.includes("RETAIL_TRADER");
   const inForce = versionInForce(strategy);
   const stopped = strategy.status === "SUSPENDED" || strategy.status === "RETIRED";
-  const mayReview = (version: Version) => !version.review && (personal || (canSetLimits(roles) && version.created_by !== mine));
+  // Saving the same rules again makes a person their author too.
+  const wrote = (version: Version) => strategy.versions.some((item) => item.spec_hash === version.spec_hash && item.created_by === mine);
+  const mayReview = (version: Version) => !version.review && (personal || (canSetLimits(roles) && !wrote(version)));
   const mayGoBack = strategy.created_by === mine || canSetLimits(roles);
   const waiting = strategy.versions.some((item) => !item.review && !mayReview(item));
   const close = () => setOpen(null);
@@ -98,7 +100,7 @@ export function ApprovalCard({ strategy }: { strategy: Strategy }) {
         </p>
       ) : null}
       <Dialog open={open?.kind === "review"} onClose={close} title={open ? `Review version ${open.version.version}` : ""}>
-        {open?.kind === "review" ? <ReviewForm strategy={strategy} version={open.version} own={open.version.created_by === mine} stopped={stopped} onDone={close} /> : null}
+        {open?.kind === "review" ? <ReviewForm strategy={strategy} version={open.version} own={wrote(open.version)} stopped={stopped} onDone={close} /> : null}
       </Dialog>
       <Dialog open={open?.kind === "back"} onClose={close} title={open ? `Use version ${open.version.version}` : ""}>
         {open?.kind === "back" ? <GoBack strategy={strategy} version={open.version} onDone={close} /> : null}
@@ -110,6 +112,7 @@ export function ApprovalCard({ strategy }: { strategy: Strategy }) {
 function ReviewForm({ strategy, version, own, stopped, onDone }: { strategy: Strategy; version: Version; own: boolean; stopped: boolean; onDone: () => void }) {
   const tests = useBacktests(strategy.strategy_id);
   const checks = useEvaluations(strategy.strategy_id);
+  const detail = useStrategyVersion(version.strategy_version_id);
   const [note, setNote] = useState("");
   const decide = useDecideVersion(strategy.strategy_id);
   const { keyFor } = useIdempotencyKey();
@@ -132,6 +135,11 @@ function ReviewForm({ strategy, version, own, stopped, onDone }: { strategy: Str
         Read the rules and the Evidence Card of version {version.version} first. Approving lets bots follow exactly these rules, with simulated money. It says nothing about what they will
         earn.
       </p>
+      {detail.data?.summary ? (
+        <section aria-label={`The rules of version ${version.version}`} className="rounded-lg border border-line p-3">
+          {detail.data.summary}
+        </section>
+      ) : null}
       <dl className="space-y-2">
         <div className="flex items-baseline justify-between gap-4 border-b border-line pb-2">
           <dt className="shrink-0 text-fg-muted">Evidence</dt>
