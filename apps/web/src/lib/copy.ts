@@ -109,10 +109,10 @@ export const HALT_SCOPE: Record<Schemas["HaltScope"], string> = {
 };
 
 export const RECONCILIATION: Record<Schemas["Portfolio"]["reconciliation_status"], string> = {
-  RECONCILED: "Reconciled",
-  PENDING: "Reconciliation pending",
-  EXCEPTION: "Reconciliation needs review",
-  NOT_APPLICABLE: "No reconciliation needed",
+  RECONCILED: "Matches the newest statement",
+  PENDING: "Comparison pending",
+  EXCEPTION: "Does not match a statement or a fill",
+  NOT_APPLICABLE: "Not compared with a statement yet",
 };
 
 const PROBLEM: Partial<Record<Schemas["ErrorCode"], string>> = {
@@ -274,8 +274,10 @@ export function reasonText(code: string): string {
 
 const RISK_CHECK: Record<string, string> = {
   account_state: "Account value is known",
+  books_reconciled: "The books match statements and fills",
   currency_supported: "Currency matches the account",
   duplicate_order: "Not a repeat of another order",
+  external_trades_counted: "Trades made elsewhere are counted",
   instrument_active: "Instrument can be traded",
   kill_switch: "Trading is not stopped",
   lot_size: "Quantity fits the lot size",

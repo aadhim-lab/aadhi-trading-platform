@@ -6,10 +6,11 @@ import type { Route } from "next";
 import Link from "next/link";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
-import { Button, buttonClass } from "@/components/ui/button";
+import { buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DataList, type Column } from "@/components/ui/data-list";
 import { Freshness, MoneyText, PnlText } from "@/components/ui/money";
+import { More } from "@/components/ui/more";
 import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { ACCOUNT_KIND, ENTRY_SOURCE, copy } from "@/lib/copy";
@@ -17,9 +18,12 @@ import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useLedgerEntries, useMe, usePortfolio, usePositions } from "@/lib/queries";
 import { canTrade } from "@/lib/roles";
 import { AdjustmentsCard } from "./adjustments";
+import { FxRatesCard } from "./fx-rates";
 import { InstrumentName } from "./instrument-name";
 import { JournalCard } from "./journal";
 import { PortfolioSummary } from "./portfolio-summary";
+import { SettlementsCard } from "./settlements";
+import { StatementsCard } from "./statements";
 
 type Position = Schemas["Position"];
 type LedgerEntry = Schemas["LedgerEntry"];
@@ -58,6 +62,21 @@ export function ledgerAccountName(account: string): string {
 function Missing({ position }: { position: Position }) {
   const reason = position.absences?.[0]?.reason;
   return <span className="text-fg-muted">{reason ? NO_VALUE[reason] : "—"}</span>;
+}
+
+/** The whole quantity, and the part of it that has not been delivered yet. */
+function Held({ position }: { position: Position }) {
+  const waiting = position.unsettled_quantity;
+  return (
+    <>
+      {formatQuantity(position.quantity)}
+      {waiting && !/^-?0*\.?0*$/.test(waiting) ? (
+        <span className="block text-xs text-fg-muted">
+          {waiting.startsWith("-") ? `${formatQuantity(waiting.slice(1))} still to be delivered out` : `${formatQuantity(waiting)} still to arrive`}
+        </span>
+      ) : null}
+    </>
+  );
 }
 
 export function PortfolioScreen() {
@@ -108,7 +127,10 @@ export function PortfolioScreen() {
       </PageHeader>
       <div className="space-y-4">
         <SummaryCard accountId={account.account_id} />
+        <FxRatesCard key={`rates-${account.account_id}`} accountId={account.account_id} />
         <PositionsCard accountId={account.account_id} imported={imported} />
+        <SettlementsCard key={`settlements-${account.account_id}`} accountId={account.account_id} />
+        <StatementsCard accountId={account.account_id} />
         <AdjustmentsCard key={`adjustments-${account.account_id}`} accountId={account.account_id} imported={imported} />
         <JournalCard key={account.account_id} accountId={account.account_id} />
         <LedgerCard accountId={account.account_id} />
@@ -165,7 +187,7 @@ function PositionsCard({ accountId, imported }: { accountId: string; imported: b
         </span>
       ),
     },
-    { key: "quantity", header: "Quantity", numeric: true, cell: (position) => formatQuantity(position.quantity) },
+    { key: "quantity", header: "Quantity", numeric: true, cell: (position) => <Held position={position} /> },
     { key: "average", header: "Average cost", numeric: true, cell: (position) => <MoneyText value={position.average_cost} /> },
     {
       key: "cost",
@@ -277,16 +299,5 @@ function LedgerCard({ accountId }: { accountId: string }) {
       )}
       <More query={ledger} />
     </Card>
-  );
-}
-
-function More({ query }: { query: { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown } }) {
-  if (!query.hasNextPage) return null;
-  return (
-    <div className="flex justify-center border-t border-line p-3">
-      <Button size="sm" busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-        Show more
-      </Button>
-    </div>
   );
 }

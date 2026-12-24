@@ -136,8 +136,9 @@ def test_it_is_cleared_when_the_books_have_the_trade(world: World) -> None:
     events = fills(world)
     agreed = body(world, events)
     submit(world, agreed | {"trades": [*agreed["trades"], ELSEWHERE]})
-    # A statement that simply leaves the execution out does not clear it.
-    submit(world, agreed)
+    # A statement that ends before the trade's time says nothing about it.
+    earlier = agreed | {"period_end": (T0 + timedelta(minutes=10)).isoformat()}
+    assert submit(world, earlier).json()["status"] == "RECONCILED"
     assert activity(world)[0]["status"] == "OPEN"
     assert world.portfolio()["reconciliation_status"] == "EXCEPTION"
 
@@ -147,6 +148,8 @@ def test_it_is_cleared_when_the_books_have_the_trade(world: World) -> None:
     assert (finding["status"], finding["external_activity_ids"]) == ("RECONCILED", [])
     [item] = activity(world)
     assert item["status"] == "RESOLVED" and item["resolved_at"] is not None
+    assert item["resolution"] == "BOOKED"
+    assert item["resolved_by_statement_reconciliation_id"] == finding["statement_reconciliation_id"]
     assert activity(world, status="OPEN") == []
     assert world.portfolio()["reconciliation_status"] == "RECONCILED"
     # The same case is announced closed, once, so that whoever blocked on it can let go.
@@ -156,6 +159,36 @@ def test_it_is_cleared_when_the_books_have_the_trade(world: World) -> None:
     assert closed["resolved_at"] is not None and opened["resolved_at"] is None
     submit(world, body(world, [*events, late]))
     assert len(closures(world)) == 1
+
+
+@REQ
+def test_a_mistaken_execution_is_withdrawn_by_a_later_statement_that_covers_its_time(
+    world: World,
+) -> None:
+    """A mistyped execution ID, or a trade that never happened, cannot be booked. Without a
+    way to withdraw it the case would stay open for ever."""
+    open_account(world, cash="100000")
+    agreed = body(world, fills(world))
+    submit(world, agreed | {"trades": [*agreed["trades"], ELSEWHERE]})
+    assert world.portfolio()["reconciliation_status"] == "EXCEPTION"
+
+    # Another venue's statement is no evidence about this one.
+    submit(world, agreed | {"venue": "OTHER", "trades": [], "positions": None, "cash": None})
+    assert activity(world)[0]["status"] == "OPEN"
+
+    finding = submit(world, agreed).json()
+    assert finding["status"] == "RECONCILED"
+    [item] = activity(world)
+    assert (item["status"], item["resolution"]) == ("RESOLVED", "NOT_IN_LATER_STATEMENT")
+    assert item["resolved_by_statement_reconciliation_id"] == finding["statement_reconciliation_id"]
+    [opened], [closed] = exceptions(world), closures(world)
+    assert (closed["case_id"], closed["status"]) == (opened["case_id"], "RESOLVED")
+    assert world.portfolio()["reconciliation_status"] == "RECONCILED"
+    # If the venue lists it again, it is reported again as a new case.
+    submit(world, agreed | {"trades": [*agreed["trades"], ELSEWHERE]})
+    [again] = activity(world)
+    assert (again["status"], again["resolution"]) == ("OPEN", None)
+    assert again["case_id"] != item["case_id"] and len(exceptions(world)) == 2
 
 
 @REQ
@@ -181,6 +214,7 @@ def test_a_withdrawal_and_a_transfer_are_detected_when_every_trade_agrees(world:
     later = agreed | {"period_end": world.clock.now.isoformat()}
     assert submit(world, later).json()["status"] == "RECONCILED"
     assert {i["status"] for i in activity(world)} == {"RESOLVED"}
+    assert {i["resolution"] for i in activity(world)} == {"AGREES_AGAIN"}
     assert sorted(c["case_id"] for c in closures(world)) == sorted(e["case_id"] for e in exceptions(world))  # fmt: skip
     assert world.portfolio()["reconciliation_status"] == "RECONCILED"
 

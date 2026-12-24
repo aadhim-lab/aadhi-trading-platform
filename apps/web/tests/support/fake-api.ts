@@ -92,6 +92,10 @@ export interface FakeState {
   accountNotices: S["AccountNotice"][];
   notes: S["JournalNote"][];
   reconciliations: S["OrderReconciliation"][];
+  settlements: S["Settlement"][];
+  statements: S["StatementReconciliation"][];
+  outsideActivity: S["ExternalActivity"][];
+  fxRates: S["FxRate"][];
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   news: S["NewsList"];
@@ -306,6 +310,10 @@ export function seed(): FakeState {
     accountNotices: [],
     notes: [],
     reconciliations: [],
+    settlements: [],
+    statements: [],
+    outsideActivity: [],
+    fxRates: [],
     assistant: {
       status: { provider: "RULES", model: "agent rules", external_calls_enabled: false, reason: "No provider key is set." },
       run: {},
@@ -1023,6 +1031,34 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (match(/^\/v1\/accounts\/([^/]+)\/reconciliations$/) && method === "GET") {
         return json({ items: state.reconciliations.filter((item) => item.order_id === url.searchParams.get("order_id")) } satisfies S["OrderReconciliationPage"]);
+      }
+      if (match(/^\/v1\/accounts\/([^/]+)\/settlements$/) && method === "GET") {
+        const wanted = url.searchParams.get("status");
+        return json({ items: state.settlements.filter((item) => !wanted || item.status === wanted) } satisfies S["SettlementPage"]);
+      }
+      if (match(/^\/v1\/accounts\/([^/]+)\/external-activity$/) && method === "GET") {
+        const wanted = url.searchParams.get("status");
+        return json({ items: state.outsideActivity.filter((item) => !wanted || item.status === wanted) } satisfies S["ExternalActivityPage"]);
+      }
+      if (match(/^\/v1\/accounts\/([^/]+)\/statement-reconciliations$/) && method === "GET") {
+        return json({ items: state.statements } satisfies S["StatementReconciliationPage"]);
+      }
+      if ((found = match(/^\/v1\/accounts\/([^/]+)\/statement-reconciliations$/)) && method === "POST") {
+        const given = body as S["VenueStatement"];
+        const result: S["StatementReconciliation"] = {
+          statement_reconciliation_id: id("rec"), account_id: found[1]!, venue: given.venue, origin: given.origin, period_start: given.period_start, period_end: given.period_end,
+          statement_sha256: "a".repeat(64), status: "RECONCILED", compared: ["TRADES", ...(given.positions ? ["POSITIONS" as const] : []), ...(given.cash ? ["CASH" as const] : [])],
+          statement_trades: given.trades.length, ledger_trades: 0, matched_trades: 0, breaks: [], reconciled_at: T0, simulated: given.origin === "SIMULATED",
+        };
+        state.statements.unshift(result);
+        return remember(result, 201);
+      }
+      if (match(/^\/v1\/accounts\/([^/]+)\/fx-rates$/) && method === "GET") return json({ items: state.fxRates } satisfies S["FxRatePage"]);
+      if ((found = match(/^\/v1\/accounts\/([^/]+)\/fx-rates$/)) && method === "POST") {
+        const base = state.portfolios[found[1]!]!.base_currency;
+        const rate: S["FxRate"] = { ...(body as S["FxRateDraft"]), fx_rate_id: id("fxr"), account_id: found[1]!, to_currency: base, recorded_at: T0 };
+        state.fxRates.unshift(rate);
+        return remember(rate, 201);
       }
       if (path === "/v1/journal/notes" && method === "GET") {
         const query = url.searchParams;

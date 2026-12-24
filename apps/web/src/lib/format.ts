@@ -124,3 +124,16 @@ export function webAddress(url: string): string | null {
     return null;
   }
 }
+
+const two = (value: number) => String(value).padStart(2, "0");
+
+/** A moment as a date-and-time input wants it: local time, to the second. */
+export function toLocalInput(date: Date): string {
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+}
+
+/** What a date-and-time input holds, as a timestamp. Null while it is not a complete moment. */
+export function fromLocalInput(text: string): string | null {
+  const date = new Date(text);
+  return text === "" || Number.isNaN(date.getTime()) ? null : date.toISOString();
+}

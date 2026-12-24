@@ -10,10 +10,11 @@ import { Freshness, MoneyText, useNow } from "@/components/ui/money";
 import { FormError } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { COST_COMPONENT, ORDER_TYPE, ORDER_TYPE_HELP, SIDE, TIME_IN_FORCE, reasonText, riskCheckText } from "@/lib/copy";
-import { formatFact, formatQuantity, isMultipleOf, isPositiveDecimal, plainDecimal, priced } from "@/lib/format";
+import { COST_COMPONENT, ORDER_TYPE, ORDER_TYPE_HELP, SIDE, TIME_IN_FORCE, reasonText } from "@/lib/copy";
+import { formatQuantity, isMultipleOf, isPositiveDecimal, plainDecimal, priced } from "@/lib/format";
 import { useFindOrder, useInstrument, PRICED_VENUE, useInstruments, usePreviewOrder, useQuotes, useSubmitOrder } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
+import { FailedChecks } from "./risk-checks";
 
 type Account = Schemas["Account"];
 type OrderRequest = Schemas["OrderRequest"];
@@ -463,18 +464,7 @@ function ReviewOrder({
           {preview.would_be_accepted ? <Badge tone="positive">Would be accepted</Badge> : <Badge tone="negative">Would be refused</Badge>}
         </div>
         {failed.length > 0 ? (
-          <ul className="space-y-1">
-            {failed.map((check) => (
-              <li key={check.check} className="rounded-lg bg-negative-soft px-3 py-2 text-negative">
-                <span className="font-medium">{riskCheckText(check.check)}</span>
-                {check.limit ? (
-                  <span className="num block text-xs">
-                    Limit {formatFact(check.limit)}, this order {formatFact(check.observed)}
-                  </span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+          <FailedChecks checks={failed} />
         ) : null}
         {!preview.would_be_accepted && failed.length === 0 ? (
           <p>{(preview.reason_codes ?? []).map(reasonText).join(", ") || "The risk service gave no reason."}</p>

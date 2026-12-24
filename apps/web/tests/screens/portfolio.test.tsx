@@ -85,7 +85,7 @@ describe("portfolio screen", () => {
     ).toEqual([
       "2 positions have no market value, because no licensed price is available for them.",
       "1 position has no price yet.",
-      "Amounts in USD cannot be converted to the account currency yet.",
+      "Amounts in USD have no conversion rate yet, so they are not in the totals.",
     ]);
   });
 });
