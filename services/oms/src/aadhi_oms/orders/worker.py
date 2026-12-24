@@ -155,6 +155,28 @@ async def enforce_halts(oms: Oms, tenant_id: str) -> int:
     return asked
 
 
+async def enforce_loss_limits(oms: Oms, tenant_id: str) -> int:
+    """Cancel the resting orders that would add exposure to an account that has reached a
+    loss limit. Risk says which: an order that only reduces a position is left alone, and
+    nothing is halted. Returns how many were asked."""
+    if oms.risk is None:
+        return 0
+    try:
+        reached = await oms.risk.loss_limits_reached(tenant_id)
+    except (Unavailable, Refused):
+        return 0
+    adding = {intent_id for account in reached for intent_id in account.intent_ids}
+    if not adding:
+        return 0
+    asked = 0
+    for row in await _open_orders(oms, tenant_id):
+        waiting = row["state"] == "CANCEL_PENDING" or row["cancel_requested"]
+        if row["state"] in AT_VENUE and not waiting and row["intent"]["intent_id"] in adding:
+            await oms.cancel(tenant_id, row["order_id"])
+            asked += 1
+    return asked
+
+
 async def _guarded(what: str, step: Awaitable[Any]) -> None:
     """Run one step of the pass. Its failure is logged and never stops the steps after it."""
     try:
@@ -192,6 +214,7 @@ async def _tenant_pass(oms: Oms, tenant_id: str) -> None:
     # venue is asked about it, whether or not the venue or the prices can be reached.
     await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))
     await _guarded(f"enforcing halts of {tenant_id}", enforce_halts(oms, tenant_id))
+    await _guarded(f"enforcing loss limits of {tenant_id}", enforce_loss_limits(oms, tenant_id))
     for row in await _open_orders(oms, tenant_id):
         await _guarded(f"looking after order {row['order_id']}", _look_after(oms, tenant_id, row))
     await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))

@@ -55,3 +55,7 @@ scenarios:
     proves: "The emergency stop works with every service but risk and the order manager unreachable"
     evidence: automated
     due: beta
+  - id: AT-06.13
+    proves: "A loss limit reached between orders cancels the resting orders that add exposure, leaves the way out open, halts nothing and is published once"
+    evidence: automated
+    due: beta

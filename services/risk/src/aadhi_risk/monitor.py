@@ -1,0 +1,297 @@
+"""Watching loss limits after the trade (V3-06.10).
+
+A decision refuses new exposure once a loss limit is reached, but a decision is only made
+when somebody sends an order. Between orders an account can reach its limit through a fill
+or through prices alone, with orders approved earlier still resting at the venue. This
+module looks without waiting for an order:
+
+- ``check`` works out, for every account of a tenant that holds a position or has an order in
+  flight, where it stands against its daily loss and drawdown limits. The figures and the
+  arithmetic are the ones a decision uses.
+- A limit that is newly reached is stored as a breach and published once as
+  ``risk.limit/v1``. When it ends (a new day, the account recovered, or the limit was
+  changed) the breach is cleared and published once more. Nothing is published in between.
+- The answer names the orders in flight that would add exposure, so that the order manager
+  cancels them. An order that only reduces a position is never named: getting out stays
+  possible. Nothing is halted: a halt refuses every new order, and that is a person's call.
+
+The order manager asks on every pass of its worker, and risk asks itself on a timer, so a
+limit reached through prices alone is noticed too. When the account's value cannot be known
+nothing changes: no breach is opened and none is cleared on a guess.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Final
+
+from aadhi_contracts import models
+from aadhi_sdk.events import new_event
+from aadhi_sdk.ids import new_id
+from aadhi_sdk.service import trace_id
+from fastapi import APIRouter, FastAPI
+
+from aadhi_risk import engine
+from aadhi_risk.context import RISK_DAY_ZONE, Risk, RiskDep, queue_event
+from aadhi_risk.limits import effective
+from aadhi_risk.policies import latest_policy
+from aadhi_risk.ports import AccountValue, Unavailable
+from aadhi_risk.reservations import OrderManager, account_marks, lock_account
+
+__all__ = ["TOPIC", "attach_monitor", "check", "check_all", "router"]
+
+router = APIRouter()
+log = logging.getLogger("aadhi.risk.monitor")
+TOPIC: Final = "risk.limit/v1"
+DAILY: Final = "MAX_DAILY_LOSS"
+DRAWDOWN: Final = "MAX_DRAWDOWN_PCT"
+_ZERO = Decimal(0)
+_IN_FLIGHT = ("HELD", "WORKING")
+
+
+def adds_exposure(side: str, quantity: Decimal, held: Decimal) -> bool:
+    """Whether an order for ``quantity`` on ``side``, filled in full, leaves the position
+    larger than it is. A sale of what is held, or a purchase of what is short, only reduces
+    it. This is the rule a decision uses for one order: larger after than before."""
+    after = held + (quantity if side == "BUY" else -quantity)
+    return abs(after) > abs(held)
+
+
+def _breach_model(row: dict[str, Any]) -> models.LimitBreach:
+    return models.LimitBreach.model_validate(
+        {
+            "breach_id": row["breach_id"],
+            "tenant_id": row["tenant_id"],
+            "account_id": row["account_id"],
+            "limit": row["limit_name"],
+            "state": row["state"],
+            "sequence": row["sequence"],
+            "limit_value": row["limit_value"],
+            "observed": row["observed"],
+            "currency": row["currency"],
+            "reached_at": row["reached_at"],
+            "cleared_at": row["cleared_at"],
+            "cleared_reason": row["cleared_reason"],
+            "policy_version": row["policy_version"],
+            "simulated": True,
+        }
+    )
+
+
+async def _publish(conn: Any, row: dict[str, Any], now: datetime) -> None:
+    breach = _breach_model(row)
+    await queue_event(
+        conn,
+        new_event(TOPIC, breach, producer="risk", correlation_id=trace_id() or row["breach_id"],
+                  sequence=row["sequence"], tenant_id=row["tenant_id"], event_time=now,
+                  simulated=True),
+    )  # fmt: skip
+
+
+async def _accounts(conn: Any) -> list[str]:
+    rows = await (
+        await conn.execute(
+            """
+            SELECT account_id FROM positions WHERE quantity <> 0
+            UNION SELECT account_id FROM reservations WHERE status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')
+            UNION SELECT account_id FROM limit_breaches WHERE state = 'REACHED'
+            ORDER BY account_id
+            """
+        )
+    ).fetchall()
+    return [r["account_id"] for r in rows]
+
+
+async def _in_flight_adding(conn: Any, account_id: str) -> list[str]:
+    held = {
+        r["instrument_id"]: r["quantity"]
+        for r in await (
+            await conn.execute(
+                "SELECT instrument_id, quantity FROM positions WHERE account_id = %s", [account_id]
+            )
+        ).fetchall()
+    }
+    rows = await (
+        await conn.execute(
+            "SELECT intent_id, instrument_id, side, remaining_quantity FROM reservations "
+            "WHERE account_id = %s AND status = ANY(%s) ORDER BY created_at, reservation_id",
+            [account_id, list(_IN_FLIGHT)],
+        )
+    ).fetchall()
+    return [
+        r["intent_id"]
+        for r in rows
+        if adds_exposure(r["side"], r["remaining_quantity"], held.get(r["instrument_id"], _ZERO))
+    ]
+
+
+def _why_over(open_breach: dict[str, Any], policy_version: int, now: datetime) -> str:
+    if open_breach["policy_version"] != policy_version:
+        return "LIMIT_CHANGED"
+    same_day = (
+        open_breach["reached_at"].astimezone(RISK_DAY_ZONE).date()
+        == now.astimezone(RISK_DAY_ZONE).date()
+    )
+    if open_breach["limit_name"] == DAILY and not same_day:
+        return "NEW_DAY"
+    return "RECOVERED"
+
+
+async def _account(
+    risk: Risk, tenant: str, account_id: str, value: AccountValue | None
+) -> models.ReachedAccount | None:
+    """One account, inside its own transaction and under the lock a decision takes."""
+    async with risk.db.tenant(tenant) as conn:
+        now = risk.clock()
+        book = await lock_account(conn, tenant, account_id)
+        policy = await latest_policy(conn, account_id)
+        if policy is None or value is None:
+            return None  # nothing can be said, so nothing is changed
+        limits = effective(models.RiskLimits.model_validate(policy["limits"]))
+        if value.currency != limits.currency:
+            return None
+        _, day_start, peak = account_marks(book, value, now)
+        facts = engine.AccountFacts(
+            currency=value.currency, equity=value.equity, day_start_equity=day_start, peak_equity=peak
+        )  # fmt: skip
+        seen = {
+            DAILY: (engine.day_loss(facts), limits.max_daily_loss, limits.currency),
+            DRAWDOWN: (engine.drawdown_pct(facts), limits.max_drawdown_pct, None),
+        }
+        open_now = {
+            r["limit_name"]: r
+            for r in await (
+                await conn.execute(
+                    "SELECT * FROM limit_breaches WHERE account_id = %s AND state = 'REACHED' FOR UPDATE",
+                    [account_id],
+                )
+            ).fetchall()
+        }
+        reached: list[str] = []
+        for name, (observed, limit, currency) in seen.items():
+            is_reached, was = observed >= limit, open_now.get(name)
+            # A breach measured against limits that have since changed is over; if the new
+            # limit is reached as well, that is a new breach with its own ID.
+            if was is not None and (not is_reached or was["policy_version"] != policy["version"]):
+                row = await (
+                    await conn.execute(
+                        """
+                        UPDATE limit_breaches SET state = 'CLEARED', sequence = 2, cleared_at = %s,
+                                                  cleared_reason = %s, observed = %s
+                        WHERE breach_id = %s RETURNING *
+                        """,
+                        [now, _why_over(was, policy["version"], now), observed, was["breach_id"]],
+                    )
+                ).fetchone()
+                assert row is not None
+                await _publish(conn, row, now)
+                was = None
+            if is_reached:
+                reached.append(name)
+                if was is None:
+                    row = await (
+                        await conn.execute(
+                            """
+                            INSERT INTO limit_breaches (tenant_id, breach_id, account_id, limit_name,
+                                state, sequence, limit_value, observed, currency, reached_at,
+                                policy_version)
+                            VALUES (%s, %s, %s, %s, 'REACHED', 1, %s, %s, %s, %s, %s) RETURNING *
+                            """,
+                            [
+                                tenant,
+                                new_id("limit_breach"),
+                                account_id,
+                                name,
+                                limit,
+                                observed,
+                                currency,
+                                now,
+                                policy["version"],
+                            ],
+                        )
+                    ).fetchone()
+                    assert row is not None
+                    await _publish(conn, row, now)
+        if not reached:
+            return None
+        return models.ReachedAccount.model_validate(
+            {
+                "account_id": account_id,
+                "limits": reached,
+                "intent_ids": await _in_flight_adding(conn, account_id),
+            }
+        )
+
+
+async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
+    """Every account of the tenant that is at a loss limit now. Breaches are opened and
+    cleared on the way. An account whose value the ledger cannot give is left as it was."""
+    async with risk.db.tenant(tenant) as conn:
+        accounts = await _accounts(conn)
+    found: list[models.ReachedAccount] = []
+    for account_id in accounts:
+        value: AccountValue | None = None
+        if risk.portfolio is not None:
+            try:
+                value = await risk.portfolio.account_value(tenant, account_id)
+            except Unavailable:
+                log.warning("account value unavailable for the loss limit check")
+        at_limit = await _account(risk, tenant, account_id, value)
+        if at_limit is not None:
+            found.append(at_limit)
+    return found
+
+
+@router.post("/internal/v1/risk/limit-checks", response_model=models.LossLimitCheck)
+async def check_loss_limits(principal: OrderManager, risk: RiskDep) -> models.LossLimitCheck:
+    items = await check(risk, principal.tenant_id)
+    return models.LossLimitCheck(items=items, simulated=True)
+
+
+async def check_all(risk: Risk) -> int:
+    """The timer's round: every tenant with an account to watch. Returns how many accounts
+    are at a limit."""
+    if risk.database is None:
+        return 0
+    async with risk.db.no_tenant() as conn:
+        await conn.execute("SELECT set_config('app.risk_monitor', 'on', true)")
+        rows = await (
+            await conn.execute("SELECT DISTINCT tenant_id FROM account_books ORDER BY tenant_id")
+        ).fetchall()
+    at_limit = 0
+    for row in rows:
+        try:
+            at_limit += len(await check(risk, row["tenant_id"]))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("loss limit check failed for one tenant")
+    return at_limit
+
+
+def attach_monitor(app: FastAPI, risk: Risk, *, interval_seconds: float = 30.0) -> None:
+    tasks: list[asyncio.Task[None]] = []
+
+    async def run() -> None:
+        while True:
+            try:
+                await check_all(risk)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("loss limit round failed")
+            await asyncio.sleep(interval_seconds)
+
+    async def start() -> None:
+        tasks.append(asyncio.create_task(run()))
+
+    async def stop() -> None:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    app.router.on_startup.append(start)
+    app.router.on_shutdown.append(stop)

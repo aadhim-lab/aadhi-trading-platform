@@ -402,3 +402,32 @@ def test_an_automated_order_names_its_bot_and_mandate_and_needs_a_valid_one(worl
     assert plain["order_id"] not in of_bot
     none = world.h.client.get(f"/v1/orders?bot_id={new_id('bot')}", headers=world.trader)
     assert none.status_code == 200 and none.json()["items"] == []
+
+
+@pytest.mark.req("V3-06.10", "V3-11.07")
+def test_at_a_loss_limit_resting_orders_that_add_exposure_are_cancelled_and_the_way_out_stays(
+    world: World,
+) -> None:
+    """Prices move an account to its daily loss limit while orders approved earlier rest at
+    the venue. Nobody sends anything. The next pass cancels the order that would buy more
+    and leaves the order that sells what is held. Nothing is halted."""
+    bought = world.submit(type="MARKET")
+    assert bought["state"] == "FILLED"
+    world.h.pump()
+    assert world.position() == 10
+    more = world.submit(limit_price="99.00")
+    way_out = world.submit(side="SELL", quantity="4", limit_price="101.00")
+    assert {more["state"], way_out["state"]} == {"WORKING"}
+    world.h.pump()
+    assert world.get(more["order_id"])["state"] == "WORKING", "no limit is reached yet"
+
+    world.h.risk.portfolio.set(world.account, "900000")
+    world.h.pump()
+    world.h.pump()
+    assert world.get(more["order_id"])["state"] == "CANCELED"
+    assert world.get(way_out["order_id"])["state"] == "WORKING"
+    refused = world.submit(type="MARKET")
+    assert refused["state"] == "RISK_REJECTED" and "RISK_LIMIT" in refused["reason_codes"]
+    assert "HALTED" not in refused["reason_codes"]
+    closing = world.submit(side="SELL", quantity="6", type="MARKET")
+    assert closing["state"] == "FILLED", "getting out is still possible"

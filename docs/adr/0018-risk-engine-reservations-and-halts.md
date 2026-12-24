@@ -85,6 +85,18 @@ passes the risk service, and if risk cannot answer, the answer is no.
   check `external_trades_counted` refuses new exposure in that account until it is counted.
   Parked trades are tried again on every delivery and once a minute. When the data service
   cannot be reached at all the delivery answers 503 and the relay sends it again.
+- **Loss limits watched after the trade** (V3-06.10). A decision refuses new exposure at a
+  loss limit, but only when somebody sends an order. `monitor.check` looks without one, for
+  every account that holds a position or has an order in flight, with the figures a decision
+  uses. The order manager asks on every pass of its worker (`checkLossLimits`) and risk asks
+  itself every 30 seconds, so a limit reached through prices alone is noticed as well as one
+  reached through a fill. A limit newly reached is stored as a breach and published once as
+  `risk.limit/v1`; when it ends (a new day, a recovery or a changed limit) it is cleared and
+  published once more, and a later breach has a new ID. The answer names the orders in
+  flight that would leave their position larger, and the order manager cancels those. An
+  order that only reduces a position is never named, and nothing is halted: a halt refuses
+  every new order, including the way out, and stays a person's decision. When the ledger
+  cannot give the account's value nothing is opened and nothing is cleared.
 
 ## Consequences
 
@@ -101,3 +113,9 @@ passes the risk service, and if risk cannot answer, the answer is no.
 - Taking a corrected trade out by booking its opposite restores the quantity exactly. The
   average cost and realised result of the position can differ slightly from a book that
   never saw the wrong trade; the ledger stays the book of record for both.
+- The loss limit watch is as fresh as its two triggers: the order manager's pass and risk's
+  30 second timer. Between them a resting order can still fill. The watch reads the day's
+  opening mark that the last decision left, so on a day with no decision yet the day's loss
+  is measured from the equity seen at the last decision.
+- A breach is told to other services through `risk.limit/v1`. Until a subscriber is routed
+  the events wait in risk's outbox, and people see the limit on the status and on refusals.

@@ -135,6 +135,20 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderIntent' } } } }
       responses:
         '200': { description: Decision. A rejection is a normal 200 with outcome REJECTED., content: { application/json: { schema: { $ref: '#/components/schemas/RiskDecision' } } } }
+  /internal/v1/risk/limit-checks:
+    post:
+      operationId: checkLossLimits
+      summary: Internal. The order manager asks which accounts have reached a loss limit now and which of their resting orders would add exposure. Risk also runs the same check on a timer.
+      description: >-
+        Looks at every account of the tenant that holds a position or has an order in flight. A limit
+        that is newly reached is stored as a breach and published once as `risk.limit/v1`; a breach
+        that has ended is cleared and published once more. Nothing is halted. Orders that reduce a
+        position are never listed.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-06.10, V3-11.07]
+      responses:
+        '200': { description: Accounts at a loss limit now., content: { application/json: { schema: { $ref: '#/components/schemas/LossLimitCheck' } } } }
   /internal/v1/risk/preview:
     post:
       operationId: previewRisk
@@ -423,6 +437,41 @@ components:
         resume_note: { type: string, nullable: true }
         signing_key_id: { type: string, nullable: true }
         signature: { type: string, nullable: true, description: 'Ed25519 signature by the risk service over the canonical JSON of halt_id, tenant_id, scope, scope_id, reason, kill_epoch, created_by and created_at.' }
+    LimitBreach:
+      type: object
+      description: An account reached a loss limit, or a breach ended. One breach has one ID; it is published when it is reached and again when it is cleared.
+      required: [breach_id, tenant_id, account_id, limit, state, sequence, limit_value, observed, reached_at, policy_version, simulated]
+      additionalProperties: false
+      properties:
+        breach_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        account_id: { $ref: '#/components/schemas/Id' }
+        limit: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT] }
+        state: { type: string, enum: [REACHED, CLEARED] }
+        sequence: { type: integer, minimum: 1, description: '1 when reached and 2 when cleared.' }
+        limit_value: { $ref: '#/components/schemas/DecimalString' }
+        observed: { $ref: '#/components/schemas/DecimalString' }
+        currency: { type: string, nullable: true, description: 'The currency of limit_value and observed for MAX_DAILY_LOSS. Null for MAX_DRAWDOWN_PCT, which is a percentage.' }
+        reached_at: { type: string, format: date-time }
+        cleared_at: { type: string, format: date-time, nullable: true }
+        cleared_reason: { type: string, nullable: true, enum: [NEW_DAY, RECOVERED, LIMIT_CHANGED, null] }
+        policy_version: { type: integer }
+        simulated: { type: boolean }
+    ReachedAccount:
+      type: object
+      required: [account_id, limits, intent_ids]
+      additionalProperties: false
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        limits: { type: array, items: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT] } }
+        intent_ids: { type: array, description: Intents of orders in flight that would add exposure. Orders that only reduce a position are left out., items: { $ref: '#/components/schemas/Id' } }
+    LossLimitCheck:
+      type: object
+      required: [items, simulated]
+      additionalProperties: false
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ReachedAccount' } }
+        simulated: { type: boolean }
     HaltPage:
       type: object
       required: [items]
@@ -433,6 +482,12 @@ x-events:
   risk.decision/v1:
     description: The risk engine approved or rejected an intent.
     payload: RiskDecision
+    partition_key: account_id
+    classification: CONFIDENTIAL
+    tenant_scoped: true
+  risk.limit/v1:
+    description: An account reached its daily loss or drawdown limit, or that breach ended. Published once for each.
+    payload: LimitBreach
     partition_key: account_id
     classification: CONFIDENTIAL
     tenant_scoped: true
