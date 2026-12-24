@@ -18,4 +18,13 @@ describe("the code in a pasted invitation", () => {
     "finds none in %s",
     (_name, pasted) => expect(invitationCode(pasted)).toBe(""),
   );
+
+  const FULL = `inv1.ten_01mam1n2gx.inv_01mam1n2gy.${"aB3-_".repeat(8)}xyz`;
+  it.each([
+    ["words after the link", `https://quant.example/accept-invitation?token=${FULL} See you there`],
+    ["words before and after the code", `Hi Ravi, your code is ${FULL}\nSee you there!`],
+    ["a line break inside and words after", `${FULL.slice(0, 50)}\n${FULL.slice(50)}\nThanks`],
+    ["a full stop after it", `${FULL}.`],
+    ["words that a link carried along", `https://quant.example/accept-invitation?token=${FULL}%20See%20you%20there`],
+  ])("leaves out %s", (_name, pasted) => expect(invitationCode(pasted)).toBe(FULL));
 });
