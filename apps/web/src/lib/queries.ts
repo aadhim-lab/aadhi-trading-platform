@@ -375,10 +375,11 @@ export function useCandles(instrumentId: string, interval: Schemas["CandleInterv
   });
 }
 
-export function usePositions(accountId: string | null) {
+/** `withClosed` adds what the account no longer holds. */
+export function usePositions(accountId: string | null, withClosed = false) {
   const api = useApi();
   return useInfiniteQuery({
-    queryKey: ["positions", accountId ?? ""] as const,
+    queryKey: ["positions", accountId ?? "", withClosed] as const,
     enabled: accountId !== null,
     initialPageParam: null as string | null,
     getNextPageParam: (page: Schemas["PositionPage"]) => page.next_cursor ?? null,
@@ -386,7 +387,7 @@ export function usePositions(accountId: string | null) {
     queryFn: async ({ pageParam, signal }) =>
       unwrap(
         await api.GET("/v1/accounts/{account_id}/positions", {
-          params: { path: { account_id: accountId! }, query: { limit: 100, ...(pageParam ? { cursor: pageParam } : {}) } },
+          params: { path: { account_id: accountId! }, query: { limit: 100, ...(withClosed ? { include_closed: true } : {}), ...(pageParam ? { cursor: pageParam } : {}) } },
           signal,
         }),
       ),
@@ -1250,7 +1251,9 @@ export function useChangeCorporateAction(instrumentId: string) {
       if (change.kind === "record") unwrap(await api.POST("/v1/markets/corporate-actions", { params: { header }, body: change.body }));
       else unwrap(await api.DELETE("/v1/markets/corporate-actions/{corporate_action_id}", { params: { path: { corporate_action_id: change.id }, header } }));
     },
-    onSettled: () => queries.invalidateQueries({ queryKey: ["corporate-actions", instrumentId] }),
+    // The ledger books it a moment later, so what an account holds is fetched again when it is next shown.
+    onSettled: () =>
+      Promise.all([["corporate-actions", instrumentId], ["positions"], ["portfolio"], ["ledger"]].map((queryKey) => queries.invalidateQueries({ queryKey }))),
   });
 }
 

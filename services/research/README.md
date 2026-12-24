@@ -101,6 +101,13 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   and after costs, its walk-forward step and whether it was out of sample; `GET
   /v1/backtests/{id}/trades` serves them. `BacktestService.trade_evidence` gives code inside
   this service the trades of the newest walk-forward run that passed the gate, or nothing.
+- **Version comparison** (`strategy/compare.py`): `GET
+  /v1/strategies/{id}/versions/compare` lists the specification values that differ between
+  two versions, shows each version's newest successful backtest (a walk-forward one when
+  there is any) and locked evaluation, says whether the two tests are comparable, and gives
+  review cues by fixed rules (a removed or widened stop, more tuning, an untested version,
+  no out-of-sample test, no held-out evaluation). No model is involved and no cue says one
+  version is better.
 - **Locked evaluations** (`backtest/evaluation.py`, `migrations/0006_evaluations.sql`): a plan
   (version, held-out period, baseline, deciding figure, least days) is registered and hashed
   before its single run. The period must be data no backtest of the strategy has read, and is
@@ -157,3 +164,22 @@ administrator approves or rejects it once; a service never can.
 A calibration is evidence. It never changes a rate: VORO prices with the schedules in
 `voro/costs.py` and `aadhi_sdk.fees`, and new rates are a new schedule version in code,
 reviewed and released like any other change. The registry serves totals and averages only.
+
+## Market regimes and correlations
+
+`GET /v1/market-context?instrument_ids=a,b&interval=1h&bars=120` describes up to eight
+instruments from their latest closed bars (`voro/context.py`, rules `market-context@1`):
+
+- per instrument, the trend (UP, DOWN or SIDEWAYS, from the average return and its 90 %
+  range) and the volatility regime (recent volatility over the window's);
+- per pair, the correlation of returns over the bars both have at the same times, its 90 %
+  range, and its decay: the earlier half against the recent half, flagged DRIFT when the
+  two differ by more than chance allows.
+
+Every answer carries the rule version and, per instrument, the data source and a hash of
+exactly the bars used. A pair is blocked, with the reason and no figure, when a feed is
+stale, the two come from different kinds of source, or fewer than 80 % of their bars line
+up in time. Missing bars are left out, never filled in. Prices are read with the caller's
+own token, so the market data service applies the caller's entitlements.
+
+It describes the past. It is not a forecast, and VORO's decisions do not read it.

@@ -45,7 +45,8 @@ export function CorporateActionsCard({ instrument }: { instrument: Instrument })
     >
       {recordable ? (
         <p className="mb-3 text-sm text-fg-muted">
-          Only what people in your workspace recorded from their own statements. It is not an exchange feed and may be incomplete.
+          Only what people in your workspace recorded from their own statements. It is not an exchange feed and may be incomplete. A record
+          counts in every account of your workspace that held this before the ex-date.
         </p>
       ) : null}
       {adding ? <RecordForm instrument={instrument} onDone={() => setAdding(false)} /> : null}
@@ -95,7 +96,7 @@ function Row({ action }: { action: Action }) {
       </p>
       {asking ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span>Remove this record?</span>
+          <span>Remove this record? Accounts go back to how they were without it.</span>
           <Button size="sm" variant="danger" busy={change.isPending} onClick={() => change.mutate({ change: body, key: keyFor(body) })}>
             Remove record
           </Button>
@@ -117,7 +118,8 @@ function Row({ action }: { action: Action }) {
 
 const WHOLE = /^[1-9]\d{0,3}$|^10000$/;
 
-function RecordForm({ instrument, onDone }: { instrument: Instrument; onDone: () => void }) {
+/** Takes one split, bonus issue or dividend from the person's own statement. */
+export function RecordForm({ instrument, onDone, onSaved = onDone }: { instrument: Instrument; onDone: () => void; onSaved?: () => void }) {
   const [type, setType] = useState<Action["type"]>("DIVIDEND");
   const [exDate, setExDate] = useState("");
   const [before, setBefore] = useState("");
@@ -142,7 +144,7 @@ function RecordForm({ instrument, onDone }: { instrument: Instrument; onDone: ()
         ...(note.trim() ? { note: note.trim() } : {}),
       },
     };
-    change.mutate({ change: body, key: keyFor(body) }, { onSuccess: onDone });
+    change.mutate({ change: body, key: keyFor(body) }, { onSuccess: onSaved });
   }
 
   return (
