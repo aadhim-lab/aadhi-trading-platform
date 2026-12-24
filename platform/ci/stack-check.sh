@@ -161,6 +161,14 @@ say "BACKUP AND RESTORE"
 "$AADHI_REPO/platform/backup/backup.sh"
 "$AADHI_REPO/platform/backup/restore-test.sh"
 
+say "MONITORS"
+"$AADHI_REPO/platform/monitoring/write-monitors.sh"
+cat "$AADHI_STATE/metrics/monitors.prom"
+for quiet in aadhi_passport_unsigned_approvals aadhi_tenant_tables_unprotected \
+  aadhi_approvals_on_ended_permission 'aadhi_role_reaches_too_far{service="replay"}'; do
+  grep -qF "$quiet 0" "$AADHI_STATE/metrics/monitors.prom" || die "$quiet is not 0 on a new server"
+done
+
 say "THE LAST MINUTES"
 # The workspace above is newer than the full copy that the first deployment made, so it is
 # only in the change log.
