@@ -71,6 +71,7 @@ dart,petitparser,7.3.0,MIT,product
 dart,platform,3.2.0,BSD-3-Clause,product
 dart,plugin_platform_interface,2.1.8,BSD-3-Clause,product
 dart,posix,6.5.4,MIT,product
+dart,process,5.0.6,BSD-3-Clause,product
 dart,pub_semver,2.2.1,BSD-3-Clause,product
 dart,record_use,1.1.1,BSD-3-Clause,product
 dart,share_plus,13.3.1,BSD-3-Clause,product
@@ -79,6 +80,7 @@ dart,source_span,1.10.2,BSD-3-Clause,product
 dart,stack_trace,1.12.2,BSD-3-Clause,product
 dart,stream_channel,2.1.4,BSD-3-Clause,product
 dart,string_scanner,1.4.1,BSD-3-Clause,product
+dart,sync_http,0.3.2,BSD-3-Clause,product
 dart,term_glyph,1.2.2,BSD-3-Clause,product
 dart,test_api,0.7.14,BSD-3-Clause,product
 dart,typed_data,1.4.0,BSD-3-Clause,product
@@ -93,6 +95,7 @@ dart,vector_graphics_compiler,1.3.10,BSD-3-Clause,product
 dart,vector_math,2.4.3,BSD-3-Clause,product
 dart,vm_service,15.4.0,BSD-3-Clause,product
 dart,web,1.1.2,BSD-3-Clause,product
+dart,webdriver,3.2.0,Apache-2.0,product
 dart,win32,6.4.0,BSD-3-Clause,product
 dart,xdg_directories,1.1.0,BSD-3-Clause,product
 dart,xml,7.2.0,MIT,product

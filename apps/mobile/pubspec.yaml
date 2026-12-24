@@ -26,6 +26,9 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # The robot of the acceptance tests, inside the installed app (integration_test/).
+  integration_test:
+    sdk: flutter
   image: ^4.14.0
 
 flutter:
