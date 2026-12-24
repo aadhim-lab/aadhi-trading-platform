@@ -11,6 +11,20 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrderRequest' } } } }
       responses:
         '200': { description: Preview., content: { application/json: { schema: { $ref: '#/components/schemas/OrderPreview' } } } }
+  /v1/rebalances/proposal:
+    post:
+      operationId: proposeRebalance
+      summary: Propose the orders that would bring an account to target weights inside an approved mandate. Places and reserves nothing.
+      description: >-
+        A proposal, never an order. The capital is at most what the mandate allows, only
+        instruments the mandate names are traded, nothing is sold that is not held, and every
+        proposed order is shown to the risk service first. What risk would refuse is listed as
+        blocked with its reasons and is not made smaller to fit. A weight of zero is allowed.
+      x-phase: beta
+      x-req: [V3-09.07, V3-09.19]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RebalanceRequest' } } } }
+      responses:
+        '200': { description: Proposal., content: { application/json: { schema: { $ref: '#/components/schemas/RebalanceProposal' } } } }
   /v1/orders:
     get:
       operationId: listOrders
@@ -164,6 +178,52 @@ components:
         quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         limit_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         stop_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+    RebalanceTarget:
+      type: object
+      required: [instrument_id, weight_pct]
+      additionalProperties: false
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        weight_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: Share of the capital this instrument should be. From 0 to 100. }
+    RebalanceRequest:
+      type: object
+      description: What a client sends. The tenant comes from the token.
+      required: [account_id, mandate_id, strategy_version_id, targets]
+      additionalProperties: false
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        mandate_id: { $ref: '#/components/schemas/Id' }
+        strategy_version_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: A strategy version the mandate names. }
+        targets: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/RebalanceTarget' }, description: The weights may add up to less than 100. The rest stays unallocated. }
+        capital: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'What to spread over the targets. At most the capital of the mandate. The capital of the mandate is used when this is left out.' }
+    RebalanceLine:
+      type: object
+      required: [instrument_id, target_weight_pct, target_value, current_quantity, action, quantity, reason_codes]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        target_weight_pct: { $ref: '#/components/schemas/DecimalString' }
+        target_value: { $ref: '#/components/schemas/Money' }
+        current_quantity: { $ref: '#/components/schemas/DecimalString' }
+        current_value: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Null when there is no current price. }
+        action: { type: string, enum: [BUY, SELL, NONE, BLOCKED], description: 'NONE: already at its weight, or the difference is smaller than one tradable lot. BLOCKED: a trade would be needed and is not proposed; see reason_codes.' }
+        quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: Quantity of the proposed order. Zero when nothing is proposed. }
+        estimated_notional: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        note: { type: string, nullable: true, description: Why nothing is proposed for this line. }
+        order: { allOf: [{ $ref: '#/components/schemas/OrderRequest' }], nullable: true, description: The order a person may submit. Submitting it is a new order that risk decides on again. }
+    RebalanceProposal:
+      type: object
+      x-carries-results: true
+      required: [account_id, mandate_id, capital, unallocated_pct, lines, as_of, mode, simulated]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        mandate_id: { $ref: '#/components/schemas/Id' }
+        capital: { $ref: '#/components/schemas/Money' }
+        unallocated_pct: { $ref: '#/components/schemas/DecimalString' }
+        lines: { type: array, items: { $ref: '#/components/schemas/RebalanceLine' }, description: Sales first. }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        mode: { $ref: '#/components/schemas/ExecutionMode' }
+        simulated: { type: boolean }
     OrderPreview:
       type: object
       x-carries-results: true
