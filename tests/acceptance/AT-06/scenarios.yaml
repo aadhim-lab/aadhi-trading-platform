@@ -37,3 +37,21 @@ scenarios:
     proves: "No order intent reaches the order manager without a decision from the separately identified risk service"
     evidence: automated
     due: beta
+  - id: AT-06.09
+    proves: "A halt sent twice is stored once, cancels resting orders and still holds after the order manager restarts"
+    evidence: automated
+    due: beta
+    closes: [V3-11.12, V3-13.11]
+  - id: AT-06.10
+    proves: "Only an authorised person who confirms reconciliation lifts a halt, and lifting brings no order back"
+    evidence: automated
+    due: beta
+    closes: [V3-11.12, V3-13.11]
+  - id: AT-06.11
+    proves: "A halt is not lifted while an order in its scope has an unknown outcome"
+    evidence: automated
+    due: beta
+  - id: AT-06.12
+    proves: "The emergency stop works with every service but risk and the order manager unreachable"
+    evidence: automated
+    due: beta
