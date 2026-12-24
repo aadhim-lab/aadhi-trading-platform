@@ -44,23 +44,16 @@ async def test_returns_follow_their_formulas_and_starting_cash_is_not_profit(
     half = str(Decimal(bought["filled_quantity"]) / 2)
     sold = await platform.call("submitOrder", who, json=await ws.order(side="SELL", quantity=half))
     assert (bought["state"], sold["state"]) == ("FILLED", "FILLED"), sold
-
-    # The market goes on while two answers are fetched. Compare two made at the same price.
-    async def positions() -> list[dict[str, Any]]:
-        found = await platform.call("listPositions", who, account_id=ws.account)
-        return list(found["items"])
-
-    for _ in range(5):
+    with platform.market_standing_still():  # the total and the position at the same price
         after = await portfolio()
-        [position], again = await positions(), await portfolio()
-        if after["unrealized_pnl"] == again["unrealized_pnl"]:
-            break
+        held = await platform.call("listPositions", who, account_id=ws.account)
     fills = bought["fills"] + sold["fills"]
     cost = {
         side: sum(Decimal(f["quantity"]) * money(f["price"]) for f in fills if f["side"] == side)
         for side in ("BUY", "SELL")
     }
     fees = sum(Decimal(f["fees"]["total"]) for f in fills)
+    [position] = held["items"]
     left = Decimal(position["quantity"])
     assert left == Decimal(half)
     entry = cost["BUY"] / Decimal(bought["filled_quantity"])

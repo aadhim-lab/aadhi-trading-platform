@@ -86,3 +86,7 @@ scenarios:
     evidence: external
     due: later
     needs: "An Apple developer account and real iPhones"
+  - id: AT-02.21
+    proves: "On the web one person goes the whole way without leaving the site: import, inspect, test a strategy, trade in simulation, verify and replay the Passport, halt, and see books that agree"
+    evidence: automated
+    due: beta

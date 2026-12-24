@@ -41,3 +41,7 @@ scenarios:
     evidence: external
     due: later
     needs: "An independent penetration test"
+  - id: AT-09.10
+    proves: "Every package and container image in use is in the licence register, with a licence that is permitted or was accepted by name"
+    evidence: automated
+    due: beta

@@ -60,6 +60,7 @@ def wave(n: int, size: str = "1") -> list[Decimal]:
 # -- regimes -----------------------------------------------------------------------------
 
 
+@pytest.mark.req("V3-09.03")
 def test_a_steady_rise_is_an_up_trend_with_its_range() -> None:
     answer = context.regime(series([Decimal("0.5") + w / 10 for w in wave(60)]), "1h", NOW)
     assert answer["trend"] == "UP" and answer["reasons"] == [] and answer["stale"] is False
@@ -80,6 +81,7 @@ def test_movement_without_direction_is_sideways() -> None:
     assert answer["volatility_regime"] == "NORMAL"
 
 
+@pytest.mark.req("V3-09.03")
 def test_volatility_that_rose_or_fell_is_named_with_its_ratio() -> None:
     risen = context.regime(series(wave(40, "0.2") + wave(20, "3")), "1h", NOW)
     assert risen["volatility_regime"] == "HIGH"
@@ -444,6 +446,7 @@ def test_nothing_is_made_up_when_market_data_is_down(world: World) -> None:
 # -- indicators --------------------------------------------------------------------------
 
 
+@pytest.mark.req("V3-09.03")
 def test_indicators_are_the_strategy_library_s_values_at_the_latest_bar() -> None:
     one = series(wave(60))
     closes = [close for _, close in one.bars]
@@ -477,6 +480,7 @@ def test_indicators_never_read_bars_after_the_one_they_are_of(moves: list[Decima
     assert context.indicators(cut) == context.indicators(Series(A, "SYNTHETIC", again.bars[:-5]))
 
 
+@pytest.mark.req("V3-09.03")
 def test_the_operation_gives_indicators_with_the_rule_version(world: World) -> None:
     body = world.get([A]).json()
     [one] = body["instruments"]

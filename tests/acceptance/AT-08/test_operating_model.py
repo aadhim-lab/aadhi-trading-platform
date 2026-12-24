@@ -183,3 +183,31 @@ async def test_paper_is_the_most_anyone_gets_whatever_their_role(
         "getAccount", organisation.manager, account_id=organisation.account
     )
     assert (account["mode"], account["simulated"]) == ("PAPER", True)
+
+
+@pytest.mark.scenario("AT-08.09")
+@pytest.mark.req("V3-26.06", "V3-02.01")
+async def test_the_whole_catalogue_is_listed_and_nothing_is_offered_as_live(
+    platform: Any, organisation: Any
+) -> None:
+    """All ten kinds of market of the specification are in the table a person reads. Three
+    are simulated. Each refusal has a reason and says what must be approved first, no row
+    says that a lawyer confirmed it, no real-money mode is allowed for any of them, and the
+    instruments on offer are only of the kinds that are simulated."""
+    who = organisation.manager
+    table = await platform.call("getEligibility", who)
+    rows = table["items"]
+    assert {r["asset_class"] for r in rows} == {
+        "EQUITY", "ETF", "FUTURE", "OPTION", "COMMODITY", "FOREX", "CRYPTO_SPOT",
+        "CRYPTO_DERIVATIVE", "BOND", "FUND",
+    }  # fmt: skip
+    simulated = {"PAPER", "SHADOW"}
+    for row in rows:
+        assert row["explanation"] and row["needs"] and row["legal_review"] == "UNCONFIRMED", row
+        assert row["allowed"] == (row.get("reason_code") is None), row
+        if row["mode"] not in simulated:
+            assert not row["allowed"] and row["reason_code"] == "LIVE_TRADING_DISABLED", row
+    offered = {r["asset_class"] for r in rows if r["allowed"]}
+    assert offered == {"EQUITY", "ETF", "CRYPTO_SPOT"}
+    listed = await platform.call("listInstruments", who, params={"limit": "200"})
+    assert {i["asset_class"] for i in listed["items"]} <= offered

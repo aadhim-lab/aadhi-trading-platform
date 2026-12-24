@@ -31,7 +31,7 @@ def test_concurrent_reservations_never_overspend():
     """One sentence saying what is expected. It becomes the record's expected result."""
 ```
 
-Web and mobile tests put the IDs in the test name, or in the name of the `describe` block
+Web tests put the IDs in the test name, or in the name of the `describe` block
 around it, in square or round brackets, and their JUnit results are added with
 `--junit`:
 
@@ -42,6 +42,14 @@ test("[AT-02.03] [V3-01.02] a paper order placed on the web is marked simulated"
 ```
 uv run python -m aadhi_evidence report --strict --junit web=apps/web/test-results/junit.xml
 ```
+
+Phone tests carry the IDs in front of the test or group name (`V3-04.13: a stored session is
+sent as a bearer token`). Their results are the events of `flutter test --machine`, added with
+`--flutter mobile=.evidence/mobile.json`. A run that broke off is refused.
+
+The tracker counts phone tests, so run them before `make tracker-sync`, or the sync lowers the
+requirements that only they prove. `make evidence` runs them when Flutter is on the path and
+says so when it is not.
 
 ## Modules
 

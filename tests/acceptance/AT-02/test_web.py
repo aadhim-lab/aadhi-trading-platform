@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from .._browser import expect
-from .._platform import PASSWORD, R
+from .._platform import PASSWORD, R, tradebook
 
 pytestmark = pytest.mark.at("AT-02")
 D = Decimal
@@ -387,4 +387,104 @@ async def test_an_export_carries_the_trades_and_the_simulated_mark(
     other = await p.member(ws.admin, R.PORTFOLIO_MANAGER)
     seen = await site.signed_in(other, "/reports")
     await expect(seen.get_by_text("You have no account yet")).to_be_visible()
+    assert site.complaints == []
+
+
+@pytest.mark.scenario("AT-02.21")
+@pytest.mark.req("V3-00.02", "V3-27.16")
+async def test_one_person_goes_the_whole_way_on_the_web(
+    site: Any, organisation: Any, tmp_path: Path
+) -> None:
+    """One browser, one sign-in, only links, buttons and addresses of the site. A broker's
+    file becomes a holding; a market is inspected; a strategy is made and tested; a
+    simulated order fills; its signed record is checked and the books agree with it; an assessed
+    idea is opened and its decision run again; the stop refuses the next order; and the report has the trade. The risk officer is needed once,
+    to resume."""
+    ws, p = organisation, organisation.platform
+    page = await site.signed_in(ws.manager, "/import")
+    main, dialog = page.get_by_role("main"), page.get_by_role("dialog")
+    await page.get_by_label("Tradebook file").set_input_files(
+        {"name": "tradebook.csv", "mimeType": "text/csv", "buffer": tradebook(10)}
+    )
+    await page.get_by_role("button", name="Read the file").click()
+    await page.get_by_role("button", name="Add 1 trade").click()
+    await expect(page.get_by_text("1 trade was added to the account.")).to_be_visible()
+    await main.get_by_role("link", name=re.compile("See the portfolio")).click()
+    holding = page.get_by_role("table", name="Positions").get_by_role("row").nth(1)
+    await expect(holding).to_contain_text("RELIANCE")
+
+    await page.goto(f"/markets/{ws.instrument}")
+    await expect(page.get_by_role("img", name=re.compile("Price history of BTCINR"))).to_be_visible()  # fmt: skip
+
+    await page.goto("/strategies/new")
+    await page.get_by_role("button", name=re.compile("^Use this:")).first.click()
+    await page.get_by_label("Name").fill("My first idea")
+    await page.get_by_role("button", name="Check the rules").click()
+    await page.get_by_role("button", name="Save strategy").click()
+    await expect(page.get_by_role("heading", name="My first idea", level=1)).to_be_visible()
+    await page.get_by_role("textbox", name="Instrument").fill("BTCINR")
+    await page.get_by_role("list", name="Matching instruments").get_by_role("button", name=re.compile("BTCINR")).click()  # fmt: skip
+    await page.get_by_label("Kind of test").select_option(label="Single run")
+    await page.get_by_role("button", name="Run the test").click()
+    await expect(page.get_by_role("heading", name="What the evidence supports")).to_be_visible(timeout=60_000)  # fmt: skip
+
+    async def review(quantity: str) -> Any:
+        await page.goto(f"/trade?instrument={ws.instrument}")
+        await expect(main.get_by_text("so it cannot place orders")).to_be_visible()
+        await page.get_by_role("combobox", name="Account").first.select_option(label="Practice")
+        await main.get_by_label("Order type").select_option(label="Market")
+        await main.get_by_label("Quantity").fill(quantity)
+        await main.get_by_role("button", name="Review order").click()
+        return page.get_by_role("dialog", name="Review your order")
+
+    asked = await review("0.0005")
+    await asked.get_by_role("button", name="Place simulated buy order").click()
+    await expect(definition(dialog, "Average price")).to_contain_text("₹")
+    await expect(dialog.get_by_text("They agree")).to_be_visible(timeout=30_000)
+    [order] = (await p.call("listOrders", ws.manager))["items"]
+    assert order["state"] == "FILLED" and order["simulated"] is True
+
+    await dialog.get_by_role("link", name=re.compile("decision|record", re.I)).first.click()
+    await page.wait_for_url(re.compile(rf"/decisions/{order['intent']['decision_id']}"))
+    await page.get_by_role("button", name="Make a copy").click()
+    await page.get_by_role("button", name="Check the signatures").click()
+    await expect(page.get_by_text(re.compile(r"\d+ events checked\."))).to_be_visible()
+
+    research = await p.service("research", ws.tenant_id)
+    await p.call("submitOpportunity", research, json=await ws.opportunity())
+    await page.goto("/strategies/opportunities")
+    ideas = page.get_by_role("table", name="Opportunities")
+    await ideas.get_by_role("row", name=re.compile("BTCINR")).get_by_role("link").click()
+    await main.get_by_role("link", name="See the signed decision record").click()
+    await page.wait_for_url(re.compile("/decisions/"))
+    await page.get_by_role("button", name="Run it again").click()
+    await expect(page.get_by_role("button", name="Run it once more")).to_be_enabled()
+    await expect(main.get_by_text("Did not match")).to_have_count(0)
+
+    await page.get_by_role("banner").get_by_role("button", name="Emergency stop").click()
+    stop = page.get_by_role("dialog", name="Emergency stop")
+    await stop.get_by_label("Reason").fill("Enough for today")
+    await stop.get_by_role("button", name="Stop trading now").click()
+    await expect(stop.get_by_text("Stopped.")).to_be_visible()
+    await stop.get_by_role("button", name="Done").click()
+    await expect(page.get_by_text(re.compile("Trading is stopped:"))).to_be_visible()
+    [halt] = (await p.call("listHalts", ws.manager))["items"]
+    refused = await p.ask("submitOrder", ws.manager, json=await ws.order())
+    assert not refused.is_success or refused.json()["state"] == "RISK_REJECTED"
+    await p.call(
+        "resumeHalt", ws.officer, halt_id=halt["halt_id"],
+        json={"approval_note": "Checked.", "reconciliation_confirmed": True},
+    )  # fmt: skip
+    await expect(page.get_by_text(re.compile("Trading is stopped:"))).to_have_count(0)
+
+    await page.goto("/reports")
+    await page.get_by_label("Report", exact=True).select_option(label="Trades")
+    await page.get_by_role("button", name="Make the report").click()
+    row = page.get_by_role("table", name="Your reports").get_by_role("row").nth(1)
+    async with page.expect_download() as waiting:
+        await row.get_by_role("link", name=re.compile("Download")).click()
+    file = tmp_path / "trades.csv"
+    await (await waiting.value).save_as(file)
+    text = file.read_text(encoding="utf-8")
+    assert order["order_id"] in text or order["fills"][0]["fill_id"] in text, text[:400]
     assert site.complaints == []

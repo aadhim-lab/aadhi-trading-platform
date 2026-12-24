@@ -5,7 +5,8 @@
     python -m aadhi_evidence sync                 set the tracker export from the evidence
 
 `report` reads the pytest records (`--records`, default `.evidence/pytest.json`)
-and any JUnit results of the web and mobile runners (`--junit web=path/to/results.xml`).
+any JUnit results of the web runners (`--junit web=path/to/results.xml`) and the events of
+the phone app's tests (`--flutter mobile=path/to/events.json`).
 With `--strict` it fails when a linked test failed or did not run, when a record was altered,
 or when the tracker export says more than the tests prove.
 """
@@ -26,11 +27,15 @@ def _evidence(args: argparse.Namespace) -> tuple[status.Evidence, records.Build]
     known = tracker.load()
     build = records.Build.current(tracker.REPO)
     found = report.load_records([Path(p) for p in args.records])
-    for item in args.junit:
-        runner, _, path = item.partition("=")
-        if not path:
-            raise SystemExit(f"--junit takes RUNNER=FILE, got {item!r}")
-        found += junit.read(Path(path), runner, known, build)
+    for option, items, read in (
+        ("--junit", args.junit, junit.read),
+        ("--flutter", args.flutter, junit.read_flutter),
+    ):
+        for item in items:
+            runner, _, path = item.partition("=")
+            if not path:
+                raise SystemExit(f"{option} takes RUNNER=FILE, got {item!r}")
+            found += read(Path(path), runner, known, build)
     return status.Evidence(known, found), build
 
 
@@ -41,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         sub = commands.add_parser(name)
         sub.add_argument("--records", action="append", default=None)
         sub.add_argument("--junit", action="append", default=[])
+        sub.add_argument("--flutter", action="append", default=[])
         sub.add_argument("--out", default=str(DEFAULT_OUT))
         sub.add_argument("--strict", action="store_true")
     commands.add_parser("verify").add_argument("file")

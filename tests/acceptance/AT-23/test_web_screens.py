@@ -65,7 +65,7 @@ async def test_the_chart_says_when_its_prices_are_late_missing_or_cannot_be_load
 
 
 @pytest.mark.scenario("AT-23.02")
-@pytest.mark.req("V3-29.05", "V3-04.09", "V3-13.15")
+@pytest.mark.req("V3-29.05", "V3-27.16", "V3-04.09", "V3-13.15")
 async def test_a_decision_is_replayed_from_its_record_and_not_from_todays_prices(
     site: Any, organisation: Any
 ) -> None:

@@ -40,3 +40,7 @@ scenarios:
     proves: "An organisation is run from the console: people, roles, limits and approvals are separate, and the audit trail shows who did what"
     evidence: automated
     due: beta
+  - id: AT-01.10
+    proves: "A portfolio manager works on the accounts given to them only, proposes a budget and an allocation, and cannot approve either or go past the limits"
+    evidence: automated
+    due: beta

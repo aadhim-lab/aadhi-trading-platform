@@ -23,8 +23,8 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -187,6 +187,7 @@ class Platform:
         self.database = database
         self.wall = wall
         self.market_shift = timedelta(0)
+        self._stopped_at: datetime | None = None
         self.apps: dict[str, FastAPI] = {}
         self.http: dict[str, httpx.AsyncClient] = {}
         self.service_secrets = services.new_secrets()
@@ -202,7 +203,16 @@ class Platform:
     # -- clocks ----------------------------------------------------------------------
 
     def market_clock(self) -> datetime:
-        return datetime.now(UTC) + self.market_shift
+        return self._stopped_at or datetime.now(UTC) + self.market_shift
+
+    @contextmanager
+    def market_standing_still(self) -> Iterator[None]:
+        """Prices follow this clock, so two reads made inside see the same ones."""
+        self._stopped_at = self.market_clock()
+        try:
+            yield
+        finally:
+            self._stopped_at = None
 
     def advance(self, **delta: float) -> None:
         self.market_shift += timedelta(**delta)
