@@ -32,6 +32,15 @@ Moved, not dropped: each stays in the tracker, unbuilt and untested, until it is
 |---|---|---|---|
 | V3-06.22, the register of partner contracts and compliance approvals, with scenario AT-17.07 (a lapsed entitlement stops new exposure) | 24 December 2026 | The beta trades simulated money only and has no partner, so there is no contract, approval or entitlement to record. Decided by the project's coordinator, to whom the owner left it | The first real partner or the first real money, whichever comes first |
 
+## Limits by design
+
+What a reader could take for granted from a requirement, and does not hold today.
+
+| ID | Limit |
+|---|---|
+| V3-08.07, approved strategy versions | Rolling back to an earlier approved version does not stop bots that run the version rolled back from: it stays approved, and each bot is stopped by itself |
+| V3-08.07, approved strategy versions | An approval cannot be withdrawn. Suspending the strategy does that job: its bots halt |
+
 ## How evidence is linked
 
 - A test names what it proves: `@pytest.mark.req("V3-13.01")`, `@pytest.mark.at("AT-06")`,

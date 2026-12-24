@@ -149,6 +149,7 @@ async def _serving(app: Any, port: int) -> AsyncIterator[None]:
     config = uvicorn.Config(
         app, host="127.0.0.1", port=port, log_level="error", access_log=False, lifespan="off",
         timeout_graceful_shutdown=1,
+        timeout_keep_alive=75,  # longer than a client keeps one, as the edge of the real server does
     )  # fmt: skip
     server = uvicorn.Server(config)
     server.install_signal_handlers = lambda: None  # type: ignore[attr-defined]

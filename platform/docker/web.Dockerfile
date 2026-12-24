@@ -26,8 +26,9 @@ RUN pnpm --filter @aadhi/web build
 
 FROM node:${NODE_VERSION}-slim
 ARG COMMIT=unknown
+# KEEP_ALIVE_TIMEOUT, in milliseconds, is longer than the edge uses a connection (service.Dockerfile).
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 AADHI_COMMIT=${COMMIT} \
-    HOSTNAME=0.0.0.0 PORT=3000
+    HOSTNAME=0.0.0.0 PORT=3000 KEEP_ALIVE_TIMEOUT=130000
 WORKDIR /app
 # The base image is only rebuilt now and then: take the fixes its system published since.
 RUN apt-get update -q && apt-get -y -q upgrade && rm -rf /var/lib/apt/lists/*

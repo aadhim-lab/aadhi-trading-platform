@@ -416,3 +416,15 @@ def test_event_routes_reach_an_internal_operation_of_a_service_in_the_stack(
             assert routes[topic] == ["http://risk:8000/internal/v1/risk/events"], topic
         assert set(routes) <= declared
         assert {url for urls in routes.values() for url in urls} <= intakes
+
+
+def test_what_the_edge_talks_to_keeps_a_connection_longer_than_the_edge_uses_it() -> None:
+    """A request on a connection that is just being closed is lost, and an order may not be resent."""
+    edge = 120  # seconds, Caddy's own default: the edge must not set another one unseen
+    assert "keepalive" not in (PLATFORM / "edge" / "Caddyfile").read_text()
+    service = (PLATFORM / "docker" / "service.Dockerfile").read_text()
+    web = (PLATFORM / "docker" / "web.Dockerfile").read_text()
+    seconds = re.search(r"^CMD .*--timeout-keep-alive (\d+)", service, re.MULTILINE)
+    milliseconds = re.search(r"\bKEEP_ALIVE_TIMEOUT=(\d+)", web)
+    assert seconds and int(seconds[1]) > edge
+    assert milliseconds and int(milliseconds[1]) > edge * 1000

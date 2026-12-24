@@ -52,7 +52,9 @@ class _Robot {
   Future<void> _until(bool Function() done, String what) async {
     final watch = Stopwatch()..start();
     while (!done()) {
-      if (watch.elapsed > _patience) throw StateError('$what. On the screen: ${texts()}');
+      if (watch.elapsed > _patience) {
+        throw StateError('$what. On the screen: ${texts()}. Further up or down: ${_offScreen()}');
+      }
       await _draw();
     }
   }
@@ -69,9 +71,17 @@ class _Robot {
   }
 
   /// Every text on the screen that is on top, from top to bottom as the widgets are built.
-  List<String> texts() => [
-    for (final element in find.byType(RichText).hitTestable().evaluate())
-      (element.widget as RichText).text.toPlainText(includePlaceholders: false),
+  List<String> texts() => _read(find.byType(RichText).hitTestable());
+
+  /// What is built and not to be seen, such as a failure notice above or below: it tells why
+  /// something never came.
+  List<String> _offScreen() {
+    final seen = texts().toSet();
+    return _read(find.byType(RichText)).where((text) => !seen.contains(text)).toList();
+  }
+
+  static List<String> _read(Finder found) => [
+    for (final element in found.evaluate()) (element.widget as RichText).text.toPlainText(includePlaceholders: false),
   ].map((text) => text.replaceAll(_icons, '').trim()).where((text) => text.isNotEmpty).toList();
 
   /// Icons are letters of a font of their own, in the ranges set aside for private use.
