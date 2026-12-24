@@ -35,6 +35,8 @@ ENV AADHI_SERVICE=${SERVICE} AADHI_COMMIT=${COMMIT} AADHI_ENV=production \
     PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # The base image is only rebuilt now and then: take the fixes its system published since.
 RUN apt-get update -q && apt-get -y -q upgrade && rm -rf /var/lib/apt/lists/*
+# Nothing is installed in a running service, so its image needs no installer.
+RUN python -m pip uninstall -y -q --root-user-action=ignore pip && rm -rf /usr/local/lib/python*/ensurepip
 RUN groupadd --system --gid 10001 aadhi && useradd --system --uid 10001 --gid aadhi --no-create-home aadhi
 COPY --from=build /opt/venv /opt/venv
 # The brand file (name, domain, notices) and each service's database migrations travel in
@@ -46,4 +48,6 @@ USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
   CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"]
-CMD ["sh", "-c", "exec uvicorn aadhi_${AADHI_SERVICE}.main:app --host 0.0.0.0 --port 8000 --no-server-header"]
+# The edge uses a connection again for up to two minutes. The service keeps it longer, or a
+# request that arrives just as it is closed would be lost (502).
+CMD ["sh", "-c", "exec uvicorn aadhi_${AADHI_SERVICE}.main:app --host 0.0.0.0 --port 8000 --no-server-header --timeout-keep-alive 130"]

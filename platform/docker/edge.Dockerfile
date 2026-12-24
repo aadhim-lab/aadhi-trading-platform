@@ -9,8 +9,10 @@ ARG CADDY_VERSION=2.11.9
 
 FROM caddy:${CADDY_VERSION}-builder AS build
 ARG CADDY_VERSION
-# Pinned to a commit: the module has no recent tagged release.
+# The rate limiter is pinned to a commit: it has no recent tagged release. The compression
+# library is newer than the one this Caddy names, which has a known fault (GO-2026-6865).
 RUN xcaddy build "v${CADDY_VERSION}" \
+      --with github.com/klauspost/compress@v1.21.0 \
       --with github.com/mholt/caddy-ratelimit@5625512f24f6f59d6f64fb3aafe5eecff0b286db
 
 FROM caddy:${CADDY_VERSION}

@@ -7,6 +7,8 @@ import 'package:aadhi_contracts/api.dart' as api;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'read_again.dart';
+
 /// Why a call to the backend failed, in a form a screen can show.
 ///
 /// Screens switch on [code] (the contract's stable error code), never on the text.
@@ -67,7 +69,7 @@ class Backend {
     : _bearer = api.HttpBearerAuth() {
     _bearer.accessToken = () => _accessToken ?? '';
     _client = api.ApiClient(basePath: baseUrl, authentication: _bearer);
-    if (httpClient != null) _client.client = httpClient;
+    _client.client = ReadAgainClient(httpClient ?? http.Client());
     _client.addDefaultHeader('Accept', 'application/json, application/problem+json');
     _control = api.ControlApi(_client);
     _data = api.DataApi(_client);

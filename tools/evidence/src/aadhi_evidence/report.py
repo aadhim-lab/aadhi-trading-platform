@@ -24,11 +24,18 @@ LEVELS = (status.PASS, status.TESTED, status.IN_TEST, status.FAILING, status.SPE
 
 
 def load_records(paths: list[Path]) -> list[records.Record]:
-    out: list[records.Record] = []
+    """The records of several runs. A test that is in more than one of them counts once, with
+    its worst result: a pass elsewhere does not undo a failure."""
+    worst = ["passed", "skipped", "failed"].index
+    out: dict[str, records.Record] = {}
     for path in paths:
         data = json.loads(path.read_text(encoding="utf-8"))
-        out += [records.Record.from_json(item) for item in data["records"]]
-    return out
+        for item in data["records"]:
+            record = records.Record.from_json(item)
+            earlier = out.get(record.test)
+            if earlier is None or worst(record.actual) > worst(earlier.actual):
+                out[record.test] = record
+    return list(out.values())
 
 
 def bundle(evidence: status.Evidence, build: records.Build) -> dict[str, Any]:
