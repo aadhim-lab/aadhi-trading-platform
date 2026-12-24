@@ -70,6 +70,28 @@ def _check(instrument: models.Instrument) -> None:
     derivative = instrument.asset_class in {models.AssetClass.FUTURE, models.AssetClass.OPTION}
     if derivative and instrument.expiry is None:
         raise ValueError(f"{where}: a derivative needs an expiry")
+    option = instrument.asset_class is models.AssetClass.OPTION
+    terms = (instrument.option_type, instrument.strike, instrument.exercise_style)
+    if not option and any(term is not None for term in terms):
+        raise ValueError(f"{where}: only an option has a strike, a type and an exercise style")
+    if instrument.underlying_instrument_id is None:
+        if option:
+            raise ValueError(f"{where}: an option needs an underlying")
+        return
+    # A contract with an underlying is priced from it, so every term must be there.
+    if not derivative:
+        raise ValueError(f"{where}: only a future or an option has an underlying")
+    if instrument.settlement_type is None or instrument.listed_at is None:
+        raise ValueError(f"{where}: a contract needs a settlement type and a listing time")
+    if instrument.expiry is None or instrument.listed_at >= instrument.expiry:
+        raise ValueError(f"{where}: a contract must be listed before it expires")
+    if option and (
+        instrument.option_type is None
+        or instrument.exercise_style is None
+        or instrument.strike is None
+        or instrument.strike <= 0
+    ):
+        raise ValueError(f"{where}: an option needs a type, an exercise style and a strike")
 
 
 SortKey = tuple[str, str, str]  # (venue, symbol, instrument_id)
@@ -123,6 +145,16 @@ class InstrumentMaster:
                 raise ValueError("only a SYNTHETIC instrument may have a synthetic profile")
             self._profiles[instrument.instrument_id] = profile
 
+    def replace(self, instrument: models.Instrument) -> None:
+        """Put a changed record in place of the one with the same ID, venue and symbol."""
+        _check(instrument)
+        key = (instrument.venue, instrument.symbol)
+        current = self._by_id.get(instrument.instrument_id)
+        if current is None or (current.venue, current.symbol) != key:
+            raise ValueError(f"no instrument {key[0]}:{key[1]} to replace")
+        self._by_id[instrument.instrument_id] = instrument
+        self._by_key[key] = instrument
+
     def __len__(self) -> int:
         return len(self._by_id)
 
@@ -156,6 +188,8 @@ class InstrumentMaster:
         q: str | None = None,
         asset_class: models.AssetClass | None = None,
         venue: str | None = None,
+        underlying_instrument_id: str | None = None,
+        status: str | None = None,
         sources: frozenset[models.DataSource] | None = None,
         cursor: str | None = None,
         limit: int = 50,
@@ -166,6 +200,7 @@ class InstrumentMaster:
         ``q`` matches the start of the symbol, an exact ISIN, or any part of the name,
         ignoring case. ``sources`` limits the result to what the caller may see. ``extra``
         are the caller's own registered instruments, searched together with the master.
+        An expired future or option is left out unless ``status`` asks for ``DELISTED``.
         """
         after = _decode_cursor(cursor) if cursor else None
         needle = (q or "").strip().casefold()
@@ -179,6 +214,19 @@ class InstrumentMaster:
                 continue
             if asset_class is not None and item.asset_class is not asset_class:
                 continue
+            if (
+                underlying_instrument_id is not None
+                and item.underlying_instrument_id != underlying_instrument_id
+            ):
+                continue
+            if status is not None and item.status.value != status:
+                continue
+            if (
+                status is None
+                and item.underlying_instrument_id is not None
+                and item.status.value == "DELISTED"
+            ):
+                continue  # years of expired contracts are listed only when asked for
             if needle and not (
                 item.symbol.casefold().startswith(needle)
                 or (item.isin or "").casefold() == needle

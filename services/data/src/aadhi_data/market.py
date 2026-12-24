@@ -7,7 +7,7 @@ import base64
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
@@ -21,6 +21,9 @@ from aadhi_data.entitlements import visible_sources
 from aadhi_data.instruments import InstrumentMaster
 from aadhi_data.quality import QualityMonitor
 from aadhi_data.registry import MemoryRegistry, Registry, check_item
+
+if TYPE_CHECKING:
+    from aadhi_data.derivatives import Listing
 
 __all__ = ["MAX_CANDLE_RANGE", "MarketService", "ShareChangeSource"]
 
@@ -59,8 +62,12 @@ class MarketService:
         *,
         registry: Registry | None = None,
         check_feeds: Mapping[models.DataSource, Any] | None = None,
+        listing: Listing | None = None,
         clock: Clock = system_clock,
     ) -> None:
+        self._listing = listing
+        if listing is not None:
+            listing.roll(clock())  # before the capability table reads the master
         self._registry: Registry = registry or MemoryRegistry()
         self._master = master
         self._feeds = feeds
@@ -84,7 +91,14 @@ class MarketService:
 
     # -- instruments ------------------------------------------------------------------
 
+    def _roll(self) -> None:
+        """List the contracts that are due and retire the expired ones, before the master
+        is read."""
+        if self._listing is not None:
+            self._listing.roll(self._clock())
+
     async def _visible(self, principal: Principal, instrument_id: str) -> models.Instrument:
+        self._roll()
         instrument = self._master.find(instrument_id)
         if instrument is None:
             # Not in the master: perhaps one this tenant registered. Never another tenant's.
@@ -113,11 +127,14 @@ class MarketService:
     ) -> dict[str, models.Quote]:
         """Quotes that may be acted on now: from a switched-on connector, with a last price,
         not stale, and from a market that is open. Anything else is left out."""
+        self._roll()
         priced = [i for i in instruments if self._capabilities.serves_prices(i)]
         await self.refresh(priced)
         now = self._clock()
         fresh: dict[str, models.Quote] = {}
         for instrument in priced:
+            if instrument.expiry is not None and instrument.expiry <= now:
+                continue  # an expired contract has a final value, not a price to act on
             if not get_calendar(instrument.calendar or "24x7").is_open(now):
                 continue
             quote = self._monitor.latest(instrument.instrument_id, now=now, market_open=True)
@@ -135,13 +152,17 @@ class MarketService:
         q: str | None,
         asset_class: models.AssetClass | None,
         venue: str | None,
+        underlying_instrument_id: str | None = None,
+        status: str | None = None,
         cursor: str | None,
         limit: int,
     ) -> models.InstrumentPage:
+        self._roll()
         own = await self._registry.all(principal.tenant_id)
         try:
             items, next_cursor = self._master.search(
                 q=q, asset_class=asset_class, venue=venue, cursor=cursor, limit=limit,
+                underlying_instrument_id=underlying_instrument_id, status=status,
                 sources=visible_sources(principal), extra=own,
             )  # fmt: skip
         except ValueError:

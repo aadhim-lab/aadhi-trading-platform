@@ -4,18 +4,30 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
+from decimal import ROUND_HALF_EVEN, Decimal
 
 from aadhi_contracts import models
 from aadhi_sdk.adapters import CapabilityManifest
 
 from aadhi_data.adjustment import ShareChanges, share_changes
+from aadhi_data.calendars import get_calendar
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.corporate_actions import load_schedule
 from aadhi_data.instruments import InstrumentMaster, SyntheticProfile
-from aadhi_data.synthetic.model import GENERATOR_VERSION, SyntheticMarket
+from aadhi_data.synthetic import pricing
+from aadhi_data.synthetic.model import GENERATOR_VERSION, INTERVAL_MINUTES, SyntheticMarket
+from aadhi_data.synthetic.pricing import PRICING_VERSION
 
 __all__ = ["SyntheticFeed"]
+
+_OPTION_SPREAD_BPS = Decimal(100)
+"""Options are quoted wider than what they are written on: one per cent of the premium."""
+_FUTURE_TURNOVER = 5
+_OPTION_TURNOVER = 2
+"""A contract trades this many times the underlying's volume, in whole lots. The same for
+every strike: how busy a strike is on a real exchange is not modelled."""
+_DEPTH_STEPS = 8
 
 
 class SyntheticFeed:
@@ -37,13 +49,19 @@ class SyntheticFeed:
         # traded then: a higher price and fewer shares. An instrument without one is
         # served exactly as generated.
         self._changes: dict[str, ShareChanges] = {}
+        schedule_ids: list[str] = []
         for instrument_id, actions in (load_schedule() if schedule is None else schedule).items():
             instrument = master.find(instrument_id)
+            if actions:
+                schedule_ids.append(instrument_id)
             if instrument is not None and (found := share_changes(instrument, actions)):
                 self._changes[instrument_id] = found
+        # Dividends are not in a contract's price either, so an underlying with any recorded
+        # action has no priced contracts until that is modelled.
+        self._with_actions = frozenset(schedule_ids)
         self._manifest = CapabilityManifest(
             adapter="synthetic",
-            version=str(GENERATOR_VERSION),
+            version=f"{GENERATOR_VERSION}.{PRICING_VERSION}",
             venue="SIM",
             kind="MARKET_DATA",
             asset_classes=frozenset(i.asset_class for i in self._instruments()),
@@ -55,7 +73,26 @@ class SyntheticFeed:
         )
 
     def _instruments(self) -> list[models.Instrument]:
-        return [i for i in self._master.all() if self._master.profile(i.instrument_id) is not None]
+        return [
+            i
+            for i in self._master.all()
+            if self._master.profile(i.instrument_id) is not None or self._underlying(i) is not None
+        ]
+
+    def _underlying(
+        self, instrument: models.Instrument
+    ) -> tuple[models.Instrument, SyntheticProfile] | None:
+        """What a simulated future or option is priced from, or None when it is not one this
+        feed can price."""
+        if instrument.underlying_instrument_id is None or instrument.expiry is None:
+            return None
+        if instrument.data_source is not models.DataSource.SYNTHETIC:
+            return None
+        under = self._master.find(instrument.underlying_instrument_id)
+        if under is None or under.instrument_id in self._with_actions:
+            return None
+        profile = self._master.profile(under.instrument_id)
+        return None if profile is None else (under, profile)
 
     @property
     def manifest(self) -> CapabilityManifest:
@@ -79,6 +116,13 @@ class SyntheticFeed:
         now = self._clock()
         quotes = []
         for instrument_id in instrument_ids:
+            contract = self._master.find(instrument_id)
+            priced_from = self._underlying(contract) if contract is not None else None
+            if contract is not None and priced_from is not None:
+                derived = self._contract_quote(contract, *priced_from, now=now)
+                if derived is not None:
+                    quotes.append(derived)
+                continue
             quote = self._market.quote(*self._pair(instrument_id), now=now)
             if quote is not None:
                 changes = self._changes.get(instrument_id)
@@ -110,6 +154,12 @@ class SyntheticFeed:
         *,
         limit: int,
     ) -> tuple[list[models.Candle], datetime | None]:
+        contract = self._master.find(instrument_id)
+        priced_from = self._underlying(contract) if contract is not None else None
+        if contract is not None and priced_from is not None:
+            return await asyncio.to_thread(
+                self._contract_candles, contract, *priced_from, interval, start, end, limit
+            )
         instrument, profile = self._pair(instrument_id)
         # Building a day of prices is pure computation: keep it off the event loop.
         candles, following = await asyncio.to_thread(
@@ -118,6 +168,131 @@ class SyntheticFeed:
         )  # fmt: skip
         changes = self._changes.get(instrument_id)
         return (changes.as_traded(candles) if changes else candles), following
+
+    # -- futures and options: priced from the underlying ---------------------------------
+
+    @staticmethod
+    def _to_tick(instrument: models.Instrument, raw: Decimal) -> Decimal:
+        """A whole number of ticks and never below one: an option far from its strike is
+        still quoted at the smallest price, not at nothing."""
+        tick = instrument.tick_size
+        return max(tick, (raw / tick).to_integral_value(ROUND_HALF_EVEN) * tick)
+
+    def _price(
+        self,
+        contract: models.Instrument,
+        profile: SyntheticProfile,
+        spot: Decimal,
+        at: datetime,
+    ) -> Decimal:
+        assert contract.expiry is not None
+        t = pricing.years((contract.expiry - at).total_seconds())
+        volatility = pricing.annual_volatility(profile.daily_volatility)
+        return self._to_tick(contract, pricing.value(contract, spot, volatility, t))
+
+    def _contract_quote(
+        self,
+        contract: models.Instrument,
+        under: models.Instrument,
+        profile: SyntheticProfile,
+        *,
+        now: datetime,
+    ) -> models.Quote | None:
+        """The contract's quote at ``now``. None before it was listed. From expiry on it is
+        the final settlement value, timed at expiry, with nothing to trade against."""
+        assert contract.expiry is not None and contract.listed_at is not None
+        if now < contract.listed_at:
+            return None
+        expired = now >= contract.expiry
+        source = self._market.quote(under, profile, now=contract.expiry if expired else now)
+        if source is None or source.last is None:
+            return None
+        as_of = contract.expiry if expired else source.as_of
+        last = self._price(contract, profile, source.last, as_of)
+        bid = ask = bid_size = ask_size = None
+        lot = contract.lot_size
+        if not expired and source.bid is not None and source.ask is not None:
+            tick = contract.tick_size
+            if contract.asset_class is models.AssetClass.OPTION:
+                width = last * _OPTION_SPREAD_BPS / 10000
+            else:
+                width = source.ask - source.bid
+            half = max(1, int((width / (2 * tick)).to_integral_value(ROUND_HALF_EVEN))) * tick
+            bid, ask = max(tick, last - half), last + half
+            if bid >= ask:  # pragma: no cover - half is at least one tick
+                ask = bid + tick
+            bid_size = lot * (1 + int((source.bid_size or 0) / under.lot_size) % _DEPTH_STEPS)
+            ask_size = lot * (1 + int((source.ask_size or 0) / under.lot_size) % _DEPTH_STEPS)
+        return models.Quote(
+            instrument_id=contract.instrument_id,
+            bid=bid,
+            ask=ask,
+            last=last,
+            bid_size=bid_size,
+            ask_size=ask_size,
+            volume=self._contract_volume(contract, source.volume),
+            currency=contract.quote_currency,
+            as_of=as_of,
+            received_at=now.replace(microsecond=0),
+            stale=False,
+            data_source=models.DataSource.SYNTHETIC,
+            sequence=int(as_of.timestamp()),
+        )
+
+    @staticmethod
+    def _contract_volume(contract: models.Instrument, underlying: Decimal | None) -> Decimal:
+        option = contract.asset_class is models.AssetClass.OPTION
+        times = _OPTION_TURNOVER if option else _FUTURE_TURNOVER
+        lots = int((underlying or Decimal(0)) * times / contract.lot_size)
+        return contract.lot_size * lots
+
+    def _contract_candles(
+        self,
+        contract: models.Instrument,
+        under: models.Instrument,
+        profile: SyntheticProfile,
+        interval: models.CandleInterval,
+        start: datetime,
+        end: datetime,
+        limit: int,
+    ) -> tuple[list[models.Candle], datetime | None]:
+        """Candles of a contract, each worked out from the underlying's candle of the same
+        time. None exist before the contract was listed or from its expiry on."""
+        assert contract.expiry is not None and contract.listed_at is not None
+        start, end = max(start, contract.listed_at), min(end, contract.expiry)
+        if end <= start:
+            return [], None
+        source, following = self._market.candles(
+            under, profile, interval, start, end, now=self._clock(), limit=limit
+        )
+        calendar = get_calendar(under.calendar or "24x7")
+        minutes = INTERVAL_MINUTES[interval]
+        rising = pricing.rises_with_underlying(contract)
+        candles = []
+        for bar in source:
+            session = calendar.session_at(bar.start)
+            closes = bar.start + timedelta(minutes=minutes) if minutes is not None else None
+            if session is not None and (closes is None or closes > session.close):
+                closes = session.close
+            if closes is None:  # pragma: no cover - a candle starts inside a session
+                continue
+            opened = self._price(contract, profile, bar.open, bar.start)
+            closed = self._price(contract, profile, bar.close, closes)
+            # Time only takes value away, so the dearest moment of the bar is priced at its
+            # start and the cheapest at its end.
+            top = self._price(contract, profile, bar.high if rising else bar.low, bar.start)
+            bottom = self._price(contract, profile, bar.low if rising else bar.high, closes)
+            candles.append(
+                models.Candle(
+                    start=bar.start,
+                    open=opened,
+                    high=max(top, opened, closed),
+                    low=min(bottom, opened, closed),
+                    close=closed,
+                    volume=self._contract_volume(contract, bar.volume),
+                )
+            )
+        return candles, following
 
     async def health(self) -> bool:
         return True
