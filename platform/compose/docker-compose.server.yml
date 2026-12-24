@@ -430,7 +430,7 @@ networks:
 volumes:
   # After a recovery the database runs on another volume (docs/runbooks/backups.md).
   pgdata: { name: "${AADHI_PGDATA_VOLUME:-aadhi-quant_pgdata}" }
-  redpanda:
+  redpanda: { name: "${AADHI_REDPANDA_VOLUME:-aadhi-quant_redpanda}" }
   edge-data:
   edge-config:
   prometheus:
