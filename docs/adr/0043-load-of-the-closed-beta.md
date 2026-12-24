@@ -18,7 +18,7 @@ database would stay there for good.
 
 - 100 people signed in, 25 of them with the trading screen open. A screen reads what the web app
   reads, as often, and holds its live connection. Together that is about 20 reads a second.
-- 2 simulated orders a second, and a stop of an account with a waiting order every second.
+- 2 simulated orders a second, and a stop of an account with a waiting order about once a second.
 
 **It passes when**, at the same time:
 
