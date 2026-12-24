@@ -63,3 +63,7 @@ scenarios:
     proves: "An approved mandate and a set of limits are never changed afterwards: more authority takes a new approval, and new limits are a new version"
     evidence: automated
     due: beta
+  - id: AT-06.15
+    proves: "While the ledger reports a difference it cannot explain, the account takes no new exposure, its resting orders that add exposure are cancelled, getting out still works, and only the difference being cleared lifts it"
+    evidence: automated
+    due: beta
