@@ -27,6 +27,7 @@ async def start(kit: Kit) -> None:
             database=database, venue=p.venue, verifier=kit.verifier(), clock=p.market_clock,
             risk=HttpRisk("http://risk", own, transport=kit.route("risk")),
             passport=HttpPassport("http://passport", own, transport=kit.route("passport")),
+            market=HttpMarket("http://data", own, transport=kit.route("data")),
         )  # fmt: skip
         bots = Bots(
             p.oms,

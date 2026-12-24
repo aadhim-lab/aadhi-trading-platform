@@ -101,6 +101,12 @@ class _Quotes:
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
         return await self._harness._quote(tenant_id, instrument_id)
 
+    async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
+        try:
+            return await self._harness.market.instrument(tenant_id, instrument_id)
+        except Exception as exc:
+            raise Unavailable("the data service") from exc
+
 
 class OmsHarness:
     """Build one per test, then ``open()`` an account."""
@@ -131,6 +137,7 @@ class OmsHarness:
             passport=HttpPassport("http://passport", oms_tokens, transport=self.to_passport),
             verifier=self._factory.verifier(),
             clock=self.clock,
+            market=self.venue_quotes(),
         )
         self.books = FakeBooks()
         self.rebalancer = Rebalancer(

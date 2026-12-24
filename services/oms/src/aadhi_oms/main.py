@@ -56,6 +56,7 @@ def _from_env() -> tuple[Oms, HttpMarket | None]:
         risk=HttpRisk(risk_url, tokens) if risk_url and tokens else None,
         passport=HttpPassport(passport_url, tokens) if passport_url and tokens else None,
         verifier=verifier_from_env(),
+        market=market,
     )
     return state, market
 
