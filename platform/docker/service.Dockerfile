@@ -33,6 +33,8 @@ ARG SERVICE
 ARG COMMIT=unknown
 ENV AADHI_SERVICE=${SERVICE} AADHI_COMMIT=${COMMIT} AADHI_ENV=production \
     PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# The base image is only rebuilt now and then: take the fixes its system published since.
+RUN apt-get update -q && apt-get -y -q upgrade && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 10001 aadhi && useradd --system --uid 10001 --gid aadhi --no-create-home aadhi
 COPY --from=build /opt/venv /opt/venv
 # The brand file (name, domain, notices) and each service's database migrations travel in
