@@ -14,6 +14,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { SelectField, TextField } from "@/components/ui/field";
 import { Freshness, MoneyText, useNow } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { OPEN_ORDER_STATES, REBALANCE_ACTION, copy, reasonText } from "@/lib/copy";
@@ -342,6 +343,7 @@ function ProposalCard({
         </p>
       ) : null}
       <DataList caption="Proposed orders" columns={columns} rows={data.lines} rowKey={(line) => line.instrument_id} />
+      <SharingNotice text={data.sharing_notice} className="px-4 pt-3" />
       <p className="border-t border-line px-4 py-3 text-xs text-fg-muted">
         Spread over {formatMoney(data.capital)}; <span className="num">{formatPercent(data.unallocated_pct)}</span> stays unallocated. Sales come first.
         Quantities are rounded towards trading less. The amount under a quantity is the highest value the risk check allows for, so it can be above

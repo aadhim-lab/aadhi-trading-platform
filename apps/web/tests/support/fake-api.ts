@@ -98,6 +98,8 @@ export interface FakeState {
   fxRates: S["FxRate"][];
   /** What a person agrees to before joining. Null when it cannot be read. */
   notice: S["BetaNotice"] | null;
+  /** The line a restricted provider requires on price history and order estimates. */
+  sharingNotice: string | null;
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   news: S["NewsList"];
@@ -319,6 +321,7 @@ export function seed(): FakeState {
     statements: [],
     outsideActivity: [],
     fxRates: [],
+    sharingNotice: null,
     notice: { version: 1, title: "Before you join", points: ["Everything here is simulated.", "You can leave at any time."] },
     assistant: {
       status: { provider: "RULES", model: "agent rules", external_calls_enabled: false, reason: "No provider key is set." },
@@ -782,6 +785,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           would_be_accepted: fits,
           reason_codes: [fits ? "OK" : "RISK_LIMIT"],
           quote_stale: false,
+          sharing_notice: state.sharingNotice,
           mode: "PAPER",
           simulated: true,
         };
@@ -795,6 +799,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           capital: input.capital ?? { amount: "50000", currency: "INR" },
           unallocated_pct: "40",
           lines: state.rebalance,
+          sharing_notice: state.sharingNotice,
           as_of: T0,
           mode: "PAPER",
           simulated: true,
@@ -1542,6 +1547,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           as_of: T0,
           series: url.searchParams.get("instrument_ids")!.split(",").map((instrument_id, index) => ({
             instrument_id, data_source: "SYNTHETIC", simulated: true, items: index === 0 ? state.candles : state.candles.slice(1),
+            sharing_notice: index === 0 ? state.sharingNotice : null,
           })),
         } satisfies S["CandleSeriesSet"]);
       }
@@ -1568,6 +1574,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           interval: url.searchParams.get("interval") as S["CandleInterval"],
           data_source: instrument.data_source,
           items: instrument.instrument_id === IDS.instrument ? state.candles : [],
+          sharing_notice: state.sharingNotice,
         } satisfies S["CandlePage"]);
       }
       return problem(404, "NOT_FOUND", `No fake for ${method} ${path}`);

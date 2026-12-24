@@ -12,6 +12,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { SelectField } from "@/components/ui/field";
 import { MoneyText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { ABSENCE, COST_COMPONENT, DECISION, SIDE, copy, humanize, reasonText } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
@@ -51,7 +52,16 @@ const COLUMNS: ReadonlyArray<Column<Candidate>> = [
       </Link>
     ),
   },
-  { key: "instrument", header: "Instrument", cell: (item) => <Instruments candidate={item} /> },
+  {
+    key: "instrument",
+    header: "Instrument",
+    cell: (item) => (
+      <>
+        <Instruments candidate={item} />
+        <SharingNotice text={item.sharing_notice} className="mt-1" />
+      </>
+    ),
+  },
   { key: "side", header: "Side", cell: (item) => (item.side ? SIDE[item.side] : "Not given") },
   {
     key: "decision",
@@ -160,7 +170,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
       </>
     );
   }
-  const { candidate, attestation, plain_reason: reason, simulated } = query.data;
+  const { candidate, attestation, plain_reason: reason, simulated, sharing_notice: notice } = query.data;
   const reasons = (candidate.reason_codes ?? []).filter((code) => code !== "OK");
   const absences = candidate.absences ?? [];
   return (
@@ -171,6 +181,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
         <Badge tone={TONE[candidate.decision_code] ?? "neutral"}>{DECISION[candidate.decision_code]}</Badge>
         {simulated ? <SimulatedBadge /> : null}
       </PageHeader>
+      <SharingNotice text={notice ?? candidate.sharing_notice} className="mb-4" />
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Card title="What was decided">
           <div className="space-y-3 text-sm">

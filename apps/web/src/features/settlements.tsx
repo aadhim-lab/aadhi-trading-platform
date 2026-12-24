@@ -8,6 +8,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { SelectField } from "@/components/ui/field";
 import { MoneyText } from "@/components/ui/money";
 import { More } from "@/components/ui/more";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { SIDE } from "@/lib/copy";
 import { formatDay, formatQuantity } from "@/lib/format";
@@ -28,6 +29,7 @@ const COLUMNS: ReadonlyArray<Column<Settlement>> = [
         </span>
         <InstrumentName id={row.instrument_id} />
         {row.simulated ? <SimulatedBadge /> : null}
+        <SharingNotice text={row.sharing_notice} className="w-full" />
       </span>
     ),
   },

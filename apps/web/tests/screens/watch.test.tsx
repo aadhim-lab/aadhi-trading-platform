@@ -105,6 +105,14 @@ describe("price alerts (V3-04.02)", () => {
     expect(screen.queryByRole("button", { name: "Set the alert" })).not.toBeInTheDocument();
   });
 
+  it("carries the provider's line beside an alert on restricted prices (V3-14.05)", async () => {
+    const api = createFakeApi();
+    const line = "Contains figures derived from CoinDCX prices. Not for sharing.";
+    api.state.priceAlerts = [{ ...reached, sharing_notice: line }];
+    renderScreen(<WatchScreen />, api);
+    expect(await within(await screen.findByRole("list", { name: "Price alerts" })).findByText(line)).toBeInTheDocument();
+  });
+
   it("shows a reached alert with the price seen, watches again and deletes", async () => {
     const user = userEvent.setup();
     const api = createFakeApi();

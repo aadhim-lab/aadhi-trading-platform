@@ -12,6 +12,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { Dialog } from "@/components/ui/dialog";
 import { MoneyText, PnlText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { BOT_OUTCOME, BOT_STATE, MANDATE_STATUS, STRATEGY_KIND, copy, humanize } from "@/lib/copy";
@@ -75,6 +76,7 @@ const COLUMNS: ReadonlyArray<Column<Bot>> = [
           {bot.name}
         </Link>
         {bot.simulated ? <SimulatedBadge /> : null}
+        <SharingNotice text={bot.sharing_notice} />
       </span>
     ),
   },
@@ -292,6 +294,7 @@ function MoneyCard({ bot }: { bot: Bot }) {
         <Stat label="Realised, after costs">{bot.realized_pnl ? <PnlText value={bot.realized_pnl} /> : unknown}</Stat>
         <Stat label="Costs so far">{bot.fees_paid ? <MoneyText value={bot.fees_paid} /> : unknown}</Stat>
       </dl>
+      <SharingNotice text={bot.sharing_notice} className="mt-3" />
       <h3 className="mt-5 mb-1 text-sm font-semibold">What it holds</h3>
       {holdings.length === 0 ? (
         <p className="text-sm text-fg-muted">Nothing now.</p>

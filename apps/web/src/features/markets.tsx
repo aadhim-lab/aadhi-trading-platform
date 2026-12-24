@@ -13,6 +13,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { SelectField, TextField } from "@/components/ui/field";
 import { Freshness } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { ASSET_CLASS, DATA_SOURCE, copy } from "@/lib/copy";
 import { formatDateTime, formatQuantity, priced } from "@/lib/format";
@@ -108,6 +109,7 @@ export function MarketsScreen() {
           <SourceBadge source={instrument.data_source} />
           <StaleBadge quote={quoteOf.get(instrument.instrument_id)} />
           {instrument.status === "ACTIVE" ? null : <Badge tone="warning">{instrument.status === "SUSPENDED" ? "Suspended" : "Delisted"}</Badge>}
+          <SharingNotice text={quoteOf.get(instrument.instrument_id)?.sharing_notice ?? instrument.sharing_notice} className="w-full" />
         </span>
       ),
     },
@@ -233,6 +235,8 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
           <Badge tone="warning">{data.status === "SUSPENDED" ? "Suspended" : "Delisted"}</Badge>
         )}
       </PageHeader>
+      {/* It stands above everything on this page, because the conditions below are worked out from the same prices. */}
+      <SharingNotice text={quote?.sharing_notice ?? data.sharing_notice} className="mb-4" />
       <div className="space-y-4">
         <Card title="Latest price" aside={quote ? <Freshness asOf={quote.as_of} staleAfterMs={15_000} /> : null}>
           {quotes.isPending ? (
@@ -318,5 +322,10 @@ function History({ instrumentId, interval, symbol }: { instrumentId: string; int
   if (candles.data.items.length === 0) {
     return <Empty title="No price history for this period">The market may have been closed. Try a longer candle.</Empty>;
   }
-  return <CandleChart candles={candles.data.items} label={`Price history of ${symbol}`} />;
+  return (
+    <>
+      <CandleChart candles={candles.data.items} label={`Price history of ${symbol}`} />
+      <SharingNotice text={candles.data.sharing_notice} className="mt-3" />
+    </>
+  );
 }

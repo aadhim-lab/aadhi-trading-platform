@@ -266,6 +266,7 @@ function LedgerCard({ accountId }: { accountId: string }) {
           {ENTRY_SOURCE[entry.source_type]}
           {entry.reverses_entry_id ? <Badge tone="warning">Reversal</Badge> : null}
           {entry.simulated ? <SimulatedBadge /> : null}
+          <SharingNotice text={entry.sharing_notice} className="w-full" />
         </span>
       ),
     },
