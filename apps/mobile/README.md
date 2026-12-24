@@ -63,6 +63,9 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
   and never the result of another version. It is on the strategy and where a bot is set up.
 - A signed copy of a decision record is handed on byte for byte, and sent to be checked as it was
   received, because its signatures cover the exact text.
+- A strategy version is reviewed on its own words, its saved rules and its evidence, and the
+  decision names the hash of what was shown. A person's review of their own version is never
+  shown as an independent one. A bot whose version nobody approved says so where it is started.
 - Which screens are opened is counted only while the person allows it in Settings, where the
   server's notice is shown. Only a name from the contract's closed list is sent. A count that does
   not arrive is dropped, never kept for later or shown as a problem.

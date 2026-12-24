@@ -1631,6 +1631,35 @@ abstract final class Strings {
   static const countScreens = 'Count which screens I open';
   static const noticeChanged = 'The notice has changed, so your answer was not saved. Read it and choose again.';
 
+  static const approval = 'Approval';
+  static const approvalIntro =
+      'A bot runs only an approved version. A decision is made once and covers exactly the rules of that version; '
+      'changed rules are a new version and need their own.';
+  static const versionInForce = 'In force';
+  static const versionApproved = 'Approved';
+  static const versionRejected = 'Rejected';
+  static const versionUndecided = 'Not approved';
+  static const secondPersonApproves =
+      'A second person approves a version: a risk officer or workspace administrator who did not write it.';
+  static const suspendedNoApproval = 'The strategy is suspended, so no version of it can be approved.';
+  static const ownReview = 'Your own review, not an independent one';
+  static const authorsReview = 'The author’s own review, not an independent one';
+  static const reviewedByYou = 'Reviewed by you, who did not write it';
+  static const reviewedBySecond = 'Reviewed by a second person';
+  static const reviewingOwn =
+      'You wrote this version, so this is your own review. It is not recorded as an independent one.';
+  static const whatItDoes = 'What this version does';
+  static const noVersionSummary = 'The server gave no description of this version. Read its saved rules below.';
+  static const savedRules = 'Every rule as saved';
+  static const reviewNote = 'Note (optional)';
+  static const reject = 'Reject';
+  static const decidedOnce = 'This cannot be changed afterwards. An approval says nothing about future results.';
+  static const versionNotApproved = 'This version has not been approved, so no bot can be started on it.';
+  static const goToApproval = 'Go to its approval';
+  static String reviewVersion(int version) => 'Review version $version';
+  static String approveVersion(int version) => 'Approve version $version';
+  static String useVersion(int version) => 'Use version $version';
+
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {
     final utc = time.toUtc().toIso8601String();

@@ -15,6 +15,7 @@ import 'backtest_form.dart';
 import 'emergency_stop.dart';
 import 'evidence_card.dart';
 import 'strategy_form.dart';
+import 'version_review.dart';
 
 /// The workspace's strategies: their rules, their tests on past prices, and stopping one.
 class StrategiesSection extends StatefulWidget {
@@ -239,13 +240,21 @@ class _StrategyScreenState extends State<StrategyScreen> {
                     ),
                   ],
                   LoaderCard<api.Strategy>(title: Strings.theRules, loader: _strategy, builder: _rules),
-                  if (strategy != null && strategy.versions.isNotEmpty)
+                  if (strategy != null && strategy.versions.isNotEmpty) ...[
+                    ApprovalCard(
+                      session: widget.session,
+                      strategy: strategy,
+                      onChanged: _refresh,
+                      onReview: (version) =>
+                          _open(VersionReviewScreen(session: widget.session, versionId: version.strategyVersionId)),
+                    ),
                     EvidenceCard(
                       key: _evidence,
                       session: widget.session,
                       strategyId: strategy.strategyId,
                       versions: strategy.versions,
                     ),
+                  ],
                   LoaderCard<api.BacktestPage>(
                     title: Strings.testsSoFar,
                     simulated: true,

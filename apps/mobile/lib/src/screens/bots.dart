@@ -5,6 +5,7 @@ import '../api/foreground_timer.dart';
 import '../api/loader.dart';
 import '../brand/app_theme.dart';
 import '../orders/order_flow.dart';
+import '../risk/authority.dart';
 import '../session/session_controller.dart';
 import '../strings.dart';
 import '../widgets/account_chooser.dart';
@@ -16,6 +17,7 @@ import '../widgets/order_parts.dart';
 import 'bot_form.dart';
 import 'emergency_stop.dart';
 import 'orders.dart';
+import 'strategies.dart';
 
 /// The bots of an account. They run on the server; this only shows and steers them.
 class BotsSection extends StatelessWidget {
@@ -207,12 +209,19 @@ class _BotScreenState extends State<BotScreen> {
     () => widget.session.forAccount(() => widget.session.backend.bot(widget.botId)),
   );
   late final _control = Submission(widget.session);
+
+  /// The version it runs, with the decision on it. A help only: the server decides at the start.
+  late final _rules = Loader(
+    widget.session,
+    () async => widget.session.backend.strategyVersion(_bot.value!.$1.strategyVersionId),
+  );
   late final ForegroundTimer _timer;
   late final VoidCallback _stopListening;
 
   @override
   void initState() {
     super.initState();
+    _bot.addListener(_readRules);
     _bot.load();
     _timer = ForegroundTimer(const Duration(seconds: 15), _bot.load, live: widget.session.live);
     _stopListening = widget.session.live.listen({api.StreamTopic.bots}, _bot.load);
@@ -223,9 +232,42 @@ class _BotScreenState extends State<BotScreen> {
     _stopListening();
     _timer.dispose();
     _control.dispose();
+    _rules.dispose();
     _bot.dispose();
     super.dispose();
   }
+
+  /// With the bot, until its version is approved: somebody else may approve it meanwhile.
+  void _readRules() {
+    if (_bot.value == null || _bot.loading || _rules.loading) return;
+    if (!(_rules.value?.$1.version.isApproved ?? false)) _rules.load();
+  }
+
+  bool get _notApproved => !(_rules.value?.$1.version.isApproved ?? true);
+
+  Future<void> _openStrategy(String strategyId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => StrategyScreen(session: widget.session, strategyId: strategyId),
+      ),
+    );
+    if (mounted) await Future.wait([_rules.load(), _bot.load()]);
+  }
+
+  Widget _approval() => ListenableBuilder(
+    listenable: _rules,
+    builder: (context, _) {
+      final rules = _rules.value?.$1;
+      if (rules == null || rules.version.isApproved) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const WarningNote(Strings.versionNotApproved),
+          TextButton(onPressed: () => _openStrategy(rules.strategyId), child: const Text(Strings.goToApproval)),
+        ],
+      );
+    },
+  );
 
   Future<void> _act(BotAction action) async {
     await _control.send(action, (key) => widget.session.backend.controlBot(widget.botId, action.name, key: key));
@@ -286,11 +328,12 @@ class _BotScreenState extends State<BotScreen> {
         ],
       ),
       if (bot.stateReason != null) ...[const SizedBox(height: 8), Text(bot.stateReason!)],
+      _approval(),
       if (bot.nextRunAt != null) ValueRow(Strings.nextLook, Strings.moment(bot.nextRunAt!)),
       if (bot.lastDecisionAt != null) ValueRow(Strings.lastDecision, Strings.moment(bot.lastDecisionAt!)),
       if (widget.session.me?.canTrade ?? false)
         ListenableBuilder(
-          listenable: _control,
+          listenable: Listenable.merge([_control, _rules]),
           builder: (context, _) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -299,7 +342,12 @@ class _BotScreenState extends State<BotScreen> {
                 const SizedBox(height: 12),
                 action == BotAction.stop
                     ? OutlinedButton(onPressed: _control.busy ? null : () => _act(action), child: Text(action.label))
-                    : FilledButton(onPressed: _control.busy ? null : () => _act(action), child: Text(action.label)),
+                    : FilledButton(
+                        onPressed: _control.busy || (_notApproved && action != BotAction.pause)
+                            ? null
+                            : () => _act(action),
+                        child: Text(action.label),
+                      ),
                 const SizedBox(height: 4),
                 Text(action.detail, style: Theme.of(context).textTheme.bodySmall),
               ],

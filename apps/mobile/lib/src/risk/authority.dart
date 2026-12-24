@@ -31,4 +31,21 @@ extension RiskAuthority on api.Me {
   /// A personal trader approves their own; an organisation needs a second person.
   bool canApprove(api.Mandate mandate) =>
       membership.roles.contains(api.Role.RETAIL_TRADER) || (canSetLimits && mandate.proposedBy != user.userId);
+
+  /// In a personal workspace the one person reviews their own; an organisation needs a second
+  /// person, and whoever saved the same rules before is an author too. The research service
+  /// enforces this.
+  bool canReview(api.Strategy strategy, api.StrategyVersion version) =>
+      membership.roles.contains(api.Role.RETAIL_TRADER) ||
+      (canSetLimits && !strategy.versions.any((v) => v.specHash == version.specHash && v.createdBy == user.userId));
+}
+
+/// What the one decision on a version means.
+extension VersionApproval on api.StrategyVersion {
+  /// An approval counts only for exactly the rules this version holds.
+  bool get isApproved => review?.status == api.StrategyVersionReviewStatusEnum.APPROVED && review?.specHash == specHash;
+
+  /// Whether somebody other than the author decided. A person's review of their own work is
+  /// never shown as an independent one.
+  bool get reviewedBySomeoneElse => (review?.independent ?? false) && review?.decidedBy != createdBy;
 }
