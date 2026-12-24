@@ -28,6 +28,10 @@ not_running() {
 main() {
   need_root
   [ -f "$AADHI_STATE/bootstrapped" ] || die "this server was not prepared with bootstrap.sh"
+  if [ -e "$AADHI_STATE/load-window" ]; then
+    "$HERE/load-window.sh" --put-back # does nothing while that window is open
+    return 0
+  fi
   if [ -e "$AADHI_STATE/moving-in" ] || [ -e "$AADHI_STATE/moved-away" ]; then
     say "The platform is being moved or has moved (move.sh). Nothing was deployed."
     return 0

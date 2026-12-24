@@ -37,8 +37,22 @@ Crypto prices from public endpoints, for our own testers only until written perm
 ## Status
 
 Built against the published API documentation, with tests that use the documented
-response shapes. It has not yet been run against the live exchange, because the build
-environment cannot reach it. Do that check on the server before switching it on.
+response shapes. The build environment cannot reach the exchange, so the check against the
+live exchange is a command to run on the server before the feed is switched on, and again
+whenever the exchange changes its API:
+
+```
+python -m aadhi_adapter_coindcx.check
+```
+
+It makes about ten public `GET` requests two seconds apart, with no key, prints one JSON
+report and exits 0 when every check passed. The report holds counts, ages and pass or fail,
+and no prices, so it can be pasted into a ticket.
+
+Terms, read again on 24 December 2026 (the terms section of the exchange's API
+documentation): use is free and licensed to the user; market data, and charts or analytics
+derived from it, may not be redistributed, displayed or disseminated to third parties. So
+these prices, and results worked out from them, are for the owner's own account only.
 
 Not built: order book depth, the websocket stream (quotes are polled), and refreshing tick
 and lot sizes from the exchange's market details. The six seeded markets carry indicative

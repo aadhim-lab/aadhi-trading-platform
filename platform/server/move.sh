@@ -39,21 +39,7 @@ CERTIFICATES=aadhi-quant_edge-data
 
 usage() { die "usage: move.sh from <address>[:<port>]   |   allow '<ssh key>' <age key>   |   stay"; }
 
-containers() { docker ps "$@" --filter label=com.docker.compose.project=aadhi-quant; }
 service_container() { containers -aq --filter "label=com.docker.compose.service=$1" | head -n 1; }
-database_image() {
-  grep -oE 'timescale/timescaledb:[A-Za-z0-9._-]+' "$AADHI_REPO/platform/compose/docker-compose.server.yml" | head -n 1
-}
-timers() { # timers <start|stop>
-  local unit
-  for unit in /etc/systemd/system/aadhi-*.timer; do
-    [ -e "$unit" ] || continue
-    case "$1" in
-      start) systemctl enable --now "$(basename "$unit")" ;;
-      stop) systemctl disable --now "$(basename "$unit")" ;;
-    esac >/dev/null 2>&1
-  done
-}
 
 # -- the old server ---------------------------------------------------------------------
 
