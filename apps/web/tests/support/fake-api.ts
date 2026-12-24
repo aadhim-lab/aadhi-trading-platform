@@ -94,6 +94,8 @@ export interface FakeState {
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   news: S["NewsList"];
+  /** What the market context answers, or null for one without anything unusual. */
+  marketContext: Partial<S["MarketContext"]> | null;
   priceAlerts: S["PriceAlert"][];
   corporateActions: S["CorporateAction"][];
   reports: S["Report"][];
@@ -307,6 +309,7 @@ export function seed(): FakeState {
     },
     watchlists: [],
     news: { available: false, reason: "OFF", items: [] },
+    marketContext: null,
     priceAlerts: [],
     corporateActions: [],
     reports: [],
@@ -513,6 +516,32 @@ function json(body: unknown, status = 200, extra: Record<string, string> = {}): 
 function problem(status: number, code: Problem["code"], title: string, more: Partial<Problem> = {}): Response {
   const body: Problem = { type: "about:blank", title, status, code, trace_id: "0af7651916cd43dd8448eb211c80319c", request_id: "req-test-1", ...more };
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/problem+json" } });
+}
+
+export function regimeOf(instrument_id: string): S["InstrumentRegime"] {
+  return {
+    instrument_id,
+    data_source: "SYNTHETIC",
+    data_version: "c".repeat(64),
+    bars: 120,
+    first_bar: T0,
+    last_bar: T0,
+    stale: false,
+    trend: "UP",
+    mean_return: "0.001230",
+    mean_return_low: "0.000400",
+    mean_return_high: "0.002060",
+    volatility: "0.005500",
+    volatility_regime: "HIGH",
+    volatility_ratio: "1.620000",
+    indicators: [
+      { kind: "SMA", period: 20, bar: T0, value: "2941.256789012345" },
+      { kind: "RSI", period: 14, bar: T0, value: "61.505000" },
+      { kind: "ROC", period: 10, bar: T0, value: "-1.250000" },
+      { kind: "BOLLINGER_UPPER", period: 20, bar: T0, value: null },
+    ],
+    reasons: [],
+  };
 }
 
 export function createFakeApi(options: { requireAuth?: boolean; basePath?: string } = {}): FakeApi {
@@ -1395,6 +1424,20 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
             instrument_id, data_source: "SYNTHETIC", simulated: true, items: index === 0 ? state.candles : state.candles.slice(1),
           })),
         } satisfies S["CandleSeriesSet"]);
+      }
+      if (path === "/v1/market-context" && method === "GET") {
+        const asked = url.searchParams.get("instrument_ids")!.split(",");
+        return json({
+          model_version: "market-context@2",
+          interval: url.searchParams.get("interval") as S["CandleInterval"],
+          as_of: T0,
+          instruments: asked.map(regimeOf),
+          correlations: [],
+          events: [],
+          event_feeds: [],
+          statement: "Not a forecast.",
+          ...state.marketContext,
+        } satisfies S["MarketContext"]);
       }
       if (path === "/v1/markets/news" && method === "GET") return json(state.news);
       if (path === "/v1/markets/candles" && method === "GET") {

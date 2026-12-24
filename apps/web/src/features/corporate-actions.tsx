@@ -9,7 +9,7 @@ import { SelectField, TextField } from "@/components/ui/field";
 import { Failure, FormError, Loading } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { CORPORATE_ACTION } from "@/lib/copy";
-import { formatDay, formatQuantity, isPositiveDecimal } from "@/lib/format";
+import { formatDateTime, formatDay, formatQuantity, isPositiveDecimal } from "@/lib/format";
 import { useChangeCorporateAction, useCorporateActions, type CorporateActionChange } from "@/lib/queries";
 
 type Action = Schemas["CorporateAction"];
@@ -92,6 +92,11 @@ function Row({ action }: { action: Action }) {
       </div>
       <p className="text-xs text-fg-muted">
         From <span className="num">{formatDay(action.ex_date)}</span>
+        {action.recorded_at ? (
+          <>
+            , recorded <span className="num">{formatDateTime(action.recorded_at)}</span>
+          </>
+        ) : null}
         {action.note ? `. ${action.note}` : ""}
       </p>
       {asking ? (
