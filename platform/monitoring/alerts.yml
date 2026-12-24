@@ -147,3 +147,63 @@ groups:
         annotations:
           summary: "No backup has been proven restorable for more than 8 days"
           runbook: docs/runbooks/alerts.md#restoretesttooold
+
+  # Counted in the database every minute (platform/monitoring/monitors.sql).
+  - name: decisions
+    rules:
+      - alert: ApprovalWithoutSignature
+        expr: aadhi_passport_unsigned_approvals > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} approved orders of the last day have no signed record"
+          description: "Risk signs before it approves, so this should be impossible. Treat it as a security incident."
+          runbook: docs/runbooks/alerts.md#approvalwithoutsignature
+      - alert: EventsNotTaken
+        expr: aadhi_event_oldest_waiting_seconds > 120
+        for: 3m
+        labels: { severity: critical }
+        annotations:
+          summary: "An event from {{ $labels.service }} has waited more than 2 minutes"
+          description: "Portfolios, costs or alerts are behind what really happened."
+          runbook: docs/runbooks/alerts.md#eventsnottaken
+      - alert: RoleReachesTooFar
+        expr: aadhi_role_reaches_too_far > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The database role of {{ $labels.service }} can reach beyond its own data"
+          runbook: docs/runbooks/alerts.md#rolereachestoofar
+      - alert: TenantTableUnprotected
+        expr: aadhi_tenant_tables_unprotected > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} tables hold workspace data without the database keeping workspaces apart"
+          runbook: docs/runbooks/alerts.md#rolereachestoofar
+      - alert: CostModelOff
+        expr: aadhi_cost_actual_to_expected_ratio > 1.5 or aadhi_cost_actual_to_expected_ratio < 0.67
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "Trades on {{ $labels.venue }} ({{ $labels.asset_class }}, {{ $labels.currency }}) cost {{ $value }} times what the model expects"
+          runbook: docs/runbooks/alerts.md#costmodeloff
+      - alert: ApprovalOnEndedPermission
+        expr: aadhi_approvals_on_ended_permission > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} orders were approved on a permission that had ended"
+          runbook: docs/runbooks/alerts.md#approvalonendedpermission
+      - alert: BotPermissionEnding
+        expr: aadhi_running_bots_permission_ending > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} running bots have a permission that ended or ends within 3 days"
+          runbook: docs/runbooks/alerts.md#botpermissionending
+      - alert: MonitorsNotRunning
+        expr: (time() - aadhi_monitors_last_success_timestamp_seconds) > 300 or absent(aadhi_monitors_last_success_timestamp_seconds)
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The counts from the database are more than 5 minutes old"
+          description: "While this lasts, the other alerts of this group are blind."
+          runbook: docs/runbooks/alerts.md#monitorsnotrunning

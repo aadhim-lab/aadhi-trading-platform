@@ -13,17 +13,18 @@ import { ApiProvider } from "@/lib/api";
 import { brand } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { HALT_SCOPE, copy } from "@/lib/copy";
+import { leaveOnce } from "@/lib/leave";
 import { useHalts, useMe } from "@/lib/queries";
 import { AccountProvider, useAccount } from "./account-context";
 import { LiveUpdates } from "./live-updates";
 import { Logo } from "./logo";
 import { PHONE_TABS, isCurrent, visibleNav } from "./nav";
 
-function toSignIn(): void {
+const toSignIn = leaveOnce(() => {
   // A full page load on purpose: it drops everything this page held in memory.
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.assign("/sign-in");
-}
+});
 
 export function AppShell({ children }: { children: ReactNode }) {
   return (

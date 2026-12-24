@@ -204,12 +204,18 @@ def test_every_alert_says_what_it_means_and_what_to_do() -> None:
         "RestoreTestTooOld",
         "ChangeLogNotShipped",
         "RecoveryTestTooOld",
+        "MonitorsNotRunning",
         "CertificateExpiresSoon",
         "DiskAlmostFull",
     } <= set(names)
     # The timestamps the backup alerts read are the ones the scripts write.
-    scripts = "".join(p.read_text() for p in (PLATFORM / "backup").glob("*.sh"))
-    for metric in re.findall(r"aadhi_[a-z_]+_seconds", json.dumps(rules)):
+    scripts = "".join(
+        p.read_text()
+        for folder in ("backup", "monitoring")
+        for p in (PLATFORM / folder).iterdir()
+        if p.suffix in {".sh", ".sql"}
+    )
+    for metric in re.findall(r"\baadhi_[a-z_]+", json.dumps(rules)):
         assert metric in scripts, metric
 
 
