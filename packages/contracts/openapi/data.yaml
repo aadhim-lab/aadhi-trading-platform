@@ -265,6 +265,8 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/Candle' }, description: Oldest first. Empty when the instrument has no price history. }
         adjustment: { $ref: '#/components/schemas/PriceAdjustmentMode' }
         adjusted_as_of: { allOf: [{ $ref: '#/components/schemas/PriceAdjustment' }], nullable: true }
+        price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
     CandleSeriesSet:
       type: object
       required: [interval, from, to, as_of, series]
@@ -379,6 +381,7 @@ components:
         triggered_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The last price that fired the alert. }
         data_source: { $ref: '#/components/schemas/DataSource' }
         simulated: { type: boolean, description: True when the instrument's prices are generated and not from a real market. }
+        sharing_notice: { type: string, nullable: true, description: "The line that must stay with the alert and its price wherever they are shown or exported. Absent when the instrument's prices may be shared." }
     PriceAlertPage:
       type: object
       required: [items]
@@ -452,6 +455,8 @@ components:
         status: { type: string, enum: [ACTIVE, SUSPENDED, DELISTED] }
         data_source: { $ref: '#/components/schemas/DataSource' }
         provisional: { type: boolean, description: "True when the record was registered from a user's own file and has not been checked against an official instrument list. Visible to that tenant only." }
+        price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
     InstrumentRegistrationItem:
       type: object
       required: [venue, symbol, isin]
@@ -504,6 +509,8 @@ components:
         disputed: { type: boolean, default: false, description: "True while a second, independent source disagrees with this price by more than the limit. A disputed quote is also marked stale, so it blocks new orders. It clears after the sources have agreed again several times in a row." }
         data_source: { $ref: '#/components/schemas/DataSource' }
         sequence: { type: integer, format: int64 }
+        price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
     QuoteList:
       type: object
       required: [items]
@@ -542,6 +549,8 @@ components:
         data_source: { $ref: '#/components/schemas/DataSource' }
         simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
         items: { type: array, items: { $ref: '#/components/schemas/SettlementPrice' } }
+        price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
     CandlePage:
       type: object
       required: [instrument_id, interval, data_source, items]
@@ -553,6 +562,8 @@ components:
         next_cursor: { type: string, nullable: true }
         adjustment: { $ref: '#/components/schemas/PriceAdjustmentMode' }
         adjusted_as_of: { allOf: [{ $ref: '#/components/schemas/PriceAdjustment' }], nullable: true, description: Present when adjustment is SPLITS. }
+        price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
     PriceAdjustmentMode:
       type: string
       description: "NONE (the default when left out): prices as they traded. SPLITS: history before each split or bonus issue restated in today's shares."

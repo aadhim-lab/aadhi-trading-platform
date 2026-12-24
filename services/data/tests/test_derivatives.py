@@ -529,7 +529,10 @@ def test_the_chain_of_an_underlying_can_be_listed_and_filtered(
         "underlying_instrument_id": w.under.instrument_id, "option_type": "PUT",
         "strike": "310", "exercise_style": "EUROPEAN", "settlement_type": "CASH",
         "listed_at": "", "calendar": "XSIM", "status": "ACTIVE", "data_source": "SYNTHETIC",
-        "provisional": None,
+        "provisional": None, "sharing_notice": None,
+        "price_source": {
+            "provider": "Simulated market", "venue": "SIM", "data_source": "SYNTHETIC", "sharing": "OPEN",
+        },
     }  # fmt: skip
     assert client.get(f"/v1/markets/instruments/{one['instrument_id']}", headers=trader).json() == one  # fmt: skip
     expired = client.get(f"{base}&status=DELISTED&asset_class=FUTURE&limit=3", headers=trader).json()  # fmt: skip

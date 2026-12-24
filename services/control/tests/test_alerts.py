@@ -323,6 +323,21 @@ def test_a_reached_price_is_shown_to_its_owner_and_to_nobody_else(world: World) 
     assert second["items"] == [closed.json()] and second.get("next_cursor") is None
 
 
+@pytest.mark.req("V3-14.05")
+def test_a_reached_exchange_price_keeps_the_line_that_it_is_not_for_sharing(world: World) -> None:
+    person = world.new_workspace("INDIVIDUAL")
+    line = "Contains figures derived from CoinDCX prices. Not for sharing."
+    event = price_alert(
+        person, new_id("price_alert"), venue="COINDCX", triggered_price="8512345.67",
+        data_source="EXCHANGE_PUBLIC_INTERNAL", simulated=False, sharing_notice=line, note="Look",
+    )  # fmt: skip
+    deliver(world, "data", person.tenant_id, event)
+    [notice] = notices(world, person)["items"]
+    assert notice["detail"] == (
+        f"The price was 8512345.67 INR, a real market price. {line} Your note: Look"
+    )
+
+
 def test_an_expired_price_alert_raises_nothing_and_only_the_data_service_reports_prices(
     world: World,
 ) -> None:
