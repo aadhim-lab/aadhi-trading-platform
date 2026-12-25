@@ -552,7 +552,7 @@ components:
         benchmark_return_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         cash_return_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         max_drawdown_pct: { $ref: '#/components/schemas/DecimalString' }
-        sharpe: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        sharpe: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Mean daily result over its deviation, annualised. The risk-free rate is taken as zero, as cash_return_pct says. Empty when there are too few days.' }
         win_rate_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         trades: { type: integer, description: Simulated fills. }
         closed_trades: { type: integer, description: Fills that closed or reduced a position. The win rate is taken over these. }
@@ -568,7 +568,7 @@ components:
         stressed_net_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Net result of the same run with every cost doubled. }
         exposure_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Share of bars with an open position. }
         volatility_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Deviation of the daily results, annualised. Empty when there are too few days.' }
-        sortino: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Like Sharpe, but only losing days count as risk. Empty when there are too few days or no losing day.' }
+        sortino: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Like Sharpe, with the same zero risk-free rate, but only losing days count as risk. Empty when there are too few days or no losing day.' }
         profit_factor: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Money made on winning closes divided by money lost on losing closes, after costs. Empty when nothing was closed at a loss.' }
         turnover: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Value traded divided by the average equity: how many times the capital changed hands over the period.' }
         cost_burden_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: All costs as a percentage of the starting capital. Compare with return_pct. }

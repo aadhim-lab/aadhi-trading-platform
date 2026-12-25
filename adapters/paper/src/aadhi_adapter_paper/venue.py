@@ -221,6 +221,8 @@ class PaperVenue:
             if book.state in _OPEN:
                 before = (book.state, book.filled)
                 over = await self._day_is_over(book)
+                if book.state not in _OPEN:
+                    continue  # cancelled while the calendar was asked for: that answer stands
                 if over:
                     book.state = "EXPIRED"
                 elif over is not None:
@@ -260,11 +262,12 @@ class PaperVenue:
         if book.day_ends is None:
             try:
                 name = await self._calendar_of(book.tenant_id, intent.instrument_id) if self._calendar_of else None  # fmt: skip
-                calendar = calendars.get_calendar(name or "24x7")
+                book.day_ends = calendars.get_calendar(name or "24x7").day_ends(
+                    intent.decision_time
+                )
             except Exception as exc:  # out of reach or unknown: asked again on the next pass
                 log.warning("order %s: end of day unknown: %s", book.order.order_id, type(exc).__name__)  # fmt: skip
                 return None
-            book.day_ends = calendar.day_ends(intent.decision_time)
         return self._clock() >= book.day_ends
 
     @staticmethod
@@ -285,6 +288,8 @@ class PaperVenue:
             quote = await self._quotes(book.tenant_id, intent.instrument_id)
         except Exception:  # prices out of reach are no prices: nothing fills
             quote = None
+        if book.state not in _OPEN:
+            return  # cancelled while the prices were asked for: nothing trades after that
         usable = quote is not None and not quote.stale
         slices: list[tuple[Decimal, Decimal]] = []
         if usable and quote is not None:

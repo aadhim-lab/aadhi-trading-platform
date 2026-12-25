@@ -193,6 +193,30 @@ def test_a_day_order_ends_with_its_trading_day(
     assert exchange.asked == 2  # once for each DAY order
 
 
+@pytest.mark.req("V3-10.02", "V3-13.09")
+@pytest.mark.parametrize("asked", ["calendar_of", "quotes"])
+def test_a_cancel_while_the_venue_waits_for_an_answer_stands(market: Market, asked: str) -> None:
+    """The cancel arrives while a pass is asking for the calendar or for the prices, at the
+    end of the day or with a price that would trade. It was answered CANCELED, and stays so."""
+    placed = datetime(2026, 12, 22, 5, 0, tzinfo=UTC)
+    exchange = Exchange(market, "XSIM", placed)
+    exchange.rest("client-day1")
+    market.set("80.00", "80.05")
+    venue = exchange.venue
+    resting = run(venue.query(ACCOUNT, "client-day1"))
+    ask = getattr(venue, f"_{asked}")
+
+    async def cancelled_meanwhile(tenant_id: str, instrument_id: str) -> Any:
+        assert (await venue.cancel(resting)).state.value == "CANCELED"
+        return await ask(tenant_id, instrument_id)
+
+    setattr(venue, f"_{asked}", cancelled_meanwhile)
+    end = timedelta(days=1) if asked == "calendar_of" else timedelta(minutes=1)
+    exchange.pass_at(placed + end)
+    after = run(venue.query(ACCOUNT, "client-day1"))
+    assert (after.state.value, after.filled_quantity) == ("CANCELED", 0)
+
+
 @pytest.mark.req("V3-10.02")
 def test_a_day_order_waits_while_nobody_can_say_when_its_day_ends(market: Market) -> None:
     placed = datetime(2026, 12, 22, 5, 0, tzinfo=UTC)
