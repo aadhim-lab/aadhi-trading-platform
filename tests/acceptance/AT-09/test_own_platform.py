@@ -3,10 +3,10 @@ AADHI platform."""
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
-import runpy
 import shutil
 import subprocess
 from pathlib import Path
@@ -27,14 +27,23 @@ SERVICES = sorted(p.name for p in (REPO / "services").iterdir() if p.is_dir())
 STACK: dict[str, Any] = yaml.safe_load(
     (REPO / "platform/compose/docker-compose.server.yml").read_text()
 )
-EXISTING = re.compile(
-    "|".join(
-        runpy.run_path(
-            str(REPO / "tests/guards/test_separation.py"), run_name="tests.guards.test_separation"
-        )["EXISTING_PLATFORM"]
-    ),
-    re.I,
-)
+
+
+def existing_platform() -> re.Pattern[str]:
+    """The addresses of the existing platform, as the guard of every pull request lists them.
+    They are read, not imported, since a guard can only be loaded together with the others."""
+    guard = ast.parse((REPO / "tests/guards/test_separation.py").read_text())
+    [listed] = [
+        node.value
+        for node in guard.body
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "EXISTING_PLATFORM"
+    ]
+    patterns: list[str] = ast.literal_eval(listed)
+    assert len(patterns) >= 5
+    return re.compile("|".join(patterns), re.I)
+
+
+EXISTING = existing_platform()
 
 CALLED = {
     "public.coindcx.com": "public prices of the crypto venue, for our own testers",
