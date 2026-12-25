@@ -79,3 +79,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-05.09]
+  - id: AT-06.18
+    proves: "An automated order is refused unless an approved, unexpired mandate covers its instrument, account, strategy, venue, mode, leverage and time, and a bot is refused without a registered and approved strategy version"
+    evidence: automated
+    due: beta
+    closes: [V3-11.02]
