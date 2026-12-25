@@ -34,6 +34,7 @@ async def start(kit: Kit) -> None:
             strategies=HttpStrategies("http://research", own, transport=kit.route("research")),
             prices=HttpPrices("http://data", own, transport=kit.route("data")),
             signals=HttpSignals("http://research", own, transport=kit.route("research")),
+            mandates=HttpMandates("http://risk", own, transport=kit.route("risk")),
         )
         proposals = Rebalancer(
             p.oms, market=quotes,

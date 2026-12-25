@@ -655,3 +655,50 @@ def test_what_is_not_in_force_refuses_new_exposure_and_never_the_way_out(
     else:
         assert refused == {"legal_rule_in_force" if ":" in subject else "connector_in_force"}
         assert models.ReasonCode.INELIGIBLE in verdict.reason_codes
+
+
+# After the end date ----------------------------------------------------------------------
+
+
+@pytest.mark.req("V3-11.02")
+@settings(max_examples=200, deadline=None)
+@given(
+    held=st.integers(min_value=-500, max_value=500),
+    closing=st.integers(min_value=0, max_value=500),
+    quantity=st.integers(min_value=1, max_value=600),
+    side=st.sampled_from(["BUY", "SELL"]),
+)
+def test_past_its_end_date_a_mandate_covers_an_order_that_only_reduces_and_no_other(
+    held: int, closing: int, quantity: int, side: str
+) -> None:
+    ended = replace(MANDATE, expires_at=NOW)
+    order = bot_intent(side=side, quantity=str(quantity))
+    verdict = engine.evaluate(inputs(order, mandate=ended, held=D(held), closing=D(closing)))
+    left = held + (quantity + closing) * (1 if side == "BUY" else -1)
+    reduces = abs(left) < abs(held) and left * held >= 0
+    assert ("mandate_not_expired" in failed(verdict)) is not reduces
+    [check] = [c for c in verdict.checks if c.name == "mandate_not_expired"]
+    assert (check.observed == engine.ENDED_ONLY_REDUCES) is reduces
+    assert engine.mandate_ended(ended, NOW, way_out=reduces) == (
+        None if reduces else models.ReasonCode.EXPIRED
+    )
+
+
+@pytest.mark.req("V3-11.02")
+def test_the_way_out_after_the_end_date_is_only_the_mandates_own() -> None:
+    ended = replace(MANDATE, expires_at=NOW)
+    sell = bot_intent(side="SELL", quantity="10")
+    assert engine.evaluate(inputs(sell, mandate=ended, held=D(10))).approved
+    for check, mandate in {
+        "mandate_approved": replace(ended, status="REVOKED"),
+        "mandate_scope": replace(ended, instrument_ids=frozenset({new_id("instrument")})),
+        "mandate_time_window": replace(ended, time_windows=("Sat-Sun 09:15-15:30 Asia/Kolkata",)),
+    }.items():
+        assert failed(engine.evaluate(inputs(sell, mandate=mandate, held=D(10)))) == {check}
+    for status in ("REVOKED", "PROPOSED"):
+        why = engine.mandate_ended(replace(ended, status=status), NOW, way_out=True)
+        assert why == models.ReasonCode.INELIGIBLE
+    # Within its dates a decision says nothing about the end.
+    [check] = [c for c in engine.evaluate(inputs(sell, mandate=MANDATE, held=D(10))).checks
+               if c.name == "mandate_not_expired"]  # fmt: skip
+    assert check.passed and check.observed is None

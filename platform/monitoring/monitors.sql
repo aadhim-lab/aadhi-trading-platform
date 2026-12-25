@@ -85,12 +85,15 @@ GROUP BY venue_id, asset_class, currency
 HAVING count(*) >= 50 AND sum(expected_explicit + expected_slippage) > 0;
 
 -- Policy expiry: orders approved on a permission that had ended (must be 0), and running bots
--- whose permission has ended or ends within three days.
+-- whose permission has ended or ends within three days. Past its end date, but not once it was
+-- withdrawn, a permission still covers an order that risk recorded as only reducing (ADR 0055).
 SELECT 'aadhi_approvals_on_ended_permission ' || count(*)
 FROM risk.risk_decisions d
 JOIN risk.mandates m ON m.tenant_id = d.tenant_id AND m.mandate_id = d.decision->>'mandate_id'
 WHERE d.outcome = 'APPROVED' AND d.decided_at > now() - interval '1 day'
-  AND d.decided_at >= least(m.expires_at, coalesce(m.revoked_at, 'infinity'));
+  AND d.decided_at >= least(m.expires_at, coalesce(m.revoked_at, 'infinity'))
+  AND NOT (d.decided_at < coalesce(m.revoked_at, 'infinity')
+           AND d.decision->'checks' @> '[{"check": "mandate_not_expired", "passed": true, "observed": "ended, only reduces the position"}]');
 SELECT 'aadhi_running_bots_permission_ending ' || count(*)
 FROM oms.bots b
 JOIN risk.mandates m ON m.tenant_id = b.tenant_id AND m.mandate_id = b.mandate_id

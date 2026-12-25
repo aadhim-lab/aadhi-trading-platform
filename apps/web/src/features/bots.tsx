@@ -454,7 +454,11 @@ function BoundsCard({ bot }: { bot: Bot }) {
             </Notice>
           ) : mandate.status !== "APPROVED" ? (
             <Notice>
-              <p>This permission has ended, so the bot can place no more orders. Create a new bot to go on.</p>
+              <p>
+                {mandate.status === "EXPIRED"
+                  ? "This permission has ended, so the bot buys nothing more. While it runs, it still sells what it holds by its own rules. Create a new bot to go on."
+                  : "This permission was withdrawn, so the bot can place no more orders, not even to sell. Create a new bot to go on."}
+              </p>
             </Notice>
           ) : null}
           <Link href="/risk" className="text-sm font-medium text-accent-text hover:underline">

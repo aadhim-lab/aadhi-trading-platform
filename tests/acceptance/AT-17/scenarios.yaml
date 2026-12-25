@@ -84,3 +84,7 @@ scenarios:
     proves: "For the one person allowed a real exchange's prices a guided start tests, checks daily and trades simulated money on them, a jump of the real price pauses buying, an exchange that does not answer stops it, and nobody else sees those prices"
     evidence: automated
     due: beta
+  - id: AT-17.20
+    proves: "After the end date of its permission a bot buys nothing more, places its stop loss and sells by its own rules, while a withdrawn permission still ends every order"
+    evidence: automated
+    due: beta

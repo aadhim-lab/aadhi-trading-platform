@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aadhi_contracts import models
@@ -294,6 +295,11 @@ def adds_exposure(side: str, quantity: Decimal, held: Decimal) -> bool:
     it. This is the rule a decision uses for one order: larger after than before."""
     after = held + (quantity if side == "BUY" else -quantity)
     return abs(after) > abs(held)
+
+
+ENDED_ONLY_REDUCES: Final = "ended, only reduces the position"
+"""What a decision says it saw when it let an order through on a mandate past its end date.
+The monitoring reads it (platform/monitoring/monitors.sql)."""
 
 
 def only_reduces(side: str, quantity: Decimal, held: Decimal, closing: Decimal) -> bool:
@@ -741,10 +747,11 @@ def _liquidity(
             observed=of_volume if of_volume is not None else missing)  # fmt: skip
 
 
-def mandate_ended(mandate: MandateFacts, now: datetime) -> R | None:
+def mandate_ended(mandate: MandateFacts, now: datetime, *, way_out: bool = False) -> R | None:
     """Why the mandate of an order that was approved a moment ago no longer lets it go, or
-    None while it does. What the order itself is was checked when it was approved."""
-    if now >= mandate.expires_at:
+    None while it does. What the order itself is was checked when it was approved. Reaching
+    its end date never holds back the ``way_out``, an order that only reduces the position."""
+    if now >= mandate.expires_at and not way_out:
         return R.EXPIRED
     windows = mandate.time_windows
     if mandate.status != "APPROVED" or (windows and not any(_in_window(w, now) for w in windows)):
@@ -753,7 +760,9 @@ def mandate_ended(mandate: MandateFacts, now: datetime) -> R | None:
 
 
 def _mandate_scope(run: _Run, inputs: Inputs) -> None:
-    """An automated order needs an approved mandate that covers exactly what it does."""
+    """An automated order needs an approved mandate that covers exactly what it does. One
+    that reached its end date still covers an order that only reduces the position, so that
+    a stop loss outlives the permission (ADR 0055). One that a person withdrew covers nothing."""
     intent, mandate = inputs.intent, inputs.mandate
     automated = intent.bot_id is not None or intent.source in (
         models.IntentSource.BOT,
@@ -766,8 +775,11 @@ def _mandate_scope(run: _Run, inputs: Inputs) -> None:
     run.add("mandate_approved",
             mandate.status == "APPROVED" and mandate.mandate_id == intent.mandate_id,
             R.INELIGIBLE, limit="APPROVED", observed=mandate.status)  # fmt: skip
-    run.add("mandate_not_expired", inputs.now < mandate.expires_at, R.EXPIRED,
-            limit=mandate.expires_at.isoformat())  # fmt: skip
+    ended = inputs.now >= mandate.expires_at
+    way_out = only_reduces(intent.side.value, intent.quantity, inputs.held, inputs.closing)
+    run.add("mandate_not_expired", way_out or not ended, R.EXPIRED,
+            limit=mandate.expires_at.isoformat(),
+            observed=ENDED_ONLY_REDUCES if ended and way_out else None)  # fmt: skip
     in_scope = (
         mandate.account_id == intent.account_id
         and intent.instrument_id in mandate.instrument_ids

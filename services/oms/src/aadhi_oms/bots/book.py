@@ -8,6 +8,7 @@ updated from fills the order manager recorded, each fill once. All arithmetic is
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -79,6 +80,9 @@ class Book:
     withdrawn: bool = False
     rejections: int = 0
     """Orders risk refused in a row."""
+    leaving: dict[str, str] = field(default_factory=dict)
+    """Instruments whose rules said to sell everything, with the reason, until that is done.
+    A rule can say so on one candle only, so a sale that could not go then is asked for again."""
 
     # -- what the strategy sees ----------------------------------------------------------
 
@@ -90,15 +94,18 @@ class Book:
         )  # fmt: skip
         return max(self.cash - held_back, _ZERO)
 
-    def sellable(self, instrument_id: str, *, without_tag: str | None = None) -> Decimal:
-        """Units held that no resting sell order already speaks for."""
+    def sellable(
+        self, instrument_id: str, *, without_tag: str | None = None, without: Collection[str] = ()
+    ) -> Decimal:
+        """Units held that no resting sell order already speaks for. ``without`` are orders
+        that will have left the market before anything is sold."""
         holding = self.holdings.get(instrument_id)
         if holding is None:
             return _ZERO
         promised = sum(
             (w.remaining for w in self.working.values()
              if w.side == "SELL" and w.instrument_id == instrument_id
-             and (without_tag is None or w.tag != without_tag)),
+             and w.order_id not in without and (without_tag is None or w.tag != without_tag)),
             _ZERO,
         )  # fmt: skip
         return max(holding.quantity - promised, _ZERO)
@@ -194,6 +201,7 @@ class Book:
             "strategy_state": self.strategy_state,
             "basis": self.basis,
             "withdrawn": self.withdrawn,
+            "leaving": self.leaving,
         }  # fmt: skip
 
     @classmethod
@@ -219,4 +227,5 @@ class Book:
             strategy_state=dict(data.get("strategy_state", {})),
             basis=dict(data.get("basis", {})),
             withdrawn=bool(data.get("withdrawn", False)),
+            leaving=dict(data.get("leaving", {})),
         )  # fmt: skip

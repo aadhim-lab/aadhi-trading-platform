@@ -590,7 +590,7 @@ abstract final class Strings {
   static const approveIntro =
       'The bot may place simulated orders on this account inside these bounds, without asking each time. You can withdraw it at any moment.';
   static const withdrawIntro =
-      'The bot can place no more orders under this mandate. This cannot be undone; a new mandate would have to be approved.';
+      'The bot can place no more orders under this mandate, not even to sell what it holds. This cannot be undone; a new mandate would have to be approved.';
   static const notNow = 'Not now';
   static const keepIt = 'Keep it';
   static const noDecisions = 'No risk decisions yet';
