@@ -255,9 +255,11 @@ def test_an_order_refused_because_a_service_did_not_answer_counts_against_tradin
     order("over-the-limit", "RISK_REJECTED", '["RISK_LIMIT"]', "r1")
     refusal("no-policy", '[{"check": "risk_policy", "passed": false}]')
     order("the-person-set-no-limits", "RISK_REJECTED", silent, "no-policy")
+    refusal("suspended", '[{"check": "instrument_active", "passed": false}]')
+    order("the-instrument-is-suspended", "RISK_REJECTED", '["INELIGIBLE"]', "suspended")
     order("long-ago", "RISK_REJECTED", silent, None, days_ago=31)
     metrics = count()
-    assert metrics["aadhi_orders_asked"] == 3
+    assert metrics["aadhi_orders_asked"] == 4
     assert metrics["aadhi_orders_unanswered"] == 0
 
     order("risk-did-not-answer", "RISK_REJECTED", silent, None)
@@ -265,9 +267,13 @@ def test_an_order_refused_because_a_service_did_not_answer_counts_against_tradin
     order("risk-did-not-confirm", "REJECTED", silent, "r2")
     refusal("unsigned", '[{"check": "decision_recorded", "passed": false}]')
     order("could-not-be-signed", "RISK_REJECTED", silent, "unsigned")
+    refusal("no-instrument", '[{"check": "instrument_active", "passed": false}]')
+    order("data-did-not-answer", "RISK_REJECTED", silent, "no-instrument")
+    refusal("no-account", '[{"check": "account_state", "passed": false}]')
+    order("ledger-did-not-answer", "RISK_REJECTED", '["INCOMPLETE_EVIDENCE", "RISK_LIMIT"]', "no-account")  # fmt: skip
     metrics = count()
-    assert metrics["aadhi_orders_asked"] == 7
-    assert metrics["aadhi_orders_unanswered"] == 4
+    assert metrics["aadhi_orders_asked"] == 10
+    assert metrics["aadhi_orders_unanswered"] == 6
 
 
 def test_a_failed_count_leaves_the_old_time_for_the_alarm(

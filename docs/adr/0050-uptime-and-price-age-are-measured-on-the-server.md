@@ -1,4 +1,4 @@
-# 0049. Uptime and the age of prices are measured on the server, strictly
+# 0050. Uptime and the age of prices are measured on the server, strictly
 
 Status: Accepted, 25 December 2026
 
@@ -24,7 +24,8 @@ fail requests while every service calls itself ready. Either alone would look to
   many requests is not an authorized request.
 - *Trading and risk* is the chain an order needs: control, data, ledger, order manager, Passport
   and risk are all ready at the same time. Requests: orders refused because a service did not
-  answer. That refusal is the safe outcome, and it counts as a failure.
+  answer, whether it was risk itself, the Passport, or what risk asked (the instrument, the
+  account). That refusal is the safe outcome, and it counts as a failure.
 - Nothing is taken out as planned. Deployments count, and so does time in which the monitoring did
   not run, because a server that is off does not measure either.
 
@@ -43,6 +44,12 @@ source. Who sent it, for what, and when are not kept, so it needs no consent.
 - The probes run on the server itself. They go out through the public address, but a fault of the
   internet between the server and a person is not seen. A second location could see it later.
 - A stop shorter than 15 seconds can be missed.
+- If the data of Prometheus is lost, the measuring begins again and what was down before is
+  forgotten. `targets.sh` says over how many days it measured; fewer than 30 is not yet a month.
+- Not counted as requests: errors that the edge gives by itself when a service is gone (its time is
+  counted), and what a service answered between the last reading, up to a minute, and its stop.
+- An order whose outcome stays `UNKNOWN` is not counted as unanswered. The order manager asks the venue
+  about it again on every pass.
 - The first full month is 30 days after the release that brings these rules. Until then the numbers
   are over the time measured, and none of the three requirements can be closed.
 - A screen can send a wrong number. Only a person who may see real prices can, and it changes

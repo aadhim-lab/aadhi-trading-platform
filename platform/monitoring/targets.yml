@@ -1,5 +1,5 @@
 # Version 3.0 states targets for a month (section 17). These rules work out, over the last 30 days,
-# how the beta server does against three of them (ADR 0049). platform/server/targets.sh prints them.
+# how the beta server does against three of them (ADR 0050). platform/server/targets.sh prints them.
 #
 # Time that was not measured counts as time down: if the server is off, so is the monitoring.
 # A deployment counts too. No time is taken out as "planned".
@@ -26,9 +26,11 @@ groups:
   - name: targets
     interval: 2m
     rules:
-      # From the first measurement of the last 30 days to the last one.
+      # From the first measurement to the last one, 30 days at most. The first one is looked for in
+      # everything that is kept (35 days): when the 30 days begin inside a time without monitoring,
+      # the rest of that time is still time down.
       - record: aadhi:measured_seconds
-        expr: max_over_time(aadhi:measured_at[30d]) - min_over_time(aadhi:measured_at[30d]) + 15
+        expr: clamp_max(max_over_time(aadhi:measured_at[30d]) - min_over_time(aadhi:measured_at[35d]) + 15, 30 * 86400)
       - record: aadhi:api_down_seconds
         expr: clamp_min(aadhi:measured_seconds - 15 * sum_over_time(aadhi:api_up[30d]), 0)
       - record: aadhi:trading_down_seconds
