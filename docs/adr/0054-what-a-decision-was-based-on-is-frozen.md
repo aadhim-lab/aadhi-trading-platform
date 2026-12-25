@@ -25,9 +25,11 @@ different when somebody asked why.
   before anything is signed. The table refuses every change and removal, also from the service that
   owns it, and refuses a content that does not have its hash. The one exception is the removal
   of a whole personal workspace (record 0045).
-- **Every reading checks it.** `getOpportunitySnapshot` answers whoever may see the opportunity, with
+- **Every reading checks it.** `getOpportunitySnapshot` answers any person who may see the opportunity, and a
+  service that may read the trades of a backtest, with
   four checks: the content has its hash, the signed record names that hash, the inputs are those of
-  the signed candidate, and the frozen trades still give the forecast. The signed record is asked
+  the signed candidate, and the frozen trades still give the forecast. The last one is asked only
+  of the version of the forecast rule that made it: a later rule says nothing about an old copy. The signed record is asked
   from the Passport service, not from VORO's own table. If it cannot be asked there is no answer.
 - **A strategy's own name for its data is kept, not trusted.** It is `source_snapshot_ref` in the
   copy. VORO has not seen that data and says nothing about it.

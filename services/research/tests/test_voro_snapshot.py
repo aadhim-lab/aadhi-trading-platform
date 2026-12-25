@@ -86,19 +86,30 @@ def decide(
         }  # fmt: skip
     sub = models.OpportunitySubmission.model_validate({**body, **fields})
     names = {"tenant_id": TENANT, "candidate_id": new_id("candidate"), "decision_id": new_id("decision")}  # fmt: skip
-    schedules = ScheduleBook()
-    schedule = schedules.for_venue(sub.venue_id)
+    rules: dict[str, Any] = {"now": NOW, "policy": DEFAULT_POLICY}
+    terms = {**names, **rules, "schedules": ScheduleBook(), "trace_id": "t"}
+    found = evaluate(sub, **terms)
     frozen = snapshot.freeze(
-        sub, **names, now=NOW, policy=DEFAULT_POLICY, trades=trades,
-        cost_schedule_version=schedule.version if schedule else None,
+        sub, **names, **rules, trades=trades, absences=found.candidate["absences"],
+        cost_schedule_version=found.cost.fee_schedule_version,
     )  # fmt: skip
-    signed = evaluate(
-        sub.model_copy(update={"feature_snapshot_id": frozen.snapshot_id}), **names, now=NOW,
-        policy=DEFAULT_POLICY, schedules=schedules, trace_id="t",
-    ).candidate  # fmt: skip
+    named = sub.model_copy(update={"feature_snapshot_id": frozen.snapshot_id})
+    signed = evaluate(named, **terms).candidate
     copied = frozen.contents[snapshot.content_hash_of(frozen.snapshot_id) or ""]
     tested = copied.get("tested_trades_hash")
     return frozen.snapshot_id, copied, frozen.contents[tested] if tested else None, signed
+
+
+def missing_of(**fields: Any) -> dict[str, str]:
+    """What the copy of a decision without a forecast says was missing, and why. Such a copy is
+    whole like any other."""
+    name, kept, trades, signed = decide(None, **fields)
+    assert trades is None
+    assert results(name, kept, trades, signed) == {**GOOD, "FORECAST": "NOT_APPLICABLE"}
+    named = [absence["field"] for absence in kept["missing"]]
+    assert len(set(named)) == len(named), "each is named once"
+    assert set(named) >= {absence["field"] for absence in signed["absences"]}
+    return {absence["field"]: absence["reason"] for absence in kept["missing"]}
 
 
 def results(*args: Any) -> dict[str, str]:
@@ -128,24 +139,74 @@ def test_the_copy_holds_what_was_used_and_nothing_else() -> None:
 
 
 def test_what_was_not_there_is_named_and_not_filled_in() -> None:
-    def missing(**fields: Any) -> list[str]:
-        name, kept, trades, signed = decide(None, **fields)
-        assert trades is None
-        assert results(name, kept, trades, signed) == {**GOOD, "FORECAST": "NOT_APPLICABLE"}
-        assert {absence["reason"] for absence in kept["missing"]} == {"NOT_PROVIDED"}
-        return [absence["field"] for absence in kept["missing"]]
-
-    nothing = ["forecast_range", "confidence", "tested_trades"]
-    assert missing() == nothing
-    assert missing(quote=None) == ["quote", *nothing]
-    assert missing(quote={"as_of": NOW, "bid": "999"}) == [
+    nothing = {"forecast_range", "confidence", "tested_trades"}
+    assert missing_of() == dict.fromkeys(nothing, "NOT_PROVIDED")
+    assert set(missing_of(quote=None)) == {"quote", *nothing}
+    one_side = {"as_of": NOW, "bid": "999"}
+    assert set(missing_of(quote=one_side)) == {
         "quote.ask", "quote.bid_size", "quote.ask_size", *nothing,
-    ]  # fmt: skip
+    }  # fmt: skip
     for unknown in (None, "UNKNOWN"):
-        assert "eligibility_status" in missing(eligibility_status=unknown)
-    # A venue without a cost schedule: the copy says there was none.
-    _, kept, _, _ = decide(None, venue_id="NOWHERE")
-    assert kept.get("cost_schedule_version") is None
+        assert "eligibility_status" in missing_of(eligibility_status=unknown)
+    # A book that crosses is there but is no price: the decision's own reason is kept.
+    crossed = {"as_of": NOW, "bid": "1001", "ask": "999", "bid_size": "5", "ask_size": "5"}
+    assert missing_of(quote=crossed)["quote"] == "NOT_APPLICABLE"
+    # A candidate declined before anything was priced still says what was not there.
+    late = {"observation_time": NOW - timedelta(hours=1), "expiry_time": NOW - timedelta(minutes=1)}
+    assert set(missing_of(quote=None, **late)) == {"quote", *nothing}
+    assert {"funding_rate", "funding_interval_seconds"} <= set(
+        missing_of(asset_class="CRYPTO_DERIVATIVE")
+    )
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        {"venue_id": "NOWHERE"},
+        {"venue_id": "NSE", "asset_class": "OPTION"},
+        {"venue_id": "NSE", "currency": "USD"},
+    ],
+)
+def test_a_trade_no_cost_schedule_covers_names_none(terms: dict[str, Any]) -> None:
+    assert "fee_schedule" in missing_of(**terms)
+    _, kept, _, signed = decide(None, **terms)
+    assert kept.get("cost_schedule_version") is None and signed.get("assumptions_id") is None
+
+
+def test_a_later_rule_does_not_call_an_old_copy_changed(monkeypatch: pytest.MonkeyPatch) -> None:
+    name, kept, trades, signed = decide()
+    later = {**forecast.RULE, "version": "backtest-evidence@2", "min_trades": 50}
+    monkeypatch.setattr(forecast, "MIN_TRADES", 50)
+    monkeypatch.setattr(forecast, "RULE", later)
+    lines = {line["name"]: line for line in snapshot.check(name, kept, trades, signed)}
+    assert lines["FORECAST"]["result"] == "NOT_APPLICABLE"
+    assert "earlier version of the rule" in lines["FORECAST"]["detail"]
+    assert {n: line["result"] for n, line in lines.items() if n != "FORECAST"} == {
+        n: "PASSED" for n in GOOD if n != "FORECAST"
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("contract_multiplier", "2"),
+        ("eligibility_status", "UNKNOWN"),
+        ("price_sources", []),
+        ("quantity", "101"),
+        ("venue_id", "NSE"),
+        ("account_id", new_id("account")),
+    ],
+)
+def test_no_input_of_the_signed_record_can_differ_unseen(field: str, value: Any) -> None:
+    restricted = {
+        "provider": "CoinDCX", "venue": "COINDCX", "data_source": "EXCHANGE_PUBLIC_INTERNAL",
+        "sharing": "NOT_FOR_SHARING",
+    }  # fmt: skip
+    name, kept, trades, signed = decide(price_sources=[restricted])
+    assert results(name, kept, trades, signed) == GOOD
+    kept["inputs"][field] = value
+    [line] = [c for c in snapshot.check(name, kept, trades, signed) if c["name"] == "INPUTS"]
+    assert line["result"] == "FAILED" and field.removesuffix("_id") in line["detail"]
 
 
 def test_every_change_is_found() -> None:
@@ -190,7 +251,7 @@ def test_the_trades_of_a_run_are_one_content_however_many_signals_use_them() -> 
     made = [
         snapshot.freeze(
             sub, tenant_id=TENANT, candidate_id=new_id("candidate"), decision_id=new_id("decision"),
-            now=NOW, policy=DEFAULT_POLICY, cost_schedule_version=None, trades=found,
+            now=NOW, policy=DEFAULT_POLICY, cost_schedule_version=None, absences=[], trades=found,
         )
         for _ in range(2)
     ]  # fmt: skip

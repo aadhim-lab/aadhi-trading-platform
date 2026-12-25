@@ -17,12 +17,14 @@ seen that data and says nothing about it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Final
 
 from aadhi_contracts import models
+from aadhi_sdk import sharing
 from aadhi_sdk.canonical import sha256_hex
 
 from aadhi_research.voro import forecast
@@ -39,7 +41,7 @@ _SAME_IN_BOTH: Final = (
     "source_signal_id", "benchmark_ref", "feature_pipeline_hash", "original_model_output_ref",
     "observation_time", "expiry_time", "mode",
 )  # fmt: skip
-"""Inputs the signed candidate repeats word for word."""
+"""Inputs the signed candidate repeats word for word. ``_inputs_agree`` compares the rest."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,8 +59,12 @@ def content_hash_of(snapshot_id: str | None) -> str | None:
 
 
 def _missing(
-    sub: models.OpportunitySubmission, trades: models.BacktestTrades | None
+    sub: models.OpportunitySubmission,
+    trades: models.BacktestTrades | None,
+    named: Sequence[Mapping[str, Any]],
 ) -> list[Record]:
+    """What the decision itself ``named`` as absent, then what it had no occasion to ask for:
+    an expired candidate is declined before its quote is looked at."""
     quote, eligibility = sub.quote, sub.eligibility_status
     known = None if eligibility is None or eligibility.value == "UNKNOWN" else eligibility
     held = {
@@ -75,7 +81,10 @@ def _missing(
     absent = [name for name, value in held.items() if value is None]
     if quote is None:  # one absence, not five
         absent = [name for name in absent if not name.startswith("quote.")]
-    return [{"field": name, "reason": "NOT_PROVIDED"} for name in absent]
+    already = {absence["field"] for absence in named}
+    return [dict(absence) for absence in named] + [
+        {"field": name, "reason": "NOT_PROVIDED"} for name in absent if name not in already
+    ]
 
 
 def freeze(
@@ -87,10 +96,12 @@ def freeze(
     now: datetime,
     policy: VoroPolicy,
     cost_schedule_version: str | None,
+    absences: Sequence[Mapping[str, Any]],
     trades: models.BacktestTrades | None,
 ) -> Frozen:
     """The copy for one candidate. ``trades`` are those its forecast was derived from, and
-    no others; None when the forecast came with the candidate."""
+    no others; None when the forecast came with the candidate. ``cost_schedule_version`` and
+    ``absences`` are the decision's own: a venue's schedule may not cover the trade."""
     contents: dict[str, Record] = {}
     tested: str | None = None
     if trades is not None:
@@ -113,7 +124,7 @@ def freeze(
             "forecast_rule": forecast.RULE if trades is not None else None,
             "policy": policy.to_wire(),
             "cost_schedule_version": cost_schedule_version,
-            "missing": _missing(sub, trades),
+            "missing": _missing(sub, trades, absences),
             "simulated": True,
         }
     ).to_wire()
@@ -131,10 +142,28 @@ def _inputs_agree(snapshot: models.FeatureSnapshot, signed: Mapping[str, Any]) -
     candidate = models.OpportunityCandidate.model_validate(signed)
     inputs = snapshot.inputs
     differ = [n for n in _SAME_IN_BOTH if getattr(inputs, n) != getattr(candidate, n)]
+    multiplier, eligibility = inputs.contract_multiplier, inputs.eligibility_status
+    # The signed record names only the sources whose prices are not for sharing.
+    restricted = [
+        source.to_wire()
+        for source in inputs.price_sources or []
+        if sharing.is_restricted(source.to_wire())
+    ]
     for name, frozen, recorded in (
         ("account", inputs.account_id, candidate.account_scope),
         ("instrument", [inputs.instrument_id], candidate.instrument_ids),
         ("venue", [inputs.venue_id], candidate.venue_ids),
+        (
+            "contract_multiplier",
+            Decimal(1) if multiplier is None else multiplier,
+            candidate.contract_multiplier,
+        ),
+        (
+            "eligibility_status",
+            "UNKNOWN" if eligibility is None else eligibility.value,
+            candidate.eligibility_status.value,
+        ),
+        ("price_sources", restricted, [s.to_wire() for s in candidate.price_sources or []]),
         ("policy_version", snapshot.policy.get("version"), candidate.policy_version),
         ("cost_schedule_version", snapshot.cost_schedule_version, candidate.assumptions_id),
         ("candidate_id", snapshot.candidate_id, candidate.candidate_id),
@@ -184,6 +213,14 @@ def check(
         and (sha256_hex(trades) if trades is not None else None) == parsed.tested_trades_hash
     )
     differ = _inputs_agree(parsed, signed) if signed is not None else ["the whole record"]
+    # A forecast can be made again only by the rule that made it. A later rule says nothing
+    # about an old copy, neither that it is right nor that it was changed.
+    same_rule = parsed.forecast_rule == forecast.RULE
+    if trades is None:
+        unasked = "The forecast came with the candidate, so there are no trades to check it on."
+    else:
+        unasked = "The forecast was made by an earlier version of the rule, which is not run again."
+    again = _forecast_agrees(parsed, trades) if trades is not None and same_rule else None
     return [
         _line(
             "CONTENT", whole,
@@ -203,10 +240,8 @@ def check(
         ),
         _line(
             "FORECAST",
-            _forecast_agrees(parsed, trades) if trades is not None else None,
-            "The frozen trades give the same forecast again."
-            if trades is not None
-            else "The forecast came with the candidate, so there are no trades to check it on.",
+            again,
+            unasked if again is None else "The frozen trades give the same forecast again.",
             "The frozen trades do not give the forecast that was used.",
         ),
     ]  # fmt: skip

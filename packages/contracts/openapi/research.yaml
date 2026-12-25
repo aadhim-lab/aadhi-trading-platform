@@ -1049,7 +1049,7 @@ components:
       type: object
       required: [name, result, detail]
       properties:
-        name: { type: string, enum: [CONTENT, SIGNED_RECORD, INPUTS, FORECAST], description: 'CONTENT: the copy still has the hash it was frozen under. SIGNED_RECORD: the signed record of the decision names that hash. INPUTS: the copy holds the same inputs as the signed candidate. FORECAST: the frozen trades still give the forecast that was used.' }
+        name: { type: string, enum: [CONTENT, SIGNED_RECORD, INPUTS, FORECAST], description: 'CONTENT: the copy still has the hash it was frozen under. SIGNED_RECORD: the signed record of the decision names that hash. INPUTS: the copy holds the same inputs as the signed candidate. FORECAST: the frozen trades still give the forecast that was used. Not asked when a later version of the rule is in use.' }
         result: { type: string, enum: [PASSED, FAILED, NOT_APPLICABLE] }
         detail: { type: string }
     OpportunitySnapshot:

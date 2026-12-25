@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 import pytest
 from aadhi_contracts import models
+from aadhi_research.voro import forecast
 from aadhi_sdk.canonical import canonical_json, sha256_hex
 
 from .._platform import Platform, Workspace
@@ -42,7 +43,7 @@ async def _signal(ws: Workspace) -> tuple[dict[str, Any], str]:
 @pytest.mark.scenario("AT-13.13")
 @pytest.mark.req("V3-06.18")
 async def test_what_a_decision_was_based_on_is_frozen_and_a_changed_copy_is_found(
-    platform: Platform, organisation: Workspace
+    platform: Platform, organisation: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     p, ws, who = platform, organisation, organisation.manager
     research = await p.service("research", ws.tenant_id)
@@ -108,6 +109,15 @@ async def test_what_a_decision_was_based_on_is_frozen_and_a_changed_copy_is_foun
     p.apps["research"].state.gate_passing_runs.stand_in(ws.tenant_id, version, ws.instrument)
     assert await read(tested) == before
     assert await read(tested, ws.officer) == before
+
+    # A later release has another forecast rule: the copy still says which one was used, and is
+    # not called changed for it.
+    with monkeypatch.context() as later:
+        later.setattr(forecast, "MIN_TRADES", 50)
+        later.setattr(forecast, "RULE", {**forecast.RULE, "version": "next", "min_trades": 50})
+        moved = await read(tested)
+        assert moved["snapshot"] == copy and moved["intact"] is True
+        assert results(moved) == {**results(before), "FORECAST": "NOT_APPLICABLE"}
 
     # A colleague without the account and another organisation see nothing of it.
     colleague = await p.member(ws.admin, models.Role.RESEARCHER)

@@ -76,6 +76,8 @@ class World:
         tokens.add(
             "bot-other", self.other_tenant, actor_type="SERVICE", scopes=["service:research"]
         )
+        for name, tenant in (("reader", self.tenant), ("other-reader", self.other_tenant)):
+            tokens.add(name, tenant, actor_type="SERVICE", scopes=["service:oms"])
         tokens.add("svc-no-scope", self.tenant, actor_type="SERVICE", scopes=[])
         tokens.add("trader", self.tenant, roles=["RETAIL_TRADER"], account_ids=[self.account])
         tokens.add(
@@ -551,7 +553,11 @@ def test_a_frozen_copy_is_read_by_who_may_see_the_account_and_only_against_the_r
     assert body["intact"] is True and body["snapshot"]["source_snapshot_ref"] == "snap-7"
     assert body.get("tested_trades") is None, "the forecast came with the candidate"
     assert world.get(path, "stranger").status_code == 403
-    assert world.get(path, "bot-other").status_code == 404
+    assert world.get(path, "other-reader").status_code == 404
+    # A service may read it only if it may read the trades of a backtest.
+    assert world.get(path, "reader").status_code == 200
+    for service in ("bot", "bot-other", "svc-no-scope"):
+        assert world.get(path, service).status_code == 403, service
     # Without the signed record nothing can be said about the copy.
     world.passport_down = True
     assert world.get(path).status_code == 503

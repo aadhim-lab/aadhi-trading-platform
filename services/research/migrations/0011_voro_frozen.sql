@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS voro_frozen (
 CREATE OR REPLACE FUNCTION voro_frozen_never_changes() RETURNS trigger
   LANGUAGE plpgsql AS $$
 BEGIN
-  RAISE EXCEPTION 'what a decision was based on is never changed or removed';
+  RAISE EXCEPTION 'voro_frozen is append-only: what a decision was based on is never changed or removed';
 END
 $$;
 DROP TRIGGER IF EXISTS voro_frozen_append_only ON voro_frozen;

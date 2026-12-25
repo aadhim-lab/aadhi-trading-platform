@@ -24,9 +24,10 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.service import trace_id
 from aadhi_sdk.tokens import service_scope
 
+from aadhi_research.strategy.access import require_read
 from aadhi_research.voro import snapshot, validator
 from aadhi_research.voro.costs import ScheduleBook, basis_of
-from aadhi_research.voro.engine import evaluate, wire_time
+from aadhi_research.voro.engine import Evaluation, evaluate, wire_time
 from aadhi_research.voro.intake import DUPLICATE, REPEATED, Intake, Outcome, reconcile
 from aadhi_research.voro.policy import PolicyBook
 from aadhi_research.voro.ports import (
@@ -222,7 +223,22 @@ class VoroService:
         now = self._clock()
         policy = self._policies.for_strategy(sub.strategy_version)
         candidate_id, decision_id = new_id("candidate"), new_id("decision")
-        schedule = schedules.for_venue(sub.venue_id)
+
+        def decide(submission: models.OpportunitySubmission) -> Evaluation:
+            return evaluate(
+                submission,
+                tenant_id=tenant_id,
+                policy=policy,
+                schedules=schedules,
+                now=now,
+                candidate_id=candidate_id,
+                decision_id=decision_id,
+                trace_id=trace_id() or "none",
+            )
+
+        # Once for what the copy says of the decision, and once more with the copy's name.
+        # ``evaluate`` is pure, so nothing but that name differs.
+        found = decide(sub)
         frozen = snapshot.freeze(
             sub,
             tenant_id=tenant_id,
@@ -230,20 +246,11 @@ class VoroService:
             decision_id=decision_id,
             now=now,
             policy=policy,
-            cost_schedule_version=schedule.version if schedule is not None else None,
+            cost_schedule_version=found.cost.fee_schedule_version,
+            absences=found.candidate["absences"],
             trades=trades,
         )
-        sub = sub.model_copy(update={"feature_snapshot_id": frozen.snapshot_id})
-        evaluation = evaluate(
-            sub,
-            tenant_id=tenant_id,
-            policy=policy,
-            schedules=schedules,
-            now=now,
-            candidate_id=candidate_id,
-            decision_id=decision_id,
-            trace_id=trace_id() or "none",
-        )
+        evaluation = decide(sub.model_copy(update={"feature_snapshot_id": frozen.snapshot_id}))
         candidate = evaluation.candidate
         attestation = validator.attest(candidate, policy, now)
         final = dict(candidate)
@@ -459,7 +466,11 @@ class VoroService:
         return record
 
     async def frozen(self, principal: Principal, candidate_id: str) -> Record:
-        """The frozen copy of what a decision was based on, checked against its signed record."""
+        """The frozen copy of what a decision was based on, checked against its signed record.
+
+        It holds tested trades, so a service needs what it needs to read those of a backtest."""
+        if principal.actor_type == "SERVICE":
+            require_read(principal)
         candidate = (await self._readable(principal, candidate_id))["candidate"]
         snapshot_id = candidate.get("feature_snapshot_id")
         own = snapshot.content_hash_of(snapshot_id)

@@ -60,7 +60,8 @@ RULE: Final[dict[str, Any]] = {
     "range_percentiles": ["5", "95"],
     "confidence_z": str(_Z90),
 }
-"""The settings of the rule, for the frozen copy of what a decision was based on."""
+"""The rule with its settings, for the frozen copy of what a decision was based on. Any change to
+how ``derive`` or ``price_range`` works needs a new version: a copy is checked only by its own."""
 
 
 class NoTestedForecast(Exception):
