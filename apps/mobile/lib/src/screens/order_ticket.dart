@@ -115,6 +115,8 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
           ),
           body: SafeArea(
             child: SingleChildScrollView(
+              // Each step opens at its top, however far down the one before was read.
+              key: ValueKey((waiting, review != null)),
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -286,6 +288,11 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
       ),
       ValueRow(Strings.orderValue, Strings.money(preview.estimatedNotional)),
       ChargesView(preview.estimatedCosts),
+      if (preview.margin case final margin?) ...[
+        ValueRow(Strings.ownMoneyTiedUp, Strings.money(margin.requiredByOrder)),
+        ValueRow(Strings.ownMoneyLeft, Strings.money(margin.left)),
+        Text(Strings.ownMoneyNote(margin.maxLeverage), style: theme.textTheme.bodySmall),
+      ],
       SharingNotice(preview.sharingNotice),
       Text(
         [if (!request.type.hasLimit) Strings.orderValueIsHighest, Strings.chargesNote].join(' '),

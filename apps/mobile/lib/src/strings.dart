@@ -152,6 +152,10 @@ abstract final class Strings {
   static const orderValueIsHighest = 'The order value is the highest the risk check allows for.';
   static const chargesNote =
       'Charges use the simulated venue’s own rates, not your broker’s. The gap between buying and selling prices is paid in the price itself.';
+  static const ownMoneyTiedUp = 'Own money this order ties up';
+  static const ownMoneyLeft = 'Own money still free after it';
+  static String ownMoneyNote(String times) =>
+      'Worked out with this account’s limit: everything held and ordered may be at most $times times what the account is worth. It is before charges, and this platform’s own rule, not a broker’s margin.';
   static const chargesTotal = 'Charges in total';
   static const brokerage = 'Brokerage';
   static const exchangeCharges = 'Exchange charges';

@@ -236,6 +236,19 @@ class Reserve:
 
 
 @dataclass(frozen=True, slots=True)
+class Margin:
+    """The account's own money that is tied up, by its leverage limit. Amounts in the
+    account's currency."""
+
+    currency: str
+    required_by_order: Decimal
+    required_in_total: Decimal
+    equity: Decimal
+    leverage_after: Decimal | None
+    max_leverage: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class Verdict:
     approved: bool
     reason_codes: tuple[models.ReasonCode, ...]
@@ -243,6 +256,8 @@ class Verdict:
     reserve: Reserve | None
     estimate: Reserve | None = None
     """What the order would hold, worked out even when it is refused. For previews only."""
+    margin: Margin | None = None
+    """What the order would tie up of the account's own money. For previews only."""
 
 
 def intent_hash(intent: models.OrderIntent) -> str:
@@ -591,6 +606,7 @@ def evaluate(inputs: Inputs) -> Verdict:
             not adds_exposure or gross_after <= limits.max_gross_exposure, R.RISK_LIMIT,
             limit=limits.max_gross_exposure, observed=gross_after)  # fmt: skip
 
+    margin: Margin | None = None
     if have_account and account is not None and currency_ok:
         equity = account.equity
         concentration: Decimal | None = None
@@ -605,6 +621,21 @@ def evaluate(inputs: Inputs) -> Verdict:
         run.add("max_leverage",
                 not adds_exposure or (leverage is not None and leverage <= limits.max_leverage),
                 R.RISK_LIMIT, limit=limits.max_leverage, observed=leverage)  # fmt: skip
+        ceiling = limits.max_leverage
+        if inputs.mandate is not None and inputs.mandate.max_leverage is not None:
+            ceiling = min(ceiling, inputs.mandate.max_leverage)
+        required_before, required_after = (
+            Money.of(divide(gross, ceiling, 8, Rounding.UP), limits.currency).round(Rounding.UP).amount
+            for gross in (gross_before, gross_after)
+        )  # fmt: skip
+        margin = Margin(
+            currency=limits.currency,
+            required_by_order=required_after - required_before,
+            required_in_total=required_after,
+            equity=equity,
+            leverage_after=leverage,
+            max_leverage=ceiling,
+        )
         lost = day_loss(account)
         run.add("max_daily_loss", not adds_exposure or lost < limits.max_daily_loss,
                 R.RISK_LIMIT, limit=limits.max_daily_loss, observed=lost)  # fmt: skip
@@ -618,7 +649,7 @@ def evaluate(inputs: Inputs) -> Verdict:
             _mandate_limits(run, inputs, inputs.mandate, after, adds_exposure, gross_after, equity)
 
     _mandate_scope(run, inputs)
-    return _verdict(run, reserve)
+    return _verdict(run, reserve, margin)
 
 
 def crossing(intent: models.OrderIntent, quote: QuoteFacts | None, resting: Sequence[RestingOrder]) -> RestingOrder | None:  # fmt: skip
@@ -780,11 +811,11 @@ def _mandate_limits(
                 R.RISK_LIMIT, limit=mandate.max_leverage, observed=leverage)  # fmt: skip
 
 
-def _verdict(run: _Run, reserve: Reserve | None) -> Verdict:
+def _verdict(run: _Run, reserve: Reserve | None, margin: Margin | None = None) -> Verdict:
     failed = [check for check in run.checks if not check.passed]
     if failed:
         reasons = tuple(dict.fromkeys(check.reason for check in failed))
-        return Verdict(False, reasons, tuple(run.checks), None, reserve)
+        return Verdict(False, reasons, tuple(run.checks), None, reserve, margin)
     if reserve is None:  # pragma: no cover - every path without a reserve has a failed check
         return Verdict(False, (R.INCOMPLETE_EVIDENCE,), tuple(run.checks), None)
-    return Verdict(True, (R.OK,), tuple(run.checks), reserve, reserve)
+    return Verdict(True, (R.OK,), tuple(run.checks), reserve, reserve, margin)

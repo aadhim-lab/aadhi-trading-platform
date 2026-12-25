@@ -783,6 +783,15 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         return {
           estimated_notional: { amount: notional, currency: "INR" },
           estimated_costs: { currency: "INR", brokerage: "7.35", exchange_fees: "0.80", taxes: "0", total: "8.15", fee_schedule_version: "paper-v1" },
+          margin: {
+            required_by_order: { amount: (Number(notional) / 2).toFixed(2), currency: "INR" },
+            required_in_total: { amount: (Number(notional) / 2).toFixed(2), currency: "INR" },
+            equity: { amount: "500000.00", currency: "INR" },
+            left: { amount: (500000 - Number(notional) / 2).toFixed(2), currency: "INR" },
+            leverage_after: "0.1",
+            max_leverage: "2",
+            simulated: true,
+          },
           risk_checks: [
             { check: "kill_switch", passed: true },
             { check: "max_order_notional", passed: fits, limit: String(state.maxOrderNotional), observed: notional },

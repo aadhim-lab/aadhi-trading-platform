@@ -358,6 +358,23 @@ components:
         passed: { type: boolean }
         limit: { type: string, nullable: true }
         observed: { type: string, nullable: true }
+    MarginEstimate:
+      type: object
+      description: >-
+        The account's own money that an order ties up, by the account's leverage limit: what is
+        held and ordered, divided by the most leverage allowed. With a limit of 1 it is the full
+        value. It is the platform's own rule, enforced by the max_leverage check, and not a
+        broker's or an exchange's margin.
+      x-carries-results: true
+      required: [required_by_order, required_in_total, equity, left, max_leverage, simulated]
+      properties:
+        required_by_order: { allOf: [{ $ref: '#/components/schemas/Money' }], description: What this order adds. Zero when it only reduces what is held. }
+        required_in_total: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'With this order, everything held and every open order.' }
+        equity: { allOf: [{ $ref: '#/components/schemas/Money' }], description: What the account is worth. }
+        left: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Equity less what is required in total, before the charges of this order. Below zero when the order would exceed the limit.' }
+        leverage_after: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Null when the account is worth nothing. }
+        max_leverage: { $ref: '#/components/schemas/DecimalString' }
+        simulated: { type: boolean }
     RiskReservation:
       type: object
       description: >-
@@ -437,6 +454,7 @@ components:
         reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
         checks: { type: array, items: { $ref: '#/components/schemas/RiskCheck' } }
         estimated_notional: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: What an approval would hold back. Null when it cannot be worked out. }
+        margin: { allOf: [{ $ref: '#/components/schemas/MarginEstimate' }], nullable: true, description: Null when it cannot be worked out. }
         policy_version: { type: integer }
         quote_stale: { type: boolean }
         mode: { $ref: '#/components/schemas/ExecutionMode' }

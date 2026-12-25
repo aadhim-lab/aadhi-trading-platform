@@ -75,6 +75,7 @@ async def preview_order(body: models.OrderRequest, principal: CurrentPrincipal, 
         {
             "estimated_notional": notional,
             "estimated_costs": estimate_fees(Decimal(notional.amount), notional.currency),
+            "margin": seen.margin,
             "risk_checks": seen.checks,
             "would_be_accepted": seen.would_be_accepted,
             "reason_codes": seen.reason_codes,

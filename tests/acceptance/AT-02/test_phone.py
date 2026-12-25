@@ -111,7 +111,9 @@ async def test_a_paper_order_on_the_phone_is_reviewed_placed_once_and_marked_sim
     await phone.tap("Market")
     await phone.enter("Quantity", "0.0005")
     seen = await phone.tap("Review order")
-    assert {"Simulated", "Would be accepted", "Charges in total"} <= set(seen)
+    assert "Review your order" in seen
+    for text in ["Simulated", "Charges in total", "Would be accepted"]:
+        assert text in await phone.reach(text)
     assert (await p.call("listOrders", ws.manager))["items"] == [], "a review sends nothing"
     seen = await phone.tap("Place simulated buy order")
     [order] = (await p.call("listOrders", ws.manager))["items"]
