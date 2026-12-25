@@ -21,7 +21,8 @@ fail requests while every service calls itself ready. Either alone would look to
 - *The control API* is the whole API and the web app that people use. Time: both public addresses
   answer, tried every 15 seconds. Requests: each service counts the authorized ones that ended in
   an error of ours (status 500 and above). A refusal for a missing sign-in, a missing right or too
-  many requests is not an authorized request.
+  many requests is not an authorized request. The public keys,
+  which the monitoring itself asks for all the time, are not counted either.
 - *Trading and risk* is the chain an order needs: control, data, ledger, order manager, Passport
   and risk are all ready at the same time. Requests: orders refused because a service did not
   answer, whether it was risk itself, the Passport, or what risk asked (the instrument, the

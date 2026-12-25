@@ -44,7 +44,11 @@ row_counts() { printf '%s' "$ROW_COUNT_SQL" | pg_tool psql -X -A -t -q -v ON_ERR
 
 # write_metric <file> <name> <help>: set a timestamp the monitoring reads.
 write_metric() {
-  mkdir -p "$METRICS_DIR"
+  install -d -m 0755 "$METRICS_DIR"
   printf '# HELP %s %s\n# TYPE %s gauge\n%s %s\n' "$2" "$3" "$2" "$2" "$(date +%s)" > "$METRICS_DIR/$1.prom.tmp"
+  # The callers keep what they write to themselves (umask 077). The monitoring reads these files
+  # as another user, and what it cannot read counts as never done. They hold times only.
+  chmod 0644 "$METRICS_DIR/$1.prom.tmp"
   mv "$METRICS_DIR/$1.prom.tmp" "$METRICS_DIR/$1.prom"
+  chmod 0644 "$METRICS_DIR"/*.prom # those from before this rule
 }

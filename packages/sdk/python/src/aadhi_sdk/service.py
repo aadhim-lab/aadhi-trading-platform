@@ -86,7 +86,11 @@ class _JsonFormatter(logging.Formatter):
 
 
 def _audience(path: str) -> str | None:
-    """Who a path of the API is for, or None for health and version."""
+    """Who a path of the API is for, or None for health, version and the public keys. The
+    monitoring and the other services ask for the keys all the time. That would drown the
+    requests of people, and with them the share that failed."""
+    if path == "/v1/auth/jwks":
+        return None
     if path.startswith("/v1/"):
         return "public"
     return "internal" if path.startswith("/internal/v1/") else None
@@ -183,7 +187,8 @@ def create_service(
             if request.url.path not in exempt and (key is None or not _IDEMPOTENCY_KEY.match(key)):
                 response: Response = _problem(ApiError.idempotency_key_required())
                 response.headers["X-Request-Id"] = rid
-                requests.labels(_audience(request.url.path), "answered").inc()
+                if (audience := _audience(request.url.path)) is not None:
+                    requests.labels(audience, "answered").inc()
                 return response
         try:
             response = await call_next(request)
