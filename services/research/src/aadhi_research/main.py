@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -21,6 +21,7 @@ from aadhi_research.backtest.data import HttpMarketData, MarketData, Unavailable
 from aadhi_research.backtest.evaluation import EvaluationService
 from aadhi_research.backtest.service import BacktestService
 from aadhi_research.guided.api import build_router as build_guided_router
+from aadhi_research.guided.autopilot import Autopilot, Monitor, next_check
 from aadhi_research.guided.ports import (
     GuidedStore,
     HttpInstrumentFinder,
@@ -31,6 +32,7 @@ from aadhi_research.guided.ports import (
     UnavailableGuidedStore,
 )
 from aadhi_research.guided.service import GuidedStartService
+from aadhi_research.guided.worker import attach_checker
 from aadhi_research.strategy import api as strategy_api
 from aadhi_research.strategy.pgstore import PostgresResearchStore
 from aadhi_research.strategy.service import StrategyService
@@ -150,9 +152,9 @@ def guided_finder_from_env() -> InstrumentFinder:
 def guided_store_for(research_store: ResearchStore) -> GuidedStore:
     """Guided starts are kept where strategies and backtests are."""
     if isinstance(research_store, PostgresResearchStore):
-        return PostgresGuidedStore(research_store.database)
+        return PostgresGuidedStore(research_store.database, next_check)
     if isinstance(research_store, InMemoryResearchStore):
-        return InMemoryGuidedStore()
+        return InMemoryGuidedStore(next_check)
     return UnavailableGuidedStore()
 
 
@@ -169,6 +171,7 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     clock: Callable[[], datetime] | None = None,
     guided_instruments: InstrumentFinder | None = None,
+    guided_monitor: Monitor | None = None,
     service_token: Callable[[str], Awaitable[str]] | None = None,
 ) -> FastAPI:
     """Build the app. Routers for the operations in ``packages/contracts/openapi/research.yaml``
@@ -275,6 +278,15 @@ def create_app(
     backtests = BacktestService(research_store, strategies, market, service_token=service_token, **options)  # fmt: skip
     evaluations = EvaluationService(research_store, strategies, backtests, **options)
     guided_plans = guided_store_for(research_store)
+    guided = GuidedStartService(
+        guided_plans, research_store, strategies, backtests, guided_instruments, **options
+    )
+    autopilot = Autopilot(
+        guided_plans,
+        guided,
+        guided_monitor or backtests,
+        clock=clock or (lambda: datetime.now(UTC)),
+    )
     app = create_service(
         SERVICE,
         version=__version__,
@@ -287,16 +299,7 @@ def create_app(
             build_context_router(MarketContextService(market, events=events, **options)),
             strategy_api.build_router(strategies),
             backtest_api.build_router(backtests, evaluations),
-            build_guided_router(
-                GuidedStartService(
-                    guided_plans,
-                    research_store,
-                    strategies,
-                    backtests,
-                    guided_instruments,
-                    **options,
-                )
-            ),
+            build_guided_router(guided, autopilot),
         ],
         readiness_checks={"voro_store": voro_store_ready, "store": research_store.ping},
         token_verifier=token_verifier or verifier_from_env(),
@@ -308,6 +311,10 @@ def create_app(
     app.state.backtests = backtests
     app.state.evaluations = evaluations
     app.state.guided_plans = guided_plans
+    app.state.autopilot = autopilot
+    if store is None and isinstance(guided_plans, PostgresGuidedStore):
+        # Runs whether or not anybody is signed in. A test that gives a store runs its own rounds.
+        attach_checker(app, autopilot)
     for opened in (client, market_client):
         if opened is not None:
             app.router.on_shutdown.append(opened.aclose)

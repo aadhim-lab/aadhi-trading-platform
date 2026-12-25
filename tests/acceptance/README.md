@@ -81,6 +81,11 @@ The scan for known vulnerabilities (AT-09.06) needs OSV-Scanner in the same way:
 name; the other jobs leave these tests out. On your machine they run without an emulator unless
 you name one, which is good for writing them, but only the pipeline's run is the evidence.
 
+`installed_phone` is the app on one phone that a test opens, kills (`opened`) and upgrades
+(`install`). What the app stored stays there, on an emulator in the phone's own key store. Its
+connection is `phone_line`, which a test can `cut` and `restore`, or let lose its answers. A test
+that looks into the phone itself also asks for `on_a_device`, and runs only where there is one.
+
 ## One file per service and area
 
 Nothing here is a shared list, so work on two services does not meet in one file:

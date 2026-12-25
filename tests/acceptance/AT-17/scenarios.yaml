@@ -70,3 +70,7 @@ scenarios:
     proves: "A guided start suggests nothing that did not pass its test, and a bot started from it runs only after the person's own approval, inside the limits derived from the loss they accept"
     evidence: automated
     due: beta
+  - id: AT-17.17
+    proves: "With nobody signed in a guided start tests its strategies again every day, lets only one that passes buy, stops buying when none passes or the checks stop, and never goes past the person's approval, mandate or halt"
+    evidence: automated
+    due: beta

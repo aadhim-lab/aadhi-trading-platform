@@ -23,6 +23,10 @@ class StrategyPort(Protocol):
         """The version, or None when the tenant has no such version."""
         ...
 
+    async def selection(self, tenant_id: str, guided_start_id: str) -> models.GuidedSelection | None:  # fmt: skip
+        """Which version of a guided start may buy now, or None when it has no autopilot."""
+        ...
+
 
 class PricePort(Protocol):
     async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None: ...
@@ -53,7 +57,7 @@ class SignalPort(Protocol):
 
 
 class HttpStrategies(ServiceClient):
-    """Research service: ``GET /v1/strategy-versions/{id}``."""
+    """Research service: strategy versions, and which of them an autopilot lets buy."""
 
     async def version(self, tenant_id: str, strategy_version_id: str) -> models.StrategyVersionDetail | None:  # fmt: skip
         try:
@@ -63,6 +67,15 @@ class HttpStrategies(ServiceClient):
                 return None
             raise Unavailable(f"strategy version: {refused.status}") from refused
         return _parse(models.StrategyVersionDetail, body)
+
+    async def selection(self, tenant_id: str, guided_start_id: str) -> models.GuidedSelection | None:  # fmt: skip
+        try:
+            body = await self._call(tenant_id, "GET", f"/internal/v1/guided-start/plans/{guided_start_id}/selection")  # fmt: skip
+        except Refused as refused:
+            if refused.status == 404:
+                return None
+            raise Unavailable(f"autopilot: {refused.status}") from refused
+        return _parse(models.GuidedSelection, body)
 
 
 class HttpSignals(ServiceClient):

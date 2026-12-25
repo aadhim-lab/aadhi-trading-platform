@@ -23,7 +23,7 @@ from aadhi_research.strategy.templates import TEMPLATES
 __all__ = [
     "CURRENCY", "FOLDS", "LOOKBACK_DAYS", "MARKETS", "MAX_AMOUNT", "MAX_LOSS_PCT", "MIN_LOSS_PCT",
     "NOTES", "PERMISSION_DAYS", "RULES_VERSION", "TEMPLATE_IDS", "MarketRule", "candidate_spec",
-    "checks", "choose", "limits", "share_of", "template",
+    "checks", "choose", "keep_or_choose", "limits", "share_of", "template",
 ]  # fmt: skip
 
 RULES_VERSION: Final = "guided-start@1"
@@ -193,3 +193,27 @@ def choose(candidates: Sequence[models.GuidedStartCandidate]) -> tuple[str, str 
     if suggested is not None:
         return "SUGGESTED", suggested, None
     return "NONE_SUITABLE", None, least([c for c in candidates if c.status.value == "TESTED" and c.trades])  # fmt: skip
+
+
+def keep_or_choose(
+    candidates: Sequence[models.GuidedStartCandidate], current: str | None, *,
+    practice: bool, allow_practice: bool,
+) -> tuple[str | None, bool]:  # fmt: skip
+    """(the candidate that may buy now, whether it is practice), for an autopilot.
+
+    A strategy that still passes keeps its place, so nothing is swapped for another that
+    merely fell a little less today. One that no longer passes is replaced by the one the
+    plan's own rules would suggest, or by none. Practice is only ever named when the person
+    allowed it and nothing passes, and also keeps its place.
+    """
+    kept = next((c for c in candidates if c.candidate_id == current), None)
+    if kept is not None and not practice and kept.suitable:
+        return kept.candidate_id, False
+    _, suggested, fallback = choose(candidates)
+    if suggested is not None:
+        return suggested, False
+    if not allow_practice:
+        return None, False
+    if kept is not None and practice and kept.status.value == "TESTED" and kept.trades:
+        return kept.candidate_id, True
+    return fallback, fallback is not None

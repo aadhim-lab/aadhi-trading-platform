@@ -92,6 +92,16 @@ describe("alerts (V3-06.13, V3-17.12)", () => {
     expect(list.queryByRole("button", { name: "Mark as seen: An account reached its daily loss limit" })).not.toBeInTheDocument();
   });
 
+  it("leads from a bot that stopped by itself to the bots (V3-09.25)", async () => {
+    const api = withAlerts();
+    api.state.accountNotices = [
+      { account_id: IDS.paper, status: "OPEN", first_at: T0, simulated: true, notice_id: "ntc_3", kind: "BOT_STOPPED", title: "A bot stopped by itself", detail: "Risk refused its orders." },
+    ];
+    renderScreen(<AlertsScreen />, api);
+    const list = within(await screen.findByRole("list", { name: "Account notices" }));
+    expect(list.getByRole("link", { name: "See the bots" })).toHaveAttribute("href", "/bots");
+  });
+
   it("keeps an unknown order open after it is seen, and closes a refusal", async () => {
     const user = userEvent.setup();
     const { api } = renderScreen(<AlertsScreen />, withAlerts());
