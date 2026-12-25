@@ -1381,7 +1381,16 @@ class Bots:
                 if left <= 0:
                     notes.append("A sell order was left out: a resting order had sold it first.")
                     continue
-                planned = {**planned, "quantity": format(left, "f")}
+                # Decided anew, now that it may go: a record that is as old as the wait would
+                # no longer be signed. Stored first, so a pass that is cut off after sending
+                # repeats exactly this order.
+                ready = {
+                    **planned, "quantity": format(left, "f"), "waits_for": [],
+                    "decided_at": self.clock().isoformat(),
+                }  # fmt: skip
+                plan = {**plan, "orders": [ready if o is planned else o for o in plan["orders"]]}
+                await self._store_plan(tenant, run_id, plan)
+                planned = ready
             if planned["side"] == "BUY" and planned.get("replaces") in book.working:
                 notes.append(
                     "A replacement waits until the order it replaces is confirmed cancelled."
@@ -1478,6 +1487,10 @@ class Bots:
         # waiting, research is told what the rules decided.
         self._tell(row, plan, bar_at)
         return "ORDERED" if placed else "NO_ACTION"
+
+    async def _store_plan(self, tenant: str, run_id: int, plan: dict[str, Any]) -> None:
+        async with self.oms.db.tenant(tenant) as conn:
+            await conn.execute("UPDATE bot_runs SET plan = %s WHERE run_id = %s", [Jsonb(plan), run_id])  # fmt: skip
 
     async def _untold(self, tenant: str, order_ids: set[str]) -> set[str]:
         """Which of these orders have ended without risk having heard of it. What is waiting

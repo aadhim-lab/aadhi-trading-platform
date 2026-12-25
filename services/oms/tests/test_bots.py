@@ -1692,3 +1692,55 @@ def test_an_exit_waits_until_risk_knows_that_the_stop_is_gone(
         assert len(world.orders(bot_id)) == 2
     assert world.tick(bot_id) == "ORDERED"
     assert world.get(bot_id)["holdings"] == [] and world.get(bot_id)["state"] == "RUNNING"
+
+
+@pytest.mark.req("V3-02.12", "V3-09.02")
+@pytest.mark.parametrize("cut_off", [False, True])
+def test_an_exit_that_waited_long_goes_as_a_fresh_decision(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch, cut_off: bool
+) -> None:
+    """A record is signed for a minute only. The wait for the cancel does not use it up, and a
+    pass cut off after sending repeats the same order."""
+    bot_id = _with_a_resting_stop(world)
+    with monkeypatch.context() as venue:
+        venue.setattr(world.h.oms.venue, "cancel", _silent)
+        assert world.step(bot_id, "90") == "WAITING"
+    world.h.clock.advance(seconds=100)
+    world.h.market.set_price(world.instrument, "89.95", "90.05")
+    world.h.pump()
+    if cut_off:
+        real = world.h.oms.process
+
+        async def dies(*args: Any, **kwargs: Any) -> Any:
+            await real(*args, **kwargs)
+            raise RuntimeError("the process stopped here")
+
+        with monkeypatch.context() as process:
+            process.setattr(world.h.oms, "process", dies)
+            assert world.tick(bot_id) == "FAILED"
+    assert world.tick(bot_id) == "ORDERED"
+    bot = world.get(bot_id)
+    assert bot["holdings"] == [] and len(world.orders(bot_id)) == 3
+    assert world.orders(bot_id)[-1]["state"] == "FILLED"
+
+
+@pytest.mark.req("V3-02.12", "V3-09.02")
+def test_a_raised_trailing_stop_goes_in_after_a_long_wait(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = spec_of("TREND_FOLLOWING", TREND["params"], risk={"trailing_stop_pct": "10"})
+    world.history("100", "100", "100", "100", "100")
+    bot_id = world.started(spec)["bot_id"]
+    world.tick(bot_id)
+    world.step(bot_id, "104")
+    world.step(bot_id, "106")
+    with monkeypatch.context() as venue:
+        venue.setattr(world.h.oms.venue, "cancel", _silent)
+        assert world.step(bot_id, "115") == "WAITING"
+    world.h.clock.advance(seconds=100)
+    world.h.market.set_price(world.instrument, "114.95", "115.05")
+    world.h.pump()
+    assert world.tick(bot_id) == "ORDERED"
+    last = world.orders(bot_id)[-1]
+    assert (last["state"], Decimal(last["intent"]["stop_price"])) == ("WORKING", Decimal("103.5"))
+    assert world.get(bot_id)["open_orders"] == 1
