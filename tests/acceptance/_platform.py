@@ -50,6 +50,7 @@ from aadhi_sdk.outbox import ROUTES_ENV, OutboxRelay
 from fastapi import FastAPI
 
 from . import services, walks
+from ._exchange import Exchange
 
 log = logging.getLogger("aadhi.acceptance")
 REPO = Path(__file__).resolve().parents[2]
@@ -182,6 +183,7 @@ class _Route(httpx.AsyncBaseTransport):
 class Platform:
     feed: Feed
     second_feed: Feed
+    exchange: Exchange
     venue: PaperVenue
     oms: Oms
     passport_keys: dict[str, Any]
@@ -292,6 +294,16 @@ class Platform:
         finally:
             await db.close()
         return await self.join(issued.invitation_token, email)
+
+    async def own_use_prices(self, person: Caller) -> Caller:
+        """The operator allows this person a real exchange's prices for their own use."""
+        db = Database(self.database.service_dsn("control"), service="control", max_size=2)
+        try:
+            said, done = await control_cli.set_own_use_prices(db, email=person.email, allowed=True)
+        finally:
+            await db.close()
+        assert done, said
+        return await self.sign_in(person)
 
     async def join(self, invitation_token: str, email: str, **more: Any) -> Caller:
         user = await self.call(

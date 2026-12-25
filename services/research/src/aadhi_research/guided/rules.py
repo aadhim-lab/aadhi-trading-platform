@@ -22,11 +22,11 @@ from aadhi_research.strategy.templates import TEMPLATES
 
 __all__ = [
     "CURRENCY", "FOLDS", "LOOKBACK_DAYS", "MARKETS", "MAX_AMOUNT", "MAX_LOSS_PCT", "MIN_LOSS_PCT",
-    "NOTES", "PERMISSION_DAYS", "RULES_VERSION", "TEMPLATE_IDS", "MarketRule", "candidate_spec",
+    "NOTES", "PERMISSION_DAYS", "REAL_PRICES", "RULES_VERSION", "TEMPLATE_IDS", "MarketRule", "candidate_spec",
     "checks", "choose", "keep_or_choose", "limits", "share_of", "template",
 ]  # fmt: skip
 
-RULES_VERSION: Final = "guided-start@1"
+RULES_VERSION: Final = "guided-start@2"
 CURRENCY: Final = "INR"
 MIN_LOSS_PCT: Final = Decimal(2)
 MAX_LOSS_PCT: Final = Decimal(30)
@@ -45,19 +45,20 @@ G = models.GuidedMarket
 
 @dataclass(frozen=True, slots=True)
 class MarketRule:
-    """Where a market of the guided start trades: one instrument, named beforehand."""
+    """Where a market of the guided start takes its prices: one instrument, named beforehand,
+    from the first of ``places`` (venue, symbol) that has prices the person may see."""
 
     market: models.GuidedMarket
-    venue: str
-    symbol: str
+    places: tuple[tuple[str, str], ...]
     cost_model: str
 
 
-# One broad, liquid instrument per market on the simulated venue, the only venue that
-# takes orders. Crypto first: it is where the person starts.
+# One broad, liquid instrument per market. Crypto first: it is where the person starts. A
+# real exchange's prices come before generated ones, for the few who may use them (ADR 0044).
+# Whatever the prices, the simulated venue is the only one that takes orders.
 MARKETS: Final[tuple[MarketRule, ...]] = (
-    MarketRule(G.CRYPTO_SPOT, "SIM", "BTCINR", "in-crypto-spot-v1"),
-    MarketRule(G.SHARES, "SIM", "SIMINDEXETF", "in-equity-delivery-v1"),
+    MarketRule(G.CRYPTO_SPOT, (("COINDCX", "BTCINR"), ("SIM", "BTCINR")), "in-crypto-spot-v1"),
+    MarketRule(G.SHARES, (("SIM", "SIMINDEXETF"),), "in-equity-delivery-v1"),
 )
 # Templates that sell at a stop below the cost of the position. Regular buying, grids and
 # rebalancing have no such stop, so the accepted loss could not be turned into their rules.
@@ -70,6 +71,11 @@ NOTES: Final = (
     "from several looks better than it is.",
     "The fall seen in a test can be exceeded. A stop sells after the price has passed it, so a "
     "price that jumps loses more than the stop.",
+)
+
+REAL_PRICES: Final = (
+    "The prices are real {provider} prices. The money and every order are simulated, and no order "
+    "is sent to {provider}."
 )
 
 _TEMPLATES: Final = {template.template_id: template for template in TEMPLATES}

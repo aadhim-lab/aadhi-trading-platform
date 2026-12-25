@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SelectField } from "@/components/ui/field";
 import { PnlText } from "@/components/ui/money";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Failure, Loading } from "@/components/ui/states";
 import { DATA_SOURCE, EVALUATION_BASELINE, EVALUATION_STATUS, VERDICT } from "@/lib/copy";
 import { formatMoney, formatPercent, shorten } from "@/lib/format";
@@ -39,6 +40,7 @@ interface Evidence {
   engine: string | undefined;
   costs: string | undefined;
   before: number;
+  notice: string | null | undefined;
   baseline?: Schemas["ExperimentProtocol"]["baseline"];
 }
 
@@ -60,6 +62,7 @@ function fromCheck(check: Evaluation, metrics: Metrics): Evidence {
     engine: check.engine_version,
     costs: check.cost_model_version,
     before: check.earlier_evaluations ?? 0,
+    notice: check.sharing_notice,
     baseline: check.protocol.baseline,
   };
 }
@@ -81,6 +84,7 @@ function fromTest(test: Backtest, metrics: Metrics): Evidence {
     engine: test.engine_version,
     costs: test.request.cost_model_version,
     before: test.attempts_before_this ?? 0,
+    notice: test.sharing_notice,
   };
 }
 
@@ -190,6 +194,7 @@ function Body({ evidence, version }: { evidence: Evidence; version: Version }) {
   const models = useCostModels();
   return (
     <>
+      <SharingNotice text={evidence.notice} />
       <div className="space-y-1 text-sm">
         {evidence.reason ? <p>{evidence.reason}</p> : null}
         <p className="text-fg-muted">

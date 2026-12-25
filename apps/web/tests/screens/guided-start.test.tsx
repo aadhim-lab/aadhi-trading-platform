@@ -166,6 +166,12 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     expect(sent.headers.get("idempotency-key")).toBeTruthy();
   });
 
+  it("keeps the line a price provider asks for with the results", async () => {
+    const line = "Contains figures derived from CoinDCX prices. Not for sharing.";
+    renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan({ sharing_notice: line })));
+    expect(await screen.findByText(line)).toBeInTheDocument();
+  });
+
   it("says first that no strategy passed, shows every one tested with its losses, and starts nothing", async () => {
     const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan()));
     expect(await screen.findByText(/^No strategy passed\. 2 were tested/)).toBeInTheDocument();

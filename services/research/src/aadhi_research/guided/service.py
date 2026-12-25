@@ -16,6 +16,7 @@ from decimal import Decimal
 from typing import Final
 
 from aadhi_contracts import models
+from aadhi_sdk import sharing
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
@@ -51,6 +52,10 @@ _NOTHING_TESTED: Final = "No strategy could be tested, so none is suggested."
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _provider(code: str) -> str:
+    return sharing.PROVIDER_NAMES.get(code, code)
 
 
 def _sub_key(key: str, *parts: str) -> str:
@@ -127,19 +132,16 @@ class GuidedStartService:
                 "The amount is too small for this loss: the loss limit would be zero. "
                 "Enter a larger amount or accept a larger loss."
             )
-        candidates: list[models.GuidedStartCandidate] = []
-        for market in rules.MARKETS:
-            if body.market is not None and body.market is not market.market:
-                continue
-            instrument = await self._instruments.find(token, market.venue, market.symbol)
-            if instrument is None or instrument.quote_currency != body.amount.currency:
-                continue  # not offered to this caller
-            for template_id in rules.TEMPLATE_IDS:
-                candidates.append(
-                    await self._candidate(principal, key, market, instrument, template_id, limits)
-                )
-        if not candidates:
+        offered = await self._offered(token, body)
+        if not offered:
             raise ApiError.unsupported("No market of the guided start is available to you now.")
+        candidates = [
+            await self._candidate(principal, key, market, instrument, template_id, limits)
+            for market, instrument in offered
+            for template_id in rules.TEMPLATE_IDS
+        ]
+        restricted = [sharing.restricted_source(i.data_source.value, i.venue) for _, i in offered]
+        real = [rules.REAL_PRICES.format(provider=_provider(code)) for code in sharing.sources(restricted)]  # fmt: skip
         plan = models.GuidedStartPlan.model_validate(
             {
                 "guided_start_id": new_id("guided_start"),
@@ -150,7 +152,8 @@ class GuidedStartService:
                 "candidates": candidates,
                 "candidates_tried": len(candidates),
                 "plain_reason": f"{len(candidates)} strategies are being tested with your amount.",
-                "notes": list(rules.NOTES),
+                "notes": [*real, *rules.NOTES],
+                "sharing_notice": sharing.notice(restricted),
                 "created_by": principal.subject,
                 "created_at": self._clock(),
                 "simulated": True,
@@ -159,6 +162,24 @@ class GuidedStartService:
         await self._plans.put(tenant, plan)
         await self._requests.remember(tenant, key, digest, plan.guided_start_id)
         return plan, True
+
+    async def _offered(
+        self, token: str, body: models.GuidedStartRequest
+    ) -> list[tuple[rules.MarketRule, models.Instrument]]:
+        """The markets this person can start in, each with the instrument it trades."""
+        offered: list[tuple[rules.MarketRule, models.Instrument]] = []
+        for market in rules.MARKETS:
+            if body.market is not None and body.market is not market.market:
+                continue
+            for venue, symbol in market.places:
+                instrument = await self._instruments.find(token, venue, symbol)
+                if instrument is not None and instrument.quote_currency == body.amount.currency:
+                    offered.append((market, instrument))
+                    break
+        # A strategy tested on real prices is never held against one tested on generated
+        # prices. Whoever names the market gets it, whatever its prices.
+        real = [o for o in offered if o[1].data_source is not models.DataSource.SYNTHETIC]
+        return real if real and body.market is None else offered
 
     async def _candidate(
         self,
@@ -178,7 +199,10 @@ class GuidedStartService:
         template = rules.template(template_id)
         raw = rules.candidate_spec(template_id, limits.stop_loss_pct)
         digest = spec_hash(parse_spec(raw, kind=template.kind))
-        name = f"Guided start: {template.title.split(':')[0]} on {instrument.symbol}"[:80]
+        # Rules tried on real prices and on generated ones are counted as different attempts.
+        source = sharing.restricted_source(instrument.data_source.value, instrument.venue)
+        where = f"{instrument.symbol}, {_provider(source)}" if source else instrument.symbol
+        name = f"Guided start: {template.title.split(':')[0]} on {where}"[:80]
         candidate_id = f"{market.market.value}:{template_id}"
         mine = [
             s for s in await self._all_strategies(principal)

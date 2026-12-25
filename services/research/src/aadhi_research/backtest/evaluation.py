@@ -32,6 +32,7 @@ from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 
+from aadhi_research import marks
 from aadhi_research.backtest import ENGINE_VERSION
 from aadhi_research.backtest.costs import get_cost_model
 from aadhi_research.backtest.runner import BacktestError, Inputs, dataset_hash, evaluate
@@ -175,6 +176,7 @@ class EvaluationService:
             cost_model_version=settings.request.cost_model_version,
             earlier_evaluations=len(earlier),
             reasons=[],
+            sharing_notice=marks.line(settings),
             engine_version=ENGINE_VERSION,
             simulated=True,
         )
@@ -261,6 +263,7 @@ class EvaluationService:
         found = await self._store.get_evaluation(principal.tenant_id, evaluation_id)
         if found is None:
             raise ApiError.not_found("Evaluation")
+        found.sharing_notice = marks.line(found)
         return found
 
     async def list(
@@ -268,5 +271,7 @@ class EvaluationService:
     ) -> models.ExperimentResultPage:
         require_read(principal)
         found = await self._store.list_evaluations(principal.tenant_id, strategy_id)
+        for evaluation in found:
+            evaluation.sharing_notice = marks.line(evaluation)
         items, following = page(found, [e.evaluation_id for e in found], cursor, limit)
         return models.ExperimentResultPage(items=items, next_cursor=following, simulated=True)

@@ -10,6 +10,7 @@ import { DataList, type Column } from "@/components/ui/data-list";
 import { EquityChart } from "@/components/ui/equity-chart";
 import { MoneyText, PnlText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { BACKTEST_STATUS, DATA_SOURCE, SIDE, VERDICT, copy, humanize } from "@/lib/copy";
 import { formatDateTime, formatPercent, formatQuantity } from "@/lib/format";
@@ -89,6 +90,7 @@ function Results({ test, inSample, version }: { test: Backtest; inSample: Metric
   const attempts = test.attempts_before_this ?? 0;
   return (
     <div className="space-y-4">
+      <SharingNotice text={test.sharing_notice} />
       {assessment ? (
         <Card title="What the evidence supports" aside={<Badge tone={VERDICT_TONE[assessment.verdict]}>{VERDICT[assessment.verdict]}</Badge>}>
           <p className="text-sm">{assessment.plain_reason}</p>

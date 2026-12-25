@@ -232,7 +232,7 @@ def test_the_choice_does_not_change_when_only_returns_change(rows: list[tuple[st
 def test_a_plan_tests_every_candidate_of_both_markets_and_reports_each(guided: Guided) -> None:
     plan = guided.plan("10000", "10")
     assert plan["status"] == "DONE" and plan["simulated"] is True
-    assert plan["rules_version"] == "guided-start@1" and plan["candidates_tried"] == 6
+    assert plan["rules_version"] == "guided-start@2" and plan["candidates_tried"] == 6
     assert [c["candidate_id"] for c in plan["candidates"]] == [
         f"{market}:{template}" for market in ("CRYPTO_SPOT", "SHARES") for template in rules.TEMPLATE_IDS
     ]  # fmt: skip
@@ -372,15 +372,63 @@ async def test_a_plan_cut_off_before_its_tests_finished_reads_as_failed(guided: 
     assert late["status"] == "FAILED" and "cut off" in late["plain_reason"]
 
 
+@pytest.mark.parametrize(("days", "tested"), [(700, True), (40, False)])
+def test_a_market_with_less_history_is_tested_on_what_there_is_or_not_at_all(days: int, tested: bool) -> None:  # fmt: skip
+    first = START + timedelta(days=rules.LOOKBACK_DAYS - days)
+    world = Guided(crypto=make_bars(days, start=first, price="5000000", tick="1", seed=3))
+    plan = world.plan(market="CRYPTO_SPOT")
+    assert plan["status"] == "DONE"
+    for item in plan["candidates"]:
+        assert item["status"] == ("TESTED" if tested else "NOT_TESTED"), item
+        assert tested or item["not_tested_reason"]
+
+
+LINE = "Contains figures derived from CoinDCX prices. Not for sharing."
+
+
+@pytest.mark.req("V3-07.01")
+def test_a_person_with_a_real_exchanges_prices_starts_on_them_and_on_nothing_generated(
+    guided: Guided,
+) -> None:
+    generated = guided.plan(market="CRYPTO_SPOT")
+    real = guided.market.add(
+        "BTCINR", make_bars(rules.LOOKBACK_DAYS, start=START, price="8000000", tick="1", seed=11),
+        venue="COINDCX", data_source="EXCHANGE_PUBLIC_INTERNAL", asset_class="CRYPTO_SPOT",
+        tick_size="1", lot_size="0.00001", min_quantity="0.00001", calendar="24x7",
+    )  # fmt: skip
+    plan = guided.plan()
+    assert {c["instrument_id"] for c in plan["candidates"]} == {real}
+    assert {c["data_source"] for c in plan["candidates"]} == {"EXCHANGE_PUBLIC_INTERNAL"}
+    assert plan["candidates_tried"] == 3 and plan["sharing_notice"] == LINE
+    assert plan["notes"][0] == rules.REAL_PRICES.format(provider="CoinDCX")
+    test = guided.client.get(f"/v1/backtests/{plan['candidates'][0]['backtest_id']}", headers=guided.headers(key=None)).json()  # fmt: skip
+    assert test["sharing_notice"] == LINE
+    # Tests on generated prices are no attempts at the rules on real ones.
+    assert {c["attempts_before_this"] for c in plan["candidates"]} == {0}
+    assert generated.get("sharing_notice") is None and len(generated["notes"]) == 3
+    assert not {c["strategy_id"] for c in plan["candidates"]} & {c["strategy_id"] for c in generated["candidates"]}  # fmt: skip
+    # The generated share market is still there for whoever asks for it by name.
+    shares = guided.plan(market="SHARES")
+    assert {c["instrument_id"] for c in shares["candidates"]} == {guided.etf}
+    assert shares.get("sharing_notice") is None
+
+
 # -- ports ----------------------------------------------------------------------------------
 
 
 async def test_the_finder_asks_with_the_callers_token_and_wants_the_exact_symbol() -> None:
     seen: list[httpx.Request] = []
     instrument = Guided().market.instruments
+    connector = {
+        "adapter": "synthetic", "version": "1", "venue": "SIM", "kind": "MARKET_DATA", "status": "AVAILABLE",
+        "data_source": "SYNTHETIC", "asset_classes": ["CRYPTO_SPOT"], "quotes": True,
+        "candle_intervals": ["1d"], "streaming": False, "orders": False, "simulated": True,
+    }  # fmt: skip
 
     def answer(request: httpx.Request) -> httpx.Response:
         seen.append(request)
+        if request.url.path == "/v1/markets/connectors":
+            return httpx.Response(200, json={"items": [connector]})
         items = [i.model_dump(mode="json", by_alias=True) for i in instrument.values()]
         return httpx.Response(200, json={"items": items})
 
@@ -391,6 +439,8 @@ async def test_the_finder_asks_with_the_callers_token_and_wants_the_exact_symbol
     assert dict(seen[0].url.params) == {"venue": "SIM", "q": "BTCINR", "limit": "100"}
     assert await finder.find("caller-token", "SIM", "BTC") is None
     assert await finder.find("caller-token", "COINDCX", "BTCINR") is None
+    connector["candle_intervals"] = []  # its record is there, and nothing serves its prices
+    assert await finder.find("caller-token", "SIM", "BTCINR") is None
     down = HttpInstrumentFinder("http://data", transport=httpx.MockTransport(lambda _: httpx.Response(500)))  # fmt: skip
     with pytest.raises(ApiError):
         await down.find("t", "SIM", "BTCINR")

@@ -557,6 +557,7 @@ components:
         to: { $ref: '#/components/schemas/StrategyVersionEvidence' }
         changes: { type: array, items: { $ref: '#/components/schemas/StrategyVersionChange' } }
         review_cues: { type: array, items: { $ref: '#/components/schemas/StrategyReviewCue' } }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
         results_comparable: { type: boolean, description: 'True only when both versions were backtested on the same instruments, period, capital, cost model and mode.' }
         simulated: { type: boolean }
     StrategyVersionDetail:
@@ -742,6 +743,7 @@ components:
         verdict: { allOf: [{ $ref: '#/components/schemas/BacktestVerdict' }], nullable: true }
         trades: { type: array, items: { $ref: '#/components/schemas/BacktestTrade' } }
         trades_truncated: { type: boolean }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
         simulated: { type: boolean }
     BacktestEquityCurve:
       type: object
@@ -754,6 +756,7 @@ components:
         points: { type: array, items: { $ref: '#/components/schemas/EquityPoint' } }
         fills: { type: array, items: { $ref: '#/components/schemas/BacktestFill' } }
         fills_truncated: { type: boolean }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
         simulated: { type: boolean }
     StrategyParameter:
       type: object
@@ -836,6 +839,7 @@ components:
         assessment: { allOf: [{ $ref: '#/components/schemas/BacktestAssessment' }], nullable: true }
         folds: { type: array, items: { $ref: '#/components/schemas/BacktestFold' } }
         equity_curve_url: { type: string, nullable: true }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
         failure_reason: { type: string, nullable: true }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
@@ -1340,6 +1344,7 @@ components:
         protocol_hash: { $ref: '#/components/schemas/Sha256' }
         status: { type: string, enum: [REGISTERED, RUNNING, AWAITING_SIGN_OFF, PASSED, FAILED], description: 'AWAITING_SIGN_OFF means every fixed criterion was met and a second person has yet to confirm. Nothing here becomes PASSED by itself.' }
         metrics: { allOf: [{ $ref: '#/components/schemas/BacktestMetrics' }], nullable: true }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
         signed_off_by: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
         strategy_id: { $ref: '#/components/schemas/Id' }
         spec_hash: { $ref: '#/components/schemas/Sha256' }
@@ -1485,6 +1490,7 @@ components:
         created_by: { $ref: '#/components/schemas/Id' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
         autopilot: { allOf: [{ $ref: '#/components/schemas/GuidedAutopilot' }], nullable: true, description: Null until the person lets the plan run by itself. }
         simulated: { type: boolean }
     GuidedAutopilotRequest:

@@ -56,4 +56,4 @@ nothing if nothing clears the gate).
 - The tests of a plan run one after another in the service process and take seconds. A plan
   cut off by a restart reads as failed after 30 minutes; the person starts again.
 - Watching a running bot and pausing it when its reasons no longer hold is not part of this
-  record. Real exchange prices for the crypto market need a new rules version.
+  record. Real exchange prices for the crypto market came with rules version 2 (record 0053).

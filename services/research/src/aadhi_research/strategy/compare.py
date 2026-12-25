@@ -14,6 +14,7 @@ from typing import Any, Final
 
 from aadhi_contracts import models
 
+from aadhi_research import marks
 from aadhi_research.strategy.describe import summarise
 from aadhi_research.strategy.spec import StrategySpec, tuning_combinations
 
@@ -145,6 +146,7 @@ def compare(
     return models.StrategyVersionComparison.model_validate(
         {
             "strategy_id": strategy_id,
+            "sharing_notice": marks.line(old_run, new_run),
             "from": old,
             "to": new,
             "changes": changes(before[0].spec, after[0].spec),

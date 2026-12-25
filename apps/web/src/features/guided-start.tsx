@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { CheckboxField, TextField } from "@/components/ui/field";
 import { MoneyText, PnlText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Failure, FormError, Loading } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { copy } from "@/lib/copy";
@@ -112,7 +113,7 @@ function StartForm() {
             <p className="text-xs text-fg-muted">The next page shows this as an amount in rupees before anything starts.</p>
           </fieldset>
           <ul className="list-disc space-y-1 pl-5 text-sm text-fg-muted">
-            <li>The system tests a fixed list of strategies on past prices with your amount, after costs, in crypto and in shares.</li>
+            <li>The system tests a fixed list of strategies on past prices with your amount, after costs. The answer says which prices those were.</li>
             <li>It suggests one only if it passed the checks. Often none does, and then it says so.</li>
             <li>No bot or strategy can promise a profit. Nothing starts before you confirm.</li>
           </ul>
@@ -175,6 +176,7 @@ function PlanView({ planId, account, personal }: { planId: string; account: Acco
               <li key={note}>{note}</li>
             ))}
           </ul>
+          <SharingNotice text={data.sharing_notice} />
           <Link href="/start" className="inline-block font-medium text-accent-text hover:underline">
             Start again with other numbers
           </Link>

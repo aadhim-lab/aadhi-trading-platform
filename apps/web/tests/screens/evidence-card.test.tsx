@@ -112,6 +112,14 @@ describe("Evidence Card (V3-04.15)", () => {
     expect(evidenceFor("stv_2", [], [backtest("bkt_x", { status: "FAILED" })])).toBeNull();
   });
 
+  it("keeps the price provider's line with the evidence (V3-14.05)", async () => {
+    const line = "Contains figures derived from CoinDCX prices. Not for sharing.";
+    const api = createFakeApi();
+    api.state.backtests = [{ ...backtest("bkt_1"), sharing_notice: line }];
+    renderScreen(<EvidenceCard strategyId="stg_1" versions={[version(2)]} />, api);
+    expect(await screen.findByText(line)).toBeInTheDocument();
+  });
+
   it("does not lend one version the results of another, and says when there is no stop loss", async () => {
     const user = userEvent.setup();
     const api = createFakeApi();

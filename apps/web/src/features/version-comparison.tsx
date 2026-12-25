@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { DataList, type Column } from "@/components/ui/data-list";
 import { SelectField } from "@/components/ui/field";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { EVALUATION_STATUS, VERDICT, copy } from "@/lib/copy";
 import { useStrategy, useVersionComparison } from "@/lib/queries";
@@ -83,6 +84,7 @@ function Chosen({ strategyId, versions }: { strategyId: string; versions: readon
 function Result({ data }: { data: Comparison }) {
   return (
     <>
+      <SharingNotice text={data.sharing_notice} />
       {data.review_cues.length > 0 ? (
         <Card title="Look at this first">
           <ul className="list-disc space-y-1 pl-5 text-sm">
