@@ -225,6 +225,36 @@ def test_permissions_that_ended_are_found(admin: psycopg.Connection[Any], count:
     assert count()["aadhi_approvals_on_ended_permission"] == 2
 
 
+def test_a_connector_or_legal_rule_that_ends_soon_is_counted(
+    admin: psycopg.Connection[Any], count: Count
+) -> None:
+    connector, rule = ("CONNECTOR", "SIM"), ("LEGAL_RULE", "EQUITY:GENERATED")
+
+    def record(
+        version: int, ends: str | None, *, suspended: bool = False, of: tuple[str, str] = connector
+    ) -> float:
+        admin.execute(
+            """INSERT INTO risk.permits (permit_id, kind, subject, version, suspended, valid_until,
+                                         reason, decided_by, decided_at)
+               VALUES (%(k)s || %(v)s, %(k)s, %(n)s, %(v)s, %(s)s, now() + %(e)s::interval,
+                       'test', 'monitor test', now())""",
+            {"k": of[0], "n": of[1], "v": version, "s": suspended, "e": ends},
+        )
+        return count()["aadhi_permits_ending"]
+
+    try:
+        assert count()["aadhi_permits_ending"] == 0, "nothing has an end date yet"
+        assert record(2, "15 days") == 0
+        assert record(3, "13 days") == 1
+        assert record(2, "13 days", of=rule) == 2, "each has its own newest record"
+        assert record(4, "-1 minute") == 2, "ended, and nobody has decided what next"
+        assert record(5, "-1 minute", suspended=True) == 1
+        assert record(6, None) == 1
+        assert record(3, None, of=rule) == 0
+    finally:
+        admin.execute("DELETE FROM risk.permits WHERE decided_by = 'monitor test'")
+
+
 @pytest.mark.req("V3-17.04")
 def test_an_order_refused_because_a_service_did_not_answer_counts_against_trading(
     admin: psycopg.Connection[Any], count: Count

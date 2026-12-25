@@ -2,8 +2,10 @@
 
 import { ApiProblemError, newIdempotencyKey, unwrap, type Schemas } from "@aadhi/contracts";
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { isProblem, useApi } from "./api";
 import { OPEN_ORDER_STATES } from "./copy";
+import { ScreenLag } from "./screen-lag";
 
 /** How often live figures are re-read. The live connection (live.ts) makes most changes show sooner. */
 const LIVE_MS = 10_000;
@@ -341,18 +343,21 @@ const QUOTES_AT_ONCE = 100;
 export function useQuotes(instrumentIds: readonly string[]) {
   const api = useApi();
   const ids = [...instrumentIds].sort();
-  return useQuery({
+  const [lag] = useState(() => new ScreenLag());
+  const query = useQuery({
     queryKey: ["quotes", ids] as const,
     enabled: ids.length > 0,
     refetchInterval: 5_000,
     queryFn: async ({ signal }) => {
       // The service answers for at most 100 at a time. A row left out would wrongly read "No price".
       const parts = Array.from({ length: Math.ceil(ids.length / QUOTES_AT_ONCE) }, (_, at) => ids.slice(at * QUOTES_AT_ONCE, (at + 1) * QUOTES_AT_ONCE));
+      // Not part of the key, or every new number would ask again.
+      const measured = lag.sending();
       const answers = await Promise.all(
-        parts.map(async (part) =>
+        parts.map(async (part, at) =>
           unwrap(
             await api.GET("/v1/markets/quotes", {
-              params: { query: { instrument_ids: part } },
+              params: { query: { instrument_ids: part, ...(at === 0 && measured !== undefined ? { screen_lag_ms: measured } : {}) } },
               // The contract takes one comma-separated value, not a repeated parameter.
               querySerializer: { array: { style: "form", explode: false } },
               signal,
@@ -360,9 +365,15 @@ export function useQuotes(instrumentIds: readonly string[]) {
           ),
         ),
       );
+      lag.arrived(answers);
       return answers.flatMap((answer) => answer.items);
     },
   });
+  // Changes with every answer, also when the prices in it are the same as before.
+  const answeredAt = query.dataUpdatedAt;
+  useEffect(() => lag.drawn(), [lag, answeredAt]);
+  useEffect(() => () => lag.stop(), [lag]);
+  return query;
 }
 
 const INTERVAL_SECONDS: Record<Schemas["CandleInterval"], number> = {

@@ -238,6 +238,13 @@ groups:
         annotations:
           summary: "{{ $value }} running bots have a permission that ended or ends within 3 days"
           runbook: docs/runbooks/alerts.md#botpermissionending
+      - alert: PermitEnding
+        expr: aadhi_permits_ending > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} connectors or legal rules ended or end within 14 days"
+          runbook: docs/runbooks/alerts.md#permitending
       - alert: ReleaseNotRunning
         expr: aadhi_release_not_running > 0
         for: 1h

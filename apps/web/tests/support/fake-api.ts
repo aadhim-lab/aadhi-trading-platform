@@ -100,6 +100,8 @@ export interface FakeState {
   notice: S["BetaNotice"] | null;
   /** The line a restricted provider requires on price history and order estimates. */
   sharingNotice: string | null;
+  /** When the service made its answer to a request for quotes. */
+  servedAt: string;
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   news: S["NewsList"];
@@ -322,6 +324,7 @@ export function seed(): FakeState {
     outsideActivity: [],
     fxRates: [],
     sharingNotice: null,
+    servedAt: T0,
     notice: { version: 1, title: "Before you join", points: ["Everything here is simulated.", "You can leave at any time."] },
     assistant: {
       status: { provider: "RULES", model: "agent rules", external_calls_enabled: false, reason: "No provider key is set." },
@@ -1560,7 +1563,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if (path === "/v1/markets/quotes" && method === "GET") {
         // One comma-separated value, as the contract says. A repeated parameter finds nothing.
         const wanted = (url.searchParams.get("instrument_ids") ?? "").split(",");
-        return json({ items: state.quotes.filter((item) => wanted.includes(item.instrument_id)) } satisfies S["QuoteList"]);
+        return json({ items: state.quotes.filter((item) => wanted.includes(item.instrument_id)), served_at: state.servedAt } satisfies S["QuoteList"]);
       }
       if (path === "/v1/markets/candles/compare" && method === "GET") {
         return json({
