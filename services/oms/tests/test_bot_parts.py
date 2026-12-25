@@ -50,6 +50,9 @@ def test_a_cron_bot_wakes_at_its_next_minute_in_its_own_time_zone() -> None:
     assert schedule.next_run(daily, OPEN) == datetime(2026, 12, 24, 4, 0, tzinfo=UTC)
     friday_evening = datetime(2026, 12, 25, 14, 0, tzinfo=UTC)
     assert schedule.next_run(daily, friday_evening) == datetime(2026, 12, 28, 4, 0, tzinfo=UTC)
+    # Switched on by a person, it waits for its next time; the others start at once.
+    assert schedule.first_run(daily, OPEN) == schedule.next_run(daily, OPEN)
+    assert schedule.first_run({"kind": "INTERVAL", "interval_seconds": 300}, OPEN) == OPEN
     quarter = {"kind": "CRON", "cron": "*/15 * * * *", "timezone": "UTC"}
     assert schedule.next_run(quarter, OPEN + timedelta(minutes=1)) == OPEN + timedelta(minutes=15)
     assert schedule.next_run(quarter, OPEN) == OPEN + timedelta(minutes=15)  # strictly later

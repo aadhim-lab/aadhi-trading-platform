@@ -81,7 +81,7 @@ def desk(database: testing.TestDatabase) -> Iterator[Desk]:
 
 
 @pytest.mark.scenario("AT-05.01")
-@pytest.mark.req("V3-10.05")
+@pytest.mark.req("V3-10.05", "V3-10.01")
 def test_a_repeated_request_creates_one_order(desk: Desk) -> None:
     body = desk.h.request(desk.account, desk.instrument, type="MARKET")
     key = desk.h.key()
@@ -184,7 +184,7 @@ def test_partial_fills_add_up_exactly(desk: Desk, quantity: int, depth: int, pas
 
 
 @pytest.mark.scenario("AT-05.07")
-@pytest.mark.req("V3-10.05", "V3-10.06")
+@pytest.mark.req("V3-10.05", "V3-10.06", "V3-10.01")
 def test_across_these_faults_no_duplicate_order_reaches_the_venue(desk: Desk) -> None:
     from aadhi_adapter_paper.venue import PaperVenue
     from aadhi_oms.orders import worker

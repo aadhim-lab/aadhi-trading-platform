@@ -414,15 +414,15 @@ def halt_for(
     strategy_version_id: str | None,
     bot_id: str | None,
 ) -> HaltFacts | None:
-    """The first active halt that covers an order of this account, strategy and bot."""
+    """The oldest active halt that covers an order of this account, strategy and bot,
+    whatever order the halts come in."""
     targets = {"ACCOUNT": account_id, "STRATEGY": strategy_version_id, "BOT": bot_id}
-    for halt in halts:
-        if halt.scope in ("PLATFORM", "TENANT"):
-            return halt
+
+    def covers(halt: HaltFacts) -> bool:
         target = targets.get(halt.scope)
-        if target is not None and target == halt.scope_id:
-            return halt
-    return None
+        return halt.scope in ("PLATFORM", "TENANT") or (target is not None and target == halt.scope_id)  # fmt: skip
+
+    return min(filter(covers, halts), key=lambda h: (h.kill_epoch, h.halt_id), default=None)
 
 
 def evaluate(inputs: Inputs) -> Verdict:
@@ -708,6 +708,17 @@ def _liquidity(
             R.RISK_LIMIT if of_volume is not None else R.STALE_DATA,
             limit=limits.max_volume_participation_pct,
             observed=of_volume if of_volume is not None else missing)  # fmt: skip
+
+
+def mandate_ended(mandate: MandateFacts, now: datetime) -> R | None:
+    """Why the mandate of an order that was approved a moment ago no longer lets it go, or
+    None while it does. What the order itself is was checked when it was approved."""
+    if now >= mandate.expires_at:
+        return R.EXPIRED
+    windows = mandate.time_windows
+    if mandate.status != "APPROVED" or (windows and not any(_in_window(w, now) for w in windows)):
+        return R.INELIGIBLE
+    return None
 
 
 def _mandate_scope(run: _Run, inputs: Inputs) -> None:
