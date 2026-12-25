@@ -183,6 +183,18 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
       responses:
         '200': { description: Opportunities., content: { application/json: { schema: { $ref: '#/components/schemas/OpportunityPage' } } } }
+  /v1/opportunities/intake:
+    get:
+      operationId: getOpportunityIntake
+      summary: How many inputs VORO was given, what became of them and whether the counts add up.
+      description: >-
+        Every input from the strategy runtime and the bots is counted when it arrives and ends as admitted,
+        repeated, a duplicate or refused with a reason. Refused inputs have no candidate and no decision.
+        For risk officers, compliance officers and administrators, because the counts cover every account.
+      x-phase: beta
+      x-req: [V3-27.02]
+      responses:
+        '200': { description: Counts since the first input., content: { application/json: { schema: { $ref: '#/components/schemas/OpportunityIntake' } } } }
   /v1/opportunities/{candidate_id}/evidence:
     get:
       operationId: getOpportunityEvidence
@@ -585,7 +597,7 @@ components:
         benchmark_return_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         cash_return_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         max_drawdown_pct: { $ref: '#/components/schemas/DecimalString' }
-        sharpe: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        sharpe: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Mean daily result over its deviation, annualised. The rate that idle cash earns is taken as zero, as cash_return_pct says. Empty when there are too few days.' }
         win_rate_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         trades: { type: integer, description: Simulated fills. }
         closed_trades: { type: integer, description: Fills that closed or reduced a position. The win rate is taken over these. }
@@ -601,7 +613,7 @@ components:
         stressed_net_pnl: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Net result of the same run with every cost doubled. }
         exposure_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Share of bars with an open position. }
         volatility_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Deviation of the daily results, annualised. Empty when there are too few days.' }
-        sortino: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Like Sharpe, but only losing days count as risk. Empty when there are too few days or no losing day.' }
+        sortino: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Like Sharpe, with the same zero rate for cash, but only losing days count as risk. Empty when there are too few days or no losing day.' }
         profit_factor: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Money made on winning closes divided by money lost on losing closes, after costs. Empty when nothing was closed at a loss.' }
         turnover: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Value traded divided by the average equity: how many times the capital changed hands over the period.' }
         cost_burden_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: All costs as a percentage of the starting capital. Compare with return_pct. }
@@ -942,6 +954,30 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/OpportunityCandidate' } }
         next_cursor: { type: string, nullable: true }
+    OpportunityIntake:
+      type: object
+      description: 'received = admitted + repeated + duplicates + refused + unfinished.'
+      required: [as_of, received, admitted, repeated, duplicates, refused, refused_by_reason, unfinished, candidates_on_record, reconciled, simulated]
+      properties:
+        since: { type: string, format: date, nullable: true, description: Day (UTC) of the first input. Null when there was none. }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        received: { type: integer, minimum: 0 }
+        admitted: { type: integer, minimum: 0, description: 'Inputs that became a candidate with its own decision, declined ones included.' }
+        repeated: { type: integer, minimum: 0, description: 'The same request sent again. Answered with the first decision.' }
+        duplicates: { type: integer, minimum: 0, description: 'Another request for a signal already seen. Answered with the first decision.' }
+        refused: { type: integer, minimum: 0 }
+        refused_by_reason:
+          type: array
+          items:
+            type: object
+            required: [reason, inputs]
+            properties:
+              reason: { type: string, example: MARKET_DATA_UNAVAILABLE }
+              inputs: { type: integer, minimum: 1 }
+        unfinished: { type: integer, description: 'Inputs being worked on now or cut off midway.' }
+        candidates_on_record: { type: integer, minimum: 0, description: 'Candidates stored, counted from the records themselves.' }
+        reconciled: { type: boolean, description: 'True when nothing is unfinished and every admitted input has its stored candidate.' }
+        simulated: { type: boolean }
     ValidationAttestation:
       type: object
       description: The independent validator's verdict, bound to the exact candidate hash. It does not authorise risk.
@@ -964,7 +1000,7 @@ components:
       properties:
         candidate: { $ref: '#/components/schemas/OpportunityCandidate' }
         attestation: { allOf: [{ $ref: '#/components/schemas/ValidationAttestation' }], nullable: true }
-        risk_decision: { allOf: [{ $ref: '#/components/schemas/RiskDecision' }], nullable: true }
+        risk_decision: { allOf: [{ $ref: '#/components/schemas/RiskDecision' }], nullable: true, description: 'What risk decided about an order from this candidate, as signed in the decision''s record. Null while risk has not been asked, and always for a candidate that was not proposed.' }
         plain_reason: { type: string }
         sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         duplicate: { type: boolean, nullable: true, description: 'True when the submission repeated a signal that was already submitted (same account, strategy version, instrument, side and source_signal_id). The evidence is that of the first submission; no second candidate, decision or Passport event exists.' }

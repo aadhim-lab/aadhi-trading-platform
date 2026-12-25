@@ -112,7 +112,7 @@ def test_a_venue_event_delivered_twice_is_applied_once(desk: Desk) -> None:
 
 
 @pytest.mark.scenario("AT-05.03")
-@pytest.mark.req("V3-10.06")
+@pytest.mark.req("V3-09.20", "V3-10.06")
 def test_a_venue_timeout_is_unknown_then_reconciled_never_resent(desk: Desk) -> None:
     desk.h.venue.fail_next_submit = "before"
     order = desk.submit(type="MARKET")

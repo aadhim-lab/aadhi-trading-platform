@@ -217,3 +217,106 @@ async def test_an_export_is_readable_verifiable_and_only_for_those_who_may_see_i
                 conn.execute(change, [decision])
             conn.rollback()
     assert (await download(who, "JSON_MANIFEST")).json() == manifest
+
+
+@pytest.mark.scenario("AT-19.12")
+@pytest.mark.req("V3-13.19", "V3-27.01")
+async def test_a_candidate_can_be_followed_through_the_validator_to_its_order_or_refusal(
+    platform: Any, organisation: Any
+) -> None:
+    """One timeline leads from a proposed candidate through its eligibility, the signed
+    verdict of the validator and the risk decision to the order and its fill. A candidate
+    VORO declined, one that had expired and one risk refused each end in their refusal."""
+    ws, who = organisation, organisation.manager
+    research = await platform.service("research", ws.tenant_id)
+
+    async def candidate(**fields: Any) -> dict[str, Any]:
+        answer = await platform.call(
+            "submitOpportunity", research, json=await ws.opportunity(**fields)
+        )
+        assert answer["attestation"]["candidate_hash"] == answer["candidate"]["candidate_hash"]
+        return dict(answer["candidate"])
+
+    async def order(source: dict[str, Any], **fields: Any) -> dict[str, Any]:
+        body = await ws.order(decision_id=source["decision_id"], **fields)
+        return dict(await platform.call("submitOrder", who, json=body))
+
+    bought, too_much = await candidate(), await candidate()
+    declined = await candidate(confidence="0.10")
+    late = await candidate(
+        observation_time="2020-01-01T00:00:00Z", expiry_time="2020-01-01T00:05:00Z"
+    )
+    assert late["decision_code"] == "EXPIRED"
+    assert (await order(bought))["state"] == "FILLED"
+    assert (await order(too_much, quantity="100000000"))["state"] == "RISK_REJECTED"
+    await platform.deliver()
+
+    before = ["CANDIDATE_ADMITTED", "ELIGIBILITY_CHECKED", "VALIDATION_ATTESTED"]
+    ends = {
+        bought["decision_id"]: ["PROPOSED", "RISK_DECIDED", "DECISION_MADE"],
+        too_much["decision_id"]: ["PROPOSED", "RISK_DECIDED", "DECISION_MADE"],
+        declined["decision_id"]: ["DECISION_MADE"],
+        late["decision_id"]: ["DECISION_MADE"],
+    }
+    for decision, rest in ends.items():
+        events = await record(platform, who, decision, complete=True)
+        kinds = [e["event_type"] for e in events]
+        assert kinds[: 3 + len(rest)] == before + rest, kinds
+        assert all(e["signature"] and e["signing_key_id"] for e in events)
+        attested = events[2]["payload"]
+        assert attested["result"] == "ATTESTED" and attested["validator_identity"]
+        assert attested["candidate_hash"] == events[0]["payload"]["candidate_hash"]
+        after = kinds[3 + len(rest) :]
+        verdict = events[2 + len(rest)]["payload"]
+        if decision == bought["decision_id"]:
+            assert {"ORDER_STATE", "FILL"} <= set(after) and after[-1] == "RECONCILED"
+            assert verdict["decision_code"] == "APPROVED"
+        else:
+            assert after == [] and verdict["reason_codes"] != ["OK"]
+            assert verdict["decision_code"] in {"REJECTED", "NO_TRADE", "EXPIRED"}
+
+
+@pytest.mark.scenario("AT-19.13")
+@pytest.mark.req("V3-28.08")
+async def test_every_export_and_download_is_on_the_audit_trail_and_ends_by_itself(
+    platform: Any, organisation: Any
+) -> None:
+    """Who exported and who downloaded what is written down before the file is handed over.
+    Without the trail nothing is handed over, and a day later the file is gone."""
+    p, ws, who = platform, organisation, organisation.manager
+    decision = (await p.call("submitOrder", who, json=await ws.order()))["intent"]["decision_id"]
+    made = await p.call(
+        "createPassportExport", who, decision_id=decision, json={"formats": ["JSON_MANIFEST"]}
+    )
+    file = {"export_id": made["export_id"], "export_format": "JSON_MANIFEST"}
+    manifest = await p.call("downloadPassportExportFile", ws.officer, **file)
+
+    async def trail() -> list[tuple[Any, ...]]:
+        found = (await p.call("listAuditEvents", ws.officer, params={"limit": 200}))["items"]
+        return [
+            (e["action"], e["actor_id"], e["resource_id"], e["after"]["decision_id"])
+            for e in reversed(found) if e["action"].startswith("passport.")
+        ]  # fmt: skip
+
+    expected = [
+        ("passport.export.created", who.user_id, made["export_id"], decision),
+        ("passport.export.downloaded", ws.officer.user_id, made["export_id"], decision),
+    ]
+    assert await trail() == expected
+    [entry] = (
+        await p.call("listAuditEvents", ws.officer, params={"action": "passport.export.created"})
+    )["items"]
+    assert entry["after"]["head_hash"] == manifest["head_hash"]
+    assert (await p.call("verifyAuditTrail", ws.officer))["intact"] is True
+
+    p.down.add("control")
+    again = {"decision_id": decision, "json": {"formats": ["CSV"]}}
+    assert (await p.ask("createPassportExport", who, **again)).status_code == 503
+    assert (await p.ask("downloadPassportExportFile", who, **file)).status_code == 503
+    p.down.clear()
+    assert await trail() == expected
+
+    p.advance(hours=25)
+    assert (await p.call("getPassportExport", who, export_id=made["export_id"]))["status"] == "EXPIRED"  # fmt: skip
+    assert (await p.ask("downloadPassportExportFile", who, **file)).status_code == 404
+    assert await trail() == expected, "a refused download is not a download"

@@ -20,6 +20,7 @@ from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 
 from aadhi_passport import access, chain, exports, projection, rules
+from aadhi_passport.audit import AuditTrail, NoAudit
 from aadhi_passport.keys import KeyRing
 from aadhi_passport.signer import Signer
 from aadhi_passport.store import (
@@ -59,8 +60,10 @@ class PassportService:
         *,
         clock: Callable[[], datetime] = _utc_now,
         brand: Mapping[str, Any] | None = None,
+        audit: AuditTrail | None = None,
     ) -> None:
         self._store = store
+        self._audit = audit or NoAudit()
         self._signer = signer
         self._keys = keys
         self._clock = clock
@@ -381,6 +384,13 @@ class PassportService:
             files=served,
             media_types={name: exports.MEDIA_TYPES[name] for name in served},
         )
+        if failure is None:
+            # Before the export exists for anyone. If storing it then fails, the trail names
+            # an export that nobody got; never the other way round.
+            await self._audited(
+                principal, "created", record,
+                {"formats": wanted, "head_hash": manifest["head_hash"], "expires_at": record["expires_at"]},
+            )  # fmt: skip
         try:
             saved = await self._store.save_export(
                 export, idempotency_key=idempotency_key, request_hash=request_hash
@@ -403,6 +413,26 @@ class PassportService:
         )
         # Two requests with one key can arrive together; both get the export that was kept.
         return self._export_view(saved)
+
+    async def _audited(
+        self, principal: Principal, action: str, record: Mapping[str, Any], facts: dict[str, Any]
+    ) -> None:
+        """Write who took what to the workspace's audit trail, or refuse."""
+        await self._audit.record(
+            principal.tenant_id,
+            models.AuditEventDraft.model_validate(
+                {
+                    "actor_id": principal.subject,
+                    "actor_type": "SERVICE" if principal.actor_type == "SERVICE" else "USER",
+                    "action": f"passport.export.{action}",
+                    "resource_type": "passport_export",
+                    "resource_id": record["export_id"],
+                    "correlation_id": new_id("audit"),
+                    "before": None,
+                    "after": {"decision_id": record["decision_id"], **facts},
+                }
+            ),
+        )
 
     async def _export(self, principal: Principal, export_id: str) -> StoredExport:
         try:
@@ -430,6 +460,7 @@ class PassportService:
             )
         if export_format not in export.files:
             raise ApiError.not_found("Export file")
+        await self._audited(principal, "downloaded", export.record, {"format": export_format})
         log.info(
             "passport export downloaded",
             extra={"fields": {"export_id": export_id, "format": export_format}},

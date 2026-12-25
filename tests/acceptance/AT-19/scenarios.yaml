@@ -8,6 +8,7 @@ scenarios:
     proves: "Every admitted candidate, rejections and no-trades included, has a signed Passport before any intent is released"
     evidence: automated
     due: beta
+    closes: [V3-27.01]
   - id: AT-19.02
     proves: "The verifier detects an omitted event"
     evidence: automated
@@ -32,10 +33,12 @@ scenarios:
     proves: "When the Passport cannot be stored no intent is released"
     evidence: automated
     due: beta
+    closes: [V3-27.01, V3-27.07]
   - id: AT-19.08
     proves: "An exported Passport verifies offline with the public key alone"
     evidence: automated
     due: beta
+    closes: [V3-27.01, V3-28.08]
   - id: AT-19.09
     proves: "Every order's record leads from the candidate through the risk decision to the order, its fills, the ledger entry and the cost analysis, and a refused order's record leads to the refusal"
     evidence: automated
@@ -44,7 +47,23 @@ scenarios:
     proves: "After any use of the platform, every decision has a verifiable signed record with reason codes, that ends in a decision or says it is pending, with no gap in its sequence"
     evidence: automated
     due: beta
+    closes: [V3-25.10, V3-27.07]
   - id: AT-19.11
     proves: "An export is offered as a signed manifest and readable files, only to those who may see the account, and stored events cannot be changed"
     evidence: automated
     due: beta
+  - id: AT-19.12
+    proves: "A candidate's timeline leads from its admission through the validator's signed verdict and the risk decision to the order and its fills, or to the refusal that ended it"
+    evidence: automated
+    due: beta
+    closes: [V3-13.19, V3-27.01, V3-06.18]
+  - id: AT-19.13
+    proves: "Every export of a decision record and every download is on the audit trail with who and what before the file is handed over, nothing is handed over without the trail, and the file ends by itself after a day"
+    evidence: automated
+    due: beta
+    closes: [V3-28.08]
+  - id: AT-19.14
+    proves: "Every input VORO is given is admitted under its own decision ID, a repeat, a duplicate or refused with a counted reason, and the counts agree with the stored candidates and their signed records"
+    evidence: automated
+    due: beta
+    closes: [V3-27.02]

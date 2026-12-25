@@ -48,3 +48,28 @@ scenarios:
     proves: "An invited tester joins only after agreeing to the notice, places a simulated trade in a workspace of their own, and sees nothing of another tester"
     evidence: automated
     due: beta
+  - id: AT-01.12
+    proves: "Risk decisions and reports are listed page by page, each once and newest first, to those who may see the account and to nobody else"
+    evidence: automated
+    due: beta
+    closes: [V3-13.12]
+  - id: AT-01.13
+    proves: "Instruments and prices go to signed-in callers entitled to their source, and a price that stopped coming is marked as old"
+    evidence: automated
+    due: beta
+    closes: [V3-13.02]
+  - id: AT-01.14
+    proves: "A portfolio's equity and exposure are what its fills and the current prices add up to, and it says whether the books agree with the venue"
+    evidence: automated
+    due: beta
+    closes: [V3-13.04]
+  - id: AT-01.15
+    proves: "A researcher builds and tests strategies, and approves no version or mandate, sets no limit, places no order and can read no broker's secret"
+    evidence: automated
+    due: beta
+    closes: [V3-03.02]
+  - id: AT-01.16
+    proves: "A risk officer sets limits, approves strategy versions and mandates and halts an account, and cannot place, change or start any trade"
+    evidence: automated
+    due: beta
+    closes: [V3-03.05]
