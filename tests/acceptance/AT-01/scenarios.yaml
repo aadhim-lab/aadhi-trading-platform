@@ -28,6 +28,7 @@ scenarios:
     proves: "A user without access to an account is denied on that account across every service"
     evidence: automated
     due: beta
+    closes: [V3-10.01]
   - id: AT-01.07
     proves: "Events carry their tenant, and one tenant's event is never delivered to another tenant"
     evidence: automated

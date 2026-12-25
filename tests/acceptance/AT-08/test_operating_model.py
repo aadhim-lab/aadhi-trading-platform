@@ -128,7 +128,7 @@ def test_every_connector_says_what_it_is_and_none_claims_certification() -> None
 
 
 @pytest.mark.scenario("AT-08.07")
-@pytest.mark.req("V3-14.08")
+@pytest.mark.req("V3-14.08", "V3-10.01")
 async def test_what_a_connector_does_not_support_is_refused_the_same_way_each_time() -> None:
     """A file format, an instrument, a mode or a change the adapter does not support gives
     the same refusal every time, without a call to anyone."""

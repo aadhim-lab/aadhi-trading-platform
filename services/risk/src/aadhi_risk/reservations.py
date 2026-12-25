@@ -738,6 +738,20 @@ async def _record(
 # time. A refusal still commits what it had to change (an expiry, a release) before it answers.
 
 
+async def _mandate_ended(
+    conn: Connection, row: Mapping[str, Any], now: datetime
+) -> models.ReasonCode | None:
+    """Why the mandate the order was approved under no longer covers it, or None."""
+    if row["mandate_id"] is None:
+        return None
+    mandate = await (
+        await conn.execute("SELECT * FROM mandates WHERE mandate_id = %s", [row["mandate_id"]])
+    ).fetchone()
+    if mandate is None:
+        return models.ReasonCode.INELIGIBLE
+    return engine.mandate_ended(mandates.mandate_facts(mandate), now)
+
+
 async def _still_permitted(conn: Connection, row: Mapping[str, Any], now: datetime) -> bool:
     """Whether the order may still go, as far as connectors and legal rules decide. One that
     only reduces the position always may."""
@@ -757,7 +771,9 @@ async def confirm_risk_reservation(
     reservation_id: str, body: models.ReservationConfirm, principal: OrderManager, risk: RiskDep
 ) -> models.RiskReservation:
     """The recheck just before an order is sent: still the same intent, still in time, no
-    halt since, and its connector and legal rule still in force unless it only reduces the position. Only then is the reservation WORKING and the order may go."""
+    halt since, its mandate not withdrawn or ended, and its connector and legal rule still in
+    force unless it only reduces the position. Only then is the reservation WORKING and the
+    order may go."""
     require_id(reservation_id, "reservation", "Reservation")
     tenant, now = principal.tenant_id, risk.clock()
     refusal: ApiError | None = None
@@ -786,6 +802,12 @@ async def confirm_risk_reservation(
                 await _set(conn, reservation_id, status="RELEASED", remaining_quantity=_ZERO,
                            remaining_notional=_ZERO, updated_at=now)  # fmt: skip
                 refusal = ApiError.halted()
+            elif (ended := await _mandate_ended(conn, row, now)) is not None:
+                await _set(conn, reservation_id, status="RELEASED", remaining_quantity=_ZERO,
+                           remaining_notional=_ZERO, updated_at=now)  # fmt: skip
+                refusal = ApiError(models.ErrorCode.CONFLICT, 409, "The mandate has ended",
+                                   "The mandate this order was approved under was withdrawn or has ended.",
+                                   reason_codes=[ended.value])  # fmt: skip
             elif not await _still_permitted(conn, row, now):
                 await _set(conn, reservation_id, status="RELEASED", remaining_quantity=_ZERO,
                            remaining_notional=_ZERO, updated_at=now)  # fmt: skip

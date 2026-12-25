@@ -1,4 +1,4 @@
-"""AT-14.03: who may approve a strategy version. All services run together."""
+"""AT-14.07: who may approve a strategy version. All services run together."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .._platform import Platform, Workspace
 R = models.Role
 
 
-@pytest.mark.scenario("AT-14.03")
+@pytest.mark.scenario("AT-14.07")
 @pytest.mark.req("V3-06.07")
 async def test_nobody_approves_the_strategy_they_wrote(
     platform: Platform, organisation: Workspace

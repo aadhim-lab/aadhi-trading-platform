@@ -8,7 +8,7 @@ scenarios:
     proves: "A request repeated with the same idempotency key creates one order"
     evidence: automated
     due: beta
-    closes: [V3-10.05]
+    closes: [V3-10.05, V3-10.01]
   - id: AT-05.02
     proves: "A venue event delivered twice is applied once"
     evidence: automated
@@ -56,3 +56,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-13.10]
+  - id: AT-05.12
+    proves: "An approval is for exactly one order and lasts a short time: it is rechecked just before the order is sent, and after its time, a halt or the end of its mandate the order does not go and nothing stays held"
+    evidence: automated
+    due: beta
+    closes: [V3-10.01]

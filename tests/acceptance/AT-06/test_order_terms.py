@@ -18,7 +18,7 @@ from aadhi_risk.limits import DEFAULTS
 
 from .._platform import Platform, Workspace
 
-pytestmark = [pytest.mark.scenario("AT-06.16"), pytest.mark.req("V3-11.03")]
+pytestmark = [pytest.mark.scenario("AT-06.16"), pytest.mark.req("V3-11.03", "V3-10.01")]
 
 
 @pytest.mark.req("V3-09.20")

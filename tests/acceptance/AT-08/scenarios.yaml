@@ -13,6 +13,7 @@ scenarios:
     proves: "A live mode or a venue other than the paper venue is refused by the API whichever client sends it"
     evidence: automated
     due: beta
+    closes: [V3-10.01]
   - id: AT-08.03
     proves: "No code path reaches a real broker or exchange order endpoint"
     evidence: automated
@@ -35,7 +36,7 @@ scenarios:
     proves: "Every connector says what it is, claims no certification it lacks, and refuses what it does not support"
     evidence: automated
     due: beta
-    closes: [V3-14.07]
+    closes: [V3-14.07, V3-10.01]
   - id: AT-08.08
     proves: "Paper is the default and the highest mode for every role, with live trading shown as disabled"
     evidence: automated

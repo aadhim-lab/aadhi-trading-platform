@@ -68,13 +68,18 @@ async def test_a_bot_trades_on_the_server_and_every_order_can_be_accounted_for(
     current = next(s["session_id"] for s in sessions if s["current"])
     await p.call("revokeSession", ws.manager, session_id=current)
     assert (await p.ask("getMe", ws.manager)).status_code == 401, "nobody is signed in"
-    for _ in range(3):
+    for passed in range(1, 4):
         await candle(p)
+        # Looked at again within the same candle, it has nothing more to decide.
+        p.advance(seconds=30)
+        await worker.pump(p.apps["oms"].state.bots)
+        counted = p.sql("SELECT count(*) FROM oms.orders WHERE account_id = %s", [ws.account])
+        assert counted == [(passed,)], "one candle, one order"
     await p.sign_in(ws.manager)
     who = ws.manager
 
     orders = (await p.call("listOrders", who, params={"account_id": ws.account}))["items"]
-    assert len(orders) >= 3
+    assert len(orders) == 3
     assert len({o["intent"]["client_order_id"] for o in orders}) == len(orders)
     shown = await p.call("getBot", who, bot_id=bot)
     for order in orders:
@@ -104,6 +109,69 @@ async def test_a_bot_trades_on_the_server_and_every_order_can_be_accounted_for(
     await candle(p)
     after = (await p.call("listOrders", who, params={"account_id": ws.account}))["items"]
     assert len(after) == len(orders)
+
+
+@pytest.mark.scenario("AT-17.11")
+@pytest.mark.req("V3-06.07")
+async def test_a_bot_acts_only_when_its_schedule_says(platform: Any, organisation: Any) -> None:
+    """Four bots run the same rules, which want to buy on every candle, from a Friday noon to
+    the Monday after. One runs all the time, one every hour, one at 13:20 each day and one in
+    the hours of the Indian market. Each buys at its own times and at no other."""
+    ws, p, who = organisation, platform, organisation.manager
+    now = p.market_clock()
+    friday = (now + timedelta(days=(4 - now.weekday()) % 7 or 7)).replace(
+        hour=7, minute=35, second=1, microsecond=0
+    )  # 13:05 in India
+    p.advance(seconds=(friday - now).total_seconds())
+    await p.sign_in(who)
+    spec = {**BUY_EVERY_CANDLE, "params": {**BUY_EVERY_CANDLE["params"], "amount": "1000"}}  # type: ignore[dict-item]
+    version = await ws.strategy_version(spec, "DCA", "Regular buying")
+    ends = (friday + timedelta(days=20)).isoformat()
+    schedules = {
+        "always": {"kind": "CONTINUOUS"},
+        "hourly": {"kind": "INTERVAL", "interval_seconds": 3600},
+        "daily": {"kind": "CRON", "cron": "20 13 * * *", "timezone": "Asia/Kolkata"},
+        "market": {"kind": "MARKET_HOURS", "timezone": "Asia/Kolkata"},
+    }
+    bots = {}
+    for name, schedule in schedules.items():
+        mandate = await ws.mandate(version, expires_at=ends)
+        bots[await ws.bot(version, mandate, name=name, schedule=schedule)] = name
+    for bot in bots:
+        await p.call("controlBot", who, bot_id=bot, action="start")
+
+    async def bought_at(moment: Any) -> set[str]:
+        """Move to a moment, let the server do its work, and say which bots bought there."""
+        before = {o["order_id"] for o in await listed()}
+        p.advance(seconds=(moment - p.market_clock()).total_seconds())
+        await worker.pump(p.apps["oms"].state.bots)
+        await p.deliver()
+        new = [o for o in await listed() if o["order_id"] not in before]
+        assert all(o["state"] == "FILLED" for o in new), [o["reason_codes"] for o in new]
+        assert len({o["intent"]["bot_id"] for o in new}) == len(new), "one bot, one order"
+        return {bots[o["intent"]["bot_id"]] for o in new}
+
+    async def listed() -> list[dict[str, Any]]:
+        await p.sign_in(who)
+        query = {"account_id": ws.account, "limit": 100}
+        found: list[dict[str, Any]] = (await p.call("listOrders", who, params=query))["items"]
+        return found
+
+    minutes = [timedelta(minutes=m) for m in (1, 16, 31, 46, 61, 76)]
+    assert [await bought_at(friday + m) for m in minutes] == [
+        {"always", "hourly", "market"},  # switched on just before; 13:20 has not come
+        {"always", "daily", "market"},  # 13:21
+        {"always", "market"},
+        {"always", "market"},
+        {"always", "market"},
+        {"always", "hourly", "market"},  # an hour since it last looked
+    ]
+    closed = friday + timedelta(hours=3)  # 16:05 in India
+    assert await bought_at(closed) == {"always", "hourly"}
+    saturday = friday + timedelta(days=1, minutes=16)
+    assert await bought_at(saturday) == {"always", "hourly", "daily"}
+    monday = friday + timedelta(days=3, minutes=-60)  # 12:05: in market hours, before 13:20
+    assert "market" in await bought_at(monday)
 
 
 @pytest.mark.scenario("AT-17.12")

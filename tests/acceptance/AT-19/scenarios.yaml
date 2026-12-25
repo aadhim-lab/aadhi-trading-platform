@@ -56,7 +56,7 @@ scenarios:
     proves: "A candidate's timeline leads from its admission through the validator's signed verdict and the risk decision to the order and its fills, or to the refusal that ended it"
     evidence: automated
     due: beta
-    closes: [V3-13.19, V3-27.01, V3-06.18]
+    closes: [V3-13.19, V3-27.01]
   - id: AT-19.13
     proves: "Every export of a decision record and every download is on the audit trail with who and what before the file is handed over, nothing is handed over without the trail, and the file ends by itself after a day"
     evidence: automated
