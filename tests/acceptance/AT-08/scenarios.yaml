@@ -23,6 +23,7 @@ scenarios:
     proves: "Every country, product, account and strategy combination is allowed or denied by a recorded rule, and a denied one cannot be used"
     evidence: automated
     due: later
+    closes: [V3-06.02]
   - id: AT-08.05
     proves: "Each allowed combination confirmed as lawful"
     evidence: external

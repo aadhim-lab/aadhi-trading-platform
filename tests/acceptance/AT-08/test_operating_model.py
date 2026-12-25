@@ -222,8 +222,7 @@ async def test_an_order_is_answered_as_the_published_table_says(
     """The table is what the server does. One instrument is given each kind of market of the
     table in turn, with everything else about the order right. A row that is allowed fills;
     every other row is refused by the risk service for that row's own reason, and leaves no
-    order at the venue. Real prices are tried for the rows that are refused: crypto at real
-    prices needs a real venue's feed, which these tests do not call."""
+    order at the venue."""
     p, w = platform, organisation
     table = (await p.call("getEligibility", w.manager))["items"]
     rows = [r for r in table if r["mode"] == "PAPER"]
@@ -237,8 +236,6 @@ async def test_an_order_is_answered_as_the_published_table_says(
     }
     answered = {True: 0, False: 0}
     for row in rows:
-        if row["allowed"] and row["prices"] == "REAL":
-            continue
         listed[w.instrument] = usual.model_copy(
             update={
                 "asset_class": models.AssetClass(row["asset_class"]),
@@ -265,4 +262,4 @@ async def test_an_order_is_answered_as_the_published_table_says(
             assert "INELIGIBLE" in order["reason_codes"], (where, order["reason_codes"])
             assert Decimal(order["filled_quantity"]) == 0, where
         answered[row["allowed"]] += 1
-    assert answered == {True: 3, False: 16}
+    assert answered == {True: 4, False: 16}
