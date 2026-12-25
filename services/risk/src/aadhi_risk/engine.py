@@ -35,13 +35,19 @@ __all__ = [
     "Inputs",
     "InstrumentFacts",
     "MandateFacts",
+    "PermitFacts",
     "QuoteFacts",
     "Reserve",
     "Verdict",
+    "adds_exposure",
     "evaluate",
     "halt_for",
     "intent_hash",
+    "legal_subject",
+    "only_reduces",
     "parse_time_window",
+    "permit_state",
+    "permitted",
     "worst_case",
 ]
 
@@ -68,6 +74,7 @@ class InstrumentFacts:
     multiplier: Decimal
     asset_class: models.AssetClass
     prices: models.PriceKind
+    venue: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +127,22 @@ class HaltFacts:
 
 
 @dataclass(frozen=True, slots=True)
+class PermitFacts:
+    """The latest record about one connector or one legal rule (ADR 0049). ``subject`` is a
+    venue for a connector, and ``legal_subject`` of a market and its prices for a rule."""
+
+    kind: str  # "CONNECTOR" | "LEGAL_RULE"
+    subject: str
+    suspended: bool
+    valid_until: datetime | None
+
+    def state(self, now: datetime) -> str:
+        if self.suspended:
+            return "SUSPENDED"
+        return "IN_FORCE" if self.valid_until is None or now < self.valid_until else "EXPIRED"
+
+
+@dataclass(frozen=True, slots=True)
 class MandateFacts:
     mandate_id: str
     account_id: str
@@ -167,6 +190,12 @@ class Inputs:
     account: AccountFacts | None
     exposures: Mapping[str, Exposure] = field(default_factory=dict)
     halts: Sequence[HaltFacts] = ()
+    permits: Sequence[PermitFacts] = ()
+    """Every connector and legal rule on record. What is not on record permits nothing."""
+    held: Decimal = _ZERO
+    closing: Decimal = _ZERO
+    """The position in the instrument of the intent, signed, and what other open orders on
+    the intent's side could still fill. Both are quantities."""
     mandate: MandateFacts | None = None
     orders_last_minute: int = 0
     unknown_orders: int = 0
@@ -233,6 +262,52 @@ def worst_case(exposure: Exposure) -> Decimal:
     return max(
         abs(exposure.position + exposure.pending_buys),
         abs(exposure.position - exposure.pending_sells),
+    )
+
+
+def adds_exposure(side: str, quantity: Decimal, held: Decimal) -> bool:
+    """Whether an order for ``quantity`` on ``side``, filled in full, leaves the position
+    larger than it is. A sale of what is held, or a purchase of what is short, only reduces
+    it. This is the rule a decision uses for one order: larger after than before."""
+    after = held + (quantity if side == "BUY" else -quantity)
+    return abs(after) > abs(held)
+
+
+def only_reduces(side: str, quantity: Decimal, held: Decimal, closing: Decimal) -> bool:
+    """Whether an order goes against the position and, with ``closing`` (what is still open on
+    the same side), is no larger than it: it can never open a position on the other side. The
+    stricter rule while a connector or legal rule is not in force (ADR 0049)."""
+    against = held > 0 if side == "SELL" else held < 0
+    return against and quantity + closing <= abs(held)
+
+
+def legal_subject(asset_class: models.AssetClass, prices: models.PriceKind) -> str:
+    return f"{asset_class.value}:{prices.value}"
+
+
+def permit_state(
+    permits: Sequence[PermitFacts], kind: str, subjects: Sequence[str], now: datetime
+) -> tuple[bool, str]:
+    """Whether every one of ``subjects`` is in force, and what was found: the first one that
+    is not, with its state, or all of them."""
+    known = {p.subject: p.state(now) for p in permits if p.kind == kind}
+    for subject in subjects:
+        state = known.get(subject, "NOT_ON_RECORD")
+        if state != "IN_FORCE":
+            return False, f"{subject} {state}"
+    return True, ", ".join(f"{subject} IN_FORCE" for subject in subjects)
+
+
+def permitted(
+    permits: Sequence[PermitFacts], venue: str | None, legal: str | None, now: datetime
+) -> bool:
+    """Whether an order already approved may still add exposure. Where it trades is not known
+    for one approved before risk kept that: then nothing on record may be out of force."""
+    if venue is None or legal is None:
+        return all(p.state(now) == "IN_FORCE" for p in permits)
+    return (
+        permit_state(permits, "CONNECTOR", (venue, VENUE), now)[0]
+        and permit_state(permits, "LEGAL_RULE", (legal,), now)[0]
     )
 
 
@@ -474,6 +549,12 @@ def evaluate(inputs: Inputs) -> Verdict:
 
     if quote is not None:
         _liquidity(run, intent, quote, limits, adds_exposure)
+    way_out = only_reduces(intent.side.value, intent.quantity, inputs.held, inputs.closing)
+    connected, seen = permit_state(inputs.permits, "CONNECTOR", (instrument.venue, VENUE), now)
+    run.add("connector_in_force", way_out or connected, R.INELIGIBLE, observed=seen)
+    legal = legal_subject(instrument.asset_class, instrument.prices)
+    lawful, seen = permit_state(inputs.permits, "LEGAL_RULE", (legal,), now)
+    run.add("legal_rule_in_force", way_out or lawful, R.INELIGIBLE, observed=seen)
     run.add("external_trades_counted",
             not adds_exposure or inputs.uncounted_external_trades == 0, R.INCOMPLETE_EVIDENCE,
             limit=0, observed=inputs.uncounted_external_trades)  # fmt: skip

@@ -145,7 +145,7 @@ paths:
   /internal/v1/risk/limit-checks:
     post:
       operationId: checkLossLimits
-      summary: Internal. The order manager asks which accounts have reached a loss limit, or have books that do not reconcile, and which of their resting orders would add exposure. Risk also runs the same check on a timer.
+      summary: Internal. The order manager asks which accounts have reached a loss limit, have books that do not reconcile, or have orders at a connector or under a legal rule that is no longer in force, and which of their resting orders would add exposure. Risk also runs the same check on a timer.
       description: >-
         Looks at every account of the tenant that holds a position or has an order in flight. A limit
         that is newly reached is stored as a breach and published once as `risk.limit/v1`; a breach
@@ -169,7 +169,7 @@ paths:
   /internal/v1/risk/reservations/{reservation_id}/confirm:
     post:
       operationId: confirmRiskReservation
-      summary: Internal. Recheck just before the order is sent. Refused if the approval expired or a halt came in since.
+      summary: Internal. Recheck just before the order is sent. Refused if the approval expired, a halt came in since, or the order adds exposure and its connector or legal rule is no longer in force.
       description: >-
         The order manager calls this after the decision is recorded and immediately before it sends the order.
         A confirmed reservation holds until it is released. A refusal releases the reservation,
@@ -470,7 +470,7 @@ components:
       additionalProperties: false
       properties:
         account_id: { $ref: '#/components/schemas/Id' }
-        limits: { type: array, description: Empty when the account is listed only because its books do not reconcile., items: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT] } }
+        limits: { type: array, description: 'Empty when the account is listed only because its books do not reconcile, or because a connector or legal rule its orders depend on is no longer in force.', items: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT] } }
         intent_ids: { type: array, description: Intents of orders in flight that would add exposure. Orders that only reduce a position are left out., items: { $ref: '#/components/schemas/Id' } }
     LossLimitCheck:
       type: object

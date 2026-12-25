@@ -8,7 +8,7 @@ Independent, deterministic risk engine: limits, atomic reservations, mandates, h
 | Lane | Trading |
 | Contract | [`packages/contracts/openapi/risk.yaml`](../../packages/contracts/openapi/risk.yaml) |
 | Database schema | `risk` (own role `svc_risk`; no other service reads or writes it) |
-| Tables | risk_policies, mandates, account_books, positions, reservations, reservation_fills, risk_decisions, halts, outbox |
+| Tables | risk_policies, mandates, account_books, positions, reservations, reservation_fills, risk_decisions, halts, permits, outbox |
 | Events it produces | risk.decision/v1, risk.halt/v1 |
 | Events it consumes | order.state/v1, trade.fill/v1, market.quality/v1, reconcile.exception/v1 |
 
@@ -32,6 +32,9 @@ Built (WP-12): every contract operation. Decision record:
   revocable at any time, never live.
 - **Kill switch** (`halts.py`, `signing.py`): platform, workspace, account, strategy version
   and bot scopes; signed; one active halt per scope; resume by a person only.
+- **Connectors and legal rules** (`permits.py`, [ADR 0049](../../docs/adr/0049-connectors-and-legal-rules-that-end.md)):
+  each is in force, suspended or past its end date. One that is not in force refuses new
+  exposure; changed only by the operator's command (`python -m aadhi_risk.cli permits`).
 - **Decisions and reservations** (`reservations.py`): `reserve`, `confirm`, `unknown`,
   `release`, all under the account's lock; every decision stored and published.
 - **Trades placed elsewhere** (`external.py`): imported trades arrive as `import.trade/v1`
