@@ -165,6 +165,8 @@ class Inputs:
     instrument: InstrumentFacts | None
     quote: QuoteFacts | None
     account: AccountFacts | None
+    instrument_answered: bool = True
+    """False when the data service did not say whether the instrument exists."""
     exposures: Mapping[str, Exposure] = field(default_factory=dict)
     halts: Sequence[HaltFacts] = ()
     mandate: MandateFacts | None = None
@@ -377,9 +379,8 @@ def evaluate(inputs: Inputs) -> Verdict:
     instrument = inputs.instrument
     have_instrument = run.add(
         "instrument_active", instrument is not None and instrument.active,
-        # Nothing known about it, for example while the data service is away, is not a verdict
-        # on the instrument.
-        R.INCOMPLETE_EVIDENCE if instrument is None else R.INELIGIBLE,
+        # Not having been told is no verdict on the instrument. One that does not exist is.
+        R.INELIGIBLE if inputs.instrument_answered else R.INCOMPLETE_EVIDENCE,
         observed=intent.instrument_id,
     )  # fmt: skip
 

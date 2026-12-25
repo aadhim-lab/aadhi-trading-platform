@@ -268,10 +268,12 @@ async def _account_facts(
 
 # Facts from other services ---------------------------------------------------------------
 
+# The instrument, the quotes, what the account is worth, and whether the data service said
+# anything about the instrument. It may have said that there is none.
+_Facts = tuple[models.Instrument | None, dict[str, models.Quote], AccountValue | None, bool]
 
-async def _outside_facts(
-    risk: Risk, intent: models.OrderIntent, held: list[str]
-) -> tuple[models.Instrument | None, dict[str, models.Quote], AccountValue | None]:
+
+async def _outside_facts(risk: Risk, intent: models.OrderIntent, held: list[str]) -> _Facts:
     """Ask the data service and the ledger. Whatever does not arrive is simply missing, and
     the engine refuses for want of it."""
     tenant = intent.tenant_id
@@ -299,6 +301,7 @@ async def _outside_facts(
         found if isinstance(found, models.Instrument) else None,
         prices if isinstance(prices, dict) else {},
         worth if isinstance(worth, AccountValue) else None,
+        risk.market is not None and not isinstance(found, BaseException),
     )
 
 
@@ -373,13 +376,13 @@ async def _evaluate(
     conn: Connection,
     intent: models.OrderIntent,
     book: dict[str, Any],
-    facts: tuple[models.Instrument | None, dict[str, models.Quote], AccountValue | None],
+    facts: _Facts,
     now: datetime,
     settings: Settings,
 ) -> tuple[engine.Verdict, dict[str, Any] | None]:
     """Load everything risk holds about the account and run the rules. Called under the
     account's lock. Returns the verdict and the policy it was checked against."""
-    instrument, quotes, value = facts
+    instrument, quotes, value, instrument_answered = facts
     policy = await policies.latest_policy(conn, intent.account_id)
     limits = effective(models.RiskLimits.model_validate(policy["limits"])) if policy else None
     if limits is not None:
@@ -431,6 +434,7 @@ async def _evaluate(
             now=now,
             limits=limits,
             instrument=_instrument_facts(instrument) if instrument else None,
+            instrument_answered=instrument_answered,
             quote=_quote_facts(quote) if quote else None,
             account=await _account_facts(conn, book, value, now),
             exposures=await _exposures(conn, intent.account_id, quotes, now),

@@ -114,6 +114,8 @@ def test_risk_fails_closed_when_it_cannot_see_prices_the_account_or_a_policy(wor
     assert blind["outcome"] == "REJECTED" and "instrument_active" in failed(blind)
     assert blind["reason_codes"] == ["INCOMPLETE_EVIDENCE"], "nobody found it ineligible"
     world.h.market.down = False
+    unlisted = world.reserve(instrument_id=new_id("instrument"))
+    assert unlisted["reason_codes"] == ["INELIGIBLE"], "data answered: there is no such instrument"
     world.h.portfolio.down = True
     unknown_worth = world.reserve()
     assert unknown_worth["outcome"] == "REJECTED" and "account_state" in failed(unknown_worth)
