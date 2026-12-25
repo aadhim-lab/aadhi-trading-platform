@@ -25,6 +25,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 
+from aadhi_research import marks
 from aadhi_research.backtest import ENGINE_VERSION
 from aadhi_research.backtest.costs import COST_MODELS, CostModel, get_cost_model
 from aadhi_research.backtest.data import MarketData
@@ -459,6 +460,7 @@ class BacktestService:
     async def _settle(self, tenant: str, backtest: models.Backtest) -> models.Backtest:
         """Close a run that was cut off. Nothing will finish it, and left as it is it would
         count against the tenant's running tests for ever."""
+        backtest.sharing_notice = marks.line(backtest)
         if backtest.status.value not in _ACTIVE:
             return backtest
         now = self._clock()
@@ -499,6 +501,7 @@ class BacktestService:
             points=points,
             fills=fills[:MAX_FILLS],
             fills_truncated=len(fills) > MAX_FILLS,
+            sharing_notice=backtest.sharing_notice,
             simulated=True,
         )
 
@@ -549,5 +552,6 @@ class BacktestService:
             # A run stored before trades were kept has none.
             trades=list(curve.get("trades", [])),
             trades_truncated=False,
+            sharing_notice=marks.line(backtest),
             simulated=True,
         )

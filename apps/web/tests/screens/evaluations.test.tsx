@@ -147,6 +147,28 @@ describe("final checks on unseen prices (V3-13.17, V3-25.01)", () => {
     expect(screen.getByText("Simulated")).toBeInTheDocument();
   });
 
+  it("keeps the price provider's line with a final check and with a comparison (V3-14.05)", async () => {
+    const line = "Contains figures derived from CoinDCX prices. Not for sharing.";
+    const fake = api();
+    fake.state.evaluations = [{ ...failed, sharing_notice: line }];
+    const view = renderScreen(<EvaluationScreen evaluationId="evl_1" />, fake);
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    view.unmount();
+    const side = (version: number) => ({ strategy_version_id: `stv_${version}`, version, spec_hash: "a".repeat(64), summary: "Rules." });
+    fake.state.comparison = {
+      strategy_id: "stg_1",
+      from: side(1),
+      to: side(2),
+      changes: [],
+      review_cues: [],
+      results_comparable: true,
+      sharing_notice: line,
+      simulated: true,
+    };
+    renderScreen(<VersionComparisonScreen strategyId="stg_1" />, fake);
+    expect(await screen.findByText(line)).toBeInTheDocument();
+  });
+
   it("never calls a check passed before a second person confirmed it", async () => {
     const fake = api();
     fake.state.evaluations = [{ ...failed, status: "AWAITING_SIGN_OFF", reasons: [], plain_reason: "Every criterion was met." }];

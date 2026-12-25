@@ -23,8 +23,10 @@ pattern, so nothing learned there says anything about a market.
   changes over to generated prices in the middle.
 - **Only the prices are real.** Money and orders stay simulated: the simulated venue is the only
   one that takes orders. The plan says so in its first note.
-- **The provider's line stays with the results.** A plan and a backtest worked out from such prices
-  carry `sharing_notice`, and the web shows it.
+- **The provider's line stays with the results.** A plan, a backtest with its curve and its trades,
+  a comparison of versions and a final check worked out from such prices carry `sharing_notice`,
+  and the web shows it. A backtest stored before this record names no provider in it. The phone
+  still has to show it for a guided start and a strategy test.
 - **Attempts are counted apart.** Rules tried on real prices are a strategy of their own, so tests
   on generated prices do not count as earlier attempts at them.
 

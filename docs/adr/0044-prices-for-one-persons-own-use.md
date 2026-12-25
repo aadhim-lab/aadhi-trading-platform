@@ -34,6 +34,7 @@ these prices in their own simulation.
   exchange had passed from the server (24 December 2026) and the services' answers with such
   prices, and with orders, ledger entries and reports made from them, carried the line that they
   are not for sharing. It is on since. It shows the prices to nobody: the scope above does. The
-  screens for quotes, charts and price alerts still have to show the line.
+  screens for quotes, charts and price alerts still have to show the line, and on the phone also
+  a guided start and a strategy test (record 0053).
 - This is our reading of the exchange's terms, not legal advice, and it is not a licence to show
   the prices to customers. That needs a data licence (V3-07.01).

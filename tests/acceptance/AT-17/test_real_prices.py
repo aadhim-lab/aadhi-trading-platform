@@ -41,6 +41,10 @@ async def test_a_guided_start_runs_by_itself_on_real_prices_and_nobody_else_sees
     assert {c["status"] for c in plan["candidates"]} == {"TESTED"}
     assert {c["data_source"] for c in plan["candidates"]} == {"EXCHANGE_PUBLIC_INTERNAL"}
     assert plan["sharing_notice"] == LINE and plan["simulated"] is True
+    curve = await p.call(
+        "getBacktestEquityCurve", away.person, backtest_id=plan["candidates"][0]["backtest_id"]
+    )
+    assert curve["sharing_notice"] == LINE
 
     await away.day()
     pilot = await away.pilot()

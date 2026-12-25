@@ -12,6 +12,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextField } from "@/components/ui/field";
 import { PnlText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { BACKTEST_STATUS, STRATEGY_KIND, STRATEGY_STATUS, VERDICT, copy, humanize } from "@/lib/copy";
@@ -336,7 +337,10 @@ function BacktestsCard({ strategy }: { strategy: Strategy }) {
       ) : rows.length === 0 ? (
         <Empty title="Not tested yet">Every test is kept, also the ones that went badly.</Empty>
       ) : (
-        <DataList caption="Tests so far" columns={backtestColumns(strategy)} rows={rows} rowKey={(row) => row.backtest_id} />
+        <>
+          <SharingNotice text={rows.find((row) => row.sharing_notice)?.sharing_notice} className="px-4 pb-3" />
+          <DataList caption="Tests so far" columns={backtestColumns(strategy)} rows={rows} rowKey={(row) => row.backtest_id} />
+        </>
       )}
       {tests.hasNextPage ? (
         <div className="flex justify-center border-t border-line p-3">

@@ -14,6 +14,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextField } from "@/components/ui/field";
 import { MoneyText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
+import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { DATA_SOURCE, EVALUATION_BASELINE, EVALUATION_METRIC, EVALUATION_STATUS, copy, humanize } from "@/lib/copy";
@@ -87,7 +88,10 @@ export function EvaluationsCard({ strategy, mayPlan }: { strategy: Strategy; may
           A test can be repeated until it looks good. A final check cannot: its plan is fixed first, and it runs once on prices no test has read.
         </Empty>
       ) : (
-        <DataList caption="Final checks on unseen prices" columns={columns(strategy)} rows={rows} rowKey={(row) => row.evaluation_id} />
+        <>
+          <SharingNotice text={rows.find((row) => row.sharing_notice)?.sharing_notice} className="px-4 pb-3" />
+          <DataList caption="Final checks on unseen prices" columns={columns(strategy)} rows={rows} rowKey={(row) => row.evaluation_id} />
+        </>
       )}
       {checks.hasNextPage ? (
         <div className="flex justify-center border-t border-line p-3">
@@ -241,6 +245,7 @@ export function EvaluationScreen({ evaluationId }: { evaluationId: string }) {
             {check.instrument_ids?.map((id) => <InstrumentName key={id} id={id} />)}
           </PageHeader>
           <div className="space-y-4">
+            <SharingNotice text={check.sharing_notice} />
             {running ? (
               <Card>
                 <Loading rows={3} label="The check is running" />
