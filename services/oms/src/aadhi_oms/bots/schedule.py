@@ -11,7 +11,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-__all__ = ["POLL", "ScheduleError", "check", "is_open", "next_run"]
+__all__ = ["POLL", "ScheduleError", "check", "first_run", "is_open", "next_run"]
 
 POLL: Final = timedelta(seconds=15)
 """How often a bot that is always on looks for a new candle."""
@@ -97,6 +97,12 @@ def is_open(schedule: dict[str, Any], now: datetime) -> bool:
         return True
     local = now.astimezone(_zone(schedule))
     return local.weekday() < 5 and SESSION[0] <= local.time() < SESSION[1]
+
+
+def first_run(schedule: dict[str, Any], now: datetime) -> datetime:
+    """When a bot that a person has just switched on is first looked at. One that runs at
+    set times waits for the next of them; being switched on is not one of its times."""
+    return next_run(schedule, now) if schedule.get("kind") == "CRON" else now
 
 
 def next_run(schedule: dict[str, Any], now: datetime) -> datetime:

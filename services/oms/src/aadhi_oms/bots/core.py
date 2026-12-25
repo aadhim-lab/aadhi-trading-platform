@@ -583,7 +583,7 @@ class Bots:
             state = row["state"]
             if action == "start":
                 if state in ("STOPPED", "ERROR"):
-                    row = await self._change_state(conn, row, "RUNNING", "Started by a person.", next_run_at=now, failures=0)  # fmt: skip
+                    row = await self._change_state(conn, row, "RUNNING", "Started by a person.", next_run_at=schedule.first_run(row["schedule"], now), failures=0)  # fmt: skip
                 elif state != "RUNNING":
                     raise ApiError.conflict(f"A {state.lower()} bot is resumed or stopped, not started.")  # fmt: skip
             elif action == "pause":
@@ -597,7 +597,8 @@ class Bots:
                     book.rejections = 0
                     book.withdrawn = False
                     row = await self._change_state(
-                        conn, row, "RUNNING", "Resumed by a person.", next_run_at=now, failures=0,
+                        conn, row, "RUNNING", "Resumed by a person.", failures=0,
+                        next_run_at=schedule.first_run(row["schedule"], now),
                         book=Jsonb(book.to_json()),
                     )  # fmt: skip
                 elif state != "RUNNING":

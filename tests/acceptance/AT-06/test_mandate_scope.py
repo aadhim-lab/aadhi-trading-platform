@@ -13,7 +13,7 @@ from aadhi_sdk.ids import new_id
 
 from .._platform import Platform, Workspace
 
-pytestmark = [pytest.mark.scenario("AT-06.18"), pytest.mark.req("V3-11.02")]
+pytestmark = [pytest.mark.scenario("AT-06.18"), pytest.mark.req("V3-11.02", "V3-10.01")]
 DCA = {
     "spec_version": 1, "kind": "DCA", "interval": "1h",
     "params": {"amount": "1500", "every_bars": 1}, "risk": {},
@@ -80,6 +80,7 @@ async def test_an_automated_order_outside_its_mandate_is_refused(
     assert "mandate_not_expired" in checks and "EXPIRED" in reasons
 
 
+@pytest.mark.req("V3-06.07")
 async def test_a_bot_needs_a_registered_and_approved_strategy_version(
     platform: Platform, organisation: Workspace
 ) -> None:

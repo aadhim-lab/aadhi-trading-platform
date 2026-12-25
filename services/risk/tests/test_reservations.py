@@ -309,6 +309,44 @@ def test_a_bot_order_is_bound_by_its_mandate(world: World) -> None:
     assert "mandate_approved" in failed(world.reserve(**order, quantity="1", limit_price="97.00"))
 
 
+@pytest.mark.req("V3-10.01", "V3-11.02")
+@pytest.mark.parametrize("ends", ["withdrawn", "expired", "outside its hours"])
+def test_an_approval_ends_with_its_mandate(world: World, ends: str) -> None:
+    """Approved while the mandate stood, the order is refused at the recheck, whichever way
+    the mandate ended in between, and holds nothing."""
+    world.set_policy()
+    now = world.h.clock()
+    almost_noon = now.replace(hour=11, minute=59, second=50, microsecond=0)
+    world.h.clock.advance(seconds=((almost_noon - now) % timedelta(days=1)).total_seconds())
+    now = world.h.clock()
+    strategy, bot = new_id("strategy_version"), new_id("bot")
+    terms: dict[str, Any] = {
+        "account_id": world.account, "strategy_version_ids": [strategy],
+        "instrument_ids": [world.instrument], "mode": "PAPER",
+        "max_capital": {"amount": "5000", "currency": "INR"},
+        "max_loss": {"amount": "100", "currency": "INR"},
+        "expires_at": (now + timedelta(days=30)).isoformat(),
+    }  # fmt: skip
+    if ends == "expired":
+        terms["expires_at"] = (now + timedelta(seconds=10)).isoformat()
+    if ends == "outside its hours":
+        terms["time_windows"] = ["Mon-Sun 09:00-12:00 UTC"]
+    mandate = world.client.post("/v1/mandates", headers=world.trader | world.key(), json=terms).json()["mandate_id"]  # fmt: skip
+    world.client.post(f"/v1/mandates/{mandate}/approve", headers=world.officer | world.key())
+    ready = world.reserve(source="BOT", bot_id=bot, strategy_version_id=strategy, mandate_id=mandate)  # fmt: skip
+    assert ready["outcome"] == "APPROVED", failed(ready)
+    if ends == "withdrawn":
+        world.client.post(f"/v1/mandates/{mandate}/revoke", headers=world.trader | world.key())
+    else:
+        world.h.clock.advance(seconds=15)
+    rid = ready["reservation"]["reservation_id"]
+    for _ in range(2):
+        late = world.step(rid, "confirm", intent_hash=ready["intent_hash"])
+        assert late.status_code == 409, late.text
+    first = world.step(rid, "release", reason="CANCELED").json()
+    assert first["status"] == "RELEASED" and Decimal(first["remaining_quantity"]) == 0
+
+
 @pytest.mark.at("AT-01")
 @pytest.mark.req("V3-13.13")
 def test_one_tenant_never_sees_or_touches_another_tenants_risk_data(world: World, database: Any) -> None:  # fmt: skip

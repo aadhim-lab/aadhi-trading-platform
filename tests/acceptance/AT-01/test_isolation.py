@@ -198,6 +198,7 @@ async def test_a_tenant_named_in_a_request_changes_nothing(platform: Any, busy: 
     assert platform.everything_of(busy.tenant_id) == before
 
 
+@pytest.mark.req("V3-10.01")
 @pytest.mark.scenario("AT-01.06")
 async def test_a_colleague_without_the_account_is_refused_in_every_service(
     platform: Any, busy: Any

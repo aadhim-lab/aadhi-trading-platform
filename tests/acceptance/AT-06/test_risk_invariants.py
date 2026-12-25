@@ -9,7 +9,10 @@ with it. A pass for the group still needs the independent risk reviewer.
 from __future__ import annotations
 
 import asyncio
+import random
 from collections.abc import Iterator
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -17,10 +20,15 @@ import httpx
 import psycopg
 import pytest
 from aadhi_contracts import models
-from aadhi_risk.testing import RiskHarness, limits, migrated_database
+from aadhi_risk import engine
+from aadhi_risk.limits import Limits
+from aadhi_risk.testing import RiskHarness, limits, make_intent, migrated_database
+from aadhi_risk.triggers import Day, Streak
 from aadhi_sdk import testing
 from aadhi_sdk.ids import new_id
 from fastapi.testclient import TestClient
+from hypothesis import event, given, settings
+from hypothesis import strategies as st
 
 R = models.Role
 RESERVE = "/internal/v1/risk/reservations"
@@ -93,7 +101,7 @@ def session(database: testing.TestDatabase, request: pytest.FixtureRequest) -> I
 
 
 @pytest.mark.scenario("AT-06.01")
-@pytest.mark.req("V3-11.11")
+@pytest.mark.req("V3-11.11", "V3-06.10", "V3-10.01")
 async def test_concurrent_reservations_never_overspend(database: testing.TestDatabase) -> None:
     """Sixty orders of 5,000 arrive at once against a position limit of 100,000: exactly
     twenty are approved, and what is reserved never passes the limit."""
@@ -128,7 +136,7 @@ async def test_concurrent_reservations_never_overspend(database: testing.TestDat
 
 
 @pytest.mark.scenario("AT-06.02")
-@pytest.mark.req("V3-11.04")
+@pytest.mark.req("V3-11.04", "V3-06.10")
 @pytest.mark.parametrize(
     "session",
     [{"max_order_notional": "10000", "max_position_notional": "15000", "max_gross_exposure": "20000"}],
@@ -149,6 +157,81 @@ def test_hard_limits_deny_what_exceeds_them(session: Session) -> None:
     # Exactly at the limit is allowed; one lot more is not.
     assert session.decide(instrument_id=second, quantity="10")["outcome"] == "APPROVED"
     assert session.failed(instrument_id=second, quantity="1") == {"max_gross_exposure"}
+
+
+def facts(case: random.Random) -> engine.Inputs:
+    """One set of facts risk may be asked about: some pass, some break one rule or many."""
+
+    def money(top: int) -> Decimal:
+        return Decimal(case.randrange(top * 100)) / 100
+
+    now = datetime(2026, 12, 23, 6, tzinfo=UTC) + timedelta(minutes=case.randrange(3000))
+
+    def name(prefix: str) -> str:
+        return f"{prefix}_{case.randrange(10**25):026d}"
+
+    account, ids = name("acc"), [name("ins") for _ in range(4)]
+    order = make_intent(
+        tenant_id=name("ten"), account_id=account, instrument_id=ids[0], now=now,
+        intent_id=name("int"), decision_id=name("dec"),
+        client_order_id=f"client-{case.randrange(10**9)}", side=case.choice(["BUY", "SELL"]),
+        type=case.choice(["LIMIT", "MARKET"]), quantity=str(case.randrange(1, 900)),
+        limit_price=format(Decimal(case.randrange(1880, 2120)) * Decimal("0.05"), "f"),
+    )  # fmt: skip
+    permits = [
+        engine.PermitFacts("CONNECTOR", "SIM", case.random() < 0.1, None),
+        engine.PermitFacts("CONNECTOR", "PAPER", False, now + timedelta(hours=case.randrange(-1, 9))),
+        engine.PermitFacts("LEGAL_RULE", "EQUITY:GENERATED", False, None),
+    ]  # fmt: skip
+    halts = [
+        engine.HaltFacts(f"halt-{n}", "ACCOUNT", account if case.random() < 0.1 else "x", n)
+        for n in range(3)
+    ]  # fmt: skip
+    swings = [Decimal(case.randrange(1, 400)) / 100 for _ in range(case.randrange(25))]
+    return engine.Inputs(
+        intent=order, now=now,
+        limits=Limits(
+            currency="INR", max_order_notional=money(100000), max_position_notional=money(200000),
+            max_gross_exposure=money(500000), max_concentration_pct=Decimal(case.randrange(5, 100)),
+            max_daily_loss=Decimal(20000), max_drawdown_pct=Decimal(20), max_leverage=Decimal(1),
+            max_orders_per_minute=60, max_quote_age_ms=5000, price_collar_pct=Decimal(5),
+            max_losing_streak=3, max_volatility_ratio=Decimal(4),
+        ),
+        instrument=engine.InstrumentFacts(
+            instrument_id=ids[0], active=True, quote_currency="INR", tick_size=Decimal("0.05"),
+            lot_size=Decimal(1), min_quantity=Decimal(1), min_notional=None, multiplier=Decimal(1),
+            asset_class=models.AssetClass.EQUITY, prices=models.PriceKind.GENERATED, venue="SIM",
+        ),
+        quote=engine.QuoteFacts(
+            bid=Decimal("99.95"), ask=Decimal("100.05"), last=Decimal(100), stale=False,
+            as_of=now - timedelta(seconds=case.randrange(7)),
+        ),
+        account=engine.AccountFacts("INR", money(1000000), money(1000000), Decimal(1000000)),
+        exposures={i: engine.Exposure(money(90000), money(9000), money(9000)) for i in ids},
+        halts=halts, permits=permits, held=Decimal(case.randrange(900)),
+        orders_last_minute=case.randrange(62), open_reconciliation_cases=case.randrange(2),
+        streak=Streak(case.randrange(5), now - timedelta(hours=case.randrange(1, 30))),
+        days=[Day(100 + swing, 100 - swing, Decimal(100)) for swing in swings],
+    )  # fmt: skip
+
+
+@pytest.mark.scenario("AT-06.02")
+@pytest.mark.req("V3-06.10")
+@given(seed=st.integers(0, 2**32), order=st.randoms(use_true_random=False))
+@settings(max_examples=300, deadline=None)
+def test_the_same_facts_always_give_the_same_decision(seed: int, order: random.Random) -> None:
+    """The facts are built twice, and the second time everything that comes as a list or a
+    table is in another order, as a database may return it. The decision, its reasons, what
+    it reserves and every single check are the same."""
+    first, again = facts(random.Random(seed)), facts(random.Random(seed))
+    halts, permits, exposures = list(again.halts), list(again.permits), list(again.exposures.items())  # fmt: skip
+    for items in (halts, permits, exposures):
+        order.shuffle(items)
+    again = replace(again, halts=halts, permits=permits, exposures=dict(exposures))
+    verdict = engine.evaluate(first)
+    assert engine.evaluate(again) == verdict == engine.evaluate(first)
+    assert verdict.approved == all(check.passed for check in verdict.checks)
+    event(f"approved: {verdict.approved}")
 
 
 @pytest.mark.scenario("AT-06.03")
@@ -185,7 +268,7 @@ def test_a_price_off_the_tick_or_a_quantity_off_the_lot_is_denied(session: Sessi
 
 
 @pytest.mark.scenario("AT-06.05")
-@pytest.mark.req("V3-11.07")
+@pytest.mark.req("V3-11.07", "V3-06.10")
 @pytest.mark.parametrize("session", [{"max_daily_loss": "10000", "max_drawdown_pct": "5"}], indirect=True)  # fmt: skip
 def test_loss_limits_deny_new_exposure_once_reached(session: Session) -> None:
     """A day's loss of 10,000 or a 5% fall from the peak stops new exposure. Reducing a
@@ -207,7 +290,7 @@ def test_loss_limits_deny_new_exposure_once_reached(session: Session) -> None:
 
 
 @pytest.mark.scenario("AT-06.06")
-@pytest.mark.req("V3-11.03", "V3-11.10", "V3-13.11")
+@pytest.mark.req("V3-11.03", "V3-11.10", "V3-13.11", "V3-06.10")
 def test_the_kill_switch_denies_new_exposure_at_once_and_still_allows_cancels(session: Session) -> None:  # fmt: skip
     """After a halt nothing new is approved, an approval from before it is refused at the
     recheck, and a resting order can still be cancelled."""

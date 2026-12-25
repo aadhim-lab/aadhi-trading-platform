@@ -148,6 +148,7 @@ async def test_stale_data_means_no_trade(bench: Bench) -> None:
 
 
 @pytest.mark.scenario("AT-13.04")
+@pytest.mark.req("V3-06.18")
 async def test_low_confidence_or_wide_uncertainty_means_no_trade(bench: Bench) -> None:
     unsure = await bench.decide(confidence="0.30")
     assert (unsure["decision_code"], unsure["reason_codes"]) == ("NO_TRADE", ["LOW_CONFIDENCE"])
@@ -185,6 +186,7 @@ async def test_no_order_exists_or_can_be_recorded_for_a_declined_candidate(bench
 
 
 @pytest.mark.scenario("AT-13.06")
+@pytest.mark.req("V3-06.18")
 async def test_every_decision_has_signed_recorded_evidence(bench: Bench) -> None:
     keys = KeyRing.from_wire((await bench.http.get("/v1/passport/keys")).json())
     cases = [{}, {"confidence": "0.30"}, {"eligibility_status": "INELIGIBLE"}, {"quote": None}]
@@ -282,7 +284,7 @@ async def test_records_are_complete_and_explain_themselves_from_the_record(bench
 
 
 @pytest.mark.scenario("AT-13.09")
-@pytest.mark.req("V3-09.17", "V3-26.12")
+@pytest.mark.req("V3-09.17", "V3-26.12", "V3-07.07")
 async def test_costs_are_counted_once_and_never_guessed(bench: Bench) -> None:
     """The spread is the quoted spread and nothing else, every line adds up to the total,
     a larger share of the book slips more, and without a quoted size, or for a venue

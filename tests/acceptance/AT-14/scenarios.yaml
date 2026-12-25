@@ -16,7 +16,6 @@ scenarios:
     proves: "The author of a strategy cannot approve its promotion"
     evidence: automated
     due: later
-    closes: [V3-06.07]
   - id: AT-14.04
     proves: "Champion and challenger run side by side, and a promotion can be rolled back"
     evidence: automated
@@ -30,3 +29,8 @@ scenarios:
     evidence: external
     due: later
     needs: "30 days on a permitted feed and an independent reviewer"
+  - id: AT-14.07
+    proves: "Nobody approves a strategy version they wrote: a second person decides, and the decision is kept with the version"
+    evidence: automated
+    due: later
+    closes: [V3-06.07]

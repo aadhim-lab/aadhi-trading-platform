@@ -21,7 +21,7 @@ scenarios:
     proves: "A candidate with low confidence or high uncertainty is abstained from"
     evidence: automated
     due: beta
-    closes: [V3-09.22, V3-06.18]
+    closes: [V3-09.22]
   - id: AT-13.05
     proves: "No order exists for any ineligible or no-trade candidate"
     evidence: automated
@@ -30,7 +30,7 @@ scenarios:
     proves: "Every decision, rejections and no-trades included, has recorded evidence"
     evidence: automated
     due: beta
-    closes: [V3-09.23, V3-06.18]
+    closes: [V3-09.23]
   - id: AT-13.07
     proves: "The independent validator refuses a candidate that was altered, does not add up or costs less than its spread"
     evidence: automated
@@ -49,12 +49,12 @@ scenarios:
     proves: "A signal seen again is the same candidate with the same decision, and the other side or another strategy version is another candidate; each says what was seen, where, by which strategy and on which data"
     evidence: automated
     due: beta
-    closes: [V3-09.16, V3-06.18]
+    closes: [V3-09.16]
   - id: AT-13.11
     proves: "Every candidate, its validation and every abstention are announced once, in a versioned event with the candidate's hash and reasons, and nothing is ordered from them"
     evidence: automated
     due: beta
-    closes: [V3-13.21, V3-06.18]
+    closes: [V3-13.21]
   - id: AT-13.12
     proves: "The list of ideas gives times, expiry, costs, confidence, versions and abstentions within the reader's accounts, and the evidence of one idea shows what risk decided in risk's own signed words, or that it has not decided"
     evidence: automated
