@@ -286,6 +286,11 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
       ),
       ValueRow(Strings.orderValue, Strings.money(preview.estimatedNotional)),
       ChargesView(preview.estimatedCosts),
+      if (preview.margin case final margin?) ...[
+        ValueRow(Strings.ownMoneyTiedUp, Strings.money(margin.requiredByOrder)),
+        ValueRow(Strings.ownMoneyLeft, Strings.money(margin.left)),
+        Text(Strings.ownMoneyNote(margin.maxLeverage), style: theme.textTheme.bodySmall),
+      ],
       SharingNotice(preview.sharingNotice),
       Text(
         [if (!request.type.hasLimit) Strings.orderValueIsHighest, Strings.chargesNote].join(' '),

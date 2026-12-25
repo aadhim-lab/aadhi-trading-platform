@@ -122,16 +122,16 @@ async def test_a_legal_rule_that_is_suspended_or_has_ended_takes_no_new_exposure
     await stopped_and_ended(organisation, operator, CRYPTO, "legal_rule_in_force")
 
 
-async def reviewed_on(phone: Any) -> list[str]:
-    """A small market order, typed on the phone and sent for review only."""
+async def review_on(phone: Any, answer: str) -> None:
+    """A small market order, typed on the phone and sent for review only, gets this answer."""
     await phone.tap("New order")
     await phone.enter("Search by symbol or name", "BTCINR")
     await phone.tap("Simulated BTC/INR")
     await phone.tap("Limit")
     await phone.tap("Market")
     await phone.enter("Quantity", "0.0005")
-    seen: list[str] = await phone.tap("Review order")
-    return seen
+    await phone.tap("Review order")
+    assert answer in await phone.reach(answer)
 
 
 @pytest.mark.scenario("AT-15.03")
@@ -151,7 +151,7 @@ async def test_every_client_is_refused_by_the_server_and_says_why(
 
     await phone.sign_in(ws.manager)
     await phone.section("Trade")
-    assert "Would be accepted" in await reviewed_on(phone)
+    await review_on(phone, "Would be accepted")
 
     await operator("suspend", *SIM)
     await review.get_by_role("button", name="Place simulated buy order").click()
@@ -161,7 +161,7 @@ async def test_every_client_is_refused_by_the_server_and_says_why(
     seen = await phone.tap("Place simulated buy order")
     assert seen[0] == "Rejected by risk" and "Simulated" in seen
     await phone.back()
-    assert "Would be refused" in await reviewed_on(phone)
+    await review_on(phone, "Would be refused")
     await phone.reach("Connection to the market is in force")
     await phone.reach(
         "The connection to this market is suspended or has ended. You can still cancel orders and reduce a position."

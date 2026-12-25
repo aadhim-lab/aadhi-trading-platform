@@ -298,7 +298,8 @@ async def test_an_order_is_the_same_order_from_every_client(
     await phone.tap("Market")
     await phone.enter("Quantity", "0.0005")
     seen = await phone.tap("Review order")
-    assert {"Simulated", "Would be accepted", "Review your order"} <= set(seen)
+    assert {"Simulated", "Review your order"} <= set(seen)
+    assert "Would be accepted" in await phone.reach("Would be accepted")
     assert len((await p.call("listOrders", ws.manager))["items"]) == 1, "a review sends nothing"
     seen = await phone.tap("Place simulated buy order")
     assert seen[0] == "Filled" and "Simulated" in seen

@@ -102,6 +102,9 @@ void main() {
     await tap(tester, button(Strings.reviewOrder));
     expect(find.text('24500.00 INR'), findsOneWidget);
     expect(find.text('4.42 INR'), findsOneWidget); // the total, as the server stated it
+    expect(find.text('12250.00 INR'), findsOneWidget); // the own money it ties up
+    expect(find.text('67750.00 INR'), findsOneWidget); // and what stays free
+    expect(find.text(Strings.ownMoneyNote('2')), findsOneWidget);
     expect(find.text(Strings.wouldBeAccepted), findsOneWidget);
     expect(find.byType(SimulatedBadge), findsOneWidget);
     expect(sent(t.server), isEmpty); // nothing is sent by reviewing

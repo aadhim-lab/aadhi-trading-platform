@@ -232,6 +232,7 @@ components:
       properties:
         estimated_notional: { $ref: '#/components/schemas/Money' }
         estimated_costs: { $ref: '#/components/schemas/CostBreakdown' }
+        margin: { allOf: [{ $ref: '#/components/schemas/MarginEstimate' }], nullable: true, description: The account's own money the order ties up. Null when it cannot be worked out. }
         risk_checks: { type: array, items: { $ref: '#/components/schemas/RiskCheck' } }
         would_be_accepted: { type: boolean }
         reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }

@@ -122,6 +122,16 @@ describe("order ticket (V3-13.08)", () => {
     expect(screen.getByRole("button", { name: "Review order" })).toBeDisabled();
   });
 
+  it("shows what the order ties up of the account's own money, and what stays free", async () => {
+    const user = userEvent.setup();
+    renderScreen(<TradeScreen instrumentId={IDS.instrument} />, ready());
+    await fill(user, "10", "2450.50");
+    const dialog = await screen.findByRole("dialog", { name: "Review your order" });
+    expect(within(dialog).getByText("Own money this order ties up").nextElementSibling).toHaveTextContent("₹12,252.50");
+    expect(within(dialog).getByText("Own money still free after it").nextElementSibling).toHaveTextContent("₹4,87,747.50");
+    expect(within(dialog).getByText(/at most 2 times what the account is worth/)).toBeInTheDocument();
+  });
+
   it("asks for a new check once the estimate is more than 30 seconds old", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });

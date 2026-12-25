@@ -521,6 +521,24 @@ def _checks(verdict: engine.Verdict) -> list[dict[str, Any]]:
     ]
 
 
+def _margin(margin: engine.Margin | None) -> dict[str, Any] | None:
+    if margin is None:
+        return None
+
+    def money(amount: Decimal) -> dict[str, Any]:
+        return {"amount": amount, "currency": margin.currency}
+
+    return {
+        "required_by_order": money(margin.required_by_order),
+        "required_in_total": money(margin.required_in_total),
+        "equity": money(margin.equity),
+        "left": money(margin.equity - margin.required_in_total),
+        "leverage_after": margin.leverage_after,
+        "max_leverage": margin.max_leverage,
+        "simulated": True,
+    }
+
+
 @router.post("/internal/v1/risk/preview", response_model=models.RiskPreview)
 async def preview_risk(
     intent: models.OrderIntent, principal: OrderManager, risk: RiskDep
@@ -549,6 +567,7 @@ async def preview_risk(
             "estimated_notional": (
                 {"amount": reserve.notional, "currency": reserve.currency} if reserve else None
             ),
+            "margin": _margin(verdict.margin),
             "policy_version": int(policy["version"]) if policy else 0,
             "quote_stale": quote is None or quote.stale,
             "mode": intent.mode,

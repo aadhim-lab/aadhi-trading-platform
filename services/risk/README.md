@@ -26,6 +26,9 @@ Built (WP-12): every contract operation. Decision record:
   notional, quote freshness, price collar, unknown orders, order size, position, gross
   exposure, concentration, leverage, daily loss, drawdown, and the mandate of an automated
   order (approval, expiry, scope, time window, capital, loss, leverage).
+  A preview also says what the order ties up of the account's own money: everything held and
+  ordered, divided by the leverage limit. It is this platform's rule, and it agrees with the
+  leverage check; it is not a broker's margin.
 - **Limits** (`limits.py`, `policies.py`): versioned per account, changed with `If-Match`
   (`"0"` for the first version), under platform ceilings.
 - **Mandates** (`mandates.py`): proposed, approved by a second person in an organisation,

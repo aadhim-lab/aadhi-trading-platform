@@ -417,6 +417,26 @@ export function Charges({ costs, label }: { costs: Schemas["CostBreakdown"]; lab
   );
 }
 
+/** What the order ties up of the account's own money, and what stays free for others. */
+function OwnMoney({ margin }: { margin: NonNullable<Preview["margin"]> }) {
+  return (
+    <>
+      <dl className="space-y-1.5 text-sm">
+        <Line label="Own money this order ties up">
+          <MoneyText value={margin.required_by_order} />
+        </Line>
+        <Line label="Own money still free after it">
+          <MoneyText value={margin.left} />
+        </Line>
+      </dl>
+      <p className="text-xs text-fg-muted">
+        Worked out with this account&apos;s limit: everything held and ordered may be at most {formatQuantity(margin.max_leverage)} times what
+        the account is worth. It is this platform&apos;s own rule, not a broker&apos;s margin.
+      </p>
+    </>
+  );
+}
+
 function ReviewOrder({
   review,
   account,
@@ -454,6 +474,7 @@ function ReviewOrder({
           </Line>
         </dl>
         <Charges costs={preview.estimated_costs} label="Charges in total" />
+        {preview.margin ? <OwnMoney margin={preview.margin} /> : null}
         <SharingNotice text={preview.sharing_notice} />
         <p className="text-xs text-fg-muted">
           {hasLimit(request.type) ? "" : "The order value is the highest the risk check allows for. "}

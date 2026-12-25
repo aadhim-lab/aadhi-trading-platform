@@ -831,6 +831,15 @@ Map<String, dynamic> previewJson({
 }) => {
   'estimated_notional': _inr('24500.00'),
   'estimated_costs': _costs(),
+  'margin': {
+    'required_by_order': _inr('12250.00'),
+    'required_in_total': _inr('32250.00'),
+    'equity': _inr('100000.00'),
+    'left': _inr('67750.00'),
+    'leverage_after': '0.645',
+    'max_leverage': '2',
+    'simulated': true,
+  },
   'risk_checks': [
     ...failed,
     {'check': 'max_leverage', 'passed': true},
