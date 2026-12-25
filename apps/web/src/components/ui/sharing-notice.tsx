@@ -9,9 +9,9 @@ import { cn } from "@/lib/cn";
 export function SharingNotice({ text, className }: { text: string | null | undefined; className?: string }) {
   if (!text) return null;
   return (
-    <p role="note" className={cn("flex items-start gap-1.5 text-xs font-medium text-warning", className)}>
+    <span role="note" className={cn("flex items-start gap-1.5 text-xs font-medium text-warning", className)}>
       <Lock aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
       {text}
-    </p>
+    </span>
   );
 }
