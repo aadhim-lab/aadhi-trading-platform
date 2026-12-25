@@ -73,7 +73,7 @@ class _MarketsSectionState extends State<MarketsSection> {
       final page = await _backend.instruments(query: _search.text.trim(), cursor: reset ? null : _nextCursor);
       final quotes = page.items.isEmpty
           ? const <api.Quote>[]
-          : (await _backend.quotes([for (final i in page.items) i.instrumentId])).items;
+          : await _backend.quotes([for (final i in page.items) i.instrumentId]);
       if (!mounted || generation != _generation) return;
       setState(() {
         if (reset) {
@@ -299,7 +299,7 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
       if (!mounted) return;
       setState(() {
         _instrument = instrument;
-        _quote = quotes.items.where((q) => q.instrumentId == id).firstOrNull;
+        _quote = quotes.where((q) => q.instrumentId == id).firstOrNull;
         _loading = false;
       });
     } on ApiFailure catch (failure) {

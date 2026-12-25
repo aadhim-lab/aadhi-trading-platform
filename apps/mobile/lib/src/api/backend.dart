@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'read_again.dart';
+import 'screen_lag.dart';
 
 /// Why a call to the backend failed, in a form a screen can show.
 ///
@@ -98,6 +99,7 @@ class Backend {
   late final api.ReplayApi _replay;
   late final api.AssistantApi _assistant;
   final Duration timeout;
+  late final _lag = ScreenLag();
 
   /// A 10 MB file on a slow connection needs longer than an ordinary call.
   static const uploadTimeout = Duration(minutes: 2);
@@ -396,8 +398,20 @@ class Backend {
 
   Future<api.Instrument> instrument(String instrumentId) => _signedIn(() => _data.getInstrument(instrumentId));
 
-  /// Latest quotes. The server marks a stale quote; it never hides one.
-  Future<api.QuoteList> quotes(List<String> instrumentIds) => _signedIn(() => _data.getQuotes(instrumentIds));
+  /// The latest quotes of any number of instruments, for one screen. The server marks a stale
+  /// quote; it never hides one.
+  Future<List<api.Quote>> quotes(List<String> instrumentIds) async {
+    if (instrumentIds.isEmpty) return const [];
+    final answers = await _lag.around([
+      for (var at = 0; at < instrumentIds.length; at += _quotesAtOnce)
+        (lag) =>
+            _signedIn(() => _data.getQuotes(instrumentIds.skip(at).take(_quotesAtOnce).toList(), screenLagMs: lag)),
+    ]);
+    return [for (final answer in answers) ...answer.items];
+  }
+
+  /// The most instruments that one request may name.
+  static const _quotesAtOnce = 100;
 
   /// How many candles a chart shows, however long the screen stays open.
   static const chartCandles = 120;

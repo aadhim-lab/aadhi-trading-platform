@@ -350,6 +350,7 @@ class FakeServer {
             for (final quote in quotes)
               if (ids.contains(quote['instrument_id'])) quote,
           ],
+          'served_at': '2026-12-23T10:15:01.500Z',
         });
       case '/v1/account-notices':
         if (!authorised) return _problem(401);
