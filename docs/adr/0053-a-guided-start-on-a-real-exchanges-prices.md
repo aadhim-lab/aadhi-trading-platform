@@ -37,4 +37,6 @@ pattern, so nothing learned there says anything about a market.
   uses what there is or says that it is too little.
 - The pause while a price jumps (record 0052) works on the exchange's own daily candles. A day of a
   market that never closes runs from midnight to midnight UTC.
+- An older backtest that mixed real and generated instruments was stored as generated, so it still
+  shows no line. Only the one person of that workspace can read it.
 - BTC/INR is one market of one exchange, which can be thin. The cost model is an assumption for it.
