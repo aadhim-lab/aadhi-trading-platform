@@ -176,7 +176,7 @@ def test_a_loss_limit_reached_between_orders_cancels_what_adds_exposure_and_is_t
     assert closing["state"] == "FILLED" and closing["simulated"] is True
 
 
-@pytest.mark.scenario("AT-06.18")
+@pytest.mark.scenario("AT-06.19")
 @pytest.mark.req("V3-11.07", "V3-09.25")
 def test_losses_in_a_row_and_a_jump_stop_new_exposure_and_end_by_themselves(
     harness: OmsHarness,

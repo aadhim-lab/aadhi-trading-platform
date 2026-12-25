@@ -1,4 +1,4 @@
-"""AT-06.19: the pause while a price jumps, on the daily prices the data service serves."""
+"""AT-06.20: the pause while a price jumps, on the daily prices the data service serves."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ async def _movement(p: Platform, ws: Workspace) -> Decimal:
     return max(moved[-1], today) / median(moved[-21:-1])
 
 
-@pytest.mark.scenario("AT-06.19")
+@pytest.mark.scenario("AT-06.20")
 @pytest.mark.req("V3-11.07")
 async def test_a_jump_is_judged_on_real_daily_prices_and_ends_when_it_is_over(
     platform: Platform, organisation: Workspace
