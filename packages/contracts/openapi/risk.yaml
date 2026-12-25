@@ -69,6 +69,15 @@ paths:
       parameters: [{ $ref: '#/components/parameters/AccountIdPath' }]
       responses:
         '200': { description: Status., content: { application/json: { schema: { $ref: '#/components/schemas/RiskStatus' } } } }
+  /v1/risk/pauses/{account_id}:
+    get:
+      operationId: getRiskPauses
+      summary: Losing trades in a row of an account, when that pauses it, and until when it is paused.
+      x-phase: beta
+      x-req: [V3-11.07]
+      parameters: [{ $ref: '#/components/parameters/AccountIdPath' }]
+      responses:
+        '200': { description: Pauses., content: { application/json: { schema: { $ref: '#/components/schemas/RiskPauses' } } } }
   /v1/risk/halts:
     get:
       operationId: listHalts
@@ -222,6 +231,28 @@ components:
         price_collar_pct: { $ref: '#/components/schemas/DecimalString' }
         max_losing_streak: { type: integer, minimum: 1, description: 'Losing trades in a row after which the account adds no exposure for 24 hours. An order that closed a position is one trade; its result is before costs. Any trade that did not lose ends the run.' }
         max_volatility_ratio: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'How many times its usual daily movement an instrument may move before orders that add exposure to it are refused.' }
+    RiskPolicyLimits:
+      type: object
+      description: The limits of a policy as they were set, apart from the two in `pauses`. Clients read this object as closed, so a new limit is answered beside it.
+      required: [max_order_notional, max_position_notional, max_gross_exposure, max_daily_loss, max_drawdown_pct, max_leverage]
+      additionalProperties: false
+      properties:
+        max_order_notional: { $ref: '#/components/schemas/Money' }
+        max_position_notional: { $ref: '#/components/schemas/Money' }
+        max_gross_exposure: { $ref: '#/components/schemas/Money' }
+        max_concentration_pct: { $ref: '#/components/schemas/DecimalString' }
+        max_daily_loss: { $ref: '#/components/schemas/Money' }
+        max_drawdown_pct: { $ref: '#/components/schemas/DecimalString' }
+        max_leverage: { $ref: '#/components/schemas/DecimalString' }
+        max_orders_per_minute: { type: integer, minimum: 1 }
+        max_quote_age_ms: { type: integer, minimum: 1 }
+        price_collar_pct: { $ref: '#/components/schemas/DecimalString' }
+    RiskPauseLimits:
+      type: object
+      description: When an account or an instrument pauses, as set in `RiskLimits`. A missing one means the platform default applies, never no limit.
+      properties:
+        max_losing_streak: { type: integer, minimum: 1 }
+        max_volatility_ratio: { $ref: '#/components/schemas/DecimalString' }
     RiskPolicy:
       type: object
       required: [policy_id, account_id, version, limits, effective_from, created_by]
@@ -229,7 +260,8 @@ components:
         policy_id: { $ref: '#/components/schemas/Id' }
         account_id: { $ref: '#/components/schemas/Id' }
         version: { type: integer, minimum: 1 }
-        limits: { $ref: '#/components/schemas/RiskLimits' }
+        limits: { $ref: '#/components/schemas/RiskPolicyLimits' }
+        pauses: { $ref: '#/components/schemas/RiskPauseLimits' }
         effective_from: { $ref: '#/components/schemas/Timestamp' }
         created_by: { $ref: '#/components/schemas/Id' }
     RiskEventBatch:
@@ -253,7 +285,7 @@ components:
       additionalProperties: false
       properties:
         account_id: { $ref: '#/components/schemas/Id' }
-        state: { type: string, enum: [OK, NEAR_LIMIT, REACHED, UNKNOWN], description: 'REACHED: a loss limit is reached and risk refuses new exposure. NEAR_LIMIT: 80% or more of a limit is used. UNKNOWN: the figures are not known, and risk refuses new exposure until they are.' }
+        state: { type: string, enum: [OK, NEAR_LIMIT, REACHED, UNKNOWN], description: 'REACHED: a loss limit is reached, or the account is paused after losing trades in a row (`getRiskPauses`), and risk refuses new exposure. NEAR_LIMIT: 80% or more of a limit is used. UNKNOWN: the figures are not known, and risk refuses new exposure until they are.' }
         unknown_reason: { type: string, nullable: true, enum: [ACCOUNT_VALUE_UNAVAILABLE, CURRENCY_NOT_SUPPORTED, null], description: Why the figures are null. Null when they are known. }
         policy_version: { type: integer, minimum: 1 }
         day_start: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When the risk day began. }
@@ -265,8 +297,16 @@ components:
         max_daily_loss: { $ref: '#/components/schemas/Money' }
         drawdown_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Fall from the highest equity risk has seen. A percentage.' }
         max_drawdown_pct: { $ref: '#/components/schemas/DecimalString' }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
+    RiskPauses:
+      type: object
+      required: [account_id, losing_streak, max_losing_streak, max_volatility_ratio, as_of, simulated]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
         losing_streak: { type: integer, minimum: 0, description: 'Losing trades in a row up to now, counted to at most 20.' }
-        max_losing_streak: { type: integer, minimum: 1 }
+        max_losing_streak: { type: integer, minimum: 1, description: The limit in force. }
+        max_volatility_ratio: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: The limit in force. }
         paused_until: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: 'Until when the account adds no exposure because of losing trades in a row. Null when it is not paused for that.' }
         as_of: { $ref: '#/components/schemas/Timestamp' }
         simulated: { type: boolean }
@@ -475,7 +515,7 @@ components:
       additionalProperties: false
       properties:
         account_id: { $ref: '#/components/schemas/Id' }
-        limits: { type: array, description: 'Empty when the account is listed only because its books do not reconcile, or because a connector or legal rule its orders depend on is no longer in force.', items: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT, MAX_LOSING_STREAK] } }
+        limits: { type: array, description: 'Empty when the account is listed only because it is paused after losing trades in a row, because its books do not reconcile, or because a connector or legal rule its orders depend on is no longer in force.', items: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT] } }
         intent_ids: { type: array, description: Intents of orders in flight that would add exposure. Orders that only reduce a position are left out., items: { $ref: '#/components/schemas/Id' } }
     LossLimitCheck:
       type: object

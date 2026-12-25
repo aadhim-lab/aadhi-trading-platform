@@ -631,6 +631,23 @@ export function useRiskStatus(accountId: string) {
   });
 }
 
+/** Losing trades in a row and until when they pause the account. Null when no limits are set. */
+export function useRiskPauses(accountId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["risk-pauses", accountId] as const,
+    queryFn: async ({ signal }) => {
+      try {
+        return unwrap(await api.GET("/v1/risk/pauses/{account_id}", { params: { path: { account_id: accountId } }, signal }));
+      } catch (error) {
+        if (isProblem(error, "NOT_FOUND")) return null;
+        throw error;
+      }
+    },
+    refetchInterval: LIVE_MS,
+  });
+}
+
 export function useUpdateRiskPolicy() {
   const api = useApi();
   const queries = useQueryClient();
@@ -649,6 +666,7 @@ export function useUpdateRiskPolicy() {
     onSettled: async (_data, _error, change) => {
       await queries.invalidateQueries({ queryKey: ["risk-policy", change.accountId] });
       await queries.invalidateQueries({ queryKey: ["risk-status", change.accountId] });
+      await queries.invalidateQueries({ queryKey: ["risk-pauses", change.accountId] });
     },
   });
 }

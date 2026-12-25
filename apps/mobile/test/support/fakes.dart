@@ -137,6 +137,7 @@ class FakeServer {
   List<Map<String, dynamic>> halts = [];
   Map<String, dynamic>? riskPolicy = riskPolicyJson();
   Map<String, dynamic> riskStatus = riskStatusJson();
+  Map<String, dynamic> riskPauses = riskPausesJson();
   Map<String, String>? refusedLimit;
   List<Map<String, dynamic>> mandates = [];
   List<Map<String, dynamic>> decisions = [];
@@ -461,6 +462,9 @@ class FakeServer {
       if (path.startsWith('/v1/risk/status/')) {
         return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskStatus);
       }
+      if (path.startsWith('/v1/risk/pauses/')) {
+        return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskPauses);
+      }
       if (path == '/v1/risk/events') return _json(200, {'items': decisions, 'next_cursor': null});
       if (path == '/v1/mandates' && posted) {
         final proposer = (me['user'] as Map)['user_id'] as String;
@@ -489,7 +493,14 @@ class FakeServer {
             errors: [refusedLimit!],
           );
         }
-        riskPolicy = {...riskPolicyJson(), 'version': version + 1, 'limits': body};
+        const beside = {'max_losing_streak', 'max_volatility_ratio'};
+        final sent = body.entries.where((e) => e.value != null);
+        riskPolicy = {
+          ...riskPolicyJson(),
+          'version': version + 1,
+          'limits': Map.fromEntries(sent.where((e) => !beside.contains(e.key))),
+          'pauses': Map.fromEntries(sent.where((e) => beside.contains(e.key))),
+        };
       }
       return riskPolicy == null ? _problem(404, code: 'NOT_FOUND') : _json(200, riskPolicy!);
     }
@@ -675,6 +686,16 @@ Map<String, dynamic> riskStatusJson({
     'simulated': true,
   };
 }
+
+Map<String, dynamic> riskPausesJson({int losses = 1, String? until}) => {
+  'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+  'losing_streak': losses,
+  'max_losing_streak': 5,
+  'max_volatility_ratio': '4',
+  'paused_until': until,
+  'as_of': '2026-12-23T10:00:00Z',
+  'simulated': true,
+};
 
 Map<String, dynamic> meJson({bool liveTradingEnabled = false}) => {
   'user': {

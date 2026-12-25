@@ -31,6 +31,9 @@ when prices jump.
   order go on, because a new instrument would otherwise never trade.
 - **No person is needed to end either.** Nothing is halted. A bot that is refused five times
   in a row still halts itself, as before, and then a person looks at it.
+- **Older clients keep working.** The limits and the status of an account are answered as closed
+  objects, so nothing is added to them. The two new limits are set with the others, and answered
+  in `pauses` beside them; `getRiskPauses` tells the run of losses and until when it pauses.
 
 ## Consequences
 
@@ -41,5 +44,7 @@ when prices jump.
 - Trades imported from elsewhere do not count in a run.
 - Finished days are asked for at most every five minutes. The current price is asked for with
   every decision, so a jump is seen at once.
+- A client that does not know the two limits leaves them out when it saves the others. They then
+  return to the platform default, never to no limit.
 - Options and futures do not trade yet (record 0048). An option moves many times more than its
   underlying, so its own trigger has to be decided before they do.

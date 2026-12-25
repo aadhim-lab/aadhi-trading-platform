@@ -81,8 +81,11 @@ export function LimitsCard({ account }: { account: Account }) {
   );
 }
 
+/** The limits as they are set: two of them are answered beside the others. */
+const allLimits = (policy: Policy): Limits => ({ ...policy.limits, ...policy.pauses });
+
 function LimitsList({ policy }: { policy: Policy }) {
-  const { limits } = policy;
+  const limits = allLimits(policy);
   return (
     <>
       <dl className="grid gap-x-8 gap-y-2 text-sm md:grid-cols-2">
@@ -124,7 +127,7 @@ function LimitsForm({ account, policy, onDone }: { account: Account; policy: Pol
   // Fixed when the form opens: if someone else changes the limits meanwhile, the server
   // refuses this version instead of overwriting theirs.
   const [version] = useState(policy?.version ?? 0);
-  const [values, setValues] = useState(() => initial(policy?.limits));
+  const [values, setValues] = useState(() => initial(policy ? allLimits(policy) : undefined));
   const update = useUpdateRiskPolicy();
   const { keyFor, reset } = useIdempotencyKey();
   const currency = policy?.limits.max_order_notional.currency ?? account.base_currency;

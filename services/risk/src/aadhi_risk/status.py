@@ -66,7 +66,6 @@ async def get_risk_status(
     if policy is None:
         raise ApiError.not_found("Risk policy")
     limits = effective(models.RiskLimits.model_validate(policy["limits"]))
-
     paused = streak.pauses(limits.max_losing_streak, now)
 
     value: AccountValue | None = None
@@ -93,9 +92,6 @@ async def get_risk_status(
         "max_daily_loss": money(limits.max_daily_loss),
         "drawdown_pct": None,
         "max_drawdown_pct": limits.max_drawdown_pct,
-        "losing_streak": streak.losses,
-        "max_losing_streak": limits.max_losing_streak,
-        "paused_until": streak.paused_until(limits.max_losing_streak) if paused else None,
         "as_of": now,
         "simulated": True,
     }
@@ -119,3 +115,32 @@ async def get_risk_status(
             "drawdown_pct": engine.drawdown_pct(account),
         }
     return models.RiskStatus.model_validate(answer)
+
+
+@router.get("/v1/risk/pauses/{account_id}", response_model=models.RiskPauses)
+async def get_risk_pauses(
+    account_id: str, principal: CurrentPrincipal, risk: RiskDep
+) -> models.RiskPauses:
+    """Needs no account value, so it still answers while the status is unknown."""
+    require_id(account_id, "account", "Account")
+    if not sees_account(principal, account_id):
+        raise ApiError.not_found("Account")
+    now = risk.clock()
+    async with risk.db.tenant(principal.tenant_id) as conn:
+        policy = await latest_policy(conn, account_id)
+        streak = await losing_streak(conn, account_id)
+    if policy is None:
+        raise ApiError.not_found("Risk policy")
+    limits = effective(models.RiskLimits.model_validate(policy["limits"]))
+    most = limits.max_losing_streak
+    return models.RiskPauses.model_validate(
+        {
+            "account_id": account_id,
+            "losing_streak": streak.losses,
+            "max_losing_streak": most,
+            "max_volatility_ratio": limits.max_volatility_ratio,
+            "paused_until": streak.paused_until(most) if streak.pauses(most, now) else None,
+            "as_of": now,
+            "simulated": True,
+        }
+    )

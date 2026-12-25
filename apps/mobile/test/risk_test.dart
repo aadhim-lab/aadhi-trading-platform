@@ -80,6 +80,19 @@ void main() {
     expect(find.text('Orders that add risk are refused.'), findsOneWidget);
   });
 
+  testWidgets('V3-11.07: a pause after losing trades in a row says until when it lasts', (tester) async {
+    await open(
+      tester,
+      arrange: (s) {
+        s.riskStatus = riskStatusJson(state: 'REACHED');
+        s.riskPauses = riskPausesJson(losses: 5, until: '2026-12-26T09:15:00Z');
+      },
+    );
+    await openRisk(tester);
+    expect(find.text(Strings.pausedAfterLosses(DateTime.utc(2026, 12, 26, 9, 15))), findsOneWidget);
+    expect(find.text('5 of 5'), findsOneWidget);
+  });
+
   testWidgets('V3-13.11: the emergency stop needs a reason, stops the workspace and says what is left open', (
     tester,
   ) async {
@@ -205,7 +218,13 @@ void main() {
   });
 
   testWidgets('rule 4: changed limits are sent as the exact text typed, against the version shown', (tester) async {
-    final server = await open(tester);
+    final server = await open(
+      tester,
+      arrange: (s) => s.riskPolicy = {
+        ...riskPolicyJson(),
+        'pauses': {'max_losing_streak': 3},
+      },
+    );
     await openRisk(tester);
     await tap(tester, find.text(Strings.changeLimits));
     final order = find.widgetWithText(TextField, '${LimitField.order.label} (INR)');
@@ -222,6 +241,7 @@ void main() {
     expect(body['max_order_notional'], {'amount': '9007199254740993.10', 'currency': 'INR'});
     expect(body['max_drawdown_pct'], '12.5');
     expect(body['price_collar_pct'], isNull);
+    expect(body['max_losing_streak'], 3, reason: 'answered beside the other limits, and kept');
     expect(find.byType(LimitsScreen), findsNothing);
     expect(find.text('9007199254740993.10 INR'), findsOneWidget);
   });

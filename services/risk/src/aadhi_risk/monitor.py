@@ -272,7 +272,9 @@ async def _account(
         return models.ReachedAccount.model_validate(
             {
                 "account_id": account_id,
-                "limits": reached,
+                # The caller needs the orders, whatever paused the account. Clients read these
+                # names as a closed list, so the losing streak is in the event only.
+                "limits": [name for name in reached if name != STREAK],
                 "intent_ids": await _in_flight_adding(conn, account_id),
             }
         )

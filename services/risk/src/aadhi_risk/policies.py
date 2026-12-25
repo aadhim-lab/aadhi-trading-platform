@@ -27,12 +27,16 @@ router = APIRouter()
 
 
 def policy_model(row: dict[str, Any]) -> models.RiskPolicy:
+    """The version as a client reads it. The two pauses stand beside the limits (ADR 0052)."""
+    limits: dict[str, Any] = row["limits"]
+    pauses = models.RiskPauseLimits.model_fields
     return models.RiskPolicy.model_validate(
         {
             "policy_id": row["policy_id"],
             "account_id": row["account_id"],
             "version": row["version"],
-            "limits": row["limits"],
+            "limits": {k: v for k, v in limits.items() if k not in pauses},
+            "pauses": {k: v for k, v in limits.items() if k in pauses},
             "effective_from": row["effective_from"],
             "created_by": row["created_by"],
         }

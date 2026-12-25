@@ -7,13 +7,14 @@ import { Freshness, MoneyText, PnlText } from "@/components/ui/money";
 import { Failure, Loading } from "@/components/ui/states";
 import { LOSS_STATE, LOSS_UNKNOWN } from "@/lib/copy";
 import { formatDateTime, formatPercent } from "@/lib/format";
-import { useRiskStatus } from "@/lib/queries";
+import { useRiskPauses, useRiskStatus } from "@/lib/queries";
 
 const TONE: Record<Schemas["RiskStatus"]["state"], Tone> = { OK: "positive", NEAR_LIMIT: "warning", REACHED: "negative", UNKNOWN: "warning" };
 
 /** Today's loss and the fall from the peak against the limits, as the risk service counts them. */
 export function LossLimitsCard({ accountId, className }: { accountId: string; className?: string }) {
   const status = useRiskStatus(accountId);
+  const pauses = useRiskPauses(accountId).data;
   const data = status.data;
   // No limits are set. The page already says so, and there is nothing to measure against.
   if (data === null) return null;
@@ -41,9 +42,9 @@ export function LossLimitsCard({ accountId, className }: { accountId: string; cl
             <span>{LOSS_STATE[data.state].meaning}</span>
           </p>
           {data.unknown_reason ? <p className="mb-4 text-sm text-warning">{LOSS_UNKNOWN[data.unknown_reason]}</p> : null}
-          {data.paused_until ? (
+          {pauses?.paused_until ? (
             <p className="mb-4 text-sm font-medium">
-              Paused after {data.losing_streak} losing trades in a row. New positions are refused until {formatDateTime(data.paused_until)}.
+              Paused after {pauses.losing_streak} losing trades in a row. New positions are refused until {formatDateTime(pauses.paused_until)}.
             </p>
           ) : null}
           <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -56,11 +57,9 @@ export function LossLimitsCard({ accountId, className }: { accountId: string; cl
             <Stat label="Fall from the highest value" hint={`Limit ${formatPercent(data.max_drawdown_pct)}`}>
               {data.drawdown_pct ? formatPercent(data.drawdown_pct) : "Not known"}
             </Stat>
-            {data.losing_streak !== undefined ? (
-              <Stat label="Losing trades in a row" hint={`Pauses at ${data.max_losing_streak}`}>
-                {data.losing_streak}
-              </Stat>
-            ) : null}
+            <Stat label="Losing trades in a row" hint={pauses ? `Pauses at ${pauses.max_losing_streak}` : undefined}>
+              {pauses ? pauses.losing_streak : "Not known"}
+            </Stat>
           </dl>
         </>
       ) : null}

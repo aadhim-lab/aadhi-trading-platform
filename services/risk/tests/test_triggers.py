@@ -127,24 +127,32 @@ def trade(world: World, price: str, *, parts: int = 1) -> None:
             assert done.status_code == 200, done.text
 
 
+def pauses(world: World) -> dict:  # type: ignore[type-arg]
+    response = world.client.get(f"/v1/risk/pauses/{world.account}", headers=world.trader)
+    assert response.status_code == 200, response.text
+    body: dict = response.json()  # type: ignore[type-arg]
+    return body
+
+
 def test_losses_in_a_row_pause_the_account_for_a_day(world: World) -> None:
     world.set_policy(max_losing_streak=3)
     trade(world, "99.00")
     trade(world, "101.00")  # a gain ends the run
     trade(world, "99.00", parts=5)  # filled in parts, one trade
     trade(world, "99.00")
-    seen = status(world)
+    seen = pauses(world)
     assert (seen["losing_streak"], seen["max_losing_streak"], seen["paused_until"]) == (2, 3, None)
     assert reached(world) == [] and told(world) == []
 
     trade(world, "99.00")
-    paused = status(world)
-    assert paused["state"] == "REACHED" and paused["losing_streak"] == 3 and paused["paused_until"]
+    paused = pauses(world)
+    assert status(world)["state"] == "REACHED"
+    assert paused["losing_streak"] == 3 and paused["paused_until"]
     assert failed(world.reserve()) == {"max_losing_streak"}
     # The account holds nothing any more, and is watched all the same.
     for _ in range(2):
         [account] = reached(world)
-        assert account["limits"] == [monitor.STREAK] and account["intent_ids"] == []
+        assert account["limits"] == [] and account["intent_ids"] == []
     [breach] = told(world)
     assert (breach["limit"], breach["limit_value"], breach["observed"], breach["currency"]) == (monitor.STREAK, "3", "3", None)  # fmt: skip
 
@@ -160,7 +168,24 @@ def test_the_platform_default_applies_and_its_ceiling_holds(world: World) -> Non
     assert world.set_policy(max_losing_streak=21).status_code == 422
     assert world.set_policy(max_volatility_ratio="20.1").status_code == 422
     world.set_policy()
-    assert status(world)["max_losing_streak"] == 5
+    seen = pauses(world)
+    assert (seen["max_losing_streak"], seen["max_volatility_ratio"]) == (5, "4")
+    other = world.client.get(f"/v1/risk/pauses/{new_id('account')}", headers=world.trader)
+    assert other.status_code == 404
+
+
+def test_the_two_pauses_are_answered_beside_the_limits(world: World) -> None:
+    """A client that knows the limits as a closed list still reads the answer (ADR 0052)."""
+    answer = world.set_policy(max_losing_streak=3, max_volatility_ratio="2.5").json()
+    read = world.client.get(f"/v1/risk/policies/{world.account}", headers=world.trader).json()
+    assert read == answer
+    assert read["pauses"] == {"max_losing_streak": 3, "max_volatility_ratio": "2.5"}
+    assert "max_losing_streak" not in read["limits"] and read["limits"]["max_leverage"]
+    # Every limit that can be set is answered in one of the two places.
+    shown = {*models.RiskPolicyLimits.model_fields, *models.RiskPauseLimits.model_fields}
+    assert shown == set(models.RiskLimits.model_fields)
+    again = world.set_policy(version=1).json()["pauses"]
+    assert set(again.values()) == {None}, "left out, the platform default applies"
 
 
 def test_a_jump_refuses_new_exposure_and_takes_resting_buys_out(world: World) -> None:

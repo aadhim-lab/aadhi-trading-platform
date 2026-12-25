@@ -26,7 +26,7 @@ enum LimitField {
   final LimitKind kind;
   final bool optional;
 
-  api.Money? _money(api.RiskLimits l) => switch (this) {
+  api.Money? _money(api.RiskPolicyLimits l) => switch (this) {
     order => l.maxOrderNotional,
     position => l.maxPositionNotional,
     exposure => l.maxGrossExposure,
@@ -35,22 +35,22 @@ enum LimitField {
   };
 
   /// The value exactly as the server sent it, or null when the platform default applies.
-  String? wire(api.RiskLimits l) => switch (this) {
-    drawdown => l.maxDrawdownPct,
-    leverage => l.maxLeverage,
-    concentration => l.maxConcentrationPct,
-    priceCollar => l.priceCollarPct,
-    ordersPerMinute => l.maxOrdersPerMinute?.toString(),
-    quoteAge => l.maxQuoteAgeMs?.toString(),
-    volatility => l.maxVolatilityRatio,
-    losingStreak => l.maxLosingStreak?.toString(),
-    _ => _money(l)?.amount,
+  String? wire(api.RiskPolicy p) => switch (this) {
+    drawdown => p.limits.maxDrawdownPct,
+    leverage => p.limits.maxLeverage,
+    concentration => p.limits.maxConcentrationPct,
+    priceCollar => p.limits.priceCollarPct,
+    ordersPerMinute => p.limits.maxOrdersPerMinute?.toString(),
+    quoteAge => p.limits.maxQuoteAgeMs?.toString(),
+    volatility => p.pauses?.maxVolatilityRatio,
+    losingStreak => p.pauses?.maxLosingStreak?.toString(),
+    _ => _money(p.limits)?.amount,
   };
 
-  String shown(api.RiskLimits l) {
-    final money = _money(l);
+  String shown(api.RiskPolicy p) {
+    final money = _money(p.limits);
     if (money != null) return Strings.money(money);
-    final value = wire(l);
+    final value = wire(p);
     return value == null ? Strings.platformDefault : Strings.amount(value);
   }
 

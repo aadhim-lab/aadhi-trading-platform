@@ -78,6 +78,7 @@ export interface FakeState {
   imports: S["ImportJob"][];
   policies: Record<string, S["RiskPolicy"]>;
   riskStatus: Partial<S["RiskStatus"]> | null;
+  riskPauses: Partial<S["RiskPauses"]>;
   mandates: S["Mandate"][];
   decisions: Record<string, { passport: S["DecisionPassport"]; timeline: S["DecisionTimeline"] }>;
   exports: S["PassportExport"][];
@@ -308,6 +309,7 @@ export function seed(): FakeState {
     imports: [],
     policies: {},
     riskStatus: null,
+    riskPauses: {},
     decisions: {},
     exports: [],
     verification: { valid: true, status: "VALID", checked_events: 3 },
@@ -899,9 +901,16 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           account_id: found[1]!, state: "OK", unknown_reason: null, policy_version: 1, day_start: T0, time_zone: "Asia/Kolkata",
           day_start_equity: { amount: "1000000", currency: "INR" }, equity: { amount: "980000", currency: "INR" },
           day_pnl: { amount: "-20000", currency: "INR" }, daily_loss: { amount: "20000", currency: "INR" }, max_daily_loss: { amount: "25000", currency: "INR" },
-          drawdown_pct: "2.0", max_drawdown_pct: "10", losing_streak: 1, max_losing_streak: 5, paused_until: null, as_of: T0, simulated: true,
+          drawdown_pct: "2.0", max_drawdown_pct: "10", as_of: T0, simulated: true,
           ...state.riskStatus,
         } satisfies S["RiskStatus"]);
+      }
+      if ((found = match(/^\/v1\/risk\/pauses\/([^/]+)$/))) {
+        if (!state.riskStatus) return problem(404, "NOT_FOUND", "No limits are set");
+        return json({
+          account_id: found[1]!, losing_streak: 1, max_losing_streak: 5, max_volatility_ratio: "4", paused_until: null, as_of: T0, simulated: true,
+          ...state.riskPauses,
+        } satisfies S["RiskPauses"]);
       }
       if ((found = match(/^\/v1\/risk\/policies\/([^/]+)$/))) {
         const current = state.policies[found[1]!];
@@ -909,11 +918,13 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         if (request.headers.get("if-match") !== `"${current?.version ?? 0}"`) {
           return problem(412, "PRECONDITION_FAILED", "Changed", { detail: "Someone else changed this first. Read it again." });
         }
+        const { max_losing_streak, max_volatility_ratio, ...limits } = body as S["RiskLimits"];
         const policy: S["RiskPolicy"] = {
           policy_id: id("rpl"),
           account_id: found[1]!,
           version: (current?.version ?? 0) + 1,
-          limits: body as S["RiskLimits"],
+          limits,
+          pauses: { ...(max_losing_streak ? { max_losing_streak } : {}), ...(max_volatility_ratio ? { max_volatility_ratio } : {}) },
           effective_from: new Date().toISOString(),
           created_by: IDS.user,
         };

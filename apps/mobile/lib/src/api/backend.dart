@@ -348,6 +348,17 @@ class Backend {
     }
   }
 
+  /// Losing trades in a row and until when they pause the account, or null when no limits were
+  /// ever set.
+  Future<api.RiskPauses?> riskPauses(String accountId) async {
+    try {
+      return await _signedIn(() => _risk.getRiskPauses(accountId));
+    } on ApiFailure catch (failure) {
+      if (failure.isNotFound) return null;
+      rethrow;
+    }
+  }
+
   /// [version] is the version being replaced, 0 for the first. The server refuses the change
   /// when someone else has changed the limits since.
   Future<api.RiskPolicy> updateRiskPolicy(
