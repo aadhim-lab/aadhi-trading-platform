@@ -59,7 +59,10 @@ class Platform:
     def __init__(self) -> None:
         self.tokens = testing.TokenFactory()
         verifier = self.tokens.verifier()
-        self.data = create_data_app(token_verifier=verifier)
+        self.prices_stand_at: datetime | None = None
+        self.data = create_data_app(
+            token_verifier=verifier, clock=lambda: self.prices_stand_at or datetime.now(UTC)
+        )
 
         def data_client() -> httpx.AsyncClient:
             return httpx.AsyncClient(
@@ -259,6 +262,8 @@ def test_unrealized_pnl_is_the_served_price_against_cost(platform: Platform) -> 
     simbank = platform.instrument("SIM", "SIMBANK")
     platform.open_paper_account("1000000")
     platform.deliver("oms", [platform.fill(simbank.instrument_id, "BUY", "40", "1498.35", 1)])
+    # A generated price may change with every second, and the account is read twice.
+    platform.prices_stand_at = datetime.now(UTC)
     position = platform.read(f"/v1/accounts/{PAPER}/positions")["items"][0]
     price = money(position["market_price"])
     assert price > 0 and position["simulated"] is True
