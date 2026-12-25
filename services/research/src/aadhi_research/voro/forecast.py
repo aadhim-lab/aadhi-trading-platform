@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from statistics import median
-from typing import Final
+from typing import Any, Final
 
 from aadhi_contracts import models
 from aadhi_sdk.canonical import sha256_hex
@@ -37,10 +37,12 @@ from aadhi_sdk.canonical import sha256_hex
 __all__ = [
     "MIN_TRADES",
     "MODEL_VERSION",
+    "RULE",
     "NoTestedForecast",
     "TestedForecast",
     "derive",
     "price_range",
+    "used",
 ]
 
 MODEL_VERSION: Final = "backtest-evidence@1"
@@ -51,6 +53,14 @@ _ONE: Final = Decimal(1)
 _ZERO: Final = Decimal(0)
 _RATE: Final = Decimal("0.00000001")
 _SHARE: Final = Decimal("0.0001")
+RULE: Final[dict[str, Any]] = {
+    "version": MODEL_VERSION,
+    "min_trades": MIN_TRADES,
+    "resamples": RESAMPLES,
+    "range_percentiles": ["5", "95"],
+    "confidence_z": str(_Z90),
+}
+"""The settings of the rule, for the frozen copy of what a decision was based on."""
 
 
 class NoTestedForecast(Exception):
@@ -92,6 +102,18 @@ def _bootstrap(moves: Sequence[Decimal], seed: str) -> tuple[Decimal, Decimal]:
     return means[RESAMPLES // 20], means[RESAMPLES - RESAMPLES // 20 - 1]
 
 
+def used(
+    evidence: models.BacktestTrades, *, instrument_id: str, side: str
+) -> models.BacktestTrades:
+    """The same run with only the trades a forecast for this instrument and side reads."""
+    trades = [
+        trade
+        for trade in evidence.trades
+        if trade.sample == "OUT" and trade.instrument_id == instrument_id and trade.side.value == side
+    ]  # fmt: skip
+    return evidence.model_copy(update={"trades": trades})
+
+
 def derive(
     evidence: models.BacktestTrades | None, *, instrument_id: str, side: str
 ) -> TestedForecast:
@@ -103,11 +125,7 @@ def derive(
         raise NoTestedForecast("The backtest did not pass the research gate.")
     if evidence.trades_truncated:
         raise NoTestedForecast("The stored trade list of the backtest is not complete.")
-    tested = [
-        trade
-        for trade in evidence.trades
-        if trade.sample == "OUT" and trade.instrument_id == instrument_id and trade.side.value == side
-    ]  # fmt: skip
+    tested = used(evidence, instrument_id=instrument_id, side=side).trades
     if len(tested) < MIN_TRADES:
         raise NoTestedForecast(
             f"The backtest holds {len(tested)} out-of-sample trades for this instrument and "

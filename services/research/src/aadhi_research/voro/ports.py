@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Awaitable, Callable
+import json
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Any, Final, Protocol
 
 import httpx
 from aadhi_contracts import models
+from aadhi_sdk.canonical import canonical_json
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import is_valid_id
 
@@ -58,6 +60,10 @@ class PassportPort(Protocol):
         """What risk decided, as signed in the decision's record. None while it has not."""
         ...
 
+    async def admitted(self, tenant_id: str, decision_id: str) -> dict[str, Any] | None:
+        """The candidate as it was signed when it was admitted."""
+        ...
+
 
 class UnconfiguredPassport:
     """Used until the Passport service's address and a service token are configured.
@@ -67,6 +73,9 @@ class UnconfiguredPassport:
         raise PassportUnavailable("the Passport service is not configured")
 
     async def risk_decision(self, tenant_id: str, decision_id: str) -> dict[str, Any] | None:
+        raise PassportUnavailable("the Passport service is not configured")
+
+    async def admitted(self, tenant_id: str, decision_id: str) -> dict[str, Any] | None:
         raise PassportUnavailable("the Passport service is not configured")
 
     async def append_model_change(self, tenant_id: str, **_: Any) -> dict[str, Any]:
@@ -113,7 +122,10 @@ class HttpPassportPort:
             raise PassportUnavailable("the Passport service did not return a signed event")
         return signed
 
-    async def risk_decision(self, tenant_id: str, decision_id: str) -> dict[str, Any] | None:
+    async def _signed(
+        self, tenant_id: str, decision_id: str, event_type: str
+    ) -> list[dict[str, Any]]:
+        """The payloads of the decision's signed events of one type, in order."""
         try:
             token = await self._token_for_tenant(tenant_id)
             response = await self._client.get(
@@ -124,8 +136,16 @@ class HttpPassportPort:
             raise PassportUnavailable(type(exc).__name__) from exc
         if response.status_code != 200:
             raise PassportUnavailable(f"the Passport service answered {response.status_code}")
-        decided = [e for e in response.json()["events"] if e["event_type"] == "RISK_DECIDED"]
-        return dict(decided[-1]["payload"]) if decided else None
+        events = response.json()["events"]
+        return [dict(e["payload"]) for e in events if e["event_type"] == event_type]
+
+    async def risk_decision(self, tenant_id: str, decision_id: str) -> dict[str, Any] | None:
+        decided = await self._signed(tenant_id, decision_id, "RISK_DECIDED")
+        return decided[-1] if decided else None
+
+    async def admitted(self, tenant_id: str, decision_id: str) -> dict[str, Any] | None:
+        admitted = await self._signed(tenant_id, decision_id, "CANDIDATE_ADMITTED")
+        return admitted[0] if admitted else None
 
     async def append_model_change(
         self,
@@ -253,14 +273,20 @@ class CandidateStore(Protocol):
         draft: Record,
         *,
         signal_key: str | None = None,
+        frozen: Mapping[str, Record] | None = None,
     ) -> Record:
         """Remember a draft for this request, or return the one already remembered, so a
         retry continues the same decision instead of starting a second one.
 
         With ``signal_key``, the first request for a signal owns it. A different request
         for the same signal gets the owner's draft back, with the owner's idempotency key
-        under ``SIGNAL_OWNER``, and nothing of its own is kept."""
+        under ``SIGNAL_OWNER``, and nothing of its own is kept.
+
+        ``frozen`` is what the draft was based on, by content hash (``snapshot.py``). It is
+        kept with the draft that is remembered, in one step, and never changes."""
         ...
+
+    async def frozen(self, tenant_id: str, content_hash: str) -> Record | None: ...
 
     async def complete(
         self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record],
@@ -320,6 +346,7 @@ class InMemoryCandidateStore:
         self._drafts: dict[tuple[str, str], tuple[str, Record]] = {}
         self._signals: dict[tuple[str, str], str] = {}
         self._records: dict[tuple[str, str], Record] = {}
+        self._frozen: dict[tuple[str, str], str] = {}
         self._outbox: list[tuple[str, Record]] = []
         self._counts: dict[tuple[str, date, str, str], int] = {}
 
@@ -331,6 +358,7 @@ class InMemoryCandidateStore:
         draft: Record,
         *,
         signal_key: str | None = None,
+        frozen: Mapping[str, Record] | None = None,
     ) -> Record:
         async with self._lock:
             if signal_key is not None:
@@ -340,10 +368,16 @@ class InMemoryCandidateStore:
             seen = self._drafts.get((tenant_id, idempotency_key))
             if seen is None:
                 self._drafts[(tenant_id, idempotency_key)] = (request_hash, draft)
+                for content_hash, content in (frozen or {}).items():
+                    self._frozen.setdefault((tenant_id, content_hash), canonical_json(content))
                 return draft
             if seen[0] != request_hash:
                 raise IdempotencyMismatch
             return seen[1]
+
+    async def frozen(self, tenant_id: str, content_hash: str) -> Record | None:
+        content = self._frozen.get((tenant_id, content_hash))
+        return None if content is None else json.loads(content)
 
     async def complete(
         self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record],

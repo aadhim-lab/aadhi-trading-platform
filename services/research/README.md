@@ -69,6 +69,15 @@ carries. If the first submission stopped midway, the repeat carries it to its en
 submission without a signal ID is never compared with another; nothing is guessed from
 similar numbers. 
 
+What a decision was based on is frozen before it is made (`voro/snapshot.py`, table `voro_frozen`,
+[ADR 0054](../../docs/adr/0054-what-a-decision-was-based-on-is-frozen.md)): the submission with its
+served quote and forecast, the tested trades behind that forecast, every value of the policy, the
+cost schedule's version and what was missing. The copy is stored by the hash of its content, with
+the draft and before anything is signed. `feature_snapshot_id` in the candidate is that hash, so the
+Passport signs it. `GET /v1/opportunities/{candidate_id}/snapshot` returns the copy to whoever may
+see the opportunity and checks it again each time against its hash, the signed record and its own
+trades.
+
 Every input is counted (`voro/intake.py`, table `voro_intake`): once when it arrives, and once
 for what became of it: admitted, repeated, a duplicate, or refused with its reason. Admission is
 counted in the transaction that stores the candidate. `GET /v1/opportunities/intake` shows the

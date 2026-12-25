@@ -15,6 +15,8 @@ async def walk(ws: Workspace) -> None:
     ws.own(candidate["candidate_id"], decision)
     await p.call("listOpportunities", who)
     await p.call("getOpportunityEvidence", who, candidate_id=candidate["candidate_id"])
+    frozen = await p.call("getOpportunitySnapshot", who, candidate_id=candidate["candidate_id"])
+    assert frozen["intact"] is True and frozen["simulated"] is True
     counts = await p.call("getOpportunityIntake", ws.officer)
     assert counts["reconciled"] is True and counts["simulated"] is True
     passport = await p.call("getDecisionPassport", who, decision_id=decision)

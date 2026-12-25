@@ -99,12 +99,9 @@ class SignalService:
         outcome: Outcome,
     ) -> Record:
         side = signal.side.value
+        run = await self._evidence.trade_evidence(tenant_id, signal.strategy_version_id)
         try:
-            found = tested.derive(
-                await self._evidence.trade_evidence(tenant_id, signal.strategy_version_id),
-                instrument_id=signal.instrument_id,
-                side=side,
-            )
+            found = tested.derive(run, instrument_id=signal.instrument_id, side=side)
         except tested.NoTestedForecast as exc:
             # Nothing is recorded: there is no candidate without a tested forecast.
             raise ApiError(
@@ -136,7 +133,6 @@ class SignalService:
                 "confidence": found.confidence,
                 "calibration_ref": found.backtest_id,
                 "model_version": tested.MODEL_VERSION,
-                "feature_snapshot_id": f"bars:{found.dataset_hash}" if found.dataset_hash else None,
                 "benchmark_ref": found.gate_version,
             }
             quote = sub.quote
@@ -152,9 +148,11 @@ class SignalService:
             # Without a served quote there is no price to forecast from: VORO abstains.
             return models.OpportunitySubmission.model_validate({**sub.model_dump(), **update})
 
+        assert run is not None  # without a run there was no forecast
         return await self.voro.evaluate(
-            tenant_id, submission, idempotency_key, outcome, prepare=with_forecast
-        )
+            tenant_id, submission, idempotency_key, outcome, prepare=with_forecast,
+            trades=tested.used(run, instrument_id=signal.instrument_id, side=side),
+        )  # fmt: skip
 
 
 def build_router(service: SignalService) -> APIRouter:

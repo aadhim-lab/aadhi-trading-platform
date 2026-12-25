@@ -8,10 +8,12 @@ request and its events are written in one transaction.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from typing import Any, Final
 
 import psycopg
+from aadhi_sdk.canonical import canonical_json
 from aadhi_sdk.db import Database
 from psycopg.types.json import Jsonb
 
@@ -62,6 +64,7 @@ class PostgresCandidateStore:
         draft: Record,
         *,
         signal_key: str | None = None,
+        frozen: Mapping[str, Record] | None = None,
     ) -> Record:
         async with self._db.tenant(tenant_id) as conn:
             if signal_key is not None:
@@ -82,11 +85,19 @@ class PostgresCandidateStore:
                     theirs: Record = json.loads(owner["draft"])
                     return {**theirs, SIGNAL_OWNER: owner["idempotency_key"]}
             # The first writer's draft wins; everyone else reads it back.
-            await conn.execute(
+            first = await conn.execute(
                 "INSERT INTO voro_requests (tenant_id, idempotency_key, request_hash, draft) "
                 "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
                 [tenant_id, idempotency_key, request_hash, _text(draft)],
             )
+            if first.rowcount == 1:
+                for content_hash, content in sorted((frozen or {}).items()):
+                    # Equal contents are one row: the trades of a strategy serve many signals.
+                    await conn.execute(
+                        "INSERT INTO voro_frozen (tenant_id, content_hash, content) "
+                        "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                        [tenant_id, content_hash, canonical_json(content)],
+                    )
             if signal_key is not None:
                 await conn.execute(
                     "INSERT INTO voro_signals (tenant_id, signal_key, idempotency_key) "
@@ -106,6 +117,16 @@ class PostgresCandidateStore:
             raise IdempotencyMismatch
         stored: Record = json.loads(row["draft"])
         return stored
+
+    async def frozen(self, tenant_id: str, content_hash: str) -> Record | None:
+        async with self._db.tenant(tenant_id) as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT content FROM voro_frozen WHERE tenant_id = %s AND content_hash = %s",
+                    [tenant_id, content_hash],
+                )
+            ).fetchone()
+        return None if row is None else json.loads(row["content"])
 
     async def complete(
         self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record],

@@ -58,6 +58,50 @@ const declined = evidence(
   "No trade.",
 );
 
+function frozen(intact: boolean): Schemas["OpportunitySnapshot"] {
+  const id = `features:${"b".repeat(64)}`;
+  return {
+    feature_snapshot_id: id,
+    candidate_id: "cnd_1",
+    decision_id: "dec_1",
+    snapshot: {
+      schema_version: "feature-snapshot@1",
+      tenant_id: IDS.tenant,
+      candidate_id: "cnd_1",
+      decision_id: "dec_1",
+      observed_at: "2026-12-24T09:15:00Z",
+      known_at: "2026-12-24T09:15:01Z",
+      inputs: {
+        account_id: IDS.paper,
+        strategy_version: "stv_1",
+        instrument_id: IDS.instrument,
+        venue_id: "NSE",
+        asset_class: "EQUITY",
+        side: "BUY",
+        quantity: "10",
+        currency: "INR",
+        observation_time: "2026-12-24T09:15:00Z",
+        expiry_time: "2026-12-24T09:20:00Z",
+        mode: "PAPER",
+      },
+      policy: { version: "voro-policy@1" },
+      cost_schedule_version: "paper-assumed@1",
+      missing: [{ field: "tested_trades", reason: "NOT_PROVIDED" }],
+      simulated: true,
+    },
+    checks: [
+      { name: "CONTENT", result: "PASSED", detail: "The copy still has the hash it was frozen under." },
+      {
+        name: "SIGNED_RECORD",
+        result: intact ? "PASSED" : "FAILED",
+        detail: intact ? "The signed record of the decision names this copy." : "The signed record of the decision does not name this copy.",
+      },
+    ],
+    intact,
+    simulated: true,
+  };
+}
+
 function api() {
   const fake = createFakeApi();
   fake.state.accounts = fake.state.accounts.filter((account) => account.account_id === IDS.paper);
@@ -95,5 +139,30 @@ describe("opportunities (V3-13.16)", () => {
     expect(await screen.findByText("Confidence is too low")).toBeInTheDocument();
     expect(screen.getByText("Confidence: Not in the source")).toBeInTheDocument();
     expect(screen.getAllByText("Not worked out").length).toBeGreaterThan(3);
+  });
+
+  it("says what was kept when it was decided, and that it is unchanged (V3-06.18)", async () => {
+    const fake = api();
+    fake.state.snapshots = { cnd_1: frozen(true) };
+    renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
+    expect(await screen.findByText(/checked just now against the signed record and has not changed/)).toBeInTheDocument();
+    expect(screen.getByText("voro-policy@1")).toBeInTheDocument();
+    expect(screen.getByText("paper-assumed@1")).toBeInTheDocument();
+    expect(screen.getByText("None. The forecast came with the idea.")).toBeInTheDocument();
+    expect(screen.queryByText(/Do not rely on it/)).not.toBeInTheDocument();
+  });
+
+  it("warns when the copy is not the one that was signed, and says why", async () => {
+    const fake = api();
+    fake.state.snapshots = { cnd_1: frozen(false) };
+    renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
+    expect(await screen.findByText("The copy does not match the signed record. Do not rely on it.")).toBeInTheDocument();
+    expect(screen.getByText("The signed record of the decision does not name this copy.")).toBeInTheDocument();
+    expect(screen.queryByText("The copy still has the hash it was frozen under.")).not.toBeInTheDocument();
+  });
+
+  it("says so when an idea is older than the copies", async () => {
+    renderScreen(<OpportunityScreen candidateId="cnd_1" />, api());
+    expect(await screen.findByText("No copy was kept. This was decided before copies were made.")).toBeInTheDocument();
   });
 });

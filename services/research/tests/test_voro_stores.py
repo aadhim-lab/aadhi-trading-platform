@@ -15,6 +15,7 @@ from aadhi_research import cli
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import CandidateStore, IdempotencyMismatch, InMemoryCandidateStore
 from aadhi_sdk import testing
+from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.db import Database, migrate
 from aadhi_sdk.ids import new_id
 
@@ -314,3 +315,62 @@ def test_candidates_of_a_release_without_counts_are_counted_once(tmp_path: Path)
         await store.close()
 
     asyncio.run(check())
+
+
+def contents(*records: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {sha256_hex(record): record for record in records}
+
+
+@pytest.mark.req("V3-06.18")
+async def test_what_a_decision_was_based_on_is_kept_with_the_draft_that_counts(
+    store: CandidateStore,
+) -> None:
+    tenant, other = new_id("tenant"), new_id("tenant")
+    shared = {"trades": ["1.50", "₹", 'a"b']}
+    first, second = {"seen": "1"}, {"seen": "2"}
+    [a, b, both] = [next(iter(contents(record))) for record in (first, second, shared)]
+    await store.begin(tenant, "voro-key-0001", "h", draft(), signal_key="s", frozen=contents(first, shared))  # fmt: skip
+    # A retry and a repeat of the signal keep the first copy; theirs is not stored.
+    await store.begin(tenant, "voro-key-0001", "h", draft(), signal_key="s", frozen=contents(second))  # fmt: skip
+    await store.begin(tenant, "voro-key-0002", "h", draft(), signal_key="s", frozen=contents(second))  # fmt: skip
+    assert await store.frozen(tenant, a) == first
+    assert await store.frozen(tenant, both) == shared
+    assert await store.frozen(tenant, b) is None
+    # Another decision on the same trades, and ten at once.
+    await asyncio.gather(
+        *(
+            store.begin(tenant, f"voro-many-{n:04d}", "h", draft(), frozen=contents(second, shared))
+            for n in range(10)
+        )
+    )
+    assert await store.frozen(tenant, b) == second and await store.frozen(tenant, both) == shared
+    assert await store.frozen(other, a) is None
+
+
+@pytest.mark.req("V3-06.18")
+async def test_the_database_refuses_to_change_or_remove_what_was_frozen(
+    database: testing.TestDatabase,
+) -> None:
+    """Also for the service that wrote it, which owns the table."""
+    tenant = new_id("tenant")
+    kept = contents({"seen": "1"})
+    [name] = kept
+    db = Database(database.service_dsn("research"), service="research")
+    pg = PostgresCandidateStore(db)
+    await pg.begin(tenant, "voro-key-0001", "h", draft(), frozen=kept)
+    for statement in (
+        "UPDATE voro_frozen SET content = '{}'",
+        "DELETE FROM voro_frozen",
+        "TRUNCATE voro_frozen",
+    ):
+        with pytest.raises(psycopg.errors.RaiseException, match="never changed or removed"):
+            async with db.tenant(tenant) as conn:
+                await conn.execute(statement)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        async with db.tenant(tenant) as conn:
+            await conn.execute(
+                "INSERT INTO voro_frozen (tenant_id, content_hash, content) VALUES (%s, %s, '{}')",
+                [tenant, "ab" * 32],
+            )
+    assert await pg.frozen(tenant, name) == {"seen": "1"}
+    await pg.close()
