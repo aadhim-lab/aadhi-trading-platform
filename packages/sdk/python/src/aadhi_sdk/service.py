@@ -187,7 +187,8 @@ def create_service(
             if request.url.path not in exempt and (key is None or not _IDEMPOTENCY_KEY.match(key)):
                 response: Response = _problem(ApiError.idempotency_key_required())
                 response.headers["X-Request-Id"] = rid
-                requests.labels(_audience(request.url.path), "answered").inc()
+                if (audience := _audience(request.url.path)) is not None:
+                    requests.labels(audience, "answered").inc()
                 return response
         try:
             response = await call_next(request)
