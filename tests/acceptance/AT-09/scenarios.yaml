@@ -49,3 +49,8 @@ scenarios:
     proves: "The container images of a release have no known high or critical vulnerability for which a fix is available"
     evidence: automated
     due: beta
+  - id: AT-09.12
+    proves: "The platform stands apart from the existing AADHI platform: an address, a database, a network and keys of its own, and no program in it that calls the other one"
+    evidence: automated
+    due: beta
+    closes: [V3-05.12]
