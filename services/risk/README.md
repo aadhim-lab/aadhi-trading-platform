@@ -37,6 +37,9 @@ Built (WP-12): every contract operation. Decision record:
   exposure; changed only by the operator's command (`python -m aadhi_risk.cli permits`).
 - **Decisions and reservations** (`reservations.py`): `reserve`, `confirm`, `unknown`,
   `release`, all under the account's lock; every decision stored and published.
+  `confirm` is the last look before an order is sent: the same intent, still in time, no
+  halt since, its mandate not withdrawn, ended or outside its hours, and its connector and
+  legal rule in force. Whatever fails gives the reservation back and the order does not go.
 - **Trades placed elsewhere** (`external.py`): imported trades arrive as `import.trade/v1`
   and count in the positions limits are checked on; one that cannot be valued is parked and
   stops new exposure in its account until it is counted.

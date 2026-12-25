@@ -27,7 +27,7 @@ scenarios:
     proves: "Loss limits deny new exposure once reached"
     evidence: automated
     due: beta
-    closes: [V3-06.10]
+    closes: [V3-06.10, V3-11.07]
   - id: AT-06.06
     proves: "The kill switch denies new exposure at once and still allows cancels"
     evidence: automated
@@ -64,7 +64,7 @@ scenarios:
     proves: "A loss limit reached between orders cancels the resting orders that add exposure, leaves the way out open, halts nothing and is published once"
     evidence: automated
     due: beta
-    closes: [V3-06.10]
+    closes: [V3-06.10, V3-11.07]
   - id: AT-06.14
     proves: "An approved mandate and a set of limits are never changed afterwards: more authority takes a new approval, and new limits are a new version"
     evidence: automated
@@ -87,7 +87,7 @@ scenarios:
     proves: "An automated order is refused unless an approved, unexpired mandate covers its instrument, account, strategy, venue, mode, leverage and time, and a bot is refused without a registered and approved strategy version"
     evidence: automated
     due: beta
-    closes: [V3-11.02, V3-06.07]
+    closes: [V3-11.02, V3-06.07, V3-10.01]
   - id: AT-06.19
     proves: "After losing trades in a row, and while a price jumps, bots and people add no exposure, resting orders that would are cancelled, getting out still works, and trading goes on by itself afterwards"
     evidence: automated

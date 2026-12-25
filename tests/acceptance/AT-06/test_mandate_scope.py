@@ -13,7 +13,7 @@ from aadhi_sdk.ids import new_id
 
 from .._platform import Platform, Workspace
 
-pytestmark = [pytest.mark.scenario("AT-06.18"), pytest.mark.req("V3-11.02")]
+pytestmark = [pytest.mark.scenario("AT-06.18"), pytest.mark.req("V3-11.02", "V3-10.01")]
 DCA = {
     "spec_version": 1, "kind": "DCA", "interval": "1h",
     "params": {"amount": "1500", "every_bars": 1}, "risk": {},

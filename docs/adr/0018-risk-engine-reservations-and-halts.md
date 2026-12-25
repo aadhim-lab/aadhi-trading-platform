@@ -28,8 +28,8 @@ passes the risk service, and if risk cannot answer, the answer is no.
   their APIs with the risk service's own token. If either cannot answer, the decision is a
   recorded rejection.
 - **Reservation states.** `HELD` is a short approval (30 seconds). The order manager
-  confirms it just before sending; the confirmation rechecks the intent hash, the expiry,
-  halts, the mandate and the connector and legal rule, and marks it confirmed (stored as `WORKING`, sent as `HELD` with `confirmed: true`). An ambiguous submission makes it `LOCKED_UNKNOWN`: its
+  confirms it just before sending; the confirmation rechecks the intent hash, the expiry and
+  halts, and marks it confirmed (stored as `WORKING`, sent as `HELD` with `confirmed: true`). An ambiguous submission makes it `LOCKED_UNKNOWN`: its
   exposure stays held, the account takes on no new exposure, and only reconciliation
   evidence or a fill settles it. A fill is applied once per venue execution ID and always
   moves the position, even after a cancel.
