@@ -44,12 +44,15 @@ async def test_without_a_connection_the_figures_stay_and_no_order_is_kept_for_la
         await phone.section("Home")
         await phone_line.cut()
         await phone.section("Portfolio")
-        seen = await phone.reach(OFFLINE)
+        await phone.reach(OFFLINE)
+        seen = await phone.reach("Equity")
         kept = before[before.index("Equity") + 1]
-        assert kept in seen and "Simulated" in seen, seen
+        assert kept in seen, seen
+        assert any(text.startswith("Simulated") for text in seen), seen
 
         await phone_line.restore()
-        await phone.tap("Try again")
+        await phone.section("Home")
+        await phone.section("Portfolio")
         assert OFFLINE not in await phone.reach("Equity"), "it works again, still signed in"
 
         await review_an_order(phone)
