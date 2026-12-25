@@ -28,9 +28,28 @@ wait_for() {
     sleep 2
   done
   adb logcat -d >"$out/log.txt"
+  network >"$out/network.txt"
   echo "\"$1\" did not appear. On the screen:" >&2
   grep -oE '(text|content-desc)="[^"]+"' "$out/screen.xml" >&2 || true
+  echo "The emulator's network:" >&2
+  cut -c1-400 "$out/network.txt" >&2
   exit 1
+}
+
+# The emulator's networks. One that Android has tried and found working says VALIDATED.
+network() { adb shell dumpsys connectivity 2>/dev/null | grep -F "NetworkAgentInfo{" || true; }
+
+# An emulator can finish starting before its network works. When this gives up, the sign-in is
+# still tried, and its result decides.
+wait_for_network() {
+  for _ in $(seq 1 30); do
+    if network | grep -F "&VALIDATED" >/dev/null; then
+      echo "The emulator's network works."
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Android has not found the emulator's network working after a minute." >&2
 }
 
 # Types into the first (1) or second (2) field on the screen.
@@ -60,6 +79,7 @@ echo "The release build shows the sign-in screen."
 
 # Nobody has this address, so the server must refuse. Its answer shows that the app reaches the
 # real server, over HTTPS, and reads what it says.
+wait_for_network
 type_into 1 "start-check@example.com"
 type_into 2 "nobody-has-this-password"
 adb shell input keyevent KEYCODE_ENTER

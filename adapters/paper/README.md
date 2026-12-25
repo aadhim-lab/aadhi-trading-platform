@@ -15,6 +15,8 @@ memory, with no network client:
 - a market order walks worse prices (`impact_bps` per slice) and then runs out of depth;
 - limit, stop and stop-limit orders rest and fill as quotes move (`advance()`);
 - DAY, GTC, IOC and FOK are honoured; a stale or missing quote fills nothing;
+- a DAY order ends at the close of its session (`aadhi_sdk.calendars`), at midnight UTC in a
+  market that never closes; while its calendar cannot be read it waits and does not trade;
 - explicit charges follow the schedule `paper-v1` (`estimate_fees`);
 - the same orders and quotes give the same fills and execution IDs.
 

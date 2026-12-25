@@ -25,9 +25,8 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
 
 from aadhi_contracts import models
+from aadhi_sdk.calendars import get_calendar
 from aadhi_sdk.canonical import sha256_hex
-
-from aadhi_data.calendars import get_calendar
 
 __all__ = ["ShareChanges", "share_changes"]
 
