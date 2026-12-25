@@ -11,11 +11,11 @@ from typing import TYPE_CHECKING, Any
 
 from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
+from aadhi_sdk.calendars import get_calendar
 from aadhi_sdk.errors import ApiError
 from prometheus_client import CollectorRegistry
 
 from aadhi_data.adjustment import ShareChanges, share_changes
-from aadhi_data.calendars import get_calendar
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.connectors import CapabilityTable
 from aadhi_data.entitlements import visible_sources

@@ -136,11 +136,86 @@ def test_time_in_force(venue: PaperVenue) -> None:
     assert fok.state.value == "REJECTED" and not fok.fills
     fok_ok = run(venue.submit(order("client-fok2", type="LIMIT", limit_price="100.00", quantity="40", time_in_force="FOK")))  # fmt: skip
     assert fok_ok.state.value == "FILLED"
-    day = run(venue.submit(order("client-day1", type="LIMIT", limit_price="90.00")))
-    gtc = run(venue.submit(order("client-gtc1", type="LIMIT", limit_price="90.00", time_in_force="GTC")))  # fmt: skip
-    assert [o.intent.client_order_id for o in venue.end_of_day()] == ["client-day1"]
-    assert run(venue.query(ACCOUNT, day.intent.client_order_id)).state.value == "EXPIRED"
-    assert run(venue.query(ACCOUNT, gtc.intent.client_order_id)).state.value == "WORKING"
+
+
+class Exchange:
+    """A venue on a clock a test moves, for one instrument on the calendar it names."""
+
+    def __init__(self, market: Market, calendar: str | None, placed: datetime) -> None:
+        self.market, self.calendar, self.now, self.asked, self.down = market, calendar, placed, 0, False  # fmt: skip
+        self.venue = PaperVenue(market, calendar_of=self.calendar_of, clock=lambda: self.now)
+
+    async def calendar_of(self, tenant_id: str, instrument_id: str) -> str | None:
+        assert (tenant_id, instrument_id) == (TENANT, INSTRUMENT)
+        self.asked += 1
+        if self.down:
+            raise TimeoutError("no answer")
+        return self.calendar
+
+    def rest(self, client_order_id: str, tif: str = "DAY", quantity: str = "10", price: str = "90.00") -> None:  # fmt: skip
+        placed = order(client_order_id, type="LIMIT", limit_price=price, quantity=quantity, time_in_force=tif, decision_time=self.now, expires_at=self.now + timedelta(minutes=1))  # fmt: skip
+        run(self.venue.submit(placed))
+
+    def pass_at(self, now: datetime) -> dict[str, str]:
+        """What one pass at ``now`` changed, by client order ID."""
+        self.now = now
+        return {o.intent.client_order_id: o.state.value for o in run(self.venue.advance())}
+
+
+@pytest.mark.req("V3-10.02")
+@pytest.mark.parametrize(
+    ("calendar", "placed", "ends"),
+    [
+        ("XSIM", datetime(2026, 12, 22, 5, 0, tzinfo=UTC), datetime(2026, 12, 22, 10, 0, tzinfo=UTC)),
+        # Placed after the close on a Friday: good for Monday's session.
+        ("XSIM", datetime(2026, 12, 18, 10, 0, tzinfo=UTC), datetime(2026, 12, 21, 10, 0, tzinfo=UTC)),
+        # A market that never closes ends its day at midnight UTC.
+        ("24x7", datetime(2026, 12, 20, 23, 0, tzinfo=UTC), datetime(2026, 12, 21, tzinfo=UTC)),
+        (None, datetime(2026, 12, 20, 23, 0, tzinfo=UTC), datetime(2026, 12, 21, tzinfo=UTC)),
+    ],
+)  # fmt: skip
+def test_a_day_order_ends_with_its_trading_day(
+    market: Market, calendar: str | None, placed: datetime, ends: datetime
+) -> None:
+    exchange = Exchange(market, calendar, placed)
+    exchange.rest("client-day1")
+    exchange.rest("client-part", price="100.00", quantity="50")  # 40 of it trade at once
+    exchange.rest("client-gtc1", "GTC")
+    market.set("99.95", "100.05")
+    assert exchange.pass_at(ends - timedelta(seconds=1)) == {}
+    market.set("80.00", "80.05")  # the price every order waited for, a moment too late
+    assert exchange.pass_at(ends) == {
+        "client-day1": "EXPIRED", "client-part": "EXPIRED", "client-gtc1": "FILLED",
+    }  # fmt: skip
+    part = run(exchange.venue.query(ACCOUNT, "client-part"))
+    assert part.filled_quantity == 40
+    assert exchange.pass_at(ends + timedelta(days=1)) == {}
+    assert exchange.asked == 2  # once for each DAY order
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_day_order_waits_while_nobody_can_say_when_its_day_ends(market: Market) -> None:
+    placed = datetime(2026, 12, 22, 5, 0, tzinfo=UTC)
+    exchange = Exchange(market, "XSIM", placed)
+    exchange.rest("client-day1")
+    market.set("80.00", "80.05")
+    exchange.down = True
+    assert exchange.pass_at(placed + timedelta(minutes=1)) == {}
+    exchange.down = False
+    exchange.calendar = "XNOW"  # a calendar nobody knows is no answer either
+    assert exchange.pass_at(placed + timedelta(minutes=2)) == {}
+    exchange.calendar = "XSIM"
+    assert exchange.pass_at(placed + timedelta(minutes=3)) == {"client-day1": "FILLED"}
+
+
+@pytest.mark.req("V3-10.02", "V3-10.05")
+def test_a_day_order_that_comes_back_after_a_restart_ends_when_it_would_have(market: Market) -> None:  # fmt: skip
+    before = Exchange(market, "XSIM", datetime(2026, 12, 22, 5, 0, tzinfo=UTC))
+    before.rest("client-day1")
+    after = Exchange(market, "XSIM", datetime(2026, 12, 23, 5, 0, tzinfo=UTC))
+    after.venue.restore([run(before.venue.query(ACCOUNT, "client-day1"))])
+    market.set("80.00", "80.05")
+    assert after.pass_at(after.now) == {"client-day1": "EXPIRED"}
 
 
 @pytest.mark.req("V3-10.02")

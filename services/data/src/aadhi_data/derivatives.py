@@ -30,9 +30,9 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Final
 
 from aadhi_contracts import models
+from aadhi_sdk.calendars import get_calendar
 from aadhi_sdk.ids import derived_id
 
-from aadhi_data.calendars import get_calendar
 from aadhi_data.instruments import InstrumentMaster
 from aadhi_data.synthetic.model import ANCHOR, SyntheticMarket
 

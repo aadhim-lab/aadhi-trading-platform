@@ -41,3 +41,8 @@ scenarios:
     evidence: external
     due: later
     needs: "A broker sandbox"
+  - id: AT-05.09
+    proves: "An order for the day ends when its trading day ends, on every kind of market: it never trades later, and what risk held for it is given back"
+    evidence: automated
+    due: beta
+    closes: [V3-10.02]

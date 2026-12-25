@@ -5,6 +5,9 @@ A calendar is a time zone, one weekly session and a set of holidays. ``24x7`` ne
 holidays by definition, so the synthetic history never changes when a holiday list does.
 ``XNSE`` and ``XBOM`` carry the same hours for reference instruments; their holiday lists
 are loaded with the licensed reference data and are empty until then.
+
+One place for every service that must agree on when a trading day begins and ends: the data
+service (sessions, candles, settlement days) and the simulated venue (when a DAY order ends).
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from zoneinfo import ZoneInfo
 __all__ = ["CALENDARS", "Session", "TradingCalendar", "get_calendar"]
 
 _DAY = timedelta(days=1)
+_LONGEST_CLOSURE_DAYS = 31
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +77,17 @@ class TradingCalendar:
 
     def is_open(self, moment: datetime) -> bool:
         return self.session_at(moment) is not None
+
+    def day_ends(self, moment: datetime) -> datetime:
+        """When an order for the day, placed at ``moment``, ends: at the close of the session
+        that is open then, or of the next one when the venue is closed."""
+        day = self.local_date(moment)
+        for _ in range(_LONGEST_CLOSURE_DAYS):
+            session = self.session(day)
+            if session is not None and moment < session.close:
+                return session.close
+            day += _DAY
+        raise ValueError(f"{self.calendar_id} has no session after {moment.isoformat()}")
 
     def last_session_closed_by(self, moment: datetime, *, not_before: date) -> Session | None:
         """The most recent session that had fully closed at ``moment``."""
