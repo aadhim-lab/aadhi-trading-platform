@@ -7,6 +7,7 @@ import '../brand/app_theme.dart';
 import '../orders/order_flow.dart';
 import '../risk/authority.dart';
 import '../session/session_controller.dart';
+import '../strategies/guided_autopilot.dart';
 import '../strategies/guided_start.dart';
 import '../strategies/spec.dart';
 import '../strings.dart';
@@ -16,16 +17,21 @@ import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
 import 'emergency_stop.dart';
 import 'evidence_card.dart';
+import 'guided_autopilot.dart';
 import 'risk.dart';
 
 /// From two answers to a bot, for somebody who has never made one. The server sets the
 /// limits, tests its strategies and names at most one; the person sees every result and
-/// confirms once. Closes with the started bot.
+/// confirms once. After that the plan runs by itself, or one bot of the person's own choice
+/// does: then this closes with the started bot.
 class GuidedStartScreen extends StatefulWidget {
-  const GuidedStartScreen({super.key, required this.session, required this.account});
+  const GuidedStartScreen({super.key, required this.session, required this.account, this.guidedStartId});
 
   final SessionController session;
   final api.Account account;
+
+  /// A guided start made before, to open instead of the questions.
+  final String? guidedStartId;
 
   @override
   State<GuidedStartScreen> createState() => _GuidedStartScreenState();
@@ -43,15 +49,30 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
   api.GuidedStartPlan? _plan;
   Loader<api.GuidedStartPlan>? _progress;
 
+  /// A plan made before is being read and nothing of it is known yet.
+  late bool _opening = widget.guidedStartId != null;
+
   /// How far each confirmed candidate of this plan has come. Kept here, so that leaving the
   /// confirmation and coming back does not ask for a second permission or make a second bot.
   final _steps = <String, GuidedStartSteps>{};
+
+  /// The same for the plan running by itself.
+  AutopilotSteps? _autopilot;
+  bool _settingUp = false;
+
+  /// The person asked for one bot of their own choice instead of the autopilot.
+  bool _oneBot = false;
   ForegroundTimer? _timer;
+  Duration? _pace;
 
   @override
   void initState() {
     super.initState();
     _policy.load();
+    if (widget.guidedStartId != null) {
+      _follow(widget.guidedStartId!);
+      _progress!.load();
+    }
   }
 
   @override
@@ -69,11 +90,12 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
       steps.dispose();
     }
     _steps.clear();
+    _autopilot?.dispose();
+    _autopilot = null;
   }
 
   void _stopFollowing() {
-    _timer?.dispose();
-    _timer = null;
+    _setPace(null);
     _progress?.dispose();
     _progress = null;
   }
@@ -92,29 +114,75 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
       ),
     );
     if (!mounted || plan == null) return;
-    setState(() => _plan = plan);
-    if (_testing(plan)) _follow(plan.guidedStartId);
+    _follow(plan.guidedStartId);
+    _take(plan);
+    // The offer that follows depends on them, and somebody may have changed them meanwhile.
+    _policy.load();
   }
+
+  /// The tests take under a minute. The autopilot decides once a day; it is asked often enough
+  /// to show that soon.
+  static Duration? _paceOf(api.GuidedStartPlan plan) => _testing(plan)
+      ? const Duration(milliseconds: 1500)
+      : plan.autopilot?.status == api.GuidedAutopilotStatusEnum.ON
+      ? const Duration(minutes: 1)
+      : null;
 
   void _follow(String id) {
     final progress = _progress = Loader(widget.session, () => widget.session.backend.guidedStartPlan(id));
     progress.addListener(() {
       if (progress.loading) return;
-      setState(() => _plan = progress.value?.$1 ?? _plan);
-      if (!_testing(_plan)) {
-        _timer?.dispose();
-        _timer = null;
-      }
+      // After a failure the loader still holds its last answer, which may be older than the plan
+      // a step has returned since.
+      progress.failure == null && progress.value != null ? _take(progress.value!.$1) : setState(() {});
     });
-    _timer = ForegroundTimer(const Duration(milliseconds: 1500), () {
-      if (!progress.loading) progress.load();
+  }
+
+  void _take(api.GuidedStartPlan plan) {
+    setState(() {
+      _plan = plan;
+      _opening = false;
     });
+    _setPace(_paceOf(plan));
+  }
+
+  void _setPace(Duration? pace) {
+    if (pace == _pace) return;
+    _pace = pace;
+    _timer?.dispose();
+    _timer = pace == null
+        ? null
+        : ForegroundTimer(pace, () {
+            // Between two steps of the setup the answer would already be old.
+            if (!_progress!.loading && !_settingUp) _progress!.load();
+          });
   }
 
   void _again() {
     _stopFollowing();
     _forgetSteps();
-    setState(() => _plan = null);
+    setState(() {
+      _plan = null;
+      _opening = false;
+      _oneBot = false;
+    });
+  }
+
+  Future<void> _setUp({required bool allowPractice}) async {
+    final steps = _autopilot ??= AutopilotSteps(widget.session, account: widget.account, plan: _plan!);
+    setState(() => _settingUp = true);
+    final on = await steps.run(allowPractice: allowPractice);
+    if (!mounted) return;
+    setState(() => _settingUp = false);
+    // Without an answer the autopilot may be on all the same, so the plan is read in every case.
+    on == null ? _progress!.load() : _changed(on);
+  }
+
+  /// A step returned the plan as it is now. An answer still on its way is older, so it is asked
+  /// for again.
+  void _changed(api.GuidedStartPlan plan) {
+    _take(plan);
+    _progress!.load();
   }
 
   Future<void> _openRisk() async {
@@ -158,33 +226,45 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text(Strings.guidedStart),
-      actions: [EmergencyStopAction(session: widget.session)],
-      bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
-    ),
-    body: SafeArea(
-      child: SingleChildScrollView(
-        // The answer is read from its top, not from where the button was.
-        key: ValueKey(_plan == null),
-        padding: const EdgeInsets.all(16),
-        child: ListenableBuilder(
-          listenable: Listenable.merge([_submission, _policy, _amount]),
-          builder: (context, _) {
-            final plan = _plan;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(widget.account.name, style: Theme.of(context).textTheme.titleLarge),
-                if (plan == null) ..._questions(context) else ..._answer(context, plan),
-              ],
-            );
-          },
+  Widget build(BuildContext context) => PopScope(
+    // Leaving between two steps would hide which of them were done.
+    canPop: !_settingUp,
+    child: Scaffold(
+      appBar: AppBar(
+        title: const Text(Strings.guidedStart),
+        actions: [EmergencyStopAction(session: widget.session)],
+        bottom: const PreferredSize(preferredSize: Size.fromHeight(28), child: SimulatedBanner()),
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          // The answer is read from its top, not from where the button was. So is the autopilot
+          // once it is on.
+          key: ValueKey((_plan == null, _plan?.autopilot == null)),
+          padding: const EdgeInsets.all(16),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([_submission, _policy, _amount]),
+            builder: (context, _) {
+              final plan = _plan;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(widget.account.name, style: Theme.of(context).textTheme.titleLarge),
+                  if (plan != null) ..._answer(context, plan) else if (_opening) _reading() else ..._questions(context),
+                ],
+              );
+            },
+          ),
         ),
       ),
     ),
   );
+
+  Widget _reading() {
+    final failure = _progress?.failure;
+    return failure == null
+        ? const LinearProgressIndicator(minHeight: 2)
+        : FailureView(failure: failure, onRetry: _progress!.load);
+  }
 
   List<Widget> _questions(BuildContext context) {
     const gap = SizedBox(height: 16);
@@ -201,7 +281,7 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
         FilledButton(onPressed: _openRisk, child: const Text(Strings.guidedToRisk)),
       ],
       if (policy?.$1 != null)
-        _Part(
+        PartCard(
           title: Strings.guidedQuestions,
           children: [
             TextField(
@@ -257,9 +337,28 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
         : null;
     final practice = done && suggested == null ? named(plan.practiceCandidateId) : null;
     final failure = _progress?.failure;
+    final pilot = plan.autopilot;
+    // One confirmation at a time: running by itself comes first, one bot of the person's own
+    // choice on request. In an organisation a second person approves each version, so there the
+    // plan ends at that person.
+    final offered =
+        pilot == null && done && !_oneBot && (widget.session.me?.decidesAlone ?? false) && mayBeNamed(plan).isNotEmpty;
+    final ownChoice = pilot == null && !offered;
     return [
+      if (pilot != null)
+        AutopilotStatus(
+          session: widget.session,
+          account: widget.account,
+          plan: plan,
+          pilot: pilot,
+          onFinish: () => _setUp(allowPractice: pilot.allowPractice),
+          onChanged: _changed,
+          running: _settingUp,
+          failure: _autopilot?.failure,
+          stale: failure,
+        ),
       _LimitsCard(plan.limits),
-      _Part(
+      PartCard(
         title: Strings.guidedDecision,
         simulated: true,
         children: [
@@ -296,7 +395,7 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
           ],
           const SizedBox(height: 8),
           for (final note in plan.notes) BulletLine(note),
-          if (suggested != null) ...[
+          if (ownChoice && suggested != null) ...[
             const SizedBox(height: 16),
             Text(
               Strings.guidedOn(suggested.title, suggested.symbol),
@@ -311,15 +410,34 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
           ],
         ],
       ),
-      _Part(
+      PartCard(
         title: Strings.guidedTried(plan.candidatesTried),
         simulated: true,
         children: [
           for (final candidate in plan.candidates) _CandidateTile(candidate, suggested: candidate == suggested),
         ],
       ),
-      if (practice != null)
-        _Part(
+      if (offered) ...[
+        AutopilotConsent(
+          session: widget.session,
+          plan: plan,
+          policy: _policy,
+          onOpenRisk: _openRisk,
+          onConfirm: _setUp,
+          running: _settingUp,
+          failure: _autopilot?.failure,
+        ),
+        if (suggested != null || practice != null) ...[
+          const SizedBox(height: 16),
+          OutlinedButton(
+            onPressed: _settingUp ? null : () => setState(() => _oneBot = true),
+            child: const Text(Strings.autopilotOneBot),
+          ),
+          const Text(Strings.autopilotOneBotDetail, textAlign: TextAlign.center),
+        ],
+      ],
+      if (ownChoice && practice != null)
+        PartCard(
           title: Strings.guidedPractice,
           simulated: true,
           children: [
@@ -332,15 +450,15 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
           ],
         ),
       const SizedBox(height: 16),
-      TextButton(onPressed: _again, child: const Text(Strings.guidedAgain)),
+      TextButton(onPressed: _settingUp ? null : _again, child: const Text(Strings.guidedAgain)),
       const Text(Strings.guidedAgainDetail, textAlign: TextAlign.center),
     ];
   }
 }
 
-/// A titled part of the page.
-class _Part extends StatelessWidget {
-  const _Part({required this.title, required this.children, this.simulated = false});
+/// A titled part of a guided start.
+class PartCard extends StatelessWidget {
+  const PartCard({super.key, required this.title, required this.children, this.simulated = false});
 
   final String title;
   final List<Widget> children;
@@ -375,7 +493,7 @@ class _LimitsCard extends StatelessWidget {
   final api.GuidedStartLimits limits;
 
   @override
-  Widget build(BuildContext context) => _Part(
+  Widget build(BuildContext context) => PartCard(
     title: Strings.guidedLimits,
     simulated: true,
     children: [
