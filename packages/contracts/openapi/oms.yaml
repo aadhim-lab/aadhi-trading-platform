@@ -313,6 +313,7 @@ components:
         mandate_id: { $ref: '#/components/schemas/Id' }
         instrument_ids: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Id' } }
         schedule: { $ref: '#/components/schemas/BotSchedule' }
+        guided_start_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: 'Makes the bot one of a guided start''s autopilot. It then buys only while the autopilot names its strategy version and no other bot of the plan holds anything; it always may sell what it holds.' }
         parameters: { type: object, additionalProperties: true, description: 'Bounded parameters allowed by the strategy version. `capital` (a Money object) is required: the most the bot may have invested, and what its own profit and loss is measured on. `tunable` may choose, for a tunable path of the version, one of the values the version lists.' }
     BotActivity:
       type: object
@@ -352,6 +353,8 @@ components:
         parameters: { type: object, additionalProperties: true }
         state: { $ref: '#/components/schemas/BotState' }
         state_reason: { type: string, nullable: true }
+        guided_start_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The guided start whose autopilot decides when this bot may buy. }
+        stand_by_reason: { type: string, nullable: true, description: 'Why a running bot of an autopilot may not buy now, in plain words. It may still sell. Null when it may buy, and for every other bot.' }
         last_heartbeat_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         last_decision_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         open_orders: { type: integer }

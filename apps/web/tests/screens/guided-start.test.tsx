@@ -141,6 +141,11 @@ function world(kept: Schemas["GuidedStartPlan"], role: Schemas["Role"] = "RETAIL
   return api;
 }
 
+/** The person sets up one bot of their own choice in place of the autopilot. */
+async function oneBot(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Set up one bot myself instead" }));
+}
+
 describe("guided start (V3-08.10, V3-25.01)", () => {
   it("asks two things only and sends them as decimal strings", async () => {
     const user = userEvent.setup();
@@ -183,6 +188,7 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
   it("runs the one that fell least as practice only when the person asks, and names the bot Practice", async () => {
     const user = userEvent.setup();
     const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan()));
+    await oneBot(user);
     await user.click(await screen.findByRole("button", { name: "Set up a practice run" }));
     expect(await screen.findByText(/These rules did not pass their test, so the system does not suggest them/)).toBeInTheDocument();
     expect(await screen.findByText("Evidence Card")).toBeInTheDocument();
@@ -195,16 +201,13 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     expect(api.requests.find((item) => item.path.endsWith("/decision"))!.body).toMatchObject({ decision: "APPROVE", note: "Practice run: these rules did not pass the research gate." });
   });
 
-  it.each([
-    ["the rules in words", "/v1/strategy-versions/stv_g1"],
-    ["the evidence", "/v1/strategies/stg_g1"],
-    ["the risk limits", `/v1/risk/policies/${IDS.paper}`],
-  ])("offers no confirmation until %s have loaded, and loads them again when asked", async (what, path) => {
+  it("offers no confirmation of one bot until the evidence has loaded, and loads it again when asked", async () => {
     const user = userEvent.setup();
     const api = world(suggestedPlan());
-    api.failNext("GET", path, { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    api.failNext("GET", "/v1/strategies/stg_g1", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
     renderScreen(<GuidedStartScreen planId="gst_1" />, api);
-    expect(await screen.findByText(`Could not load ${what}`)).toBeInTheDocument();
+    await oneBot(user);
+    expect(await screen.findByText("Could not load the evidence")).toBeInTheDocument();
     expect(screen.getByText(/The bot cannot be started until this has loaded/)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start the bot" })).not.toBeInTheDocument();
@@ -215,10 +218,30 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     expect(api.requests.filter((item) => item.method !== "GET")).toHaveLength(0);
   });
 
+  it.each([
+    ["the rules in words", "/v1/strategy-versions/stv_g1"],
+    ["the risk limits", `/v1/risk/policies/${IDS.paper}`],
+  ])("offers no confirmation at all until %s have loaded, and loads them again when asked", async (what, path) => {
+    const user = userEvent.setup();
+    const api = world(suggestedPlan());
+    api.failNext("GET", path, { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    expect(await screen.findByText(`Could not load ${what}`)).toBeInTheDocument();
+    expect(screen.getByText(/It cannot be started until this has loaded/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn on the autopilot" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Turn on the autopilot" })).toBeDisabled();
+    await oneBot(user);
+    expect(await screen.findByRole("button", { name: "Start the bot" })).toBeDisabled();
+    expect(api.requests.filter((item) => item.method !== "GET")).toHaveLength(0);
+  });
+
   it("starts the suggested bot after one confirmation, through the person's own approval and limits", async () => {
     const user = userEvent.setup();
     const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(suggestedPlan()));
     expect(await screen.findByText("One strategy suggested")).toBeInTheDocument();
+    await oneBot(user);
     expect(screen.queryByText("Practice run")).not.toBeInTheDocument();
     expect(await within(await screen.findByRole("region", { name: "The rules in words" })).findByText(/buys when the fast average crosses above the slow one/)).toBeInTheDocument();
     expect(screen.getByText(/as your own review, not an independent one/)).toBeInTheDocument();
@@ -243,6 +266,7 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     const api = world(suggestedPlan());
     api.failNext("POST", "/v1/bots", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
     renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await oneBot(user);
     await user.click(await screen.findByLabelText(/I have read the rules and the evidence/));
     await user.click(screen.getByRole("button", { name: "Start the bot" }));
     expect(await screen.findByText(/Steps already done are kept/)).toBeInTheDocument();
@@ -257,6 +281,7 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     const user = userEvent.setup();
     const api = world(suggestedPlan());
     renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await oneBot(user);
     await user.click(await screen.findByLabelText(/I have read the rules and the evidence/));
     api.failNext("POST", "/v1/bots", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
     api.failNext("GET", "/v1/strategies/stg_g1", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
@@ -276,6 +301,7 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     const user = userEvent.setup();
     const api = world(suggestedPlan());
     renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await oneBot(user);
     await user.click(await screen.findByLabelText(/I have read the rules and the evidence/));
     api.state.bots = [];
     const original = api.handle.bind(api);
@@ -290,9 +316,13 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     const api = world(suggestedPlan());
     api.state.policies = {};
     renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    expect(await screen.findByText(/so every order would be refused/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByLabelText(/I approve these rules as my own review/));
+    expect(screen.getByRole("button", { name: "Turn on the autopilot" })).toBeDisabled();
+    await oneBot(userEvent.setup());
     expect(await screen.findByText(/No risk limits are set for this account/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Set limits on the Risk screen" })).toHaveAttribute("href", "/risk");
-    await userEvent.setup().click(screen.getByLabelText(/I have read the rules and the evidence/));
+    await userEvent.setup().click(await screen.findByLabelText(/I have read the rules and the evidence/));
     expect(screen.getByRole("button", { name: "Start the bot" })).toBeDisabled();
     expect(api.requests.filter((item) => item.method !== "GET")).toHaveLength(0);
   });
@@ -302,6 +332,7 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     expect(await screen.findByText("Waiting for a second person")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the strategy and its approval" })).toHaveAttribute("href", "/strategies/stg_g1");
     expect(screen.queryByRole("button", { name: /Start the/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn on the autopilot" })).not.toBeInTheDocument();
     expect(api.requests.filter((item) => item.method === "POST")).toHaveLength(0);
   });
 
@@ -311,6 +342,7 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     const first = renderScreen(<GuidedStartScreen planId="gst_1" />, world(running));
     expect(await screen.findByText(/1 of 2 done/)).toBeInTheDocument();
     expect(screen.queryByText("Practice run")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn on the autopilot" })).not.toBeInTheDocument();
     first.unmount();
     renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan({ status: "FAILED", outcome: null, practice_candidate_id: null, plain_reason: "The tests were cut off before they finished. Start the guided start again." })));
     expect(await screen.findByText(/The tests were cut off/)).toBeInTheDocument();
@@ -330,5 +362,140 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
 
   it("is counted as a screen by its name only", () => {
     expect(screenOf("/start")).toBe("STRATEGIES");
+  });
+});
+
+describe("autopilot of a guided start (V3-01.10, V3-09.25)", () => {
+  const agree = /I approve these rules as my own review/;
+  const posts = (api: FakeApi) => api.requests.filter((item) => item.method === "POST");
+
+  async function confirm(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByLabelText(agree));
+    await user.click(screen.getByRole("button", { name: "Turn on the autopilot" }));
+  }
+
+  it("runs by itself after one confirmation: every version approved, one permission, one bot for each strategy", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(suggestedPlan()));
+    const on = await screen.findByRole("button", { name: "Turn on the autopilot" });
+    expect(on).toBeDisabled();
+    const rules = within(screen.getByRole("list", { name: "Rules you approve", hidden: true })).getAllByRole("listitem", { hidden: true });
+    expect(rules).toHaveLength(2);
+    for (const rule of rules) expect(rule).toHaveTextContent(/buys when the fast average crosses above the slow one/);
+    await confirm(user);
+    await waitFor(() => expect(api.state.bots.filter((bot) => bot.state === "RUNNING")).toHaveLength(2));
+    const steps = posts(api).map((item) => item.path.replace(/(mdt|bot)_[^/]+/, "$1"));
+    expect(steps).toEqual([
+      "/v1/strategy-versions/stv_g1/decision", "/v1/strategy-versions/stv_g2/decision", "/v1/mandates", "/v1/mandates/mdt/approve",
+      "/v1/guided-start/plans/gst_1/autopilot", "/v1/bots", "/v1/bots/bot/start", "/v1/bots", "/v1/bots/bot/start",
+    ]);
+    expect(new Set(posts(api).map((item) => item.headers.get("idempotency-key"))).size).toBe(steps.length);
+    expect(posts(api).find((item) => item.path.endsWith("/autopilot"))!.body).toEqual({ allow_practice: false });
+    expect(api.state.mandates).toHaveLength(1);
+    expect(api.state.mandates[0]).toMatchObject({
+      status: "APPROVED",
+      terms: { mode: "PAPER", max_capital: inr("10000"), max_loss: inr("500.00"), strategy_version_ids: ["stv_g1", "stv_g2"], instrument_ids: [IDS.instrument] },
+    });
+    for (const bot of api.state.bots) expect(bot).toMatchObject({ guided_start_id: "gst_1", mandate_id: api.state.mandates[0]!.mandate_id, parameters: { capital: inr("9523.80") } });
+    // What was approved is recorded as what it is: the second did not pass its test.
+    expect(api.state.strategies.map((item) => item.versions[0]!.review?.note)).toEqual(["Approved in the guided start.", expect.stringMatching(/only while they pass their test/)]);
+    expect(await screen.findByText("It passes its test and may trade.", { selector: "[role=status] p" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Autopilot: Trend following on BTCINR" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Finish the setup" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Set up one bot/ })).not.toBeInTheDocument();
+  });
+
+  it("waits in cash when nothing passes, unless the person allows practice, which every bot then says", async () => {
+    const user = userEvent.setup();
+    const first = renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan()));
+    await confirm(user);
+    expect(await screen.findByText("Waiting in cash")).toBeInTheDocument();
+    expect(screen.queryByText("Practice")).not.toBeInTheDocument();
+    first.unmount();
+
+    const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan()));
+    await user.click(await screen.findByLabelText("Also trade while no strategy passes, as practice"));
+    await confirm(user);
+    expect(await screen.findByText("Practice")).toBeInTheDocument();
+    expect(posts(api).find((item) => item.path.endsWith("/autopilot"))!.body).toEqual({ allow_practice: true });
+    await waitFor(() => expect(api.state.bots).toHaveLength(2));
+    for (const bot of api.state.bots) expect(bot.name).toMatch(/^Autopilot, practice allowed: /);
+  });
+
+  it("finishes a setup that was cut off, also on a new visit, and never starts a bot that was stopped", async () => {
+    const user = userEvent.setup();
+    const api = world(suggestedPlan());
+    const original = api.handle.bind(api);
+    let bots = 0;
+    api.handle = async (request) =>
+      request.method === "POST" && request.url.endsWith("/v1/bots") && ++bots === 2
+        ? new Response(JSON.stringify({ type: "about:blank", title: "Unavailable", status: 503, code: "DEPENDENCY_UNAVAILABLE" }), { status: 503, headers: { "content-type": "application/problem+json" } })
+        : original(request);
+    const first = renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await confirm(user);
+    expect(await screen.findByRole("button", { name: "Finish the setup" })).toBeInTheDocument();
+    expect(await screen.findByText(/Steps already done are kept/)).toBeInTheDocument();
+    expect(api.state.bots).toHaveLength(1);
+    first.unmount();
+
+    const stopped = api.state.bots[0]!;
+    stopped.state = "STOPPED";
+    stopped.state_reason = "Stopped by a person.";
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await user.click(await screen.findByRole("button", { name: "Finish the setup" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Finish the setup" })).not.toBeInTheDocument());
+    expect(api.state.bots).toHaveLength(2);
+    expect(stopped.state).toBe("STOPPED");
+    expect(api.state.bots.find((bot) => bot !== stopped)!.state).toBe("RUNNING");
+    expect(api.state.mandates).toHaveLength(1);
+    expect(new Set(api.state.bots.map((bot) => bot.mandate_id)).size).toBe(1);
+  });
+
+  it("withdraws the permission again when no bot could be made", async () => {
+    const user = userEvent.setup();
+    const api = world(suggestedPlan());
+    api.failNext("POST", "/v1/guided-start/plans/gst_1/autopilot", { status: 409, code: "CONFLICT" });
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await confirm(user);
+    await waitFor(() => expect(api.state.mandates[0]?.status).toBe("REVOKED"));
+    expect(api.state.bots).toHaveLength(0);
+    await user.click(await screen.findByRole("button", { name: "Turn on the autopilot" }));
+    await waitFor(() => expect(api.state.bots.filter((bot) => bot.state === "RUNNING")).toHaveLength(2));
+    expect(api.state.mandates.filter((item) => item.status === "APPROVED")).toHaveLength(1);
+  });
+
+  it("shows what it decided by itself and why, an uncompleted check, and turns off for good on request", async () => {
+    const user = userEvent.setup();
+    const kept = suggestedPlan();
+    const [trend, breakout] = kept.candidates;
+    kept.autopilot = {
+      status: "ON", allow_practice: false, selected_candidate_id: null, practice: false,
+      plain: "No strategy passes its test now, so nothing is bought.",
+      turned_on_at: T0, ends_at: "2027-01-23T09:15:00Z", valid_until: "2026-12-29T09:15:00Z",
+      last_checked_at: "2026-12-26T09:15:00Z", last_tried_at: "2026-12-27T09:15:00Z", checks_made: 2,
+      results: [
+        { candidate_id: trend!.candidate_id, suitable: false, plain: "After costs it did not beat cash.", worst_fall_pct: "12.5", tested_to: "2026-12-26T00:00:00Z", simulated: true },
+        { candidate_id: breakout!.candidate_id, suitable: null, plain: "The test could not be repeated: no prices.", simulated: true },
+      ],
+      changes: [
+        { at: "2026-12-26T09:15:00Z", candidate_id: null, practice: false, plain: "The trend rules no longer pass.", simulated: true },
+        { at: T0, candidate_id: trend!.candidate_id, practice: false, plain: "The trend rules may trade.", simulated: true },
+      ],
+      simulated: true,
+    };
+    const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(kept));
+    expect(await screen.findByText("Waiting in cash")).toBeInTheDocument();
+    const check = screen.getByRole("region", { name: "The last daily check" });
+    expect(check).toHaveTextContent("After costs it did not beat cash. Largest fall in the test: 12.5%.");
+    expect(check).toHaveTextContent("Not known");
+    expect(screen.getByText(/could not be completed\. It is tried again/)).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "What it changed" })).getAllByRole("listitem")[0]).toHaveTextContent("The trend rules no longer pass.");
+    expect(screen.getByText(/likelier one passes by luck/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Turn off the autopilot" }));
+    expect(posts(api)).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Turn it off for good" }));
+    expect(await screen.findByText("It buys nothing more")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn off the autopilot" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Finish the setup" })).not.toBeInTheDocument();
   });
 });

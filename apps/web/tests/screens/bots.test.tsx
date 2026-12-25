@@ -186,6 +186,18 @@ describe("one bot (V3-01.05)", () => {
   });
 });
 
+describe("a bot of an autopilot (V3-09.25)", () => {
+  it("says why it waits and leads to the autopilot, on its page and in the list", async () => {
+    const waiting = { guided_start_id: "gst_1", stand_by_reason: "The autopilot has named another strategy, so this bot buys nothing." };
+    const first = renderScreen(<BotScreen botId="bot_1" />, running(waiting));
+    expect(await screen.findByText(/Waiting: The autopilot has named another strategy.* It still sells what it holds/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "See the autopilot this bot belongs to" })).toHaveAttribute("href", "/start?plan=gst_1");
+    first.unmount();
+    renderScreen(<BotsScreen />, running(waiting));
+    expect((await screen.findAllByText("Waiting")).length).toBeGreaterThan(0);
+  });
+});
+
 describe("the list of bots", () => {
   it("shows each bot with its status and result after costs", async () => {
     renderScreen(<BotsScreen />, running());

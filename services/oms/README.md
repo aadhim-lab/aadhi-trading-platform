@@ -65,6 +65,11 @@ candle, whether or not any app is open.
   nothing and cancels its resting orders. A cancel that fails is asked for again each time
   the scheduler visits the halted or stopped bot, until no order is left. A bot can be
   created on an unapproved version; it does not start by itself.
+- **Bots of an autopilot.** A bot created with `guided_start_id` belongs to a guided start
+  that runs by itself (ADR 0049). It buys only while the research service names its version,
+  that name has not lapsed, and no other bot of the plan holds anything. Otherwise, and when
+  nobody answers, it stands by: resting buys are cancelled, `stand_by_reason` says why, and
+  it still sells by its own rules. All bots of a plan share one account and one mandate.
 - **Splits and bonus issues.** A bot reads its history restated in the shares that trade
   today (`adjustment=SPLITS`), so a split is not read as a fall, and sizes and prices its
   orders on the newest close of that history. As a guard it holds that close against the

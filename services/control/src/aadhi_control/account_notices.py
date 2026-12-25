@@ -1,4 +1,5 @@
-"""What needs attention about an account: a loss limit that was reached (ADR 0026).
+"""What needs attention about an account: a loss limit that was reached, or a bot that
+stopped by itself (ADR 0026, ADR 0049).
 
 The risk engine decides when a limit is reached and when that ends. This only keeps what it
 said, for the people who may see the account.
@@ -6,13 +7,14 @@ said, for the people who may see the account.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from aadhi_contracts import models
 from aadhi_sdk.db import Connection
 from aadhi_sdk.ids import new_id
 
-__all__ = ["apply", "model"]
+__all__ = ["apply", "apply_bot", "model"]
 
 _ENDED = {
     "NEW_DAY": "a new trading day began",
@@ -71,6 +73,47 @@ async def apply(
         )
     ).fetchone()
     return None if row is None else _status(row)
+
+
+_STOPPED_ITSELF = frozenset({models.BotState.HALTED, models.BotState.ERROR})
+
+
+async def apply_bot(
+    conn: Connection, tenant_id: str, bot: models.Bot, sequence: int, at: datetime
+) -> models.AlertStatus | None:
+    """Open a notice when a bot stopped without a person asking, and close it once a person
+    started, resumed or stopped the bot. None when nothing changed. A bot that stops again
+    has its notice opened anew, unread."""
+    if bot.state not in _STOPPED_ITSELF:
+        ended = await (
+            await conn.execute(
+                "UPDATE account_notices SET resolved_at = %s, source_sequence = %s "
+                "WHERE subject_id = %s AND resolved_at IS NULL AND source_sequence < %s RETURNING 1",
+                [at, sequence, bot.bot_id, sequence],
+            )
+        ).fetchone()
+        return None if ended is None else models.AlertStatus.RESOLVED
+    detail = (
+        f"“{bot.name}”: {bot.state_reason or 'No reason was given.'} "
+        "It does nothing more until a person starts it again."
+    )
+    opened = await (
+        await conn.execute(
+            """
+            INSERT INTO account_notices (notice_id, tenant_id, account_id, subject_id,
+                                         source_sequence, kind, title, detail, first_at)
+            VALUES (%s, %s, %s, %s, %s, 'BOT_STOPPED', 'A bot stopped by itself', %s, %s)
+            ON CONFLICT (tenant_id, subject_id) DO UPDATE
+              SET source_sequence = excluded.source_sequence, detail = excluded.detail,
+                  first_at = excluded.first_at, resolved_at = NULL,
+                  acknowledged_at = NULL, acknowledged_by = NULL
+              WHERE account_notices.source_sequence < excluded.source_sequence
+            RETURNING 1
+            """,
+            [new_id("alert"), tenant_id, bot.account_id, bot.bot_id, sequence, detail, at],
+        )
+    ).fetchone()
+    return None if opened is None else models.AlertStatus.OPEN
 
 
 def _status(row: dict[str, Any]) -> models.AlertStatus:

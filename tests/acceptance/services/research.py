@@ -21,6 +21,7 @@ from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import HttpMarketPort, HttpPassportPort
 from aadhi_research.voro.releases import PostgresReleaseStore, ReleaseService
 from aadhi_research.voro.service import VoroService
+from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 
 from . import Kit
@@ -73,6 +74,33 @@ class GatePassingRuns:
         return found
 
 
+class NewerTests:
+    """Repeats a guided start's tests on the newest generated prices, for its autopilot.
+
+    The real backtest service makes every repeat. No strategy passes honestly on generated
+    prices, so for a version named with ``passing`` the verdict of its repeat is stood in,
+    and nothing else. How the verdict follows from a run is proved in
+    ``services/research/tests/test_backtests.py``.
+    """
+
+    def __init__(self) -> None:
+        self.real: Any = None
+        self.passing: set[str] = set()
+        self.down = False
+        self.made = 0
+
+    async def monitor(self, tenant_id: str, backtest_id: str) -> Any:
+        if self.down:
+            raise ApiError.dependency_unavailable("The market data service")
+        run = await self.real.monitor(tenant_id, backtest_id)
+        self.made += 1
+        if run.strategy_version_id not in self.passing:
+            return run
+        assessment = run.assessment.model_copy(update={"verdict": models.BacktestVerdict.PASSES_RESEARCH_GATE})  # fmt: skip
+        figures = run.out_of_sample.model_copy(update={"max_drawdown_pct": Decimal(4)})
+        return dataclasses.replace(run, assessment=assessment, out_of_sample=figures)
+
+
 STAND_IN_SCHEDULE = dataclasses.replace(
     PAPER_SCHEDULE,
     version="paper-assumed@1+stand-in",
@@ -122,7 +150,7 @@ class HeldOutOrders(PostgresCalibrationStore):
 async def start(kit: Kit) -> None:
     p, database, token = kit.platform, kit.db("research"), kit.tokens("research").token_for
     market = HttpMarketPort(kit.client("data"), token)
-    runs = GatePassingRuns()
+    runs, newer = GatePassingRuns(), NewerTests()
     passport = HttpPassportPort(kit.client("passport"), token)
     orders = HeldOutOrders(database)
     book = ScheduleBook(
@@ -147,8 +175,11 @@ async def start(kit: Kit) -> None:
         market=HttpMarketData("http://data", transport=kit.route("data")),
         events=HttpEventFeed("http://data", transport=kit.route("data")),
         guided_instruments=HttpInstrumentFinder("http://data", transport=kit.route("data")),
-        token_verifier=kit.verifier(),
+        token_verifier=kit.verifier(), clock=p.market_clock, service_token=token,
+        guided_monitor=newer,
     )  # fmt: skip
+    newer.real = p.apps["research"].state.backtests
+    p.apps["research"].state.newer_tests = newer
     runs.real = p.apps["research"].state.backtests
     p.apps["research"].state.gate_passing_runs = runs
     p.apps["research"].state.held_out_orders = orders

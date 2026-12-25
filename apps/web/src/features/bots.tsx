@@ -81,7 +81,16 @@ const COLUMNS: ReadonlyArray<Column<Bot>> = [
     ),
   },
   { key: "kind", header: "Type", cell: (bot) => kindOf(bot.kind) },
-  { key: "state", header: "Status", cell: (bot) => <StateBadge bot={bot} /> },
+  {
+    key: "state",
+    header: "Status",
+    cell: (bot) => (
+      <span className="flex flex-wrap items-center gap-1">
+        <StateBadge bot={bot} />
+        {bot.stand_by_reason ? <Badge>Waiting</Badge> : null}
+      </span>
+    ),
+  },
   { key: "capital", header: "Capital", numeric: true, cell: (bot) => (bot.capital ? <MoneyText value={bot.capital} /> : "Not known") },
   {
     key: "pnl",
@@ -183,6 +192,14 @@ export function BotScreen({ botId }: { botId: string }) {
           }
         >
           {data.state_reason}
+        </p>
+      ) : null}
+      {data.guided_start_id ? (
+        <p className="mb-4 text-sm">
+          {data.stand_by_reason ? <span className="font-medium">Waiting: {data.stand_by_reason} It still sells what it holds by its own rules. </span> : null}
+          <Link href={`/start?plan=${data.guided_start_id}`} className="font-medium text-accent-text hover:underline">
+            See the autopilot this bot belongs to
+          </Link>
         </p>
       ) : null}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">

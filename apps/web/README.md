@@ -65,5 +65,7 @@ Running more than one needs a shared lock first (`src/lib/server/refresh.ts`).
 - A figure is shown with the time it was true, and a failed panel shows an error, not an
   old number.
 - Bots run on the server. Closing the app stops nothing.
+- The guided start asks for one confirmation and then runs by itself (ADR 0049). The page
+  sends only the person's own steps; the services decide every day after that.
 - The emergency stop is on every signed-in screen and is never hidden behind a plan.
 - A section appears in the navigation when its screen works against the real service.
