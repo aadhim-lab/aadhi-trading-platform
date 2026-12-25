@@ -451,6 +451,20 @@ describe("autopilot of a guided start (V3-01.10, V3-09.25)", () => {
     expect(new Set(api.state.bots.map((bot) => bot.mandate_id)).size).toBe(1);
   });
 
+  it("takes the permission of an earlier visit that was cut off before the first bot", async () => {
+    const user = userEvent.setup();
+    const api = world(suggestedPlan());
+    api.failNext("POST", "/v1/guided-start/plans/gst_1/autopilot", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    const first = renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await confirm(user);
+    expect(await screen.findByText(/Steps already done are kept/)).toBeInTheDocument();
+    first.unmount();
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await confirm(user);
+    await waitFor(() => expect(api.state.bots.filter((bot) => bot.state === "RUNNING")).toHaveLength(2));
+    expect(api.state.mandates).toHaveLength(1);
+  });
+
   it("withdraws the permission again when no bot could be made", async () => {
     const user = userEvent.setup();
     const api = world(suggestedPlan());

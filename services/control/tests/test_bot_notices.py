@@ -1,4 +1,4 @@
-"""A bot that stopped by itself is on the bell until a person deals with it (ADR 0049)."""
+"""A bot that stopped by itself is on the bell until a person deals with it (ADR 0051)."""
 
 from __future__ import annotations
 

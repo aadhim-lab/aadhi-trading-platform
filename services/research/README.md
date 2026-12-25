@@ -324,7 +324,7 @@ shows the state and, once every test has run, the outcome.
 ### Autopilot
 
 `POST …/plans/{id}/autopilot` lets a finished plan run by itself for the plan's 30 days
-([ADR 0049](../../docs/adr/0049-a-guided-start-runs-by-itself.md)); `…/autopilot/off` ends it
+([ADR 0051](../../docs/adr/0051-a-guided-start-runs-by-itself.md)); `…/autopilot/off` ends it
 for good. `guided/autopilot.py` decides and `guided/worker.py` looks every five minutes for
 plans that are due.
 

@@ -1,4 +1,4 @@
--- The autopilot of a guided start (ADR 0049). autopilot_due_at is when the plan's tests are
+-- The autopilot of a guided start (ADR 0051). autopilot_due_at is when the plan's tests are
 -- to be repeated next, and empty while no autopilot is on.
 
 ALTER TABLE guided_starts ADD COLUMN IF NOT EXISTS autopilot_due_at timestamptz;

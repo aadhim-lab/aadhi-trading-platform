@@ -1468,7 +1468,7 @@ components:
         plain: { type: string }
         worst_fall_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         trades: { type: integer, nullable: true }
-        tested_to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The newest price the repeat read. }
+        tested_to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The end of the period the repeat covered. The last candle can be older, for example after a holiday. }
         result_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: 'The repeat is kept nowhere else: it is no backtest of the strategy and no evidence for an approval.' }
         simulated: { type: boolean }
     GuidedAutopilotChange:

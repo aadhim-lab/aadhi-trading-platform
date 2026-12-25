@@ -203,9 +203,24 @@ def _not_approved(detail: models.StrategyVersionDetail) -> str | None:
 STANDING_BY: Final = "The bot may not buy now, so what its rules wanted to buy was left out."
 
 
+_ENDED: Final = "(" + ", ".join(f"'{state}'" for state in sorted(FINAL)) + ")"
+
+
+def _working(order_id: str, planned: dict[str, Any]) -> Working:
+    price = planned["limit_price"] or planned["stop_price"]
+    return Working(
+        order_id=order_id, tag=planned["tag"], instrument_id=planned["instrument_id"],
+        side=planned["side"], order_type=planned["type"],
+        price=Decimal(price) if planned["type"] != "MARKET" else None,
+        quantity=Decimal(planned["quantity"]), reserve=Decimal(planned["reserve"]),
+        reason=planned["reason"],
+    )  # fmt: skip
+
+
 def _only_sells(plan: dict[str, Any]) -> dict[str, Any]:
-    """The plan without its buys. Cancels and sells stay exactly as they were."""
-    orders = [order for order in plan.get("orders", []) if order["side"] != "BUY"]
+    """The plan without the buys that were not sent. Cancels, sells and what is already in
+    the book stay exactly as they were."""
+    orders = [o for o in plan.get("orders", []) if o["side"] != "BUY" or o.get("booked")]
     if len(orders) == len(plan.get("orders", [])):
         return plan
     return {**plan, "orders": orders, "notes": [*plan.get("notes", []), STANDING_BY]}
@@ -309,7 +324,9 @@ class Bots:
             updated_at=now, **columns,
         )  # fmt: skip
         if state != "RUNNING":
-            # A plan that was stored and not finished ends here. It is never sent later.
+            # A plan that was stored and not finished ends here. It is never sent later. What
+            # it had sent already belongs to the bot.
+            row = await self._book_sent(conn, row)
             await conn.execute(
                 "UPDATE bot_runs SET outcome = 'NO_ACTION', alert = true, "
                 "summary = 'The plan for this candle was dropped unfinished because the bot stopped running.' "
@@ -680,6 +697,7 @@ class Bots:
                 await self._update(conn, row, next_run_at=now + LEASE)
             else:
                 row = await self._update(conn, row, next_run_at=now + LEASE, last_heartbeat_at=now)
+            row = await self._book_sent(conn, row)
         if row["state"] != "RUNNING":
             waiting = Book.from_json(row["book"])
             if waiting.working and (row["state"] == "STOPPED" or (row["state"] == "HALTED" and waiting.withdrawn)):  # fmt: skip
@@ -697,6 +715,43 @@ class Bots:
         except Exception as exc:
             log.exception("bot %s: the pass failed", bot_id)
             return await self._after_trouble(row, f"The pass stopped on an internal error ({type(exc).__name__}), which was logged.", count=True)  # fmt: skip
+
+    async def _book_sent(self, conn: Connection, row: Row) -> Row:
+        """Put the orders of an unfinished plan that did reach risk or the venue into the
+        book, and mark them in the plan. A pass that was cut off after sending an order had
+        not saved it yet; whatever becomes of the rest of the plan, the bot has to know what
+        it bought. Book and mark are saved together, so an order is booked once."""
+        pending = await (
+            await conn.execute(
+                "SELECT run_id, plan FROM bot_runs WHERE bot_id = %s AND outcome = 'PLANNED' ORDER BY run_id LIMIT 1",
+                [row["bot_id"]],
+            )
+        ).fetchone()  # fmt: skip
+        if pending is None:
+            return row
+        plan, book = pending["plan"], Book.from_json(row["book"])
+        found = False
+        for planned in plan.get("orders", []):
+            if planned.get("booked"):
+                continue
+            order = await (
+                await conn.execute(
+                    "SELECT order_id FROM orders WHERE account_id = %s AND client_order_id = %s "
+                    "AND state NOT IN ('CREATED', 'RISK_REJECTED', 'REJECTED')",
+                    [row["account_id"], planned["client_order_id"]],
+                )
+            ).fetchone()
+            if order is None:
+                continue
+            planned["booked"] = order["order_id"]
+            book.working[order["order_id"]] = _working(order["order_id"], planned)
+            found = True
+        if not found:
+            return row
+        await conn.execute(
+            "UPDATE bot_runs SET plan = %s WHERE run_id = %s", [Jsonb(plan), pending["run_id"]]
+        )
+        return await self._update(conn, row, book=Jsonb(book.to_json()))
 
     async def _after_trouble(self, row: Row, summary: str, *, count: bool) -> str:
         now = self.clock()
@@ -961,7 +1016,7 @@ class Bots:
         try:
             selection = await self.strategies.selection(row["tenant_id"], plan_id)
         except Unavailable:
-            return "The autopilot could not be asked, so the bot buys nothing for now."
+            return "The autopilot could not be asked, so the bot decides nothing until it answers again."
         if selection is None:
             return "The autopilot of this bot can no longer be found, so the bot buys nothing."
         if selection.status.value != "ON":
@@ -973,16 +1028,38 @@ class Bots:
         if selection.strategy_version_id != row["strategy_version_id"]:
             return "The autopilot has named another strategy, so this bot buys nothing."
         async with self.oms.db.tenant(row["tenant_id"]) as conn:
+            # Its book, and what a pass that is under way or was cut off has not booked yet:
+            # an unfinished plan, an order that has not ended, a fill of a stored plan.
             others = await (
                 await conn.execute(
-                    "SELECT name, book FROM bots WHERE guided_start_id = %s AND bot_id <> %s ORDER BY bot_id",
+                    f"""
+                    SELECT b.name, b.book,
+                      (b.state = 'RUNNING' AND EXISTS (
+                         SELECT 1 FROM bot_runs r WHERE r.bot_id = b.bot_id AND r.outcome = 'PLANNED'))
+                      OR EXISTS (
+                         SELECT 1 FROM orders o WHERE o.account_id = b.account_id
+                           AND o.intent ->> 'bot_id' = b.bot_id AND o.state NOT IN {_ENDED})
+                      OR EXISTS (
+                         SELECT 1 FROM bot_runs r
+                         CROSS JOIN LATERAL jsonb_array_elements(r.plan -> 'orders') p
+                         JOIN orders o ON o.account_id = b.account_id
+                                      AND o.client_order_id = p ->> 'client_order_id'
+                         WHERE r.bot_id = b.bot_id AND r.outcome = 'PLANNED'
+                           AND p ->> 'booked' IS NULL AND o.filled_quantity > 0)
+                      AS unsettled
+                    FROM bots b WHERE b.guided_start_id = %s AND b.bot_id <> %s ORDER BY b.bot_id
+                    """,  # noqa: S608
                     [plan_id, row["bot_id"]],
                 )
-            ).fetchall()  # fmt: skip
+            ).fetchall()
         for other in others:
             book = Book.from_json(other["book"])
-            if book.working or any(h.quantity != 0 for h in book.holdings.values()):
-                return f"“{other['name']}” still holds what it bought. This bot may buy once that is sold."  # fmt: skip
+            if (
+                other["unsettled"]
+                or book.working
+                or any(h.quantity != 0 for h in book.holdings.values())
+            ):
+                return f"“{other['name']}” still holds what it bought or has an order under way. This bot may buy once that has ended."  # fmt: skip
         return None
 
     async def _set_stand_by(self, row: Row, book: Book, reason: str | None) -> Row:
@@ -1210,6 +1287,10 @@ class Bots:
         fills = await self._sync(row, book)
         origin_source = "REBALANCE" if row["kind"] == "REBALANCING" else "BOT"
         for planned in plan.get("orders", []):
+            if planned.get("booked"):  # sent by a pass that was cut off, and in the book since
+                order_ids.append(planned["booked"])
+                placed += 1
+                continue
             if planned.get("replaces") and planned["replaces"] in book.working:
                 notes.append(
                     "A replacement waits until the order it replaces is confirmed cancelled."
@@ -1258,13 +1339,7 @@ class Bots:
                 continue
             book.rejections = 0
             placed += 1
-            book.working[order["order_id"]] = Working(
-                order_id=order["order_id"], tag=planned["tag"], instrument_id=planned["instrument_id"],
-                side=planned["side"], order_type=planned["type"],
-                price=Decimal(planned["limit_price"] or planned["stop_price"]) if planned["type"] != "MARKET" else None,
-                quantity=Decimal(planned["quantity"]), reserve=Decimal(planned["reserve"]),
-                reason=planned["reason"],
-            )  # fmt: skip
+            book.working[order["order_id"]] = _working(order["order_id"], planned)
         fills += await self._sync(row, book)
         if fills:
             self._strategy(row, book, fills)

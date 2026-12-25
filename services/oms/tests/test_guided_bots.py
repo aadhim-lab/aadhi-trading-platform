@@ -142,6 +142,49 @@ def test_a_stored_plan_is_finished_without_its_buys_once_the_bot_stands_by(
     assert world.get(dca)["holdings"] == []
 
 
+@pytest.mark.parametrize("then", ["another is named", "it goes on", "a person pauses it"])
+def test_a_buy_sent_by_a_pass_that_was_cut_off_is_in_the_book_once(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch, then: str
+) -> None:
+    """The service stopped after the venue filled the buy and before the book was saved."""
+    world.history("100", "100", "100", "100", "100")
+    plan = Plan(world, EXIT, DCA)
+    old, new = plan.bots
+    plan.name(0)
+    real = world.h.oms.process
+
+    async def dies_after(*args: Any, **kwargs: Any) -> Any:
+        await real(*args, **kwargs)
+        raise RuntimeError("the process stopped here")
+
+    monkeypatch.setattr(world.h.oms, "process", dies_after)
+    assert world.tick(old) == "FAILED"
+    monkeypatch.setattr(world.h.oms, "process", real)
+    (order,) = world.orders(old)
+    bought = Decimal(order["filled_quantity"])
+    assert bought > 0 and world.get(old)["holdings"] == []
+    if then != "it goes on":
+        plan.name(1)
+        # The other bot sees it before the first one has looked again.
+        world.tick(new)
+        assert world.orders(new) == [] and "still holds" in world.get(new)["stand_by_reason"]
+    if then == "a person pauses it":
+        world.act(old, "pause")
+        world.tick(old)
+        assert [Decimal(h["quantity"]) for h in world.get(old)["holdings"]] == [bought]
+        world.act(old, "resume")
+    world.tick(old)
+    world.tick(old)
+    assert [Decimal(h["quantity"]) for h in world.get(old)["holdings"]] == [bought]
+    assert len(world.orders(old)) == 1
+    if then == "it goes on":
+        return
+    world.tick(new)
+    assert world.orders(new) == []
+    assert world.step(old, "120") == "ORDERED"
+    assert sides(world, old) == ["BUY", "SELL"] and world.get(old)["holdings"] == []
+
+
 def test_a_resting_buy_leaves_the_market_when_the_bot_stands_by(world: BotWorld) -> None:
     grid = spec_of("GRID", {"lower": "80", "upper": "120", "levels": 5, "order_amount": "2000"})
     world.history("100", "100", "100")

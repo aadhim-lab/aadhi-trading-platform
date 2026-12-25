@@ -1,4 +1,4 @@
-# 0049. A guided start runs by itself after one confirmation
+# 0051. A guided start runs by itself after one confirmation
 
 Status: Accepted
 
@@ -31,7 +31,9 @@ All of this is about simulated money. Nothing here opens a way to a real order.
   name has not lapsed, the name is its own version, and no other bot of the plan holds
   anything or has an order waiting. In every other case, and when there is no answer, it
   stands by: its resting buy orders are cancelled, the reason is kept on the bot
-  (`stand_by_reason`), and it only sells what it holds, by its own rules. So the autopilot
+  (`stand_by_reason`), and it only sells what it holds, by its own rules. While research
+  gives no answer at all it decides nothing, as before this record: only sell orders that
+  already rest in the market work, until research is back. So the autopilot
   can take buying away and can never add an order. Mandate, risk checks, halts and records
   bind each order as before.
 - **Silence ends buying.** A check that could not be completed is neither a pass nor a

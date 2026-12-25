@@ -196,7 +196,7 @@ export function BotScreen({ botId }: { botId: string }) {
       ) : null}
       {data.guided_start_id ? (
         <p className="mb-4 text-sm">
-          {data.stand_by_reason ? <span className="font-medium">Waiting: {data.stand_by_reason} It still sells what it holds by its own rules. </span> : null}
+          {data.stand_by_reason ? <span className="font-medium">Waiting: {data.stand_by_reason} </span> : null}
           <Link href={`/start?plan=${data.guided_start_id}`} className="font-medium text-accent-text hover:underline">
             See the autopilot this bot belongs to
           </Link>

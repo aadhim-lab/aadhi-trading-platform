@@ -1,5 +1,5 @@
 """What needs attention about an account: a loss limit that was reached, or a bot that
-stopped by itself (ADR 0026, ADR 0049).
+stopped by itself (ADR 0026, ADR 0051).
 
 The risk engine decides when a limit is reached and when that ends. This only keeps what it
 said, for the people who may see the account.

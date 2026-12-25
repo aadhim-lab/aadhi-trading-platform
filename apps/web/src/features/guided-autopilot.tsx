@@ -264,7 +264,7 @@ function Running({
                   <p className="text-fg-muted">
                     {item.plain}
                     {item.worst_fall_pct ? ` Largest fall in the test: ${formatPercent(item.worst_fall_pct)}.` : ""}
-                    {item.tested_to ? ` Prices up to ${formatDay(item.tested_to.slice(0, 10))}.` : ""}
+                    {item.tested_to ? ` Tested up to ${formatDay(item.tested_to.slice(0, 10))}.` : ""}
                   </p>
                 </li>
               ))}

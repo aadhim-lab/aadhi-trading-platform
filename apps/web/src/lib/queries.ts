@@ -1704,6 +1704,16 @@ export function useStartGuidedBot() {
   });
 }
 
+/** What a permission allows, for comparing two of them. The order of its lists has no meaning. */
+function termsOf(terms: Schemas["MandateCreate"]): string {
+  const { account_id, mode, max_capital, max_loss, expires_at } = terms;
+  return JSON.stringify([
+    account_id, mode, Number.isNaN(Date.parse(expires_at)) ? expires_at : new Date(expires_at).toISOString(),
+    max_capital.currency, max_capital.amount, max_loss.currency, max_loss.amount,
+    [...terms.strategy_version_ids].sort(), [...terms.instrument_ids].sort(),
+  ]);
+}
+
 /** True for a bot that was created and never started. One that stopped carries the reason. */
 export function neverStarted(bot: Schemas["Bot"]): boolean {
   return bot.state === "STOPPED" && !bot.state_reason && !bot.last_decision_at;
@@ -1746,6 +1756,12 @@ export function useStartAutopilot() {
         );
       }
       let mandateId = had[0]?.mandate_id;
+      if (!mandateId) {
+        // One approved on an earlier visit that no bot uses yet is taken, not doubled.
+        const held = unwrap(await api.GET("/v1/mandates", { params: { query: { account_id: mandate.account_id, limit: 100 } } })).items;
+        const wanted = termsOf(mandate);
+        mandateId = held.find((item) => item.status === "APPROVED" && termsOf(item.terms) === wanted && !all.some((bot) => bot.mandate_id === item.mandate_id))?.mandate_id;
+      }
       if (!mandateId) {
         mandateId = unwrap(await api.POST("/v1/mandates", { params: { header: step("propose") }, body: mandate })).mandate_id;
         unwrap(await api.POST("/v1/mandates/{mandate_id}/approve", { params: { path: { mandate_id: mandateId }, header: step("approve") } }));
