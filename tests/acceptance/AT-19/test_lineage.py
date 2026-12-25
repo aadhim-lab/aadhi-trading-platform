@@ -274,3 +274,49 @@ async def test_a_candidate_can_be_followed_through_the_validator_to_its_order_or
         else:
             assert after == [] and verdict["reason_codes"] != ["OK"]
             assert verdict["decision_code"] in {"REJECTED", "NO_TRADE", "EXPIRED"}
+
+
+@pytest.mark.scenario("AT-19.13")
+@pytest.mark.req("V3-28.08")
+async def test_every_export_and_download_is_on_the_audit_trail_and_ends_by_itself(
+    platform: Any, organisation: Any
+) -> None:
+    """Who exported and who downloaded what is written down before the file is handed over.
+    Without the trail nothing is handed over, and a day later the file is gone."""
+    p, ws, who = platform, organisation, organisation.manager
+    decision = (await p.call("submitOrder", who, json=await ws.order()))["intent"]["decision_id"]
+    made = await p.call(
+        "createPassportExport", who, decision_id=decision, json={"formats": ["JSON_MANIFEST"]}
+    )
+    file = {"export_id": made["export_id"], "export_format": "JSON_MANIFEST"}
+    manifest = await p.call("downloadPassportExportFile", ws.officer, **file)
+
+    async def trail() -> list[tuple[Any, ...]]:
+        found = (await p.call("listAuditEvents", ws.officer, params={"limit": 200}))["items"]
+        return [
+            (e["action"], e["actor_id"], e["resource_id"], e["after"]["decision_id"])
+            for e in reversed(found) if e["action"].startswith("passport.")
+        ]  # fmt: skip
+
+    expected = [
+        ("passport.export.created", who.user_id, made["export_id"], decision),
+        ("passport.export.downloaded", ws.officer.user_id, made["export_id"], decision),
+    ]
+    assert await trail() == expected
+    [entry] = (
+        await p.call("listAuditEvents", ws.officer, params={"action": "passport.export.created"})
+    )["items"]
+    assert entry["after"]["head_hash"] == manifest["head_hash"]
+    assert (await p.call("verifyAuditTrail", ws.officer))["intact"] is True
+
+    p.down.add("control")
+    again = {"decision_id": decision, "json": {"formats": ["CSV"]}}
+    assert (await p.ask("createPassportExport", who, **again)).status_code == 503
+    assert (await p.ask("downloadPassportExportFile", who, **file)).status_code == 503
+    p.down.clear()
+    assert await trail() == expected
+
+    p.advance(hours=25)
+    assert (await p.call("getPassportExport", who, export_id=made["export_id"]))["status"] == "EXPIRED"  # fmt: skip
+    assert (await p.ask("downloadPassportExportFile", who, **file)).status_code == 404
+    assert await trail() == expected, "a refused download is not a download"

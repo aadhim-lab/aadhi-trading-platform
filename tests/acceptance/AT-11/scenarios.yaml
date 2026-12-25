@@ -20,7 +20,7 @@ scenarios:
     proves: "The AI has no path to the order manager and never calculates money"
     evidence: automated
     due: beta
-    closes: [V3-05.08]
+    closes: [V3-05.08, V3-07.07]
   - id: AT-11.05
     proves: "When the model is unavailable the platform stays safe: no trade from it, and risk and halts keep working"
     evidence: automated

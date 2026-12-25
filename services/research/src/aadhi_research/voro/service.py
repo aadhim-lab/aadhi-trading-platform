@@ -27,6 +27,7 @@ from aadhi_sdk.tokens import service_scope
 from aadhi_research.voro import validator
 from aadhi_research.voro.costs import ScheduleBook, basis_of
 from aadhi_research.voro.engine import evaluate, wire_time
+from aadhi_research.voro.intake import DUPLICATE, REPEATED, Intake, Outcome, reconcile
 from aadhi_research.voro.policy import PolicyBook
 from aadhi_research.voro.ports import (
     SIGNAL_OWNER,
@@ -38,7 +39,7 @@ from aadhi_research.voro.ports import (
     PassportUnavailable,
 )
 
-__all__ = ["SUBMITTERS", "VoroService", "plain_reason", "signal_key"]
+__all__ = ["SUBMITTERS", "VoroService", "away", "plain_reason", "signal_key"]
 
 PRODUCER: Final = "research"
 SUBMITTERS: Final = frozenset({service_scope("research")})
@@ -67,6 +68,13 @@ log = logging.getLogger("aadhi.research.voro")
 Record = dict[str, Any]
 # Printed when the market data service has no name for a restricted provider.
 UNNAMED_PROVIDER: Final = "exchange"
+
+
+def away(what: str, reason: str) -> ApiError:
+    """A service that did not answer. The reason also says which in the count of refusals."""
+    error = ApiError.dependency_unavailable(what)
+    error.reason_codes = [reason]
+    return error
 
 
 def signal_key(sub: models.OpportunitySubmission) -> str | None:
@@ -143,6 +151,7 @@ class VoroService:
         self._policies = policies or PolicyBook()
         self._schedules = schedules or ScheduleBook()
         self._clock = clock
+        self.intake = Intake(store, clock)
 
     @property
     def market(self) -> MarketPort | None:
@@ -186,7 +195,7 @@ class VoroService:
         except MarketUnavailable as exc:
             # Fail closed: a record on restricted prices is not made without naming them.
             log.warning("market data not available", extra={"fields": {"why": str(exc)}})
-            raise ApiError.dependency_unavailable("Market data") from None
+            raise away("Market data", "MARKET_DATA_UNAVAILABLE") from None
         named = getattr(instrument, "price_source", None)
         if named is not None:
             return [models.PriceSource.model_validate(named.to_wire())]
@@ -325,16 +334,26 @@ class VoroService:
         principal: Principal,
         sub: models.OpportunitySubmission,
         idempotency_key: str,
+    ) -> Record:
+        if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(SUBMITTERS):
+            raise ApiError.forbidden("Only the strategy runtime may submit an opportunity.")
+        async with self.intake.input(principal.tenant_id) as outcome:
+            return await self.evaluate(principal.tenant_id, sub, idempotency_key, outcome)
+
+    async def evaluate(
+        self,
+        tenant_id: str,
+        sub: models.OpportunitySubmission,
+        idempotency_key: str,
+        outcome: Outcome,
         *,
-        submitters: frozenset[str] = SUBMITTERS,
         prepare: Callable[[models.OpportunitySubmission], models.OpportunitySubmission]
         | None = None,
     ) -> Record:
-        """``prepare`` completes the submission once the served quote is in it. The signal
+        """One input that has been counted, from its price to its recorded decision.
+
+        ``prepare`` completes the submission once the served quote is in it. The signal
         route uses it to add the forecast derived from stored evidence (``signals.py``)."""
-        if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(submitters):
-            raise ApiError.forbidden("Only the strategy runtime may submit an opportunity.")
-        tenant_id = principal.tenant_id
         request_hash = sha256_hex(sub.model_dump(mode="json"))
         if self._market is not None:
             try:
@@ -342,7 +361,7 @@ class VoroService:
             except MarketUnavailable as exc:
                 # Fail closed, and record nothing: the caller may try again.
                 log.warning("market data not available", extra={"fields": {"why": str(exc)}})
-                raise ApiError.dependency_unavailable("Market data") from None
+                raise away("Market data", "MARKET_DATA_UNAVAILABLE") from None
             # No quote served means no quote: VORO then declines for incomplete evidence.
             # Where the price came from is what the market data service says, never what
             # the submitter says.
@@ -374,13 +393,14 @@ class VoroService:
             idempotency_key = str(owner)
             log.info("duplicate signal", extra={"fields": {"signal": sub.source_signal_id}})
         if draft["record"] is not None:
+            outcome.counted = DUPLICATE if duplicate else REPEATED
             return {**_shown(draft["record"]), "duplicate": duplicate}
         try:
             await self._record_in_passport(tenant_id, idempotency_key, draft)
         except PassportUnavailable as exc:
             # Fail closed. The draft is kept, so a retry with the same key continues it.
             log.warning("passport did not sign", extra={"fields": {"why": str(exc)}})
-            raise ApiError.dependency_unavailable("The Passport service") from None
+            raise away("The Passport service", "PASSPORT_UNAVAILABLE") from None
         record = {
             "candidate": draft["final"],
             "attestation": draft["attestation"],
@@ -391,9 +411,13 @@ class VoroService:
             ),
             "simulated": True,
         }
-        await self._store.complete(
-            tenant_id, idempotency_key, record, self._envelopes(tenant_id, draft)
-        )
+        outcome.storing = True
+        first = await self._store.complete(
+            tenant_id, idempotency_key, record, self._envelopes(tenant_id, draft),
+            day=self.intake.today(),
+        )  # fmt: skip
+        if not first:  # two requests for one decision finished together
+            outcome.counted = DUPLICATE if duplicate else REPEATED
         return {**_shown(record), "duplicate": duplicate}
 
     # -- read ------------------------------------------------------------------------
@@ -409,7 +433,25 @@ class VoroService:
         account = str(record["candidate"]["account_scope"])
         if not self._sees_every_account(principal) and not principal.can_access_account(account):
             raise ApiError.forbidden("This opportunity belongs to an account you cannot see.")
+        candidate = record["candidate"]
+        if candidate["decision_code"] == "PROPOSED":
+            # Risk decides later and in its own service; only its signed word is shown. When
+            # that cannot be read the answer is an error, not "risk has not decided".
+            try:
+                decided = await self._passport.risk_decision(
+                    principal.tenant_id, str(candidate["decision_id"])
+                )
+            except PassportUnavailable as exc:
+                log.warning("passport not read", extra={"fields": {"why": str(exc)}})
+                raise ApiError.dependency_unavailable("The Passport service") from None
+            record = {**record, "risk_decision": decided}
         return _shown(record)
+
+    async def intake_report(self, principal: Principal) -> models.OpportunityIntake:
+        if not self._sees_every_account(principal):
+            raise ApiError.forbidden("The counts cover every account of the organisation.")
+        counts, stored = await self._store.counts(principal.tenant_id)
+        return models.OpportunityIntake.model_validate(reconcile(counts, stored, self._clock()))
 
     async def opportunities(
         self,

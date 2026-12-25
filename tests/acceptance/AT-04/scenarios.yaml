@@ -25,7 +25,7 @@ scenarios:
     proves: "A strategy version is an immutable, hashed artifact: a draft is frozen with its hash, and any change makes a new version and leaves the old one as it was"
     evidence: automated
     due: beta
-    closes: [V3-13.05]
+    closes: [V3-13.05, V3-06.07]
   - id: AT-04.06
     proves: "Every figure of a backtest result can be worked out again from the curve and the fills it publishes, against a benchmark and a stated risk-free rate, and a figure with nothing to work it out from is left empty"
     evidence: automated

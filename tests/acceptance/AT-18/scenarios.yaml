@@ -18,6 +18,7 @@ scenarios:
     proves: "No claim in code, copy or documentation that a strategy is or will be profitable"
     evidence: automated
     due: beta
+    closes: [V3-07.07]
   - id: AT-18.04
     proves: "Every marketing claim supported, with gaps and tradeoffs recorded"
     evidence: external

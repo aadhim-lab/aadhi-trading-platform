@@ -235,9 +235,17 @@ async def test_a_colleague_without_the_account_is_refused_in_every_service(
     assert refused_by == set(platform.apps) - {"data"}, "the data service has no accounts"
     after = platform.everything_of(busy.tenant_id, about=busy.account_ids)
     # To learn whose decision it is, the replay service has the Passport export it to the
-    # replay service itself. The colleague was refused and cannot read that copy either.
+    # replay service itself. The colleague was refused and cannot read that copy either. Every
+    # export is written down, so that one is on the audit trail, in the replay service's name.
     changed = {table for table in after if after[table] != before[table]}
-    assert changed <= {"passport.exports", "passport.export_files"}, changed
+    written_down = {"control.audit_events", "control.idempotency_keys", "control.outbox"}
+    assert changed <= {"passport.exports", "passport.export_files"} | written_down, changed
+    entries = platform.sql(
+        "SELECT action FROM control.audit_events WHERE tenant_id = %s "
+        "AND action LIKE 'passport.%%' AND strpos(record::text, %s) > 0",
+        [busy.tenant_id, colleague.user_id],
+    )
+    assert entries == [], "nothing was exported or downloaded for the colleague"
     by_people = "SELECT count(*) FROM passport.exports WHERE tenant_id = %s AND created_by = %s"
     assert platform.sql(by_people, [busy.tenant_id, colleague.user_id]) == [(0,)]
 
