@@ -24,6 +24,7 @@ scenarios:
     proves: "Web: approve or decline a pending action"
     evidence: automated
     due: beta
+    closes: [V3-04.06]
   - id: AT-02.06
     proves: "Web: view the portfolio"
     evidence: automated
@@ -36,6 +37,7 @@ scenarios:
     proves: "Web: halt trading"
     evidence: automated
     due: beta
+    closes: [V3-04.06]
   - id: AT-02.09
     proves: "Web: export results marked simulated"
     evidence: automated
@@ -60,6 +62,7 @@ scenarios:
     proves: "Mobile app on an emulator build: approve or decline a pending action"
     evidence: automated
     due: beta
+    closes: [V3-04.06]
   - id: AT-02.15
     proves: "Mobile app on an emulator build: view the portfolio"
     evidence: automated
@@ -72,6 +75,7 @@ scenarios:
     proves: "Mobile app on an emulator build: halt trading"
     evidence: automated
     due: beta
+    closes: [V3-04.06]
   - id: AT-02.18
     proves: "Mobile app on an emulator build: export results marked simulated"
     evidence: automated

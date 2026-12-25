@@ -396,6 +396,55 @@ async def test_limits_and_permissions_change_for_everyone(
     assert site.complaints == []
 
 
+@pytest.mark.scenario("AT-31.11")
+@pytest.mark.req("V3-04.06")
+async def test_the_risk_of_an_account_is_watched_from_every_client(
+    site: Any, phone: Any, organisation: Any
+) -> None:
+    """The risk officer keeps the risk page open while the price of what the account holds
+    falls. The web shows it without being asked again, the phone shows the same figures, and
+    both are those risk refuses by: first near the limit, then reached, when a purchase is
+    refused."""
+    ws, p = organisation, organisation.platform
+    bought = await p.call("submitOrder", ws.manager, json=await ws.order())
+    assert bought["state"] == "FILLED", bought
+    await p.deliver()
+    held = D(bought["filled_quantity"]) * D(bought["average_fill_price"]["amount"])
+    policy = await p.call("getRiskPolicy", ws.officer, account_id=ws.account)
+    limit = {"amount": str((held * D("0.085")).quantize(CENT)), "currency": "INR"}
+    await p.call(
+        "updateRiskPolicy", ws.officer, account_id=ws.account,
+        json={**policy["limits"], "max_daily_loss": limit},
+        headers={"If-Match": f'"{policy["version"]}"'},
+    )  # fmt: skip
+
+    page = await site.signed_in(ws.officer, "/risk")
+    card = page.get_by_role("main").locator("section", has=page.get_by_role("heading", name="Loss limits"))  # fmt: skip
+    await expect(card.get_by_text("Within the limits")).to_be_visible()
+    await phone.sign_in(ws.officer)
+
+    for factor, words in (("0.93", "Near a limit"), ("0.88", "Limit reached")):
+        p.feed.move(ws.instrument, D(factor))
+        await expect(card.get_by_text(words, exact=True)).to_be_visible()
+        await phone.section("Home")
+        await phone.section("Risk")
+        seen = await phone.reach(words) + await phone.reach("Loss of the day")
+        known = await p.call("getRiskStatus", ws.officer, account_id=ws.account)
+        lost, most = D(known["daily_loss"]["amount"]), D(limit["amount"])
+        assert held * (1 - D(factor)) <= lost, "at least what the price took"
+        assert lost >= most * D("0.8") and (lost >= most) == (words == "Limit reached")
+        used, of = after(seen, "Loss of the day").split(" of ")
+        # The simulated price moves a little by itself between two looks.
+        near = most * D("0.05")
+        assert abs(plain(used) - lost) < near and plain(of) == most
+        shown = await beside(card, "Today's loss").inner_text()
+        assert abs(plain(shown.split("Limit")[0]) - lost) < near
+
+    refused = await p.call("submitOrder", ws.manager, json=await ws.order())
+    assert (refused["state"], refused["reason_codes"][0]) == ("RISK_REJECTED", "RISK_LIMIT")
+    assert site.complaints == []
+
+
 @pytest.mark.scenario("AT-31.08")
 @pytest.mark.req("V3-04.03", "V3-01.10")
 async def test_live_trading_is_off_and_refused_on_every_client(

@@ -58,7 +58,7 @@ scenarios:
     proves: "Instruments and prices go to signed-in callers entitled to their source, and a price that stopped coming is marked as old"
     evidence: automated
     due: beta
-    closes: [V3-13.02]
+    closes: [V3-13.02, V3-02.01]
   - id: AT-01.14
     proves: "A portfolio's equity and exposure are what its fills and the current prices add up to, and it says whether the books agree with the venue"
     evidence: automated

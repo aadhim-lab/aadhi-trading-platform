@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import re
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -102,7 +103,7 @@ def offline(request: httpx.Request) -> httpx.Response:
 
 
 @pytest.mark.scenario("AT-08.07")
-@pytest.mark.req("V3-14.07", "V3-14.08")
+@pytest.mark.req("V3-14.07", "V3-14.08", "V3-02.01")
 def test_every_connector_says_what_it_is_and_none_claims_certification() -> None:
     """Each adapter in the repository publishes a manifest. Only the simulated venue can
     take an order, and it says it is simulated. None claims to be certified, because no
@@ -128,7 +129,7 @@ def test_every_connector_says_what_it_is_and_none_claims_certification() -> None
 
 
 @pytest.mark.scenario("AT-08.07")
-@pytest.mark.req("V3-14.08", "V3-10.01")
+@pytest.mark.req("V3-14.08", "V3-10.01", "V3-02.01")
 async def test_what_a_connector_does_not_support_is_refused_the_same_way_each_time() -> None:
     """A file format, an instrument, a mode or a change the adapter does not support gives
     the same refusal every time, without a call to anyone."""
@@ -211,3 +212,57 @@ async def test_the_whole_catalogue_is_listed_and_nothing_is_offered_as_live(
     assert offered == {"EQUITY", "ETF", "CRYPTO_SPOT"}
     listed = await platform.call("listInstruments", who, params={"limit": "200"})
     assert {i["asset_class"] for i in listed["items"]} <= offered
+
+
+@pytest.mark.scenario("AT-08.09")
+@pytest.mark.req("V3-02.01")
+async def test_an_order_is_answered_as_the_published_table_says(
+    platform: Any, organisation: Any
+) -> None:
+    """The table is what the server does. One instrument is given each kind of market of the
+    table in turn, with everything else about the order right. A row that is allowed fills;
+    every other row is refused by the risk service for that row's own reason, and leaves no
+    order at the venue. Real prices are tried for the rows that are refused: crypto at real
+    prices needs a real venue's feed, which these tests do not call."""
+    p, w = platform, organisation
+    table = (await p.call("getEligibility", w.manager))["items"]
+    rows = [r for r in table if r["mode"] == "PAPER"]
+    assert len(rows) == 20, "ten kinds of market, at generated and at real prices"
+    # What people import themselves has real prices and is the one real source open to them.
+    listed = p.apps["data"].state.market.master._by_id
+    usual = listed[w.instrument]
+    source = {
+        "GENERATED": models.DataSource.SYNTHETIC,
+        "REAL": models.DataSource.USER_HISTORY,
+    }
+    answered = {True: 0, False: 0}
+    for row in rows:
+        if row["allowed"] and row["prices"] == "REAL":
+            continue
+        listed[w.instrument] = usual.model_copy(
+            update={
+                "asset_class": models.AssetClass(row["asset_class"]),
+                "data_source": source[row["prices"]],
+            }
+        )
+        try:
+            order = await p.call("submitOrder", w.manager, json=await w.order())
+        finally:
+            listed[w.instrument] = usual
+        where = f"{row['asset_class']} {row['prices']}"
+        [(decision,)] = p.sql(
+            "SELECT decision FROM risk.risk_decisions WHERE intent_id = %s",
+            [order["intent"]["intent_id"]],
+        )
+        [check] = [c for c in decision["checks"] if c["check"] == "market_eligible"]
+        assert check["observed"] == where and check["passed"] is row["allowed"], check
+        assert check.get("limit") == row.get("reason_code"), check
+        assert order["simulated"] is True
+        if row["allowed"]:
+            assert order["state"] == "FILLED", (where, order["reason_codes"])
+        else:
+            assert order["state"] == "RISK_REJECTED" and order["venue_order_id"] is None, where
+            assert "INELIGIBLE" in order["reason_codes"], (where, order["reason_codes"])
+            assert Decimal(order["filled_quantity"]) == 0, where
+        answered[row["allowed"]] += 1
+    assert answered == {True: 3, False: 16}
