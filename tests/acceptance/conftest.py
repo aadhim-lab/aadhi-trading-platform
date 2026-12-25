@@ -47,11 +47,13 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     in_pipeline = bool(os.environ.get("CI"))
     unmet = set()
     if not _phone.flutter() and not in_pipeline:
-        unmet |= {"phone", "emulated_phone"}
+        unmet |= {"phone", "emulated_phone", "installed_phone"}
     if not _tool("vulnerabilities").scanner() and not in_pipeline:
         unmet.add("vulnerability_scan")
     if in_pipeline and not _phone.device():
-        unmet.add("emulated_phone")
+        unmet |= {"emulated_phone", "installed_phone"}
+    if not _phone.device():
+        unmet.add("on_a_device")
     left_out = [item for item in items if unmet & set(getattr(item, "fixturenames", ()))]
     if left_out:
         items[:] = [item for item in items if item not in left_out]
@@ -173,6 +175,29 @@ def emulated_phone(phone: _phone.Phone) -> _phone.Phone:
     """``phone`` for a scenario that names an emulator: the pipeline runs it on one, with
     ``AADHI_PHONE_DEVICE``. On a developer's machine it may run without."""
     return phone
+
+
+@pytest.fixture
+async def phone_line(platform: Platform) -> AsyncIterator[_phone.Line]:
+    """The connection between the phone and the services, which a test can cut."""
+    async with _browser.serving_api(platform) as api, _phone.line(api) as opened:
+        yield opened
+
+
+@pytest.fixture
+async def installed_phone(
+    platform: Platform, phone_line: _phone.Line, tmp_path: Path
+) -> AsyncIterator[_phone.Installation]:
+    """The app on a phone, to be opened, killed and upgraded, with ``phone_line`` as its
+    connection. The pipeline runs it on an emulator, like ``emulated_phone``."""
+    address = f"http://127.0.0.1:{phone_line.port}"
+    async with _phone.installation(platform, address, tmp_path) as installed:
+        yield installed
+
+
+@pytest.fixture
+def on_a_device() -> None:
+    """For a test that looks into the phone itself. It is left out where there is none."""
 
 
 @pytest.fixture
