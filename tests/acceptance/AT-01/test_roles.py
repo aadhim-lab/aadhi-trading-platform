@@ -6,6 +6,9 @@ Every refusal is of a request that is accepted when somebody with the right role
 from __future__ import annotations
 
 import asyncio
+import json
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,6 +17,7 @@ from aadhi_contracts import models
 from .._platform import Caller, Platform, Workspace
 
 R = models.Role
+CONTRACT = Path(__file__).parents[3] / "packages/contracts/dist/openapi.json"
 
 
 async def _template(p: Platform, who: Caller) -> tuple[str, dict[str, Any]]:
@@ -26,6 +30,35 @@ async def _refused(p: Platform, who: Caller, operation: str, **request: Any) -> 
     answer = await p.ask(operation, who, **request)
     assert answer.status_code in {403, 404}, f"{operation}: {answer.status_code} {answer.text}"
     assert answer.headers["content-type"].startswith("application/problem+json")
+
+
+def _operations_answering_a_secret() -> set[str]:
+    """The operations of the whole contract with a secret, key, password or token anywhere in
+    an answer. Counts of a language model's tokens are not that."""
+    contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    secret = re.compile(r"secret|credential|password|passphrase|api_?key|private|(access|refresh|mfa|invitation|request|session)_token$", re.I)  # fmt: skip
+
+    def found(node: Any, seen: frozenset[str]) -> bool:
+        if isinstance(node, list):
+            return any(found(value, seen) for value in node)
+        if not isinstance(node, dict):
+            return False
+        if (ref := node.get("$ref")) is not None:
+            target: Any = contract
+            for step in ref[2:].split("/"):
+                target = target[step]
+            return ref not in seen and found(target, seen | {ref})
+        fields = node.get("properties")
+        if isinstance(fields, dict) and any(secret.search(name) for name in fields):
+            return True
+        return any(found(value, seen) for value in node.values())
+
+    return {
+        operation["operationId"]
+        for path in contract["paths"].values()
+        for operation in path.values()
+        if isinstance(operation, dict) and found(operation.get("responses"), frozenset())
+    }
 
 
 @pytest.mark.scenario("AT-01.15")
@@ -83,6 +116,17 @@ async def test_a_researcher_builds_and_tests_and_approves_nothing(
     seen = await p.call("listMandates", ws.manager)
     assert [m["status"] for m in seen["items"]] == ["PROPOSED"]
     assert (await p.call("listOrders", ws.manager))["items"] == []
+
+    # No broker's secret can be read, by a researcher or anyone: the only operations whose
+    # answers have a place for a secret are those of signing in, and no broker is connected.
+    assert _operations_answering_a_secret() == {
+        "signIn", "verifyMfa", "refreshSession", "startTotpEnrolment", "confirmTotpEnrolment",
+        "createInvitation", "issueServiceToken",
+    }  # fmt: skip
+    connect = await p.ask(
+        "createConnection", researcher, json={"broker": "ANY", "scopes": ["READ_FUNDS"]}
+    )
+    assert connect.status_code in {403, 404}, connect.text
 
     await p.call("decideStrategyVersion", ws.officer, json=approval, **chosen)
     await p.call("approveMandate", ws.officer, mandate_id=mandate["mandate_id"])

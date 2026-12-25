@@ -619,8 +619,8 @@ class Oms:
             old = await self._move(conn, old, "REPLACE_PENDING")
             tried = await (
                 await conn.execute(
-                    "SELECT count(*) AS n FROM orders WHERE replaces_order_id = %s AND state = 'REJECTED'",
-                    [order_id],
+                    "SELECT count(*) AS n FROM orders WHERE replaces_order_id = %s AND state = ANY(%s)",
+                    [order_id, list(FINAL)],
                 )
             ).fetchone()
             assert tried is not None
@@ -631,8 +631,9 @@ class Oms:
             await self._restore(tenant_id, order_id)
             raise ApiError.conflict("The new quantity is not more than what already filled.")
         # The same change asked for twice is one order, but not when the earlier one ended
-        # without being sent: that attempt is over, and asking again is a new one.
-        wanted = {**change.to_wire(), "attempt": tried["n"]}
+        # without being sent: that attempt is over, and asking again is a new one. The order
+        # replaced is part of the name, so going back to an earlier price is a new order too.
+        wanted = {**change.to_wire(), "attempt": tried["n"], "replaces": order_id}
         suffix = hashlib.sha256(canonical.canonical_bytes(wanted)).hexdigest()[:8]
         request = models.OrderRequest.model_validate(
             {
@@ -675,8 +676,9 @@ class Oms:
             await self._restore(tenant_id, order_id)
             return new
         # Cancel the old order before the new one can be sent, so both never work together.
-        old = await self.cancel_for_replace(tenant_id, order_id)
-        if old["state"] != "CANCELED" or Decimal(old["filled_quantity"]) != filled_before:
+        # An order that somebody else cancelled meanwhile was not wanted any more, in any terms.
+        old, ours = await self.cancel_for_replace(tenant_id, order_id)
+        if not ours or old["state"] != "CANCELED" or Decimal(old["filled_quantity"]) != filled_before:  # fmt: skip
             await self._end_unsent(tenant_id, new["order_id"], "REJECTED", ["NO_TRADE"], release=False)  # fmt: skip
             await self._restore(tenant_id, order_id)
             raise ApiError.conflict("The order changed while it was being replaced. Check it and try again.")  # fmt: skip
@@ -684,19 +686,22 @@ class Oms:
             await conn.execute("UPDATE orders SET replaced_by_order_id = %s WHERE order_id = %s", [new["order_id"], order_id])  # fmt: skip
         return await self.process(tenant_id, new["order_id"], manual=True)
 
-    async def cancel_for_replace(self, tenant_id: str, order_id: str) -> Row:
+    async def cancel_for_replace(self, tenant_id: str, order_id: str) -> tuple[Row, bool]:
+        """Cancel the old order. Also says whether this replace is what ended it: false when a
+        cancel was asked for on its own account or the order had ended before."""
         assert self.venue is not None
         async with self.db.tenant(tenant_id) as conn:
             row = await self._row(conn, order_id)
             assert row is not None
             if row["state"] != "REPLACE_PENDING":
-                return row
+                return row, False
             order = await self.view(conn, row)
         try:
             seen = await self.venue.cancel(order)
         except Exception:
-            return row
-        return await self.apply(tenant_id, order_id, seen)
+            return row, False
+        row = await self.apply(tenant_id, order_id, seen)
+        return row, not row["cancel_requested"]
 
     async def _restore(self, tenant_id: str, order_id: str) -> None:
         """Take an order out of REPLACE_PENDING when the replace did not go ahead."""

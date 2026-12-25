@@ -64,7 +64,7 @@ scenarios:
     due: beta
     closes: [V3-13.04]
   - id: AT-01.15
-    proves: "A researcher builds and tests strategies, and approves no version or mandate, sets no limit and places no order"
+    proves: "A researcher builds and tests strategies, and approves no version or mandate, sets no limit, places no order and can read no broker's secret"
     evidence: automated
     due: beta
     closes: [V3-03.02]

@@ -102,6 +102,18 @@ async def test_new_terms_are_a_new_order_that_risk_decides(
     terms = await p.call("getInstrument", who, instrument_id=ws.instrument)
     tick = Decimal(terms["tick_size"])
 
+    # At the moment new terms reach the venue, the order they replace is not working there.
+    submit, sent = p.venue.submit, 0
+
+    async def alone(order: models.Order) -> models.Order:
+        nonlocal sent
+        replaced = order.intent.replaces_order_id
+        assert replaced not in _working_at_venue(p, ws), "both work together"
+        sent += replaced is not None
+        return await submit(order)
+
+    monkeypatch.setattr(p.venue, "submit", alone)
+
     async def replace(order: dict[str, Any], caller: Caller = who, **change: str) -> Any:
         return await p.ask("replaceOrder", caller, order_id=order["order_id"], json=change)
 
@@ -153,6 +165,24 @@ async def test_new_terms_are_a_new_order_that_risk_decides(
     kinds = [e["event_type"] for e in timeline["events"]]
     assert kinds[:3] == ["CANDIDATE_ADMITTED", "RISK_DECIDED", "DECISION_MADE"]
     assert timeline["events"][1]["payload"]["outcome"] == "APPROVED"
+
+    assert sent == 1
+
+    # Somebody cancels the order while its new terms are on their way: it is not wanted any
+    # more, so they are not sent either.
+    other, cancel = await ws.resting_order(), p.venue.cancel
+
+    async def overtaken(order: models.Order) -> models.Order:
+        monkeypatch.setattr(p.venue, "cancel", cancel)
+        await p.call("cancelOrder", who, order_id=order.order_id)
+        return await cancel(order)
+
+    before = sent
+    monkeypatch.setattr(p.venue, "cancel", overtaken)
+    assert (await replace(other, limit_price=str(price - tick))).status_code == 409
+    await p.deliver()
+    assert (await _seen(p, who, other))["state"] == "CANCELED" and sent == before
+    assert _working_at_venue(p, ws) == [new["order_id"]] and _live(p, ws) == 1
 
     # The price reaches the order before its new terms do: the fill stands, nothing is sent.
     p.feed.move(ws.instrument, Decimal("0.985"))

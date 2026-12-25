@@ -31,7 +31,9 @@ async def test_a_lost_service_stops_new_orders_and_never_a_cancel(
 
     refused = await p.call("submitOrder", who, json=order)
     assert refused["state"] in {"RISK_REJECTED", "REJECTED"} and refused["fills"] == []
-    assert refused["reason_codes"] in (["INCOMPLETE_EVIDENCE"], ["STALE_DATA"]), refused
+    # Old prices are known to be old. Of a service that does not answer nothing is known.
+    why = "STALE_DATA" if lost == "prices" else "INCOMPLETE_EVIDENCE"
+    assert refused["reason_codes"] == [why], refused
     cancelled = await p.call("cancelOrder", who, order_id=resting["order_id"])
     assert cancelled["state"] == "CANCELED"
     assert len(p.venue._books) == taken

@@ -52,7 +52,7 @@ scenarios:
     due: beta
     closes: [V3-13.09]
   - id: AT-05.11
-    proves: "New terms are a new order with its own risk decision; refused or unconfirmed they leave the old order as it was, and the two never work together"
+    proves: "New terms are a new order with its own risk decision; refused or unconfirmed they leave the old order as it was, the two never work together, and they are not sent for an order somebody cancelled meanwhile"
     evidence: automated
     due: beta
     closes: [V3-13.10]
