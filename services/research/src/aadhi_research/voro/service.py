@@ -24,9 +24,10 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.service import trace_id
 from aadhi_sdk.tokens import service_scope
 
-from aadhi_research.voro import validator
+from aadhi_research.strategy.access import require_read
+from aadhi_research.voro import snapshot, validator
 from aadhi_research.voro.costs import ScheduleBook, basis_of
-from aadhi_research.voro.engine import evaluate, wire_time
+from aadhi_research.voro.engine import Evaluation, evaluate, wire_time
 from aadhi_research.voro.intake import DUPLICATE, REPEATED, Intake, Outcome, reconcile
 from aadhi_research.voro.policy import PolicyBook
 from aadhi_research.voro.ports import (
@@ -212,20 +213,44 @@ class VoroService:
         ]
 
     def _draft(
-        self, tenant_id: str, sub: models.OpportunitySubmission, schedules: ScheduleBook
-    ) -> Record:
+        self,
+        tenant_id: str,
+        sub: models.OpportunitySubmission,
+        schedules: ScheduleBook,
+        trades: models.BacktestTrades | None,
+    ) -> tuple[Record, dict[str, Record]]:
+        """The decision, and the frozen copy of what it was based on, by content hash."""
         now = self._clock()
         policy = self._policies.for_strategy(sub.strategy_version)
-        evaluation = evaluate(
+        candidate_id, decision_id = new_id("candidate"), new_id("decision")
+
+        def decide(submission: models.OpportunitySubmission) -> Evaluation:
+            return evaluate(
+                submission,
+                tenant_id=tenant_id,
+                policy=policy,
+                schedules=schedules,
+                now=now,
+                candidate_id=candidate_id,
+                decision_id=decision_id,
+                trace_id=trace_id() or "none",
+            )
+
+        # Once for what the copy says of the decision, and once more with the copy's name.
+        # ``evaluate`` is pure, so nothing but that name differs.
+        found = decide(sub)
+        frozen = snapshot.freeze(
             sub,
             tenant_id=tenant_id,
-            policy=policy,
-            schedules=schedules,
+            candidate_id=candidate_id,
+            decision_id=decision_id,
             now=now,
-            candidate_id=new_id("candidate"),
-            decision_id=new_id("decision"),
-            trace_id=trace_id() or "none",
+            policy=policy,
+            cost_schedule_version=found.cost.fee_schedule_version,
+            absences=found.candidate["absences"],
+            trades=trades,
         )
+        evaluation = decide(sub.model_copy(update={"feature_snapshot_id": frozen.snapshot_id}))
         candidate = evaluation.candidate
         attestation = validator.attest(candidate, policy, now)
         final = dict(candidate)
@@ -249,7 +274,7 @@ class VoroService:
             "cost_estimate_ref": evaluation.cost.reference() if evaluation.cost.available else None,
             "uncertainty": uncertainty,
             "record": None,
-        }
+        }, frozen.contents
 
     async def _record_in_passport(self, tenant_id: str, key: str, draft: Record) -> None:
         candidate, final = draft["candidate"], draft["final"]
@@ -349,11 +374,13 @@ class VoroService:
         *,
         prepare: Callable[[models.OpportunitySubmission], models.OpportunitySubmission]
         | None = None,
+        trades: models.BacktestTrades | None = None,
     ) -> Record:
         """One input that has been counted, from its price to its recorded decision.
 
         ``prepare`` completes the submission once the served quote is in it. The signal
-        route uses it to add the forecast derived from stored evidence (``signals.py``)."""
+        route uses it to add the forecast derived from stored evidence (``signals.py``), and
+        gives the ``trades`` it was derived from, to be frozen with the rest."""
         request_hash = sha256_hex(sub.model_dump(mode="json"))
         if self._market is not None:
             try:
@@ -374,13 +401,15 @@ class VoroService:
         if prepare is not None:
             sub = prepare(sub)
         schedules = await self._book(tenant_id, sub.venue_id, idempotency_key)
+        made, frozen = self._draft(tenant_id, sub, schedules, trades)
         try:
             draft = await self._store.begin(
                 tenant_id,
                 idempotency_key,
                 request_hash,
-                self._draft(tenant_id, sub, schedules),
+                made,
                 signal_key=signal_key(sub),
+                frozen=frozen,
             )
         except IdempotencyMismatch:
             raise ApiError.idempotency_conflict() from None
@@ -426,13 +455,56 @@ class VoroService:
     def _sees_every_account(principal: Principal) -> bool:
         return principal.actor_type == "SERVICE" or principal.has_any_role(_OVERSIGHT)
 
-    async def evidence(self, principal: Principal, candidate_id: str) -> Record:
+    async def _readable(self, principal: Principal, candidate_id: str) -> Record:
+        """The stored record, for somebody who may see its account."""
         record = await self._store.get(principal.tenant_id, candidate_id)
         if record is None:
             raise ApiError.not_found("Opportunity")
         account = str(record["candidate"]["account_scope"])
         if not self._sees_every_account(principal) and not principal.can_access_account(account):
             raise ApiError.forbidden("This opportunity belongs to an account you cannot see.")
+        return record
+
+    async def frozen(self, principal: Principal, candidate_id: str) -> Record:
+        """The frozen copy of what a decision was based on, checked against its signed record.
+
+        It holds tested trades, so a service needs what it needs to read those of a backtest."""
+        if principal.actor_type == "SERVICE":
+            require_read(principal)
+        candidate = (await self._readable(principal, candidate_id))["candidate"]
+        snapshot_id = candidate.get("feature_snapshot_id")
+        own = snapshot.content_hash_of(snapshot_id)
+        if own is None:
+            # Decided by a release that kept no copies. Nothing is put together afterwards.
+            raise ApiError.not_found("A frozen copy for this opportunity")
+        tenant_id = principal.tenant_id
+        copy = await self._store.frozen(tenant_id, own)
+        tested = (copy or {}).get("tested_trades_hash")
+        trades = await self._store.frozen(tenant_id, str(tested)) if tested else None
+        if copy is None or (tested and trades is None):
+            log.error("a frozen copy is gone", extra={"fields": {"candidate_id": candidate_id}})
+            raise ApiError.conflict("The frozen copy this decision names is not there.")
+        try:
+            signed = await self._passport.admitted(tenant_id, str(candidate["decision_id"]))
+        except PassportUnavailable as exc:
+            log.warning("passport not read", extra={"fields": {"why": str(exc)}})
+            raise ApiError.dependency_unavailable("The Passport service") from None
+        checks = snapshot.check(str(snapshot_id), copy, trades, signed)
+        return {
+            "feature_snapshot_id": snapshot_id,
+            "candidate_id": candidate["candidate_id"],
+            "decision_id": candidate["decision_id"],
+            "snapshot": copy,
+            "tested_trades": trades,
+            "checks": checks,
+            "intact": all(c["result"] != "FAILED" for c in checks),
+            "sharing_notice": sharing.record_notice([copy, trades])
+            or (trades or {}).get("sharing_notice"),
+            "simulated": True,
+        }
+
+    async def evidence(self, principal: Principal, candidate_id: str) -> Record:
+        record = await self._readable(principal, candidate_id)
         candidate = record["candidate"]
         if candidate["decision_code"] == "PROPOSED":
             # Risk decides later and in its own service; only its signed word is shown. When

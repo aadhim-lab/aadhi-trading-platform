@@ -1159,6 +1159,16 @@ export function useOpportunity(candidateId: string) {
   });
 }
 
+/** The frozen copy of what one idea was decided on, checked again by the service at every reading. */
+export function useOpportunitySnapshot(candidateId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["opportunity-snapshot", candidateId] as const,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/opportunities/{candidate_id}/snapshot", { params: { path: { candidate_id: candidateId } }, signal })),
+  });
+}
+
 export function useReports() {
   const api = useApi();
   return useInfiniteQuery({

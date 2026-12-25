@@ -283,6 +283,12 @@ class World:
             },
         )
 
+    def frozen(self, candidate_id: str, token: str = "trader") -> Any:
+        return self.client.get(
+            f"/v1/opportunities/{candidate_id}/snapshot",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
     def listed(self) -> list[dict[str, Any]]:
         page = self.client.get("/v1/opportunities", headers={"Authorization": "Bearer trader"})
         return page.json()["items"]  # type: ignore[no-any-return]
@@ -308,7 +314,16 @@ def test_a_signal_with_tested_evidence_becomes_a_recorded_candidate(world: World
     assert Decimal(shown["expected"]) == Decimal(1000) * (1 + made.expected_move)
     assert Decimal(shown["low"]) == Decimal(1000) * (1 + made.low_move)
     assert shown["horizon_seconds"] == 4 * 3600
-    assert candidate["feature_snapshot_id"] == "bars:" + "ab" * 32
+    # What it was worked out from is frozen, the price history's version included.
+    frozen = world.frozen(candidate["candidate_id"]).json()
+    assert candidate["feature_snapshot_id"] == frozen["feature_snapshot_id"]
+    assert frozen["snapshot"]["dataset_hash"] == "ab" * 32
+    assert len(frozen["tested_trades"]["trades"]) == made.trades == 40
+    assert {c["name"]: c["result"] for c in frozen["checks"]} == dict.fromkeys(
+        ("CONTENT", "SIGNED_RECORD", "INPUTS", "FORECAST"), "PASSED"
+    )
+    assert frozen["intact"] is True and frozen["simulated"] is True
+    assert frozen.get("sharing_notice") is None
     assert body["simulated"] is True and body["duplicate"] is False
     assert world.runs.asked == [(world.tenant, VERSION)]
     # Signed and kept in the Passport, and shown on the Opportunities screen.

@@ -14,9 +14,10 @@ import { MoneyText } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page";
 import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
+import { isProblem } from "@/lib/api";
 import { ABSENCE, COST_COMPONENT, DECISION, SIDE, copy, humanize, reasonText } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
-import { useOpportunities, useOpportunity } from "@/lib/queries";
+import { useOpportunities, useOpportunity, useOpportunitySnapshot } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 import { BackToStrategies } from "./strategy-builder";
 
@@ -262,8 +263,61 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
             <p className="text-sm">No second check was recorded.</p>
           )}
         </Card>
+        <FrozenCopy candidateId={candidateId} />
       </div>
     </>
+  );
+}
+
+/** What the decision was based on, as it was kept at that moment, and whether it is still the same. */
+function FrozenCopy({ candidateId }: { candidateId: string }) {
+  const query = useOpportunitySnapshot(candidateId);
+  if (query.isPending) {
+    return (
+      <Card title="The copy that was kept">
+        <Loading rows={3} label="Checking the copy" />
+      </Card>
+    );
+  }
+  if (query.isError) {
+    return (
+      <Card title="The copy that was kept">
+        {isProblem(query.error, "NOT_FOUND") ? (
+          <p className="text-sm">No copy was kept. This was decided before copies were made.</p>
+        ) : (
+          <Failure error={query.error} onRetry={() => void query.refetch()} what="the copy" />
+        )}
+      </Card>
+    );
+  }
+  const { snapshot, tested_trades: trades, checks, intact, sharing_notice: notice, simulated } = query.data;
+  return (
+    <Card title="The copy that was kept">
+      <div className="space-y-3 text-sm">
+        <p>
+          {intact
+            ? "Everything the decision was based on was kept before it was made. It was checked just now against the signed record and has not changed."
+            : "The copy does not match the signed record. Do not rely on it."}
+        </p>
+        <SharingNotice text={notice} />
+        {intact ? null : (
+          <ul className="list-disc space-y-1 rounded-lg bg-negative-soft px-3 py-2 pl-8 text-negative">
+            {checks
+              .filter((check) => check.result === "FAILED")
+              .map((check) => (
+                <li key={check.name}>{check.detail}</li>
+              ))}
+          </ul>
+        )}
+        <dl className="space-y-2">
+          <Row label="Kept at">{formatDateTime(snapshot.known_at)}</Row>
+          <Row label="Tested trades behind the forecast">{trades ? trades.trades.length : "None. The forecast came with the idea."}</Row>
+          <Row label="Rules that decided">{String(snapshot.policy.version)}</Row>
+          <Row label="Cost rates">{snapshot.cost_schedule_version ?? "None for this market"}</Row>
+        </dl>
+        {simulated ? <SimulatedBadge /> : null}
+      </div>
+    </Card>
   );
 }
 

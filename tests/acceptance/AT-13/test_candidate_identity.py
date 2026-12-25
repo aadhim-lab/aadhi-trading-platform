@@ -50,7 +50,9 @@ async def test_a_signal_is_one_candidate_however_often_it_is_seen(
     assert (found["instrument_ids"], found["venue_ids"]) == ([ws.instrument], ["PAPER"])
     assert (found["strategy_version"], found["side"]) == ("momentum@3", "BUY")
     assert found["forecast_range"]["expected"] and found["forecast_range"]["horizon_seconds"]
-    assert found["feature_snapshot_id"] == signal["feature_snapshot_id"]
+    frozen = await p.call("getOpportunitySnapshot", ws.manager, candidate_id=found["candidate_id"])
+    assert found["feature_snapshot_id"] == frozen["feature_snapshot_id"]
+    assert frozen["snapshot"]["source_snapshot_ref"] == signal["feature_snapshot_id"]
     assert found["quote"]["as_of"] <= found["expiry_time"] and found["assumptions_id"]
 
     # Seen again: later, at another price, on another venue. Then once the service was away.

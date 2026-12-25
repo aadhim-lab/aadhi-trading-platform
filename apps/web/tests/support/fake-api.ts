@@ -119,6 +119,8 @@ export interface FakeState {
   guidedStarts: S["GuidedStartPlan"][];
   nextGuidedStart: S["GuidedStartPlan"] | null;
   opportunities: S["DecisionEvidence"][];
+  /** The frozen copy per opportunity. One without an entry was decided before copies were kept. */
+  snapshots: Record<string, S["OpportunitySnapshot"]>;
   templates: S["StrategyTemplate"][];
   evaluations: S["ExperimentResult"][];
   comparison: S["StrategyVersionComparison"] | null;
@@ -347,6 +349,7 @@ export function seed(): FakeState {
     comparison: null,
     rebalance: [],
     opportunities: [],
+    snapshots: {},
     templates: [],
     costModels: [],
     backtests: [],
@@ -1236,6 +1239,10 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/opportunities\/([^/]+)\/evidence$/)) && method === "GET") {
         const evidence = state.opportunities.find((item) => item.candidate.candidate_id === found![1]);
         return evidence ? json(evidence) : problem(404, "NOT_FOUND", "Opportunity not found");
+      }
+      if ((found = match(/^\/v1\/opportunities\/([^/]+)\/snapshot$/)) && method === "GET") {
+        const snapshot = state.snapshots[found[1]!];
+        return snapshot ? json(snapshot) : problem(404, "NOT_FOUND", "A frozen copy for this opportunity not found");
       }
       if (path === "/v1/strategy-templates" && method === "GET") return json({ items: state.templates } satisfies S["StrategyTemplateList"]);
       if (path === "/v1/cost-models" && method === "GET") return json({ items: state.costModels } satisfies S["CostModelList"]);

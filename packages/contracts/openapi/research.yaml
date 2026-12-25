@@ -204,6 +204,20 @@ paths:
       parameters: [{ name: candidate_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Evidence., content: { application/json: { schema: { $ref: '#/components/schemas/DecisionEvidence' } } } }
+  /v1/opportunities/{candidate_id}/snapshot:
+    get:
+      operationId: getOpportunitySnapshot
+      summary: The frozen copy of everything one decision was based on, checked again as it is read.
+      description: >-
+        VORO freezes the inputs of a candidate before it decides and before anything is signed: the quote, the
+        forecast and the tested trades it was worked out from, the policy and the cost schedule. The copy cannot be
+        changed, and its hash is in the signed record of the decision. Each reading checks the copy against that
+        hash, against the signed record and against its own trades. A decision from before copies were kept has none.
+      x-phase: beta
+      x-req: [V3-06.18]
+      parameters: [{ name: candidate_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Snapshot., content: { application/json: { schema: { $ref: '#/components/schemas/OpportunitySnapshot' } } } }
   /internal/v1/opportunities:
     post:
       operationId: submitOpportunity
@@ -891,7 +905,7 @@ components:
         eligibility_status: { type: string, enum: [ELIGIBLE, INELIGIBLE, UNKNOWN], nullable: true, description: From the instrument and account checks. UNKNOWN when left out. }
         observation_time: { $ref: '#/components/schemas/Timestamp' }
         expiry_time: { $ref: '#/components/schemas/Timestamp' }
-        feature_snapshot_id: { type: string, nullable: true }
+        feature_snapshot_id: { type: string, nullable: true, description: 'The strategy''s own name for the data it used. Kept in the frozen copy as `source_snapshot_ref`.' }
         feature_pipeline_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
         model_version: { type: string, nullable: true }
         original_model_output_ref: { type: string, nullable: true }
@@ -916,7 +930,7 @@ components:
         side: { allOf: [{ $ref: '#/components/schemas/Side' }], nullable: true }
         observation_time: { $ref: '#/components/schemas/Timestamp' }
         expiry_time: { $ref: '#/components/schemas/Timestamp' }
-        feature_snapshot_id: { type: string, nullable: true }
+        feature_snapshot_id: { type: string, nullable: true, description: 'The frozen copy of what this decision was based on: `features:` and the SHA-256 of the copy. Decisions from before copies were kept hold the name the strategy sent, or none.' }
         model_version: { type: string, nullable: true }
         assumptions_id: { type: string, nullable: true }
         forecast_range: { allOf: [{ $ref: '#/components/schemas/ForecastRange' }], nullable: true }
@@ -1009,6 +1023,48 @@ components:
         sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         duplicate: { type: boolean, nullable: true, description: 'True when the submission repeated a signal that was already submitted (same account, strategy version, instrument, side and source_signal_id). The evidence is that of the first submission; no second candidate, decision or Passport event exists.' }
         cost_basis: { type: string, nullable: true, description: 'Where the fee rates behind the cost estimate come from. They are published or assumed rates, not confirmed by the account owner; the estimate is not the charge.' }
+        simulated: { type: boolean }
+    FeatureSnapshot:
+      type: object
+      description: 'What VORO knew when it decided, frozen. Its SHA-256 over the canonical form is the number after `features:` in `feature_snapshot_id`.'
+      x-carries-results: true
+      required: [schema_version, tenant_id, candidate_id, decision_id, observed_at, known_at, inputs, policy, missing, simulated]
+      properties:
+        schema_version: { type: string }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        candidate_id: { $ref: '#/components/schemas/Id' }
+        decision_id: { $ref: '#/components/schemas/Id' }
+        observed_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When the strategy saw the chance. }
+        known_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When VORO decided. Nothing in the copy became known later. }
+        inputs: { allOf: [{ $ref: '#/components/schemas/OpportunitySubmission' }], description: 'The candidate as it was evaluated, with the served quote, its price source and the forecast.' }
+        source_snapshot_ref: { type: string, nullable: true, description: 'The name a strategy gave its own data, as it was sent. VORO has not seen that data.' }
+        tested_trades_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Hash of the frozen trades the forecast was worked out from. Null when the forecast came with the candidate. }
+        dataset_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Version of the price history those trades were tested on. }
+        forecast_rule: { type: object, additionalProperties: true, nullable: true, description: The version and settings of the rule that turned the trades into a forecast. }
+        policy: { type: object, additionalProperties: true, description: 'Every value of the policy that decided, with its version.' }
+        cost_schedule_version: { type: string, nullable: true }
+        missing: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: Inputs that were not there when it was decided. Nothing was filled in for them. }
+        simulated: { type: boolean }
+    SnapshotCheck:
+      type: object
+      required: [name, result, detail]
+      properties:
+        name: { type: string, enum: [CONTENT, SIGNED_RECORD, INPUTS, FORECAST], description: 'CONTENT: the copy still has the hash it was frozen under. SIGNED_RECORD: the signed record of the decision names that hash. INPUTS: the copy holds the same inputs as the signed candidate. FORECAST: the frozen trades still give the forecast that was used. Not asked when a later version of the rule is in use.' }
+        result: { type: string, enum: [PASSED, FAILED, NOT_APPLICABLE] }
+        detail: { type: string }
+    OpportunitySnapshot:
+      type: object
+      x-carries-results: true
+      required: [feature_snapshot_id, candidate_id, decision_id, snapshot, checks, intact, simulated]
+      properties:
+        feature_snapshot_id: { type: string }
+        candidate_id: { $ref: '#/components/schemas/Id' }
+        decision_id: { $ref: '#/components/schemas/Id' }
+        snapshot: { $ref: '#/components/schemas/FeatureSnapshot' }
+        tested_trades: { allOf: [{ $ref: '#/components/schemas/BacktestTrades' }], nullable: true, description: The frozen trades behind the forecast. }
+        checks: { type: array, items: { $ref: '#/components/schemas/SnapshotCheck' } }
+        intact: { type: boolean, description: True when no check failed. }
+        sharing_notice: { type: string, nullable: true, description: 'Set when the copy holds prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         simulated: { type: boolean }
     CostObservationBatch:
       type: object

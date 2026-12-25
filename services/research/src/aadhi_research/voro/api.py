@@ -65,4 +65,13 @@ def build_router(service: VoroService) -> APIRouter:
     ) -> JSONResponse:
         return JSONResponse(await service.evidence(principal, candidate_id))
 
+    @router.get(
+        "/v1/opportunities/{candidate_id}/snapshot",
+        responses={200: {"model": models.OpportunitySnapshot}},
+    )
+    async def get_opportunity_snapshot(
+        candidate_id: str, principal: CurrentPrincipal
+    ) -> JSONResponse:
+        return JSONResponse(await service.frozen(principal, candidate_id))
+
     return router

@@ -76,6 +76,8 @@ class World:
         tokens.add(
             "bot-other", self.other_tenant, actor_type="SERVICE", scopes=["service:research"]
         )
+        for name, tenant in (("reader", self.tenant), ("other-reader", self.other_tenant)):
+            tokens.add(name, tenant, actor_type="SERVICE", scopes=["service:oms"])
         tokens.add("svc-no-scope", self.tenant, actor_type="SERVICE", scopes=[])
         tokens.add("trader", self.tenant, roles=["RETAIL_TRADER"], account_ids=[self.account])
         tokens.add(
@@ -535,3 +537,55 @@ def test_a_repeat_finishes_a_first_submission_that_stopped_midway(world: World) 
         "CANDIDATE_ADMITTED", "ELIGIBILITY_CHECKED", "VALIDATION_ATTESTED", "PROPOSED",
     ]  # fmt: skip
     assert len(world.get("/v1/opportunities").json()["items"]) == 1
+
+
+@pytest.mark.req("V3-06.18")
+def test_a_frozen_copy_is_read_by_who_may_see_the_account_and_only_against_the_record(
+    world: World,
+) -> None:
+    candidate = world.submit(world.submission()).json()["candidate"]
+    path = f"/v1/opportunities/{candidate['candidate_id']}/snapshot"
+    for token in ("trader", "risk"):
+        frozen = world.get(path, token)
+        assert frozen.status_code == 200, frozen.text
+        models.OpportunitySnapshot.model_validate(frozen.json())
+    body = frozen.json()
+    assert body["intact"] is True and body["snapshot"]["source_snapshot_ref"] == "snap-7"
+    assert body.get("tested_trades") is None, "the forecast came with the candidate"
+    assert world.get(path, "stranger").status_code == 403
+    assert world.get(path, "other-reader").status_code == 404
+    # A service may read it only if it may read the trades of a backtest.
+    assert world.get(path, "reader").status_code == 200
+    for service in ("bot", "bot-other", "svc-no-scope"):
+        assert world.get(path, service).status_code == 403, service
+    # Without the signed record nothing can be said about the copy.
+    world.passport_down = True
+    assert world.get(path).status_code == 503
+    world.passport_down = False
+
+    # A copy that is gone is said to be gone. It is not put together again.
+    world.store._frozen.clear()
+    assert world.get(path).status_code == 409
+
+
+@pytest.mark.req("V3-06.18")
+def test_a_decision_from_before_copies_were_kept_has_none(world: World) -> None:
+    candidate = world.submit(world.submission()).json()["candidate"]
+    for earlier in ("snap-7", "bars:" + "ab" * 32, None):
+        candidate["feature_snapshot_id"] = earlier
+        world.store._records[(world.tenant, candidate["candidate_id"])]["candidate"] = candidate
+        answer = world.get(f"/v1/opportunities/{candidate['candidate_id']}/snapshot")
+        assert answer.status_code == 404
+        assert answer.json()["title"] == "A frozen copy for this opportunity not found"
+
+
+@pytest.mark.req("V3-06.18", "V3-05.09")
+def test_a_copy_with_prices_that_are_not_for_sharing_says_so(world: World) -> None:
+    restricted = {
+        "provider": "CoinDCX", "venue": "COINDCX", "data_source": "EXCHANGE_PUBLIC_INTERNAL",
+        "sharing": "NOT_FOR_SHARING",
+    }  # fmt: skip
+    candidate = world.submit(world.submission(price_sources=[restricted])).json()["candidate"]
+    frozen = world.get(f"/v1/opportunities/{candidate['candidate_id']}/snapshot").json()
+    assert frozen["sharing_notice"] == candidate["sharing_notice"]
+    assert "CoinDCX" in frozen["sharing_notice"] and frozen["intact"] is True
