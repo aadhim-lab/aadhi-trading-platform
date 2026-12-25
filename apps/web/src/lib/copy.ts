@@ -276,11 +276,13 @@ export function reasonText(code: string): string {
 const RISK_CHECK: Record<string, string> = {
   account_state: "Account value is known",
   books_reconciled: "The books match statements and fills",
+  connector_in_force: "Connection to the market is in force",
   currency_supported: "Currency matches the account",
   duplicate_order: "Not a repeat of another order",
   external_trades_counted: "Trades made elsewhere are counted",
   instrument_active: "Instrument can be traded",
   kill_switch: "Trading is not stopped",
+  legal_rule_in_force: "Rule for this kind of market is in force",
   lot_size: "Quantity fits the lot size",
   max_concentration_pct: "Share in one instrument (%)",
   max_daily_loss: "Loss in one day",

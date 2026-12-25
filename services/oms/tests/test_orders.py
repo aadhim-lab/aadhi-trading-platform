@@ -263,6 +263,30 @@ def test_a_halt_seen_by_several_loops_at_once_cancels_each_order_once(world: Wor
     assert all(f["last_error"] is None for f in done)
 
 
+@pytest.mark.req("V3-10.02", "V3-10.06")
+def test_what_the_venue_reported_is_applied_later_when_the_database_was_away(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The venue tells of a fill once. If it cannot be stored at that moment it is kept and
+    stored on the next pass; the order is not left working with the fill unseen."""
+    resting = world.submit(limit_price="99.00")
+    world.h.market.set_price(world.instrument, "98.90", "98.95")
+    apply = world.h.oms.apply
+
+    async def away(*_: object) -> None:
+        raise ConnectionError("the database is away")
+
+    monkeypatch.setattr(world.h.oms, "apply", away)
+    world.h.pump()
+    assert world.get(resting["order_id"])["state"] == "WORKING"
+    monkeypatch.setattr(world.h.oms, "apply", apply)
+    world.h.pump()
+    done = world.get(resting["order_id"])
+    assert done["state"] == "FILLED" and len(done["fills"]) == 1
+    world.h.pump()
+    assert world.position() == 10 and world.held() == []
+
+
 @pytest.mark.req("V3-10.05")
 def test_after_a_restart_resting_orders_work_on_and_a_send_in_flight_is_unknown(
     world: World,

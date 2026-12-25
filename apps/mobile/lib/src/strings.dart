@@ -1163,10 +1163,12 @@ abstract final class Strings {
   /// What a risk check looked at. The set is the risk service's, so an unknown one is shown as is.
   static String riskCheck(String check) => switch (check) {
     'account_state' => 'Account value is known',
+    'connector_in_force' => 'Connection to the market is in force',
     'currency_supported' => 'Currency matches the account',
     'duplicate_order' => 'Not a repeat of another order',
     'instrument_active' => 'Instrument can be traded',
     'kill_switch' => 'Trading is not stopped',
+    'legal_rule_in_force' => 'Rule for this kind of market is in force',
     'lot_size' => 'Quantity fits the lot size',
     'max_concentration_pct' => 'Share in one instrument (%)',
     'max_daily_loss' => 'Loss in one day',
@@ -1184,6 +1186,16 @@ abstract final class Strings {
     'tick_size' => 'Price fits the tick size',
     'unknown_orders' => 'No order with an unknown outcome',
     _ => humanise(check),
+  };
+
+  /// What a failed check means for the person, where its name does not say it (ADR 0049).
+  static String? riskCheckHelp(String check) => switch (check) {
+    'connector_in_force' =>
+      'The connection to this market is suspended or has ended. You can still cancel orders and reduce a position.',
+    'legal_rule_in_force' =>
+      'The rule that allows this kind of market is suspended or has ended. '
+          'You can still cancel orders and reduce a position.',
+    _ => null,
   };
 
   static String onlyAccount(String name) => 'Only the account “$name”';

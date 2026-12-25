@@ -362,13 +362,17 @@ services:
     <<: *hardened
     image: prom/prometheus:v3.17.0
     command:
-      - --config.file=/etc/prometheus/prometheus.yml
+      - --config.file=/etc/aadhi/monitoring/prometheus.yml
+      # It keeps running through a release, so it looks for new rules by itself.
+      - --config.auto-reload
       - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=30d
+      # The targets of version 3.0 are over 30 days (platform/monitoring/targets.yml).
+      - --storage.tsdb.retention.time=35d
       - --web.listen-address=0.0.0.0:9090
     volumes:
-      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ../monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      # The folder and not its files: a new release replaces the files, and a file mounted by
+      # itself would stay the old one.
+      - ../monitoring:/etc/aadhi/monitoring:ro
       # The public addresses to probe; written by deploy.sh from the brand file.
       - /var/lib/aadhi/prometheus-targets:/etc/prometheus/targets:ro
       - prometheus:/prometheus
@@ -393,9 +397,9 @@ services:
   blackbox:
     <<: *hardened
     image: prom/blackbox-exporter:v0.30.0
-    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    command: ["--config.file=/etc/aadhi/monitoring/blackbox.yml", "--config.enable-auto-reload"]
     volumes:
-      - ../monitoring/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+      - ../monitoring:/etc/aadhi/monitoring:ro
     networks: [backend, monitoring, egress]
     mem_limit: 128m
 

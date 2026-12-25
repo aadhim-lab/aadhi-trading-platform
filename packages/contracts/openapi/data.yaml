@@ -41,6 +41,11 @@ paths:
       x-req: [V3-13.02]
       parameters:
         - { name: instrument_ids, in: query, required: true, style: form, explode: false, schema: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/Id' } } }
+        - name: screen_lag_ms
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 600000 }
+          description: "How old the oldest price of the previous answer was when it stood on the screen, in milliseconds. A screen works it out as (served_at - as_of) + (moment it was drawn - moment the request was sent), the second part on its own clock, so no two clocks are compared. Only prices of a real market that are not stale count; without one, or while the screen is hidden, it is left out. Counted without the caller, for V3-17.08."
       responses:
         '200': { description: Quotes., content: { application/json: { schema: { $ref: '#/components/schemas/QuoteList' } } } }
   /v1/markets/candles:
@@ -516,6 +521,7 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Quote' } }
+        served_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: "When this answer was made, by the clock of the service. Together with as_of it says how old a price was when it left." }
     CandleInterval:
       type: string
       enum: [1m, 5m, 15m, 1h, 1d]

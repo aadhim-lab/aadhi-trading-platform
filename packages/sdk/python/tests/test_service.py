@@ -234,3 +234,41 @@ def test_conformance_reports_missing_and_undeclared_routes() -> None:
     with pytest.raises(AssertionError, match="resumeHalt"):
         conformance.assert_implements(app, "risk")  # type: ignore[arg-type]
     assert {op.owner for op in operations.OPERATIONS} >= {"control", "risk", "oms", "passport"}
+
+
+@pytest.mark.req("V3-17.03")
+@pytest.mark.at("AT-10")
+def test_requests_are_counted_by_how_they_ended() -> None:
+    router = APIRouter()
+
+    @router.get("/v1/ends/{status}")
+    async def ends(status: int) -> None:
+        if status == 500:
+            raise RuntimeError("a fault of ours")
+        raise ApiError(models.ErrorCode.INTERNAL, status, "as asked")
+
+    @router.post("/internal/v1/ok")
+    async def ok() -> dict[str, str]:
+        return {}
+
+    client = TestClient(
+        create_service("control", routers=[router], configure_logging=False),
+        raise_server_exceptions=False,
+    )
+
+    def counted(audience: str, outcome: str) -> float:
+        line = f'aadhi_requests_total{{audience="{audience}",outcome="{outcome}"}} '
+        answer = client.get("/metrics").text
+        return float(next(x for x in answer.splitlines() if x.startswith(line)).split()[-1])
+
+    assert counted("public", "failed") == 0  # there from the start, so the first one is seen
+    for status in (404, 409, 422, 401, 403, 429, 500, 503):
+        client.get(f"/v1/ends/{status}")
+    client.get("/readyz")
+    client.post("/internal/v1/ok")  # without its key: refused as a mistake, which is an answer
+    client.post("/internal/v1/ok", headers={"Idempotency-Key": IDEMPOTENCY})
+    assert counted("public", "answered") == 3
+    assert counted("public", "refused") == 3  # not authorized, or past the caller's own limit
+    assert counted("public", "failed") == 2
+    assert counted("internal", "answered") == 2
+    assert "ends" not in client.get("/metrics").text  # no path and no caller

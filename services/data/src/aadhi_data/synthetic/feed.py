@@ -9,9 +9,9 @@ from decimal import ROUND_HALF_EVEN, Decimal
 
 from aadhi_contracts import models
 from aadhi_sdk.adapters import CapabilityManifest
+from aadhi_sdk.calendars import get_calendar
 
 from aadhi_data.adjustment import ShareChanges, share_changes
-from aadhi_data.calendars import get_calendar
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.corporate_actions import load_schedule
 from aadhi_data.instruments import InstrumentMaster, SyntheticProfile

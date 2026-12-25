@@ -88,6 +88,7 @@ def build_router(service: MarketService) -> APIRouter:
     async def get_quotes(
         principal: CurrentPrincipal,
         instrument_ids: Annotated[str, Query(max_length=4000)],
+        screen_lag_ms: Annotated[int | None, Query(ge=0, le=600_000)] = None,
     ) -> models.QuoteList:
         try:
             ids = _IDS.validate_python([part for part in instrument_ids.split(",") if part])
@@ -95,7 +96,7 @@ def build_router(service: MarketService) -> APIRouter:
             raise ApiError.validation(
                 "instrument_ids must be a comma-separated list of IDs."
             ) from None
-        return await service.get_quotes(principal, ids)
+        return await service.get_quotes(principal, ids, screen_lag_ms=screen_lag_ms)
 
     @router.get(
         "/candles/compare",

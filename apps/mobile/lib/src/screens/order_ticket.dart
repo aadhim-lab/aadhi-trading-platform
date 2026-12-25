@@ -307,7 +307,10 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
           leading: Icon(Icons.block, color: colors.negative),
           title: Text(Strings.riskCheck(check.check)),
           subtitle: check.limit == null
-              ? null
+              ? switch (Strings.riskCheckHelp(check.check)) {
+                  final help? => Text(help),
+                  null => null,
+                }
               : Text(Strings.checkAgainstLimit(check.limit!, check.observed ?? Strings.notKnown)),
         ),
       if (!preview.wouldBeAccepted && failed.isEmpty) Text(reasons.isEmpty ? Strings.reasonNotReadable : reasons),

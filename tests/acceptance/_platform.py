@@ -610,7 +610,7 @@ class Workspace:
         }  # fmt: skip
 
     async def resting_order(self) -> dict[str, Any]:
-        """An order below the market, which waits at the venue."""
+        """An order below the market, which waits at the venue until it is cancelled."""
         found = await self.platform.call(
             "getQuotes", self.manager, params={"instrument_ids": self.instrument}
         )
@@ -623,7 +623,7 @@ class Workspace:
         )
         order: dict[str, Any] = await self.platform.call(
             "submitOrder", self.manager,
-            json=await self.order(type="LIMIT", limit_price=str(price)),
+            json=await self.order(type="LIMIT", limit_price=str(price), time_in_force="GTC"),
         )  # fmt: skip
         assert order["state"] == "WORKING", order
         self.own(order["order_id"], order["intent"]["intent_id"], order["intent"]["decision_id"])

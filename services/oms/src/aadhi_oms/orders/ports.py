@@ -211,6 +211,13 @@ class HttpMarket(ServiceClient):
             raise Unavailable(f"instrument: {refused.status}") from refused
         return _parse(models.Instrument, data)
 
+    async def calendar(self, tenant_id: str, instrument_id: str) -> str | None:
+        """The trading calendar of the instrument. None: its market never closes."""
+        found = await self.instrument(tenant_id, instrument_id)
+        if found is None:
+            raise Unavailable("the instrument is not known")
+        return found.calendar
+
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
         try:
             data = await self._call(tenant_id, "GET", "/v1/markets/quotes", params={"instrument_ids": instrument_id})  # fmt: skip
