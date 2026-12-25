@@ -29,7 +29,7 @@ class _LimitsScreenState extends State<LimitsScreen> {
   late final _submission = Submission(widget.session);
   late final _controllers = {
     for (final field in LimitField.values)
-      field: TextEditingController(text: widget.policy == null ? '' : field.wire(widget.policy!.limits) ?? ''),
+      field: TextEditingController(text: widget.policy == null ? '' : field.wire(widget.policy!) ?? ''),
   };
   late final _currency = widget.policy?.limits.maxOrderNotional.currency ?? widget.account.baseCurrency;
 

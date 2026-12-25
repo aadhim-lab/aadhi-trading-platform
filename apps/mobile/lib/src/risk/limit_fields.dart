@@ -16,7 +16,9 @@ enum LimitField {
   concentration('Largest share in one instrument (%)', LimitKind.ratio, optional: true),
   priceCollar('Furthest an order price may be from the market (%)', LimitKind.ratio, optional: true),
   ordersPerMinute('Orders per minute', LimitKind.count, optional: true),
-  quoteAge('Oldest price allowed (milliseconds)', LimitKind.count, optional: true);
+  quoteAge('Oldest price allowed (milliseconds)', LimitKind.count, optional: true),
+  volatility('Price movement against a usual day (times)', LimitKind.ratio, optional: true),
+  losingStreak('Losing trades in a row before a pause of 24 hours', LimitKind.count, optional: true);
 
   const LimitField(this.label, this.kind, {this.optional = false});
 
@@ -24,7 +26,7 @@ enum LimitField {
   final LimitKind kind;
   final bool optional;
 
-  api.Money? _money(api.RiskLimits l) => switch (this) {
+  api.Money? _money(api.RiskPolicyLimits l) => switch (this) {
     order => l.maxOrderNotional,
     position => l.maxPositionNotional,
     exposure => l.maxGrossExposure,
@@ -33,20 +35,22 @@ enum LimitField {
   };
 
   /// The value exactly as the server sent it, or null when the platform default applies.
-  String? wire(api.RiskLimits l) => switch (this) {
-    drawdown => l.maxDrawdownPct,
-    leverage => l.maxLeverage,
-    concentration => l.maxConcentrationPct,
-    priceCollar => l.priceCollarPct,
-    ordersPerMinute => l.maxOrdersPerMinute?.toString(),
-    quoteAge => l.maxQuoteAgeMs?.toString(),
-    _ => _money(l)?.amount,
+  String? wire(api.RiskPolicy p) => switch (this) {
+    drawdown => p.limits.maxDrawdownPct,
+    leverage => p.limits.maxLeverage,
+    concentration => p.limits.maxConcentrationPct,
+    priceCollar => p.limits.priceCollarPct,
+    ordersPerMinute => p.limits.maxOrdersPerMinute?.toString(),
+    quoteAge => p.limits.maxQuoteAgeMs?.toString(),
+    volatility => p.pauses?.maxVolatilityRatio,
+    losingStreak => p.pauses?.maxLosingStreak?.toString(),
+    _ => _money(p.limits)?.amount,
   };
 
-  String shown(api.RiskLimits l) {
-    final money = _money(l);
+  String shown(api.RiskPolicy p) {
+    final money = _money(p.limits);
     if (money != null) return Strings.money(money);
-    final value = wire(l);
+    final value = wire(p);
     return value == null ? Strings.platformDefault : Strings.amount(value);
   }
 
@@ -83,6 +87,8 @@ enum LimitField {
       priceCollarPct: maybe(priceCollar),
       maxOrdersPerMinute: int.tryParse(text(ordersPerMinute)),
       maxQuoteAgeMs: int.tryParse(text(quoteAge)),
+      maxVolatilityRatio: maybe(volatility),
+      maxLosingStreak: int.tryParse(text(losingStreak)),
     );
   }
 }

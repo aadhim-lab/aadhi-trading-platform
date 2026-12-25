@@ -14,6 +14,9 @@ module looks without waiting for an order:
 - The answer names the orders in flight that would add exposure, so that the order manager
   cancels them. An order that only reduces a position is never named: getting out stays
   possible. Nothing is halted: a halt refuses every new order, and that is a person's call.
+- A run of losing trades is a limit like the other two (``MAX_LOSING_STREAK``). It ends by
+  itself 24 hours after the last loss (ADR 0052).
+- Orders that add exposure in an instrument that moves far more than usual are named as well.
 - Orders in flight at a connector, or under a legal rule, that was suspended or has ended are
   named in the same way (ADR 0049), and so are those of an account whose books do not reconcile.
 
@@ -42,8 +45,9 @@ from aadhi_risk.context import RISK_DAY_ZONE, Risk, RiskDep, queue_event
 from aadhi_risk.engine import adds_exposure
 from aadhi_risk.limits import effective
 from aadhi_risk.policies import latest_policy
-from aadhi_risk.ports import AccountValue, Unavailable
-from aadhi_risk.reservations import OrderManager, account_marks, lock_account
+from aadhi_risk.ports import AccountValue, MarketView, Unavailable
+from aadhi_risk.reservations import OrderManager, account_marks, lock_account, losing_streak
+from aadhi_risk.triggers import PAUSE, movement_ratio
 
 __all__ = ["TOPIC", "attach_monitor", "check", "check_all", "router"]
 
@@ -52,8 +56,12 @@ log = logging.getLogger("aadhi.risk.monitor")
 TOPIC: Final = "risk.limit/v1"
 DAILY: Final = "MAX_DAILY_LOSS"
 DRAWDOWN: Final = "MAX_DRAWDOWN_PCT"
+STREAK: Final = "MAX_LOSING_STREAK"
 _ZERO = Decimal(0)
 _IN_FLIGHT = ("HELD", "WORKING")
+_QUOTES_AT_ONCE: Final = 100
+"""The most instruments the data service gives quotes for in one answer."""
+_ASKED_AT_ONCE: Final = 8
 
 
 def _breach_model(row: dict[str, Any]) -> models.LimitBreach:
@@ -87,7 +95,7 @@ async def _publish(conn: Any, row: dict[str, Any], now: datetime) -> None:
     )  # fmt: skip
 
 
-async def _accounts(conn: Any) -> list[str]:
+async def _accounts(conn: Any, now: datetime) -> list[str]:
     rows = await (
         await conn.execute(
             """
@@ -95,8 +103,10 @@ async def _accounts(conn: Any) -> list[str]:
             UNION SELECT account_id FROM reservations WHERE status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')
             UNION SELECT account_id FROM limit_breaches WHERE state = 'REACHED'
             UNION SELECT account_id FROM reconciliation_cases WHERE status = 'OPEN'
+            UNION SELECT account_id FROM closing_trades WHERE closed_at > %s
             ORDER BY account_id
-            """
+            """,
+            [now - PAUSE],
         )
     ).fetchall()
     return [r["account_id"] for r in rows]
@@ -145,7 +155,10 @@ async def _in_flight_barred(
     return named
 
 
-async def _in_flight_adding(conn: Any, account_id: str) -> list[str]:
+async def _in_flight_adding(
+    conn: Any, account_id: str, instruments: frozenset[str] | None = None
+) -> list[str]:
+    """The orders in flight that would add exposure, in ``instruments`` or in any."""
     held = await _held(conn, account_id)
     rows = await (
         await conn.execute(
@@ -157,7 +170,8 @@ async def _in_flight_adding(conn: Any, account_id: str) -> list[str]:
     return [
         r["intent_id"]
         for r in rows
-        if adds_exposure(r["side"], r["remaining_quantity"], held.get(r["instrument_id"], _ZERO))
+        if (instruments is None or r["instrument_id"] in instruments)
+        and adds_exposure(r["side"], r["remaining_quantity"], held.get(r["instrument_id"], _ZERO))
     ]
 
 
@@ -194,6 +208,11 @@ async def _account(
             DAILY: (engine.day_loss(facts), limits.max_daily_loss, limits.currency),
             DRAWDOWN: (engine.drawdown_pct(facts), limits.max_drawdown_pct, None),
         }
+        streak = await losing_streak(conn, account_id)
+        seen[STREAK] = (Decimal(streak.losses), Decimal(limits.max_losing_streak), None)
+        over = {name: observed >= limit for name, (observed, limit, _) in seen.items()}
+        # The run may still be there when its pause has ended: the account may go on.
+        over[STREAK] = streak.pauses(limits.max_losing_streak, now)
         open_now = {
             r["limit_name"]: r
             for r in await (
@@ -205,7 +224,7 @@ async def _account(
         }
         reached: list[str] = []
         for name, (observed, limit, currency) in seen.items():
-            is_reached, was = observed >= limit, open_now.get(name)
+            is_reached, was = over[name], open_now.get(name)
             # A breach measured against limits that have since changed is over; if the new
             # limit is reached as well, that is a new breach with its own ID.
             if was is not None and (not is_reached or was["policy_version"] != policy["version"]):
@@ -253,19 +272,91 @@ async def _account(
         return models.ReachedAccount.model_validate(
             {
                 "account_id": account_id,
-                "limits": reached,
+                # The caller needs the orders, whatever paused the account. Clients read these
+                # names as a closed list, so the losing streak is in the event only.
+                "limits": [name for name in reached if name != STREAK],
                 "intent_ids": await _in_flight_adding(conn, account_id),
             }
         )
+
+
+async def _jumping(risk: Risk, tenant: str) -> dict[str, Decimal]:
+    """How far each instrument with an order in flight moves now, in times its usual day.
+    What cannot be known is left out: no resting order is cancelled on a guess."""
+    if risk.market is None:
+        return {}
+    async with risk.db.tenant(tenant) as conn:
+        rows = await (
+            await conn.execute(
+                "SELECT DISTINCT instrument_id FROM reservations WHERE status = ANY(%s)",
+                [list(_IN_FLIGHT)],
+            )
+        ).fetchall()
+    return await movements(risk.market, tenant, [r["instrument_id"] for r in rows], risk.clock())
+
+
+async def movements(
+    market: MarketView, tenant: str, instrument_ids: list[str], now: datetime
+) -> dict[str, Decimal]:
+    """The movement of each instrument for which it is known. One that cannot be priced
+    leaves out itself and no other."""
+    ids = sorted(instrument_ids)
+    quotes: dict[str, models.Quote] = {}
+    for start in range(0, len(ids), _QUOTES_AT_ONCE):
+        quotes |= await _quotes(market, tenant, ids[start : start + _QUOTES_AT_ONCE])
+    few = asyncio.Semaphore(_ASKED_AT_ONCE)
+
+    async def ratio(quote: models.Quote) -> Decimal | None:
+        mark = (quote.bid + quote.ask) / 2 if quote.bid and quote.ask else quote.last
+        if quote.stale or quote.disputed or mark is None:
+            return None
+        try:
+            async with few:
+                days = await market.days(tenant, quote.instrument_id, now)
+        except Unavailable:
+            # Only this instrument is left out. Others may have a source that answers.
+            log.warning("daily prices unavailable for the volatility check")
+            return None
+        return movement_ratio(days, mark)
+
+    known = [quotes[i] for i in ids if i in quotes]
+    ratios = await asyncio.gather(*(ratio(quote) for quote in known))
+    return {q.instrument_id: r for q, r in zip(known, ratios, strict=True) if r is not None}
+
+
+async def _quotes(market: MarketView, tenant: str, ids: list[str]) -> dict[str, models.Quote]:
+    """The quotes there are. The data service answers for all of ``ids`` or for none, so when
+    one of them is not the workspace's to see any more, each is asked for by itself."""
+    found: dict[str, models.Quote] = {}
+    try:
+        found |= await market.quotes(tenant, ids)
+        if not found and len(ids) > 1:
+            for instrument_id in ids:
+                found |= await market.quotes(tenant, [instrument_id])
+    except Unavailable:
+        log.warning("prices unavailable for the volatility check")
+    return found
+
+
+async def _adding_in_jumps(conn: Any, account_id: str, jumping: dict[str, Decimal]) -> list[str]:
+    """The account's orders in flight that add exposure in an instrument that moves more than
+    the account's limit allows."""
+    policy = await latest_policy(conn, account_id)
+    if policy is None or not jumping:
+        return []
+    limit = effective(models.RiskLimits.model_validate(policy["limits"])).max_volatility_ratio
+    wild = frozenset(name for name, ratio in jumping.items() if ratio >= limit)
+    return await _in_flight_adding(conn, account_id, wild) if wild else []
 
 
 async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
     """Every account of the tenant that is at a loss limit now. Breaches are opened and
     cleared on the way. An account whose value the ledger cannot give is left as it was."""
     async with risk.db.tenant(tenant) as conn:
-        accounts = await _accounts(conn)
+        accounts = await _accounts(conn, risk.clock())
         unreconciled = await reconcile.open_accounts(conn)
         on_record = await permits.current(conn)
+    jumping = await _jumping(risk, tenant)
     now = risk.clock()
     all_in_force = all(p.state(now) == "IN_FORCE" for p in on_record)
 
@@ -286,14 +377,16 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
             async with risk.db.tenant(tenant) as conn:
                 adding = await _in_flight_adding(conn, account_id)
             at_limit = models.ReachedAccount(account_id=account_id, limits=[], intent_ids=adding)
-        if not all_in_force:
-            # A connector or a legal rule ended: the orders that depend on it are named too.
-            async with risk.db.tenant(tenant) as conn:
-                ended = await _in_flight_barred(conn, account_id, out_of_force)
-            if ended:
-                limits = at_limit.limits if at_limit else []
-                named = dict.fromkeys([*(at_limit.intent_ids if at_limit else []), *ended])
-                at_limit = models.ReachedAccount(account_id=account_id, limits=limits, intent_ids=list(named))  # fmt: skip
+        async with risk.db.tenant(tenant) as conn:
+            # Orders in an instrument that jumps, and, once a connector or a legal rule
+            # ended, the orders that depend on it, are named too.
+            ended = await _adding_in_jumps(conn, account_id, jumping)
+            if not all_in_force:
+                ended += await _in_flight_barred(conn, account_id, out_of_force)
+        if ended:
+            limits = at_limit.limits if at_limit else []
+            named = dict.fromkeys([*(at_limit.intent_ids if at_limit else []), *ended])
+            at_limit = models.ReachedAccount(account_id=account_id, limits=limits, intent_ids=list(named))  # fmt: skip
         if at_limit is not None:
             found.append(at_limit)
     return found

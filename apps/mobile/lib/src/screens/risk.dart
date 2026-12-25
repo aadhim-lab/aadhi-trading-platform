@@ -218,9 +218,14 @@ class _AccountRiskState extends State<_AccountRisk> {
       Loader(widget.session, () => widget.session.forAccount(() => read(widget.account.accountId)));
 
   late final _policy = _loader(widget.session.backend.riskPolicy);
-  late final _status = _loader(widget.session.backend.riskStatus);
+  late final _status = _loader(_readStatus);
   late final _mandates = _loader(widget.session.backend.mandates);
   late final _decisions = _loader(widget.session.backend.riskDecisions);
+
+  Future<(api.RiskStatus?, api.RiskPauses?)> _readStatus(String accountId) async {
+    final backend = widget.session.backend;
+    return (await backend.riskStatus(accountId), await backend.riskPauses(accountId));
+  }
 
   @override
   void initState() {
@@ -265,7 +270,7 @@ class _AccountRiskState extends State<_AccountRisk> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        LoaderCard<api.RiskStatus?>(
+        LoaderCard<(api.RiskStatus?, api.RiskPauses?)>(
           title: Strings.todayAgainstLimits(account.name),
           simulated: account.simulated,
           loader: _status,
@@ -301,7 +306,8 @@ class _AccountRiskState extends State<_AccountRisk> {
   }
 
   /// The same figures the risk check refuses orders by. One that is not known is said to be so.
-  Widget _today(BuildContext context, api.RiskStatus? status) {
+  Widget _today(BuildContext context, (api.RiskStatus?, api.RiskPauses?) read) {
+    final (status, pauses) = read;
     if (status == null) return const Text(Strings.noLimits);
     final colors = SemanticColors.of(context);
     final small = Theme.of(context).textTheme.bodySmall;
@@ -323,6 +329,7 @@ class _AccountRiskState extends State<_AccountRisk> {
         ),
         if (status.state != api.RiskStatusStateEnum.OK) Text(Strings.riskStateDetail(status.state)),
         if (status.unknownReason case final reason?) Text(Strings.riskUnknown(reason)),
+        if (pauses?.pausedUntil case final until?) Text(Strings.pausedAfterLosses(until)),
         ValueRow(Strings.dayResult, known ? Strings.signedMoney(status.dayPnl).$1 : Strings.notKnown),
         ValueRow(
           Strings.dayLoss,
@@ -335,6 +342,8 @@ class _AccountRiskState extends State<_AccountRisk> {
           Strings.fallFromPeak,
           Strings.ofLimit(fall == null ? Strings.notKnown : '$fall%', '${status.maxDrawdownPct}%'),
         ),
+        if (pauses != null)
+          ValueRow(Strings.losingTrades, Strings.ofLimit('${pauses.losingStreak}', '${pauses.maxLosingStreak}')),
         const SizedBox(height: 4),
         Text(Strings.riskDaySince(status.dayStart, status.timeZone), style: small),
       ],
@@ -347,7 +356,7 @@ class _AccountRiskState extends State<_AccountRisk> {
       if (policy == null)
         const WarningNote('${Strings.noLimits} ${Strings.noLimitsDetail}')
       else ...[
-        for (final field in LimitField.values) ValueRow(field.label, field.shown(policy.limits)),
+        for (final field in LimitField.values) ValueRow(field.label, field.shown(policy)),
         const SizedBox(height: 4),
         Text(Strings.policyVersion(policy.version, policy.effectiveFrom), style: Theme.of(context).textTheme.bodySmall),
       ],

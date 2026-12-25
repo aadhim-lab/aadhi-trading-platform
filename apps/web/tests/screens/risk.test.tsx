@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { EmergencyStopButton } from "@/features/emergency-stop";
+import { LossLimitsCard } from "@/features/loss-limits";
 import { RiskScreen } from "@/features/risk";
 import { createFakeApi, IDS } from "../support/fake-api";
 import { renderScreen } from "../support/render";
@@ -145,6 +146,7 @@ describe("risk limits", () => {
     expect(within(dialog).getByRole("button", { name: "Save limits" })).toBeDisabled();
     for (const [label, value] of amounts) await user.type(within(dialog).getByLabelText(label), value);
     await user.type(within(dialog).getByLabelText("Orders per minute"), "20");
+    await user.type(within(dialog).getByLabelText(/^Losing trades in a row/), "3");
     await user.click(within(dialog).getByRole("button", { name: "Save limits" }));
 
     expect(await screen.findByText("₹1,00,000.50")).toBeInTheDocument();
@@ -158,8 +160,12 @@ describe("risk limits", () => {
       max_drawdown_pct: "10",
       max_leverage: "1.5",
       max_orders_per_minute: 20,
+      max_losing_streak: 3,
     });
-    expect(screen.getAllByText("Platform default")).toHaveLength(3);
+    expect(screen.getAllByText("Platform default")).toHaveLength(4);
+    // Answered beside the other limits, and kept when somebody changes one of those.
+    await user.click(screen.getByRole("button", { name: "Change limits" }));
+    expect(within(screen.getByRole("dialog", { name: /^Limits for/ })).getByLabelText(/^Losing trades in a row/)).toHaveValue("3");
   });
 
   it("does not overwrite limits that someone else changed while the form was open", async () => {
@@ -197,6 +203,15 @@ describe("risk limits", () => {
     expect(
       await within(dialog).findByText("Largest single order: An order cannot be larger than the position limit."),
     ).toBeInTheDocument();
+  });
+
+  it("says until when an account is paused after losing trades in a row (V3-11.07)", async () => {
+    const api = createFakeApi();
+    api.state.riskStatus = { state: "REACHED" };
+    api.state.riskPauses = { losing_streak: 5, paused_until: "2026-12-26T09:15:00Z" };
+    renderScreen(<LossLimitsCard accountId={IDS.paper} />, api);
+    expect(await screen.findByText(/Paused after 5 losing trades in a row\. New positions are refused until 26 Dec 2026/)).toBeInTheDocument();
+    expect(screen.getByText("Limit reached")).toBeInTheDocument();
   });
 
   it("shows limits but no way to change them to a trader", async () => {
