@@ -44,6 +44,14 @@ async def test_a_jump_is_judged_on_real_daily_prices_and_ends_when_it_is_over(
     what is held can be sold. When the price is back, purchases go on with nobody acting."""
     p, ws, who = platform, organisation, organisation.manager
 
+    async def move(factor: str) -> None:
+        """A move this large counts once the feed has repeated it a few times."""
+        p.feed.move(ws.instrument, Decimal(factor))
+        for _ in range(4):
+            p.advance(seconds=5)
+            await p.call("getQuotes", who, params={"instrument_ids": ws.instrument})
+            await p.deliver()
+
     async def look(side: str = "BUY") -> dict[str, Any]:
         seen = await p.call("previewOrder", who, json=await ws.order(side=side))
         return dict(next(c for c in seen["risk_checks"] if c["check"] == "max_volatility_ratio"))
@@ -55,11 +63,7 @@ async def test_a_jump_is_judged_on_real_daily_prices_and_ends_when_it_is_over(
     assert abs(Decimal(calm["observed"]) - usual) < Decimal("0.01"), (calm, usual)
     resting = await ws.resting_order()
 
-    p.feed.move(ws.instrument, Decimal("1.6"))
-    p.second_feed.move(ws.instrument, Decimal("1.6"))
-    for _ in range(4):
-        p.advance(seconds=5)
-        await p.deliver()
+    await move("1.6")
     with p.market_standing_still():
         wild, jump = await _movement(p, ws), await look()
         out = await look("SELL")
@@ -72,10 +76,6 @@ async def test_a_jump_is_judged_on_real_daily_prices_and_ends_when_it_is_over(
     sold = await p.call("submitOrder", who, json=await ws.order(side="SELL"))
     assert sold["state"] == "FILLED" and sold["simulated"] is True
 
-    p.feed.move(ws.instrument, Decimal(1))
-    p.second_feed.move(ws.instrument, Decimal(1))
-    for _ in range(4):
-        p.advance(seconds=5)
-        await p.deliver()
+    await move("1")
     assert (await look())["passed"]
     assert (await p.call("submitOrder", who, json=await ws.order()))["state"] == "FILLED"
