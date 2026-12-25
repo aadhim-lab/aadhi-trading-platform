@@ -13,8 +13,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
+from time import monotonic
 from typing import Any, Protocol
 
 import httpx
@@ -22,6 +23,14 @@ from aadhi_contracts import models
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.tokens import ServiceTokenClient
 from pydantic import ValidationError
+
+from aadhi_risk.triggers import Day
+
+_LOOK_BACK = timedelta(days=45)
+"""Long enough for twenty trading days with a holiday week among them."""
+_DAYS_KEPT = 300.0
+"""Seconds an answer about finished days is used again. They change once a day; the price
+they are compared with is asked for on every decision."""
 
 __all__ = [
     "AccountValue",
@@ -64,6 +73,11 @@ class MarketView(Protocol):
         self, tenant_id: str, instrument_ids: Sequence[str]
     ) -> dict[str, models.Quote]:
         """Latest quote of each instrument that has one."""
+        ...
+
+    async def days(self, tenant_id: str, instrument_id: str, now: datetime) -> list[Day]:
+        """The finished trading days of about the last month, oldest first, in today's
+        shares. Empty when the instrument has none."""
         ...
 
 
@@ -132,6 +146,13 @@ class ServiceClient:
 class HttpMarketView(ServiceClient):
     """The data service (``packages/contracts/openapi/data.yaml``)."""
 
+    def __init__(
+        self, base_url: str, tokens: ServiceTokenClient, *, timeout_seconds: float = 2.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:  # fmt: skip
+        super().__init__(base_url, tokens, timeout_seconds=timeout_seconds, transport=transport)
+        self._days: dict[tuple[str, str], tuple[float, list[Day]]] = {}
+
     async def instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
         response = await self._get(tenant_id, f"/v1/markets/instruments/{instrument_id}")
         if response is None:
@@ -156,6 +177,27 @@ class HttpMarketView(ServiceClient):
         except (ValidationError, ValueError) as exc:
             raise Unavailable("quotes") from exc
         return {quote.instrument_id: quote for quote in items}
+
+    async def days(self, tenant_id: str, instrument_id: str, now: datetime) -> list[Day]:
+        kept = self._days.get((tenant_id, instrument_id))
+        if kept is not None and monotonic() - kept[0] < _DAYS_KEPT:
+            return kept[1]
+        response = await self._get(
+            tenant_id, "/v1/markets/candles",
+            {"instrument_id": instrument_id, "interval": "1d", "adjustment": "SPLITS", "limit": "100",
+             "from": (now - _LOOK_BACK).isoformat(), "to": now.isoformat()},
+        )  # fmt: skip
+        if response is None:
+            return []
+        try:
+            page = models.CandlePage.model_validate(response.json())
+        except (ValidationError, ValueError) as exc:
+            raise Unavailable("candles") from exc
+        found = [Day(high=c.high, low=c.low, close=c.close) for c in page.items]
+        if len(self._days) >= 2_000:
+            self._days.clear()
+        self._days[(tenant_id, instrument_id)] = (monotonic(), found)
+        return found
 
 
 class HttpPortfolioView(ServiceClient):

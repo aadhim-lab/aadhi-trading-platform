@@ -22,6 +22,8 @@ _ENDED = {
     "LIMIT_CHANGED": "the limit was changed",
 }
 
+_RUN_OVER = "a trade did not lose, or 24 hours passed since the last loss"
+
 
 def _words(breach: models.LimitBreach) -> tuple[str, str]:
     unit = f" {breach.currency}" if breach.currency else "%"
@@ -29,13 +31,20 @@ def _words(breach: models.LimitBreach) -> tuple[str, str]:
     if breach.limit == "MAX_DAILY_LOSS":
         title = "An account reached its daily loss limit"
         detail = f"The loss today was {seen} and the limit is {limit}."
+    elif breach.limit == "MAX_LOSING_STREAK":
+        title = "An account paused after losing trades in a row"
+        detail = (
+            f"The last {breach.observed:f} closed trades lost money and the limit is "
+            f"{breach.limit_value:f}. New positions are refused for 24 hours after the last loss."
+        )
     else:
         title = "An account reached its drawdown limit"
         detail = f"The fall from the highest value was {seen} and the limit is {limit}."
     if breach.cleared_at is None:
         detail += " Waiting orders that would add to a position are being cancelled."
     else:
-        reason = _ENDED.get(str(breach.to_wire()["cleared_reason"]), "the risk engine cleared it")
+        ended = _ENDED | ({"RECOVERED": _RUN_OVER} if breach.limit == "MAX_LOSING_STREAK" else {})
+        reason = ended.get(str(breach.to_wire()["cleared_reason"]), "the risk engine cleared it")
         detail += f" It ended because {reason}."
     return title, detail
 

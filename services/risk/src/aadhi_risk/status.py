@@ -23,7 +23,7 @@ from aadhi_risk.context import RISK_DAY_ZONE, RiskDep, require_id, sees_account
 from aadhi_risk.limits import Limits, effective
 from aadhi_risk.policies import latest_policy
 from aadhi_risk.ports import AccountValue, Unavailable
-from aadhi_risk.reservations import account_marks
+from aadhi_risk.reservations import account_marks, losing_streak
 
 __all__ = ["NEAR", "router", "standing"]
 
@@ -34,10 +34,10 @@ NEAR: Final = Decimal("0.8")
 _ZERO = Decimal(0)
 
 
-def standing(account: engine.AccountFacts, limits: Limits) -> str:
+def standing(account: engine.AccountFacts, limits: Limits, paused: bool = False) -> str:
     """OK, NEAR_LIMIT or REACHED. REACHED is exactly when the engine refuses new exposure."""
     lost, fallen = engine.day_loss(account), engine.drawdown_pct(account)
-    if lost >= limits.max_daily_loss or fallen >= limits.max_drawdown_pct:
+    if paused or lost >= limits.max_daily_loss or fallen >= limits.max_drawdown_pct:
         return "REACHED"
     if lost >= limits.max_daily_loss * NEAR or fallen >= limits.max_drawdown_pct * NEAR:
         return "NEAR_LIMIT"
@@ -62,9 +62,12 @@ async def get_risk_status(
         book = await (
             await conn.execute("SELECT * FROM account_books WHERE account_id = %s", [account_id])
         ).fetchone()
+        streak = await losing_streak(conn, account_id)
     if policy is None:
         raise ApiError.not_found("Risk policy")
     limits = effective(models.RiskLimits.model_validate(policy["limits"]))
+
+    paused = streak.pauses(limits.max_losing_streak, now)
 
     value: AccountValue | None = None
     if risk.portfolio is not None:
@@ -90,6 +93,9 @@ async def get_risk_status(
         "max_daily_loss": money(limits.max_daily_loss),
         "drawdown_pct": None,
         "max_drawdown_pct": limits.max_drawdown_pct,
+        "losing_streak": streak.losses,
+        "max_losing_streak": limits.max_losing_streak,
+        "paused_until": streak.paused_until(limits.max_losing_streak) if paused else None,
         "as_of": now,
         "simulated": True,
     }
@@ -105,7 +111,7 @@ async def get_risk_status(
         )  # fmt: skip
         lost = engine.day_loss(account)
         answer |= {
-            "state": standing(account, limits),
+            "state": standing(account, limits, paused),
             "day_start_equity": money(day_start),
             "equity": money(value.equity),
             "day_pnl": money(-lost),

@@ -194,7 +194,7 @@ void main() {
     await openRisk(tester);
     expect(find.text('50000.00 INR'), findsOneWidget);
     expect(find.text('12.5'), findsOneWidget);
-    expect(find.text(Strings.platformDefault), findsNWidgets(3));
+    expect(find.text(Strings.platformDefault), findsNWidgets(5));
   });
 
   testWidgets('no limits means every order is refused, and the screen says so', (tester) async {

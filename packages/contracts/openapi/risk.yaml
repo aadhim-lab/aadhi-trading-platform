@@ -220,6 +220,8 @@ components:
         max_orders_per_minute: { type: integer, minimum: 1 }
         max_quote_age_ms: { type: integer, minimum: 1 }
         price_collar_pct: { $ref: '#/components/schemas/DecimalString' }
+        max_losing_streak: { type: integer, minimum: 1, description: 'Losing trades in a row after which the account adds no exposure for 24 hours. An order that closed a position is one trade; its result is before costs. Any trade that did not lose ends the run.' }
+        max_volatility_ratio: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'How many times its usual daily movement an instrument may move before orders that add exposure to it are refused.' }
     RiskPolicy:
       type: object
       required: [policy_id, account_id, version, limits, effective_from, created_by]
@@ -263,6 +265,9 @@ components:
         max_daily_loss: { $ref: '#/components/schemas/Money' }
         drawdown_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Fall from the highest equity risk has seen. A percentage.' }
         max_drawdown_pct: { $ref: '#/components/schemas/DecimalString' }
+        losing_streak: { type: integer, minimum: 0, description: 'Losing trades in a row up to now, counted to at most 20.' }
+        max_losing_streak: { type: integer, minimum: 1 }
+        paused_until: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: 'Until when the account adds no exposure because of losing trades in a row. Null when it is not paused for that.' }
         as_of: { $ref: '#/components/schemas/Timestamp' }
         simulated: { type: boolean }
     MandateCreate:
@@ -453,12 +458,12 @@ components:
         breach_id: { $ref: '#/components/schemas/Id' }
         tenant_id: { $ref: '#/components/schemas/Id' }
         account_id: { $ref: '#/components/schemas/Id' }
-        limit: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT] }
+        limit: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT, MAX_LOSING_STREAK] }
         state: { type: string, enum: [REACHED, CLEARED] }
         sequence: { type: integer, minimum: 1, description: '1 when reached and 2 when cleared.' }
         limit_value: { $ref: '#/components/schemas/DecimalString' }
         observed: { $ref: '#/components/schemas/DecimalString' }
-        currency: { type: string, nullable: true, description: 'The currency of limit_value and observed for MAX_DAILY_LOSS. Null for MAX_DRAWDOWN_PCT, which is a percentage.' }
+        currency: { type: string, nullable: true, description: 'The currency of limit_value and observed for MAX_DAILY_LOSS. Null for MAX_DRAWDOWN_PCT, which is a percentage, and for MAX_LOSING_STREAK, which is a count.' }
         reached_at: { type: string, format: date-time }
         cleared_at: { type: string, format: date-time, nullable: true }
         cleared_reason: { type: string, nullable: true, enum: [NEW_DAY, RECOVERED, LIMIT_CHANGED, null] }
@@ -470,7 +475,7 @@ components:
       additionalProperties: false
       properties:
         account_id: { $ref: '#/components/schemas/Id' }
-        limits: { type: array, description: 'Empty when the account is listed only because its books do not reconcile, or because a connector or legal rule its orders depend on is no longer in force.', items: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT] } }
+        limits: { type: array, description: 'Empty when the account is listed only because its books do not reconcile, or because a connector or legal rule its orders depend on is no longer in force.', items: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT, MAX_LOSING_STREAK] } }
         intent_ids: { type: array, description: Intents of orders in flight that would add exposure. Orders that only reduce a position are left out., items: { $ref: '#/components/schemas/Id' } }
     LossLimitCheck:
       type: object

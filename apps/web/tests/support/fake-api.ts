@@ -896,7 +896,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           account_id: found[1]!, state: "OK", unknown_reason: null, policy_version: 1, day_start: T0, time_zone: "Asia/Kolkata",
           day_start_equity: { amount: "1000000", currency: "INR" }, equity: { amount: "980000", currency: "INR" },
           day_pnl: { amount: "-20000", currency: "INR" }, daily_loss: { amount: "20000", currency: "INR" }, max_daily_loss: { amount: "25000", currency: "INR" },
-          drawdown_pct: "2.0", max_drawdown_pct: "10", as_of: T0, simulated: true,
+          drawdown_pct: "2.0", max_drawdown_pct: "10", losing_streak: 1, max_losing_streak: 5, paused_until: null, as_of: T0, simulated: true,
           ...state.riskStatus,
         } satisfies S["RiskStatus"]);
       }

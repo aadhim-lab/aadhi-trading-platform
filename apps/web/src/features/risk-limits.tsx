@@ -31,10 +31,12 @@ const RATIOS = {
 const OPTIONAL_RATIOS = {
   max_concentration_pct: "Largest share in one instrument (%)",
   price_collar_pct: "Furthest an order price may be from the market (%)",
+  max_volatility_ratio: "Price movement against a usual day (times)",
 } as const;
 const OPTIONAL_COUNTS = {
   max_orders_per_minute: "Orders per minute",
   max_quote_age_ms: "Oldest price allowed (milliseconds)",
+  max_losing_streak: "Losing trades in a row before a pause of 24 hours",
 } as const;
 const LABELS = { ...AMOUNTS, ...RATIOS, ...OPTIONAL_RATIOS, ...OPTIONAL_COUNTS };
 type Field = keyof typeof LABELS;

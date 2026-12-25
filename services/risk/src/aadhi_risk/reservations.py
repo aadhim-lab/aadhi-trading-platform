@@ -51,8 +51,9 @@ from aadhi_risk.context import (
     queue_event,
     require_id,
 )
-from aadhi_risk.limits import effective
+from aadhi_risk.limits import COUNT_CEILINGS, effective
 from aadhi_risk.ports import AccountValue, Unavailable
+from aadhi_risk.triggers import Day, Streak, streak_of
 
 router = APIRouter()
 log = logging.getLogger("aadhi.risk.decisions")
@@ -270,9 +271,12 @@ async def _account_facts(
 # Facts from other services ---------------------------------------------------------------
 
 
-async def _outside_facts(
-    risk: Risk, intent: models.OrderIntent, held: list[str]
-) -> tuple[models.Instrument | None, dict[str, models.Quote], AccountValue | None]:
+Facts = tuple[
+    models.Instrument | None, dict[str, models.Quote], AccountValue | None, list[Day] | None
+]
+
+
+async def _outside_facts(risk: Risk, intent: models.OrderIntent, held: list[str]) -> Facts:
     """Ask the data service and the ledger. Whatever does not arrive is simply missing, and
     the engine refuses for want of it."""
     tenant = intent.tenant_id
@@ -289,17 +293,25 @@ async def _outside_facts(
             return None
         return await risk.portfolio.account_value(tenant, intent.account_id)
 
-    results = await asyncio.gather(instrument(), quotes(), value(), return_exceptions=True)
-    for name, result in zip(("instrument", "quotes", "account value"), results, strict=True):
+    async def days() -> list[Day] | None:
+        if risk.market is None:
+            return None
+        return await risk.market.days(tenant, intent.instrument_id, risk.clock())
+
+    results = await asyncio.gather(instrument(), quotes(), value(), days(), return_exceptions=True)
+    for name, result in zip(
+        ("instrument", "quotes", "account value", "days"), results, strict=True
+    ):
         if isinstance(result, BaseException):
             if not isinstance(result, Exception):
                 raise result
             log.warning("risk input unavailable", extra={"fields": {"input": name, "error": type(result).__name__}})  # fmt: skip
-    found, prices, worth = results
+    found, prices, worth, before = results
     return (
         found if isinstance(found, models.Instrument) else None,
         prices if isinstance(prices, dict) else {},
         worth if isinstance(worth, AccountValue) else None,
+        before if isinstance(before, list) else None,
     )
 
 
@@ -370,6 +382,18 @@ async def _conduct(
     )
 
 
+async def losing_streak(conn: Connection, account_id: str) -> Streak:
+    """The run of losing trades the account is in, as far back as any limit counts."""
+    rows = await (
+        await conn.execute(
+            "SELECT realized, closed_at FROM closing_trades WHERE account_id = %s "
+            "ORDER BY closed_at DESC, reservation_id DESC LIMIT %s",
+            [account_id, COUNT_CEILINGS["max_losing_streak"]],
+        )
+    ).fetchall()
+    return streak_of([(r["realized"], r["closed_at"]) for r in rows])
+
+
 async def _way_out(
     conn: Connection, account_id: str, instrument_id: str, side: str, without: str = ""
 ) -> tuple[Decimal, Decimal]:
@@ -397,13 +421,13 @@ async def _evaluate(
     conn: Connection,
     intent: models.OrderIntent,
     book: dict[str, Any],
-    facts: tuple[models.Instrument | None, dict[str, models.Quote], AccountValue | None],
+    facts: Facts,
     now: datetime,
     settings: Settings,
 ) -> tuple[engine.Verdict, dict[str, Any] | None]:
     """Load everything risk holds about the account and run the rules. Called under the
     account's lock. Returns the verdict and the policy it was checked against."""
-    instrument, quotes, value = facts
+    instrument, quotes, value, days = facts
     policy = await policies.latest_policy(conn, intent.account_id)
     limits = effective(models.RiskLimits.model_validate(policy["limits"])) if policy else None
     if limits is not None:
@@ -470,6 +494,8 @@ async def _evaluate(
             open_reconciliation_cases=int(counts["cases"]),
             duplicate=int(counts["duplicates"]) > 0,
             conduct=conduct,
+            streak=await losing_streak(conn, intent.account_id),
+            days=days,
         )
     )
     return verdict, policy
@@ -823,6 +849,20 @@ async def apply_fill(
         [row["tenant_id"], row["account_id"], row["instrument_id"], row["currency"],
          after, cost, row["multiplier"], price, realized, now],
     )  # fmt: skip
+    closes = held != 0 and (held > 0) != (signed > 0)
+    if closes and row.get("reservation_id") is not None:
+        # One order is one trade, in however many parts it filled. Trades imported from
+        # elsewhere are history: they say nothing about how trading here goes now.
+        await conn.execute(
+            """
+            INSERT INTO closing_trades (tenant_id, reservation_id, account_id, realized, closed_at)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (reservation_id) DO UPDATE
+               SET realized = closing_trades.realized + EXCLUDED.realized,
+                   closed_at = EXCLUDED.closed_at
+            """,
+            [row["tenant_id"], row["reservation_id"], row["account_id"], realized, now],
+        )
     if realized != 0 and row["mandate_id"] is not None:
         await conn.execute(
             "UPDATE mandates SET realized_pnl = realized_pnl + %s WHERE mandate_id = %s",

@@ -26,6 +26,7 @@ from aadhi_sdk.money import Money, Rounding, divide
 from aadhi_sdk.safety import is_simulated
 
 from aadhi_risk.limits import Limits
+from aadhi_risk.triggers import NO_STREAK, Day, Streak, movement_ratio
 
 __all__ = [
     "AccountFacts",
@@ -201,6 +202,11 @@ class Inputs:
     unknown_orders: int = 0
     duplicate: bool = False
     conduct: Conduct = Conduct()
+    streak: Streak = NO_STREAK
+    """The run of losing trades the account is in."""
+    days: Sequence[Day] | None = None
+    """The finished trading days of the instrument, oldest first. None when the data service
+    was asked and did not answer."""
     uncounted_external_trades: int = 0
     open_reconciliation_cases: int = 0
     """Differences the ledger found in this account's books and has not resolved."""
@@ -549,6 +555,15 @@ def evaluate(inputs: Inputs) -> Verdict:
 
     if quote is not None:
         _liquidity(run, intent, quote, limits, adds_exposure)
+    if inputs.days is None:
+        run.add("max_volatility_ratio", not adds_exposure, R.STALE_DATA,
+                limit=limits.max_volatility_ratio, observed="not answered")  # fmt: skip
+    else:
+        moving = movement_ratio(inputs.days, mark)
+        run.add("max_volatility_ratio",
+                not adds_exposure or moving is None or moving < limits.max_volatility_ratio,
+                R.RISK_LIMIT, limit=limits.max_volatility_ratio,
+                observed=moving if moving is not None else "too few days")  # fmt: skip
     way_out = only_reduces(intent.side.value, intent.quantity, inputs.held, inputs.closing)
     connected, seen = permit_state(inputs.permits, "CONNECTOR", (instrument.venue, VENUE), now)
     run.add("connector_in_force", way_out or connected, R.INELIGIBLE, observed=seen)
@@ -592,6 +607,9 @@ def evaluate(inputs: Inputs) -> Verdict:
         drawdown = drawdown_pct(account)
         run.add("max_drawdown_pct", not adds_exposure or drawdown < limits.max_drawdown_pct,
                 R.RISK_LIMIT, limit=limits.max_drawdown_pct, observed=drawdown)  # fmt: skip
+        run.add("max_losing_streak",
+                not adds_exposure or not inputs.streak.pauses(limits.max_losing_streak, now),
+                R.RISK_LIMIT, limit=limits.max_losing_streak, observed=inputs.streak.losses)  # fmt: skip
         if inputs.mandate is not None:
             _mandate_limits(run, inputs, inputs.mandate, after, adds_exposure, gross_after, equity)
 

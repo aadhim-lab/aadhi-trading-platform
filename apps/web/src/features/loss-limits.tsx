@@ -41,7 +41,12 @@ export function LossLimitsCard({ accountId, className }: { accountId: string; cl
             <span>{LOSS_STATE[data.state].meaning}</span>
           </p>
           {data.unknown_reason ? <p className="mb-4 text-sm text-warning">{LOSS_UNKNOWN[data.unknown_reason]}</p> : null}
-          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {data.paused_until ? (
+            <p className="mb-4 text-sm font-medium">
+              Paused after {data.losing_streak} losing trades in a row. New positions are refused until {formatDateTime(data.paused_until)}.
+            </p>
+          ) : null}
+          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Stat label="Today's loss" hint={<>Limit <MoneyText value={data.max_daily_loss} /></>}>
               {data.daily_loss ? <MoneyText value={data.daily_loss} /> : "Not known"}
             </Stat>
@@ -51,6 +56,11 @@ export function LossLimitsCard({ accountId, className }: { accountId: string; cl
             <Stat label="Fall from the highest value" hint={`Limit ${formatPercent(data.max_drawdown_pct)}`}>
               {data.drawdown_pct ? formatPercent(data.drawdown_pct) : "Not known"}
             </Stat>
+            {data.losing_streak !== undefined ? (
+              <Stat label="Losing trades in a row" hint={`Pauses at ${data.max_losing_streak}`}>
+                {data.losing_streak}
+              </Stat>
+            ) : null}
           </dl>
         </>
       ) : null}

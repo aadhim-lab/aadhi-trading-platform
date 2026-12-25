@@ -67,3 +67,8 @@ scenarios:
     proves: "While the ledger reports a difference it cannot explain, the account takes no new exposure, its resting orders that add exposure are cancelled, getting out still works, and only the difference being cleared lifts it"
     evidence: automated
     due: beta
+  - id: AT-06.16
+    proves: "After losing trades in a row, and while a price jumps, bots and people add no exposure, resting orders that would are cancelled, getting out still works, and trading goes on by itself afterwards"
+    evidence: automated
+    due: beta
+    closes: [V3-11.07]

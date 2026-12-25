@@ -323,6 +323,7 @@ class _AccountRiskState extends State<_AccountRisk> {
         ),
         if (status.state != api.RiskStatusStateEnum.OK) Text(Strings.riskStateDetail(status.state)),
         if (status.unknownReason case final reason?) Text(Strings.riskUnknown(reason)),
+        if (status.pausedUntil case final until?) Text(Strings.pausedAfterLosses(until)),
         ValueRow(Strings.dayResult, known ? Strings.signedMoney(status.dayPnl).$1 : Strings.notKnown),
         ValueRow(
           Strings.dayLoss,
@@ -335,6 +336,8 @@ class _AccountRiskState extends State<_AccountRisk> {
           Strings.fallFromPeak,
           Strings.ofLimit(fall == null ? Strings.notKnown : '$fall%', '${status.maxDrawdownPct}%'),
         ),
+        if (status.losingStreak != null && status.maxLosingStreak != null)
+          ValueRow(Strings.losingTrades, Strings.ofLimit('${status.losingStreak}', '${status.maxLosingStreak}')),
         const SizedBox(height: 4),
         Text(Strings.riskDaySince(status.dayStart, status.timeZone), style: small),
       ],

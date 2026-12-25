@@ -16,7 +16,9 @@ enum LimitField {
   concentration('Largest share in one instrument (%)', LimitKind.ratio, optional: true),
   priceCollar('Furthest an order price may be from the market (%)', LimitKind.ratio, optional: true),
   ordersPerMinute('Orders per minute', LimitKind.count, optional: true),
-  quoteAge('Oldest price allowed (milliseconds)', LimitKind.count, optional: true);
+  quoteAge('Oldest price allowed (milliseconds)', LimitKind.count, optional: true),
+  volatility('Price movement against a usual day (times)', LimitKind.ratio, optional: true),
+  losingStreak('Losing trades in a row before a pause of 24 hours', LimitKind.count, optional: true);
 
   const LimitField(this.label, this.kind, {this.optional = false});
 
@@ -40,6 +42,8 @@ enum LimitField {
     priceCollar => l.priceCollarPct,
     ordersPerMinute => l.maxOrdersPerMinute?.toString(),
     quoteAge => l.maxQuoteAgeMs?.toString(),
+    volatility => l.maxVolatilityRatio,
+    losingStreak => l.maxLosingStreak?.toString(),
     _ => _money(l)?.amount,
   };
 
@@ -83,6 +87,8 @@ enum LimitField {
       priceCollarPct: maybe(priceCollar),
       maxOrdersPerMinute: int.tryParse(text(ordersPerMinute)),
       maxQuoteAgeMs: int.tryParse(text(quoteAge)),
+      maxVolatilityRatio: maybe(volatility),
+      maxLosingStreak: int.tryParse(text(losingStreak)),
     );
   }
 }
