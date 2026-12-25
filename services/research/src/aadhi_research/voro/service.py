@@ -409,6 +409,18 @@ class VoroService:
         account = str(record["candidate"]["account_scope"])
         if not self._sees_every_account(principal) and not principal.can_access_account(account):
             raise ApiError.forbidden("This opportunity belongs to an account you cannot see.")
+        candidate = record["candidate"]
+        if candidate["decision_code"] == "PROPOSED":
+            # Risk decides later and in its own service; only its signed word is shown. When
+            # that cannot be read the answer is an error, not "risk has not decided".
+            try:
+                decided = await self._passport.risk_decision(
+                    principal.tenant_id, str(candidate["decision_id"])
+                )
+            except PassportUnavailable as exc:
+                log.warning("passport not read", extra={"fields": {"why": str(exc)}})
+                raise ApiError.dependency_unavailable("The Passport service") from None
+            record = {**record, "risk_decision": decided}
         return _shown(record)
 
     async def opportunities(

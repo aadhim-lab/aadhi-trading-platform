@@ -964,7 +964,7 @@ components:
       properties:
         candidate: { $ref: '#/components/schemas/OpportunityCandidate' }
         attestation: { allOf: [{ $ref: '#/components/schemas/ValidationAttestation' }], nullable: true }
-        risk_decision: { allOf: [{ $ref: '#/components/schemas/RiskDecision' }], nullable: true }
+        risk_decision: { allOf: [{ $ref: '#/components/schemas/RiskDecision' }], nullable: true, description: 'What risk decided about an order from this candidate, as signed in the decision''s record. Null while risk has not been asked, and always for a candidate that was not proposed.' }
         plain_reason: { type: string }
         sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         duplicate: { type: boolean, nullable: true, description: 'True when the submission repeated a signal that was already submitted (same account, strategy version, instrument, side and source_signal_id). The evidence is that of the first submission; no second candidate, decision or Passport event exists.' }

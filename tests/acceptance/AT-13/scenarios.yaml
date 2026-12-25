@@ -55,3 +55,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-13.21, V3-06.18]
+  - id: AT-13.12
+    proves: "The list of ideas gives times, expiry, costs, confidence, versions and abstentions within the reader's accounts, and the evidence of one idea shows what risk decided in risk's own signed words, or that it has not decided"
+    evidence: automated
+    due: beta
+    closes: [V3-13.16]

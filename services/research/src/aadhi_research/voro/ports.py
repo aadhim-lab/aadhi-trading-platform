@@ -52,12 +52,19 @@ class PassportPort(Protocol):
         """Have one event signed and stored. Returns the signed event or raises."""
         ...
 
+    async def risk_decision(self, tenant_id: str, decision_id: str) -> dict[str, Any] | None:
+        """What risk decided, as signed in the decision's record. None while it has not."""
+        ...
+
 
 class UnconfiguredPassport:
     """Used until the Passport service's address and a service token are configured.
     Every candidate is refused: without a signed record there is no decision."""
 
     async def append(self, tenant_id: str, **_: Any) -> dict[str, Any]:
+        raise PassportUnavailable("the Passport service is not configured")
+
+    async def risk_decision(self, tenant_id: str, decision_id: str) -> dict[str, Any] | None:
         raise PassportUnavailable("the Passport service is not configured")
 
     async def append_model_change(self, tenant_id: str, **_: Any) -> dict[str, Any]:
@@ -103,6 +110,20 @@ class HttpPassportPort:
         if not signed.get("signature") or signed.get("decision_id") != decision_id:
             raise PassportUnavailable("the Passport service did not return a signed event")
         return signed
+
+    async def risk_decision(self, tenant_id: str, decision_id: str) -> dict[str, Any] | None:
+        try:
+            token = await self._token_for_tenant(tenant_id)
+            response = await self._client.get(
+                f"/v1/decisions/{decision_id}/timeline",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        except httpx.HTTPError as exc:
+            raise PassportUnavailable(type(exc).__name__) from exc
+        if response.status_code != 200:
+            raise PassportUnavailable(f"the Passport service answered {response.status_code}")
+        decided = [e for e in response.json()["events"] if e["event_type"] == "RISK_DECIDED"]
+        return dict(decided[-1]["payload"]) if decided else None
 
     async def append_model_change(
         self,
