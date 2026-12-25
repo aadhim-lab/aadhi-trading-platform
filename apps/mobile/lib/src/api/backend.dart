@@ -387,9 +387,20 @@ class Backend {
 
   Future<api.Instrument> instrument(String instrumentId) => _signedIn(() => _data.getInstrument(instrumentId));
 
-  /// Latest quotes. The server marks a stale quote; it never hides one.
-  Future<api.QuoteList> quotes(List<String> instrumentIds) =>
-      _lag.around((lag) => _signedIn(() => _data.getQuotes(instrumentIds, screenLagMs: lag)));
+  /// The latest quotes of any number of instruments, for one screen. The server marks a stale
+  /// quote; it never hides one.
+  Future<List<api.Quote>> quotes(List<String> instrumentIds) async {
+    if (instrumentIds.isEmpty) return const [];
+    final answers = await _lag.around([
+      for (var at = 0; at < instrumentIds.length; at += _quotesAtOnce)
+        (lag) =>
+            _signedIn(() => _data.getQuotes(instrumentIds.skip(at).take(_quotesAtOnce).toList(), screenLagMs: lag)),
+    ]);
+    return [for (final answer in answers) ...answer.items];
+  }
+
+  /// The most instruments that one request may name.
+  static const _quotesAtOnce = 100;
 
   /// How many candles a chart shows, however long the screen stays open.
   static const chartCandles = 120;

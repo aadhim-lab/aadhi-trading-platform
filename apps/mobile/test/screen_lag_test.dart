@@ -1,5 +1,6 @@
 // V3-17.08, client side: how old a real price was when it stood on the screen.
 import 'package:aadhi_contracts/api.dart' as api;
+import 'package:aadhi_mobile/src/api/backend.dart';
 import 'package:aadhi_mobile/src/api/screen_lag.dart';
 import 'package:aadhi_mobile/src/app.dart';
 import 'package:aadhi_mobile/src/strings.dart';
@@ -39,10 +40,13 @@ void main() {
   late ScreenLag lag;
   late List<int?> sent;
 
-  Future<void> ask(api.QuoteList answer) => lag.around((ms) async {
-    sent.add(ms);
-    return answer;
-  });
+  Future<void> ask(api.QuoteList answer, [api.QuoteList? more]) => lag.around([
+    for (final part in [answer, ?more])
+      (ms) async {
+        sent.add(ms);
+        return part;
+      },
+  ]);
 
   void prepare() {
     watch = _Watch();
@@ -96,6 +100,23 @@ void main() {
     }
     await ask(real);
     expect(sent, [null, null, null]);
+  });
+
+  testWidgets('V3-17.08: prices that one screen reads in parts count together', (tester) async {
+    prepare();
+    await ask(_answer([(900, 'LICENSED', false)]), real);
+    await tester.pump();
+    await ask(real, real);
+    expect(sent, [null, null, 900, null]);
+  });
+
+  testWidgets('V3-17.08: a number that did not reach the server goes with the next request', (tester) async {
+    prepare();
+    await ask(real);
+    await tester.pump();
+    await expectLater(lag.around([(ms) => throw const ApiFailure(kind: ApiFailureKind.offline)]), throwsA(anything));
+    await ask(real);
+    expect(sent, [null, 300]);
   });
 
   testWidgets('V3-17.08: a very long wait is sent as the longest the contract takes', (tester) async {

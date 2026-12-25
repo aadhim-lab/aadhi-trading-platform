@@ -29,24 +29,36 @@ class ScreenLag {
     _measured = null;
   }
 
-  /// Runs one request for prices, giving it the number of the answer before it.
-  Future<api.QuoteList> around(Future<api.QuoteList> Function(int? screenLagMs) request) async {
-    final before = _measured;
+  /// Runs the requests for the prices of one screen, one after another. The first carries the
+  /// number of the prices before them. All of them are drawn together, so the oldest price
+  /// among all of them counts, each with the time since its own request.
+  Future<List<api.QuoteList>> around(Iterable<Future<api.QuoteList> Function(int? screenLagMs)> requests) async {
+    var before = _measured;
     _forget(); // told once, and an answer still being drawn is replaced by this one
     final round = _round;
-    final watch = _stopwatch()..start();
-    final answer = await request(before);
-    if (_onScreen && round == _round) {
-      if (_atTheServer(answer) case final age?) _whenDrawn(round, age, watch);
+    final answers = <api.QuoteList>[];
+    final waits = <(Duration, Stopwatch)>[];
+    for (final request in requests) {
+      final watch = _stopwatch()..start();
+      try {
+        answers.add(await request(before));
+      } on Object {
+        // Not told after all. A slow answer is often followed by none, and must not get lost.
+        if (round == _round) _measured = before;
+        rethrow;
+      }
+      before = null;
+      if (_atTheServer(answers.last) case final age?) waits.add((age, watch));
     }
-    return answer;
+    if (waits.isNotEmpty && _onScreen && round == _round) _whenDrawn(round, waits);
+    return answers;
   }
 
-  Future<void> _whenDrawn(int round, Duration age, Stopwatch watch) async {
+  Future<void> _whenDrawn(int round, List<(Duration, Stopwatch)> waits) async {
     await WidgetsBinding.instance.endOfFrame;
     if (round != _round) return;
-    final sum = age + watch.elapsed;
-    _measured = min((sum.inMicroseconds / Duration.microsecondsPerMillisecond).ceil(), longest);
+    final longestWait = [for (final (age, watch) in waits) (age + watch.elapsed).inMicroseconds].reduce(max);
+    _measured = min((longestWait / Duration.microsecondsPerMillisecond).ceil(), longest);
   }
 
   static bool get _onScreen => switch (WidgetsBinding.instance.lifecycleState) {

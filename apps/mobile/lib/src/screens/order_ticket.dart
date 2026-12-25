@@ -441,7 +441,7 @@ class _ChosenInstrumentState extends State<_ChosenInstrument> {
   late final _quote = Loader(
     widget.session,
     () async =>
-        (await widget.session.backend.quotes([widget.id])).items.where((q) => q.instrumentId == widget.id).firstOrNull,
+        (await widget.session.backend.quotes([widget.id])).where((q) => q.instrumentId == widget.id).firstOrNull,
   );
 
   @override
