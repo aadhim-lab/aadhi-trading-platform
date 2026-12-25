@@ -282,7 +282,7 @@ async def test_the_assistant_reads_and_never_reaches_the_order_manager_to_act(
 
 
 @pytest.mark.scenario("AT-11.04")
-@pytest.mark.req("V3-09.01")
+@pytest.mark.req("V3-05.08", "V3-09.01")
 async def test_the_order_path_refuses_the_assistant_even_with_an_identity(
     platform: Any, organisation: Any
 ) -> None:

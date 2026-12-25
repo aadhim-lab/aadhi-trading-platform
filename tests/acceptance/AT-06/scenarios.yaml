@@ -21,6 +21,7 @@ scenarios:
     proves: "A price off the tick size or a quantity off the lot size is denied"
     evidence: automated
     due: beta
+    closes: [V3-11.03]
   - id: AT-06.05
     proves: "Loss limits deny new exposure once reached"
     evidence: automated
@@ -29,6 +30,7 @@ scenarios:
     proves: "The kill switch denies new exposure at once and still allows cancels"
     evidence: automated
     due: beta
+    closes: [V3-11.03]
   - id: AT-06.07
     proves: "Risk fails closed: when the risk service cannot answer, the order is refused"
     evidence: automated
@@ -67,6 +69,16 @@ scenarios:
     proves: "While the ledger reports a difference it cannot explain, the account takes no new exposure, its resting orders that add exposure are cancelled, getting out still works, and only the difference being cleared lifts it"
     evidence: automated
     due: beta
+  - id: AT-06.16
+    proves: "An order whose price, size, value, side, terms or name cannot stand, or whose market is closed or halted, is refused before anything is held or sent"
+    evidence: automated
+    due: beta
+    closes: [V3-11.03, V3-09.20]
+  - id: AT-06.17
+    proves: "When risk, prices, the account's value or the signed record is lost, a new order is refused and a resting order can still be cancelled"
+    evidence: automated
+    due: beta
+    closes: [V3-05.09]
   - id: AT-06.18
     proves: "After losing trades in a row, and while a price jumps, bots and people add no exposure, resting orders that would are cancelled, getting out still works, and trading goes on by itself afterwards"
     evidence: automated

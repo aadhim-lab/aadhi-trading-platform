@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from aadhi_contracts import models
+from aadhi_oms.orders import core
 
 from .conftest import World
 
@@ -545,3 +547,88 @@ def test_an_old_halt_is_still_enforced_behind_any_number_of_later_ones(
     world.h.pump()
     world.h.pump()
     assert world.get(resting["order_id"])["state"] == "CANCELED"
+
+
+@pytest.mark.req("V3-13.10")
+def test_a_replace_that_was_not_sent_can_be_asked_for_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The venue does not confirm the cancel, so the new terms are not sent. The person asks
+    for the same terms again and gets an order, not the attempt that came to nothing."""
+    old = world.submit(limit_price="99.00")
+
+    async def no_answer(order: models.Order) -> models.Order:
+        raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.h.venue, "cancel", no_answer)
+        for _ in range(2):
+            assert world.act(old["order_id"], "replace", limit_price="98.00").status_code == 409
+            assert world.get(old["order_id"])["state"] == "WORKING"
+    again = world.act(old["order_id"], "replace", limit_price="98.00")
+    assert again.status_code == 202 and again.json()["state"] == "WORKING", again.text
+    assert again.json()["intent"]["replaces_order_id"] == old["order_id"]
+    assert world.get(old["order_id"])["state"] == "CANCELED" and len(venue_orders(world)) == 2
+
+
+@pytest.mark.req("V3-13.10")
+@pytest.mark.parametrize("when", ["before the venue is asked", "while the venue is asked"])
+def test_new_terms_are_not_sent_for_an_order_somebody_cancelled_meanwhile(
+    world: World, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    old = world.submit(limit_price="99.00")
+    create, cancel, oms = core.Oms.create, world.h.venue.cancel, world.h.oms
+
+    async def cancelled_first(self: core.Oms, *args: Any, **kwargs: Any) -> Any:
+        await self.cancel(world.tenant, old["order_id"])
+        return await create(self, *args, **kwargs)
+
+    async def cancelled_too(order: models.Order) -> models.Order:
+        monkeypatch.setattr(world.h.venue, "cancel", cancel)
+        await oms.cancel(world.tenant, order.order_id)
+        return await cancel(order)
+
+    if when.startswith("before"):
+        monkeypatch.setattr(core.Oms, "create", cancelled_first)
+    else:
+        monkeypatch.setattr(world.h.venue, "cancel", cancelled_too)
+    assert world.act(old["order_id"], "replace", limit_price="98.00").status_code == 409
+    world.h.pump()
+    assert world.get(old["order_id"])["state"] == "CANCELED"
+    assert len(venue_orders(world)) == 1, "only the cancelled order ever reached the venue"
+
+
+@pytest.mark.req("V3-13.10", "V3-05.08")
+def test_a_replace_cut_off_by_a_stopped_process_can_be_asked_for_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process stops with the new order stored and the old one untouched. The new one
+    runs out, the old one goes on, and the same terms asked again are a new order."""
+    old = world.submit(limit_price="99.00")
+
+    async def stops(self: core.Oms, *args: Any) -> Any:
+        raise RuntimeError("the process stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(core.Oms, "cancel_for_replace", stops)
+        assert world.act(old["order_id"], "replace", limit_price="98.00").status_code == 500
+    world.h.clock.advance(minutes=2)
+    world.h.pump()
+    world.h.pump()
+    assert world.get(old["order_id"])["state"] == "WORKING"
+    again = world.act(old["order_id"], "replace", limit_price="98.00")
+    assert again.status_code == 202 and again.json()["state"] == "WORKING", again.text
+    assert world.get(old["order_id"])["state"] == "CANCELED"
+
+
+@pytest.mark.req("V3-13.10")
+@pytest.mark.parametrize("name", ["b" * 8, "b" * 36, "b" * 64])
+def test_a_price_can_be_moved_back_and_forth(world: World, name: str) -> None:
+    order = world.submit(limit_price="99.00", client_order_id=name)
+    names = {name}
+    for turn in range(8):
+        answer = world.act(order["order_id"], "replace", limit_price=["98.00", "99.00"][turn % 2])
+        assert answer.status_code == 202 and answer.json()["state"] == "WORKING", answer.text
+        order = answer.json()
+        names.add(order["intent"]["client_order_id"])
+    assert len(names) == 9

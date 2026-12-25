@@ -297,6 +297,7 @@ async def test_replay_has_no_look_ahead(bench: Bench) -> None:
 
 
 @pytest.mark.scenario("AT-20.05")
+@pytest.mark.req("V3-05.08")
 async def test_replay_has_no_order_side_effects_and_no_order_access(bench: Bench) -> None:
     candidate = await bench.decide()
     before = await bench.events(candidate["decision_id"])

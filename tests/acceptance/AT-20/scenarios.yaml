@@ -24,6 +24,7 @@ scenarios:
     proves: "Replay has no order side effects and no order access"
     evidence: automated
     due: beta
+    closes: [V3-05.08]
   - id: AT-20.06
     proves: "Actual and hypothetical results are labelled apart"
     evidence: automated

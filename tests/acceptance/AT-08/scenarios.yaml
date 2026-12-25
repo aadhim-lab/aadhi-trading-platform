@@ -17,6 +17,7 @@ scenarios:
     proves: "No code path reaches a real broker or exchange order endpoint"
     evidence: automated
     due: beta
+    closes: [V3-05.08]
   - id: AT-08.04
     proves: "Every country, product, account and strategy combination is allowed or denied by a recorded rule, and a denied one cannot be used"
     evidence: automated
@@ -34,6 +35,7 @@ scenarios:
     proves: "Every connector says what it is, claims no certification it lacks, and refuses what it does not support"
     evidence: automated
     due: beta
+    closes: [V3-14.07]
   - id: AT-08.08
     proves: "Paper is the default and the highest mode for every role, with live trading shown as disabled"
     evidence: automated

@@ -98,7 +98,7 @@ async def test_every_candidate_is_recorded_before_anything_is_released(
         assert verify_manifest(manifest, ring)["status"] == "VALID"
 
 
-@pytest.mark.req("V3-10.01")
+@pytest.mark.req("V3-10.01", "V3-27.07")
 @pytest.mark.scenario("AT-19.07")
 async def test_without_a_stored_record_no_intent_is_released(
     platform: Any, organisation: Any, monkeypatch: pytest.MonkeyPatch

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import copy
 import itertools
+import math
+import statistics
 from decimal import ROUND_HALF_EVEN, ROUND_UP, Decimal
 from typing import Any
 
@@ -272,3 +274,79 @@ def test_a_share_that_split_is_tested_on_restated_prices_and_the_run_says_so() -
     assert D(split["in_sample"]["max_drawdown_pct"]) < 50
     again = platform.backtest(version, **period)
     assert (again["dataset_hash"], again["result_hash"]) == (split["dataset_hash"], split["result_hash"])  # fmt: skip
+
+
+def _statistics(days: list[float]) -> dict[str, float]:
+    """The daily figures by the textbook, with other code and other arithmetic."""
+    year = math.sqrt(252)
+    losing = math.sqrt(sum(d * d for d in days if d < 0) / len(days))
+    return {
+        "volatility_pct": statistics.stdev(days) * year * 100,
+        "sharpe": statistics.mean(days) / statistics.stdev(days) * year,
+        "sortino": statistics.mean(days) / losing * year,
+    }
+
+
+@pytest.mark.scenario("AT-04.06")
+@pytest.mark.req("V3-08.08")
+def test_every_figure_of_a_result_can_be_worked_out_from_its_curve_and_fills() -> None:
+    """Return, drawdown, volatility, Sharpe, Sortino, turnover, hit rate, profit factor,
+    cost burden and the excess over the benchmark are computed here from the points and
+    fills the result publishes. The range of the return holds the return, doubled costs
+    leave less, and a run without a trade has no ratios."""
+    platform = Platform()
+    version = platform.version()["strategy_version_id"]
+    done = platform.backtest(version, mode="SINGLE", walk_forward_folds=None)
+    seen, curve = done["in_sample"], platform.get(done["equity_curve_url"])
+    start = 1_000_000.0
+    equity = [float(p["equity"]) for p in curve["points"]]
+    held = [float(p["benchmark_equity"]) for p in curve["points"]]
+    assert len({p["at"][:10] for p in curve["points"]}) == len(equity) > 500, "one point a day"
+
+    def returned(line: list[float]) -> float:
+        return (line[-1] / start - 1) * 100
+
+    def fallen(line: list[float]) -> float:
+        return max((max([start, *line[: i + 1]]) - v) / max([start, *line[: i + 1]]) for i, v in enumerate(line)) * 100  # fmt: skip
+
+    days = [after / before - 1 for before, after in itertools.pairwise([start, *equity])]
+    traded, won, lost, results = 0.0, 0.0, 0.0, []
+    size = cost = 0.0  # of the one position a run holds, at average cost with its fees
+    for fill in curve["fills"]:
+        quantity, price = float(fill["quantity"]), float(fill["price"])
+        slip = abs(price - float(fill["reference_price"])) * quantity
+        fees = float(fill["costs"]) - slip
+        traded += quantity * price
+        if fill["side"] == "BUY":
+            size, cost = size + quantity, cost + quantity * price + fees
+            continue
+        result = quantity * price - fees - cost * quantity / size
+        cost -= cost * quantity / size
+        size -= quantity
+        results.append(result)
+        won, lost = won + max(result, 0), lost - min(result, 0)
+    assert len(results) == seen["closed_trades"] > 5 and won > 0 and lost > 0
+    costs = float(seen["total_costs"]["amount"])
+    expected = {
+        "return_pct": returned(equity), "benchmark_return_pct": returned(held),
+        "benchmark_excess_pct": returned(equity) - returned(held),
+        "max_drawdown_pct": fallen(equity), "benchmark_max_drawdown_pct": fallen(held),
+        "turnover": traded / statistics.mean(equity), "cost_burden_pct": costs / start * 100,
+        "win_rate_pct": sum(r > 0 for r in results) / len(results) * 100,
+        "profit_factor": won / lost, **_statistics(days),
+    }  # fmt: skip
+    for name, value in expected.items():
+        assert float(seen[name]) == pytest.approx(value, abs=0.002), name
+    assert float(seen["net_pnl"]["amount"]) == pytest.approx(equity[-1] - start, abs=0.01)
+    assert D(seen["cash_return_pct"]) == 0, "the risk-free rate the ratios are stated against"
+    assert D(seen["return_low_pct"]) < D(seen["return_pct"]) < D(seen["return_high_pct"])
+    assert D(seen["stressed_net_pnl"]["amount"]) < D(seen["net_pnl"]["amount"])
+    assert D(seen["capacity_estimate"]["amount"]) > 0 and 0 < D(seen["exposure_pct"]) < 100
+
+    # Six weeks in which the rules never trade: there is nothing to put a ratio on.
+    quiet = platform.backtest(
+        version, mode="SINGLE", walk_forward_folds=None, to="2023-02-10T00:00:00Z"
+    )["in_sample"]
+    assert quiet["trades"] == 0 and D(quiet["return_pct"]) == 0
+    for name in ("sharpe", "sortino", "profit_factor", "win_rate_pct", "capacity_estimate"):
+        assert quiet.get(name) is None, name
