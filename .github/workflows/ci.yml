@@ -161,9 +161,10 @@ jobs:
   acceptance-tests:
     name: Acceptance tests
     # Every Python and web test, with one record per test. The report on them and on the phone
-    # tests is the next job, so that the two run side by side.
+    # tests is the next job, so that the two run side by side. The tests take 22 to 25 minutes
+    # and about a third longer on a slow machine.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
