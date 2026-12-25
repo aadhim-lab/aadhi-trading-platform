@@ -200,6 +200,18 @@ for quiet in aadhi_passport_unsigned_approvals aadhi_tenant_tables_unprotected \
   aadhi_approvals_on_ended_permission 'aadhi_role_reaches_too_far{service="replay"}'; do
   grep -qF "$quiet 0" "$AADHI_STATE/metrics/monitors.prom" || die "$quiet is not 0 on a new server"
 done
+# The targets of version 3.0 are measured: both uptimes have a number, and the services count.
+measured=""
+for _ in $(seq 1 60); do
+  measured="$("$AADHI_REPO/platform/server/targets.sh" 2>/dev/null || true)"
+  # Not the public address: this machine has no certificate that the probe would trust.
+  ! grep -Eq "Trading available .* [0-9.]+%" <<< "$measured" || break
+  sleep 5
+done
+printf '%s\n' "$measured"
+grep -Eq "Platform available .* [0-9.]+%" <<< "$measured" || die "the platform's uptime is not measured"
+grep -Eq "Trading available .* [0-9.]+%" <<< "$measured" || die "the uptime of trading is not measured"
+"$AADHI_REPO/platform/server/targets.sh" | grep -q "requests that failed .* [0-9.]*%" || die "the services do not count"
 
 say "THE LAST MINUTES"
 # The workspace above is newer than the full copy that the first deployment made, so it is

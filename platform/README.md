@@ -19,7 +19,7 @@ simulation only, and no file here can change that.
 | `docker/web.Dockerfile`, `docker/edge.Dockerfile` | The web app and the edge proxy |
 | `edge/` | The edge proxy configuration and the generator of its routing table (`make edge-routes`) |
 | `release` | The commit that runs on the server. Changing it on `main` is a release |
-| `server/` | `make-first-boot.sh`, `bootstrap.sh` and `finish-setup.sh` (prepare a new server), `follow-release.sh` (fetch the approved release), `init-secrets.sh`, `deploy.sh`, `rollback.sh`, `status.sh`, `operator.sh` |
+| `server/` | `make-first-boot.sh`, `bootstrap.sh` and `finish-setup.sh` (prepare a new server), `follow-release.sh` (fetch the approved release), `init-secrets.sh`, `deploy.sh`, `rollback.sh`, `status.sh`, `targets.sh` (uptime and price age against the targets of version 3.0), `operator.sh` |
 | `backup/` | `backup.sh`, `restore-test.sh`, `ship-log.sh`, `recover-to-latest.sh` and their timers |
 | `ci/` | `stack-check.sh`: starts every image with these same scripts on a machine that is thrown away (the job "Every image starts" in `ci.yml`) |
 | `monitoring/` | What is watched, the alerts and where they are sent |

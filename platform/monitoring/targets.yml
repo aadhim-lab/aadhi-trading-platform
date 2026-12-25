@@ -1,0 +1,67 @@
+# Version 3.0 states targets for a month (section 17). These rules work out, over the last 30 days,
+# how the beta server does against three of them (ADR 0049). platform/server/targets.sh prints them.
+#
+# Time that was not measured counts as time down: if the server is off, so is the monitoring.
+# A deployment counts too. No time is taken out as "planned".
+groups:
+  # Every 15 seconds: could it be used just now? 1 or 0, and never missing.
+  - name: usable
+    interval: 15s
+    rules:
+      # The web app and the API answer on their public addresses. The API's answer is the key set,
+      # which the control service gives out.
+      - record: aadhi:api_up
+        expr: |
+          (min(probe_success{job="public"}) and count(probe_success{job="public"}) == 2) or vector(0)
+      # Every service that an order needs is ready: its database and its keys can be used.
+      - record: aadhi:trading_up
+        expr: |
+          (min(probe_success{job="service-ready",service=~"control|data|ledger|oms|passport|risk"})
+            and count(probe_success{job="service-ready",service=~"control|data|ledger|oms|passport|risk"}) == 6)
+          or vector(0)
+      # Last, so that a time never stands here before the two answers that belong to it.
+      - record: aadhi:measured_at
+        expr: vector(time())
+
+  - name: targets
+    interval: 2m
+    rules:
+      # From the first measurement of the last 30 days to the last one.
+      - record: aadhi:measured_seconds
+        expr: max_over_time(aadhi:measured_at[30d]) - min_over_time(aadhi:measured_at[30d]) + 15
+      - record: aadhi:api_down_seconds
+        expr: clamp_min(aadhi:measured_seconds - 15 * sum_over_time(aadhi:api_up[30d]), 0)
+      - record: aadhi:trading_down_seconds
+        expr: clamp_min(aadhi:measured_seconds - 15 * sum_over_time(aadhi:trading_up[30d]), 0)
+
+      # Of the authorized requests to the API, the share that ended in an error of ours.
+      - record: aadhi:api_requests
+        expr: sum(increase(aadhi_requests_total{audience="public",outcome=~"answered|failed"}[30d]))
+      - record: aadhi:api_failed_share
+        expr: |
+          sum(increase(aadhi_requests_total{audience="public",outcome="failed"}[30d]))
+            / (aadhi:api_requests > 0) or vector(0)
+      # Of the orders, the share that was refused because a service did not answer.
+      - record: aadhi:orders_unanswered_share
+        expr: sum(aadhi_orders_unanswered) / (sum(aadhi_orders_asked) > 0) or vector(0)
+
+      # V3-17.03, target 0.999, and V3-17.04, target 0.9995.
+      - record: aadhi:api_availability
+        expr: (1 - aadhi:api_down_seconds / aadhi:measured_seconds) * (1 - aadhi:api_failed_share)
+      - record: aadhi:trading_availability
+        expr: (1 - aadhi:trading_down_seconds / aadhi:measured_seconds) * (1 - aadhi:orders_unanswered_share)
+
+      # V3-17.08, target: 95 of 100 prices of a real market on the screen within a second.
+      - record: aadhi:screen_prices
+        expr: sum by (source) (increase(aadhi_screen_price_lag_seconds_count[30d]))
+      - record: aadhi:screen_prices_within_a_second
+        expr: |
+          sum by (source) (increase(aadhi_screen_price_lag_seconds_bucket{le="1.0"}[30d]))
+            / (aadhi:screen_prices > 0)
+      - record: aadhi:screen_price_lag_p95_seconds
+        expr: |
+          histogram_quantile(0.95, sum by (source, le) (increase(aadhi_screen_price_lag_seconds_bucket[30d])))
+      # The part of it that is ours before the internet: how old a price is when it leaves.
+      - record: aadhi:price_age_p95_seconds
+        expr: |
+          histogram_quantile(0.95, sum by (source, le) (increase(aadhi_price_age_seconds_bucket[30d])))

@@ -37,6 +37,19 @@ FROM (
   GROUP BY s.service
 ) AS waiting;
 
+-- Trading availability (V3-17.04): the orders of the last 30 days, and those that ended because
+-- a service did not answer: no record could be started, risk gave no decision, the decision could
+-- not be signed, or risk did not confirm before sending. Refusing them was safe and still counts
+-- against the target. A refusal by a rule is an answer, also when the rule misses something that
+-- only the person can add.
+SELECT 'aadhi_orders_asked ' || count(*) || E'\n' ||
+       'aadhi_orders_unanswered ' || count(*) FILTER (WHERE o.reason_codes = '["INCOMPLETE_EVIDENCE"]'
+         AND (o.state = 'REJECTED' OR o.risk_decision_id IS NULL
+              OR d.decision->'checks' @> '[{"check": "decision_recorded", "passed": false}]'))
+FROM oms.orders o
+LEFT JOIN risk.risk_decisions d ON d.tenant_id = o.tenant_id AND d.risk_decision_id = o.risk_decision_id
+WHERE o.created_at > now() - interval '30 days';
+
 -- Replay isolation, and the same for every other service: what a service's database role could
 -- reach beyond its own schema. More than 0 means that somebody widened a role.
 SELECT format('aadhi_role_reaches_too_far{service="%s"} %s', substr(r.rolname, 5),

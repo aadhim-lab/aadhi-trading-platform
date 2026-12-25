@@ -2,7 +2,8 @@
 
 ``create_service`` gives every service the same behaviour: request and trace IDs,
 ``application/problem+json`` errors, health endpoints, the idempotency-key rule on changes,
-JSON logs without secrets, and protected endpoints that fail closed.
+JSON logs without secrets, a count of answered and failed requests for the monitoring, and
+protected endpoints that fail closed.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from aadhi_contracts import models
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from prometheus_client import CollectorRegistry, Counter, generate_latest
+from prometheus_client.exposition import CONTENT_TYPE_LATEST
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from aadhi_sdk import __version__ as sdk_version
@@ -82,6 +85,21 @@ class _JsonFormatter(logging.Formatter):
         return json.dumps(entry, default=str)
 
 
+def _audience(path: str) -> str | None:
+    """Who a path of the API is for, or None for health and version."""
+    if path.startswith("/v1/"):
+        return "public"
+    return "internal" if path.startswith("/internal/v1/") else None
+
+
+def _outcome(status: int) -> str:
+    """``failed`` is our fault. ``refused`` was not an authorized request (V3-17.03), or one
+    past the caller's limit. Everything else got the answer it should."""
+    if status >= 500:
+        return "failed"
+    return "refused" if status in (401, 403, 429) else "answered"
+
+
 def _loggable_path(path: str) -> str:
     return "/".join(
         part if not part or _LOGGED_SEGMENT.match(part) or is_valid_id(part) else "[redacted]"
@@ -134,6 +152,17 @@ def create_service(
     )
     app.state.service_name = name
     app.state.token_verifier = token_verifier
+    # What the monitoring reads at /metrics. Counts only: no path, caller or workspace.
+    app.state.metrics = CollectorRegistry()
+    requests = Counter(
+        "aadhi_requests",
+        "API requests by how they ended",
+        ["audience", "outcome"],
+        registry=app.state.metrics,
+    )
+    for audience in ("public", "internal"):
+        for outcome in ("answered", "refused", "failed"):
+            requests.labels(audience, outcome)  # starts at 0, so the first one is seen too
 
     @app.middleware("http")
     async def _context(
@@ -154,12 +183,16 @@ def create_service(
             if request.url.path not in exempt and (key is None or not _IDEMPOTENCY_KEY.match(key)):
                 response: Response = _problem(ApiError.idempotency_key_required())
                 response.headers["X-Request-Id"] = rid
+                requests.labels(_audience(request.url.path), "answered").inc()
                 return response
         try:
             response = await call_next(request)
         except Exception:
             log.exception("unhandled error")
             response = _problem(ApiError.internal())
+        audience = _audience(request.url.path)
+        if audience is not None:
+            requests.labels(audience, _outcome(response.status_code)).inc()
         response.headers["X-Request-Id"] = rid
         response.headers["traceparent"] = f"00-{tid}-{uuid.uuid4().hex[:16]}-01"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -242,6 +275,11 @@ def create_service(
             {"status": "ready" if ready else "not_ready", "service": name, "checks": results},
             status_code=200 if ready else 503,
         )
+
+    @ops.get("/metrics", include_in_schema=False)
+    async def metrics() -> Response:
+        """For the monitoring, on the private network. The edge routes no path but the API's."""
+        return Response(generate_latest(app.state.metrics), media_type=CONTENT_TYPE_LATEST)
 
     @ops.get("/version", include_in_schema=False)
     async def version_info() -> dict[str, Any]:

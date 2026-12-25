@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.errors import ApiError
+from prometheus_client import CollectorRegistry
 
 from aadhi_data.adjustment import ShareChanges, share_changes
 from aadhi_data.calendars import get_calendar
@@ -19,6 +20,7 @@ from aadhi_data.clock import Clock, system_clock
 from aadhi_data.connectors import CapabilityTable
 from aadhi_data.entitlements import visible_sources
 from aadhi_data.instruments import InstrumentMaster
+from aadhi_data.price_lag import PriceLag
 from aadhi_data.provenance import marked, marks
 from aadhi_data.quality import QualityMonitor
 from aadhi_data.registry import MemoryRegistry, Registry, check_item
@@ -66,6 +68,7 @@ class MarketService:
         listing: Listing | None = None,
         clock: Clock = system_clock,
     ) -> None:
+        self._lag = PriceLag()
         self._listing = listing
         if listing is not None:
             listing.roll(clock())  # before the capability table reads the master
@@ -85,6 +88,10 @@ class MarketService:
     def use_share_changes(self, source: ShareChangeSource) -> None:
         """Where splits and bonus issues come from when adjusted history is asked for."""
         self._share_changes = source
+
+    def measure_in(self, registry: CollectorRegistry) -> None:
+        """Where the monitoring reads how old the prices are."""
+        self._lag = PriceLag(registry)
 
     @property
     def monitor(self) -> QualityMonitor:
@@ -306,7 +313,11 @@ class MarketService:
         return session.open if session is not None else None
 
     async def get_quotes(
-        self, principal: Principal, instrument_ids: Sequence[str]
+        self,
+        principal: Principal,
+        instrument_ids: Sequence[str],
+        *,
+        screen_lag_ms: int | None = None,
     ) -> models.QuoteList:
         if not instrument_ids:
             raise ApiError.validation("Give at least one instrument.")
@@ -318,12 +329,16 @@ class MarketService:
         await self.refresh(instruments)
         now = self._clock()
         items = []
+        trading: list[models.Quote] = []
         for instrument in instruments:
             market_open = get_calendar(instrument.calendar or "24x7").is_open(now)
             quote = self._monitor.latest(instrument.instrument_id, now=now, market_open=market_open)
             quote = quote if quote is not None else self._no_price(instrument, now)
+            if market_open:
+                trading.append(quote)
             items.append(quote.model_copy(update=marks(instrument)))
-        return models.QuoteList(items=items)
+        self._lag.answered(trading, now=now, screen_lag_ms=screen_lag_ms)
+        return models.QuoteList(items=items, served_at=now)
 
     @staticmethod
     def _no_price(instrument: models.Instrument, now: datetime) -> models.Quote:
