@@ -104,6 +104,10 @@ reports not ready, so nothing is signed that a restart would lose.
 
 Has its own signing identity and no path to an order. If a required event cannot be signed and stored, the intent is not released.
 
+An export and each download of it are written to the workspace's audit trail (control service) before
+the file is handed over: `passport.export.created` and `passport.export.downloaded`. If the trail cannot
+take the entry, the answer is 503 and nothing is handed over.
+
 ## Status
 
 Every contract operation is built and tested (`make conformance`). Open: the relay that

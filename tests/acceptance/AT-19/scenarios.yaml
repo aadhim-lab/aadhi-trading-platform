@@ -38,7 +38,7 @@ scenarios:
     proves: "An exported Passport verifies offline with the public key alone"
     evidence: automated
     due: beta
-    closes: [V3-27.01]
+    closes: [V3-27.01, V3-28.08]
   - id: AT-19.09
     proves: "Every order's record leads from the candidate through the risk decision to the order, its fills, the ledger entry and the cost analysis, and a refused order's record leads to the refusal"
     evidence: automated
@@ -57,3 +57,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-13.19, V3-27.01, V3-06.18]
+  - id: AT-19.13
+    proves: "Every export of a decision record and every download is on the audit trail with who and what before the file is handed over, nothing is handed over without the trail, and the file ends by itself after a day"
+    evidence: automated
+    due: beta
+    closes: [V3-28.08]
