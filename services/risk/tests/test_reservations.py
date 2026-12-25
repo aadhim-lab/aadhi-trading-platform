@@ -522,3 +522,52 @@ def test_risk_reads_size_and_volume_from_the_feed_and_refuses_what_the_market_ca
     world.h.risk.settings = Settings(require_liquidity_data=True)
     blind = world.reserve(type="MARKET", quantity="1")
     assert blind["outcome"] == "REJECTED" and blind["reason_codes"] == ["STALE_DATA"]
+
+
+@pytest.mark.req("V3-10.01", "V3-11.02")
+def test_a_bot_may_still_sell_what_is_held_after_its_mandates_end_date(world: World) -> None:
+    """Bought in time. After the end date a sale approved before goes, a new one is approved,
+    and nothing that is larger than the position, or a purchase, is. Once a person withdraws
+    the mandate, nothing goes at all."""
+    world.set_policy()
+    now = world.h.clock()
+    strategy = new_id("strategy_version")
+    terms = {
+        "account_id": world.account, "strategy_version_ids": [strategy],
+        "instrument_ids": [world.instrument], "mode": "PAPER",
+        "max_capital": {"amount": "5000", "currency": "INR"},
+        "max_loss": {"amount": "100", "currency": "INR"},
+        "expires_at": (now + timedelta(seconds=20)).isoformat(),
+    }  # fmt: skip
+    mandate = world.client.post("/v1/mandates", headers=world.trader | world.key(), json=terms).json()["mandate_id"]  # fmt: skip
+    world.client.post(f"/v1/mandates/{mandate}/approve", headers=world.officer | world.key())
+    order: dict[str, Any] = {"source": "BOT", "bot_id": new_id("bot"), "strategy_version_id": strategy, "mandate_id": mandate}  # fmt: skip
+    sale = {**order, "side": "SELL", "limit_price": "101.00"}
+
+    def confirmed(decision: dict[str, Any]) -> int:
+        rid = decision["reservation"]["reservation_id"]
+        return int(world.step(rid, "confirm", intent_hash=decision["intent_hash"]).status_code)
+
+    bought = world.reserve(**order, quantity="10")
+    assert bought["outcome"] == "APPROVED" and confirmed(bought) == 200
+    world.step(bought["reservation"]["reservation_id"], "release", reason="FILLED", fill_quantity="10",
+               fill_price="100.00", venue_execution_id="e1")  # fmt: skip
+    before = world.reserve(**sale, quantity="4")
+    also = world.reserve(**order, quantity="1")
+    assert before["outcome"] == also["outcome"] == "APPROVED", failed(also)
+
+    world.h.clock.advance(seconds=21)
+    assert confirmed(before) == 200, "it only reduces the position"
+    assert confirmed(also) == 409, "it would add to it"
+    assert failed(world.reserve(**order, quantity="1")) == {"mandate_not_expired"}
+    too_much = world.reserve(**sale, quantity="7")
+    assert failed(too_much) == {"mandate_not_expired"} and too_much["reason_codes"] == ["EXPIRED"]
+    rest, last = world.reserve(**sale, quantity="3"), world.reserve(**sale, quantity="3")
+    assert rest["outcome"] == last["outcome"] == "APPROVED"
+    [seen] = [c for c in rest["checks"] if c["check"] == "mandate_not_expired"]
+    assert seen["passed"] is True and "only reduces" in seen["observed"]
+    assert confirmed(rest) == 200
+
+    world.client.post(f"/v1/mandates/{mandate}/revoke", headers=world.trader | world.key())
+    assert confirmed(last) == 409
+    assert "mandate_approved" in failed(world.reserve(**sale, quantity="3"))

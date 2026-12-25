@@ -63,6 +63,7 @@ from aadhi_oms.bots.book import Book, Working
 from aadhi_oms.bots.ports import PricePort, SignalPort, StrategyPort
 from aadhi_oms.orders.core import FINAL, OVERSEERS, Oms, Origin
 from aadhi_oms.orders.ports import Refused, Unavailable
+from aadhi_oms.rebalance.ports import Mandates
 
 __all__ = ["Bots", "bot_model"]
 
@@ -81,6 +82,10 @@ BUY_BUFFER: Final = Decimal("1.005")
 price moving before the fill does not take the bot past its cash."""
 # Refusals that will not go away on the next candle. The bot stops and a person looks.
 _STOPPING: Final = frozenset({"INELIGIBLE", "EXPIRED", "HALTED", "LIVE_TRADING_DISABLED"})
+PERMISSION_ENDED: Final = (
+    "The permission of this bot has ended, so it buys nothing more. "
+    "It still sells what it holds by its own rules."
+)
 _ZERO = Decimal(0)
 
 
@@ -254,9 +259,12 @@ class Bots:
 
     def __init__(
         self, oms: Oms, *, strategies: StrategyPort | None, prices: PricePort | None,
-        signals: SignalPort | None = None,
+        signals: SignalPort | None = None, mandates: Mandates | None = None,
     ) -> None:  # fmt: skip
         self.oms, self.strategies, self.prices, self.signals = oms, strategies, prices, signals
+        self.mandates = mandates
+        # When each mandate ends. Its terms never change once it is proposed.
+        self._mandate_ends: dict[tuple[str, str], datetime] = {}
         self._telling: set[asyncio.Task[None]] = set()
         # Strategy versions research has no tested forecast for, and when to ask again.
         self._untested: dict[tuple[str, str], datetime] = {}
@@ -1008,8 +1016,27 @@ class Bots:
             )  # fmt: skip
         return await self._execute(row, book, run_id, plan, latest)
 
+    async def _permission_ended(self, row: Row) -> bool:
+        """Whether the bot's mandate has reached its end date. Risk decides that for every
+        order; the bot asks so that it stops trying to buy and goes on selling."""
+        key = (row["tenant_id"], row["mandate_id"])
+        if key not in self._mandate_ends:
+            if self.mandates is None:
+                return False
+            try:
+                mandate = await self.mandates.mandate(row["tenant_id"], row["account_id"], row["mandate_id"])  # fmt: skip
+            except Refused as refused:
+                raise Unavailable(f"mandates: {refused.status}") from refused
+            if mandate is None:
+                return False  # risk refuses its orders and says why
+            self._mandate_ends[key] = mandate.terms.expires_at
+        return bool(self.clock() >= self._mandate_ends[key])
+
     async def _stand_by(self, row: Row, now: datetime) -> str | None:
-        """Why a bot of an autopilot may not buy now, or None. No answer means it may not."""
+        """Why a bot may not buy now, or None: its permission has ended or, for a bot of an
+        autopilot, it is not the one that may. No answer means it may not."""
+        if await self._permission_ended(row):
+            return PERMISSION_ENDED
         plan_id = row["guided_start_id"]
         if plan_id is None:
             return None
@@ -1066,13 +1093,11 @@ class Bots:
     async def _set_stand_by(self, row: Row, book: Book, reason: str | None) -> Row:
         """Record why the bot may not buy, once for each change, and take its buy orders out
         of the market while that lasts."""
-        if row["guided_start_id"] is None:
-            return row
         if row["stand_by_reason"] != reason:
             async with self.oms.db.tenant(row["tenant_id"]) as conn:
                 locked = await self._row(conn, row["bot_id"], lock=True)
                 assert locked is not None
-                await self._note(conn, locked, "CONTROL", reason or "The autopilot has named this bot's strategy: it may buy.")  # fmt: skip
+                await self._note(conn, locked, "CONTROL", reason or "The autopilot has named this bot's strategy: it may buy.", alert=reason == PERMISSION_ENDED)  # fmt: skip
                 row = await self._update(
                     conn, locked, stand_by_reason=reason, state_sequence=locked["state_sequence"] + 1,
                     updated_at=self.clock(),
@@ -1335,6 +1360,8 @@ class Bots:
                 reasons = [str(code) for code in order["reason_codes"] or []]
                 book.rejections += 1
                 notes.append(f"A {planned['side'].lower()} order was refused ({', '.join(reasons) or 'no reason given'}).")  # fmt: skip
+                if "EXPIRED" in reasons and await self._permission_ended(row):
+                    continue  # ended since this pass began: from now on the bot only sells
                 if _STOPPING.intersection(reasons):
                     stopping = stopping or f"Risk refused the bot's order ({', '.join(reasons)}). Check its mandate and any halt."  # fmt: skip
                 continue

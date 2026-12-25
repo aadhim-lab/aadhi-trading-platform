@@ -314,7 +314,7 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
           <TextField
             label="Last day"
             type="date"
-            hint="After this day it can place no more orders."
+            hint="After this day it buys nothing more and only sells what it holds by its own rules."
             value={until}
             error={untilOk ? undefined : "Choose a day after today, at most a year ahead."}
             onChange={(event) => setUntil(event.target.value)}

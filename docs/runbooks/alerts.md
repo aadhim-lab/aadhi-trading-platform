@@ -166,15 +166,17 @@ calibration; a risk officer approves it.
 
 ## ApprovalOnEndedPermission
 
-An order was approved although the permission (mandate) it rests on had expired or been revoked. The
+An order was approved although the permission (mandate) it rests on had expired or been revoked. An
+order that only reduces a position may still go after the end date, and is not counted
+([ADR 0055](../adr/0055-an-ended-permission-still-lets-a-bot-sell.md)); after a withdrawal none may. The
 risk engine checks this for every order, so this is a defect. Halt the affected workspace and keep
 the risk log.
 
 ## BotPermissionEnding
 
 Running bots rest on a permission that has ended or ends within three days. Nothing unsafe happens:
-risk refuses the orders of a bot without a permission, and the bot stops. Tell the workspace, so that
-its owner renews the permission or stops the bot on purpose.
+after its end date a bot buys nothing more and still sells what it holds by its own rules. Tell the
+workspace, so that its owner makes a new bot with a new permission, or sells and stops the bot.
 
 ## PermitEnding
 

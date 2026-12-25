@@ -42,7 +42,9 @@ Built (WP-12): every contract operation. Decision record:
   `release`, all under the account's lock; every decision stored and published.
   `confirm` is the last look before an order is sent: the same intent, still in time, no
   halt since, its mandate not withdrawn, ended or outside its hours, and its connector and
-  legal rule in force. Whatever fails gives the reservation back and the order does not go.
+  legal rule in force. An order that only reduces the position still goes after its mandate's
+  end date, but not once a person withdrew it ([ADR 0055](../../docs/adr/0055-an-ended-permission-still-lets-a-bot-sell.md)).
+  Whatever fails gives the reservation back and the order does not go.
 - **Trades placed elsewhere** (`external.py`): imported trades arrive as `import.trade/v1`
   and count in the positions limits are checked on; one that cannot be valued is parked and
   stops new exposure in its account until it is counted.

@@ -158,7 +158,7 @@ class BotWorld:
         self.officer = harness.user(self.tenant, R.RISK_OFFICER, account=self.account)
         self.registry, self.prices = Registry(), Candles(harness)
         self.signals = Signals()
-        self.bots = Bots(harness.oms, strategies=self.registry, prices=self.prices, signals=self.signals)  # fmt: skip
+        self.bots = Bots(harness.oms, strategies=self.registry, prices=self.prices, signals=self.signals, mandates=harness.rebalancer.mandates)  # fmt: skip
         self.client = TestClient(create_app(harness.oms, self.bots))
 
     # -- setting up ----------------------------------------------------------------------
@@ -1366,3 +1366,136 @@ def test_a_cancel_that_fails_is_asked_for_again_until_the_orders_are_out(world: 
     world.act(bot_id, "resume")
     world.bar("101")
     assert world.tick(bot_id) == "ORDERED" and world.get(bot_id)["open_orders"] == 3
+
+
+# -- after the permission has ended --------------------------------------------------------
+
+
+@pytest.mark.req("V3-11.02", "V3-02.12")
+def test_after_its_permission_ended_a_bot_sells_by_its_rules_and_buys_nothing(
+    world: BotWorld,
+) -> None:
+    world.history("100", "100", "100", "100", "100")
+    version_id = world.registry.add(TREND)
+    ends = world.h.clock() + timedelta(minutes=2, seconds=30)
+    mandate = world.mandate(version_id, expires_at=ends.isoformat())
+    bot_id = world.started(TREND, version_id=version_id, mandate_id=mandate)["bot_id"]
+    world.tick(bot_id)
+    assert world.step(bot_id, "104") == "ORDERED"
+    assert world.get(bot_id)["stand_by_reason"] is None
+    world.step(bot_id, "106")
+    world.step(bot_id, "107")  # the end date has passed
+    waiting = world.get(bot_id)
+    assert waiting["state"] == "RUNNING" and "permission" in waiting["stand_by_reason"]
+    assert waiting["holdings"] != [], "nothing is sold because the date came"
+    told = [r for r in world.runs(bot_id) if "permission of this bot has ended" in r["summary"]]
+    assert len(told) == 1 and told[0]["alert"] is True
+    assert world.step(bot_id, "90") == "ORDERED"
+    assert [o["intent"]["side"] for o in world.orders(bot_id)] == ["BUY", "SELL"]
+    assert world.get(bot_id)["holdings"] == []
+    # The rules want to buy again. The bot leaves it out and stays as it is.
+    for close in ("90", "110", "130", "150"):
+        world.step(bot_id, close)
+    assert len(world.orders(bot_id)) == 2 and world.get(bot_id)["state"] == "RUNNING"
+
+
+@pytest.mark.req("V3-11.02", "V3-02.12")
+def test_a_stop_loss_is_placed_and_fills_after_the_permission_ended(world: BotWorld) -> None:
+    momentum = spec_of(
+        "MOMENTUM",
+        {
+            "indicators": {"change": {"type": "ROC", "period": 2}},
+            "entry": {"left": {"indicator": "change"}, "op": "GT", "right": {"value": "3"}},
+            "allocation_pct": "40",
+        },
+        risk={"stop_loss_pct": "5"},
+    )  # fmt: skip
+    world.history("100", "100", "100")
+    version_id = world.registry.add(momentum)
+    ends = world.h.clock() + timedelta(minutes=1, seconds=30)
+    mandate = world.mandate(version_id, expires_at=ends.isoformat())
+    bot_id = world.started(momentum, version_id=version_id, mandate_id=mandate)["bot_id"]
+    world.tick(bot_id)
+    assert world.step(bot_id, "104") == "ORDERED"
+    assert world.step(bot_id, "104") == "ORDERED", "the stop goes in after the end date"
+    stop = world.orders(bot_id)[-1]
+    assert (stop["intent"]["side"], stop["intent"]["type"]) == ("SELL", "STOP")
+    assert stop["created_at"] > ends and world.get(bot_id)["open_orders"] == 1
+    world.bar("95")
+    world.h.pump()
+    world.tick(bot_id)
+    bot = world.get(bot_id)
+    assert bot["holdings"] == [] and bot["state"] == "RUNNING"
+
+
+@pytest.mark.req("V3-11.02")
+def test_a_permission_that_ends_during_a_pass_does_not_halt_the_bot(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.history("100", "100")
+    version_id = world.registry.add(DCA)
+    ends = world.h.clock() + timedelta(seconds=30)
+    mandate = world.mandate(version_id, expires_at=ends.isoformat())
+    bot_id = world.started(DCA, version_id=version_id, mandate_id=mandate)["bot_id"]
+    real = world.h.oms.process
+
+    async def late(*args: Any, **kwargs: Any) -> Any:
+        world.h.clock.advance(seconds=31)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(world.h.oms, "process", late)
+    world.tick(bot_id)
+    monkeypatch.setattr(world.h.oms, "process", real)
+    (order,) = world.orders(bot_id)
+    assert order["state"] in ("RISK_REJECTED", "EXPIRED"), order["reason_codes"]
+    assert world.get(bot_id)["state"] == "RUNNING"
+    world.step(bot_id, "100")
+    assert len(world.orders(bot_id)) == 1 and world.get(bot_id)["stand_by_reason"]
+
+
+@pytest.mark.req("V3-11.02")
+def test_a_withdrawn_permission_still_stops_a_bot_that_wants_to_sell(world: BotWorld) -> None:
+    world.history("100", "100", "100", "100", "100")
+    bot = world.started(TREND)
+    bot_id = bot["bot_id"]
+    world.tick(bot_id)
+    assert world.step(bot_id, "104") == "ORDERED"
+    world.h.risk_client.post(f"/v1/mandates/{bot['mandate_id']}/revoke", headers=world.trader | world.h.key())  # fmt: skip
+    world.step(bot_id, "90")
+    held = world.get(bot_id)
+    assert held["state"] == "HALTED" and held["holdings"] != []
+
+
+@pytest.mark.req("V3-11.02")
+def test_a_resting_buy_leaves_the_market_when_the_permission_ends(world: BotWorld) -> None:
+    grid = spec_of("GRID", {"lower": "90", "upper": "110", "levels": 5, "order_amount": "5000"})
+    world.history("100", "100")
+    version_id = world.registry.add(grid)
+    ends = world.h.clock() + timedelta(seconds=30)
+    mandate = world.mandate(version_id, expires_at=ends.isoformat())
+    bot_id = world.started(grid, version_id=version_id, mandate_id=mandate)["bot_id"]
+    world.tick(bot_id)
+    assert world.get(bot_id)["open_orders"] > 0
+    world.step(bot_id, "100")
+    world.tick(bot_id)
+    assert world.get(bot_id)["open_orders"] == 0 and world.get(bot_id)["state"] == "RUNNING"
+
+
+@pytest.mark.req("V3-11.02", "V3-11.09")
+def test_while_the_end_of_its_permission_cannot_be_read_a_bot_orders_nothing(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.history("100", "100")
+    bot_id = world.started(DCA)["bot_id"]
+    port = world.bots.mandates
+    assert port is not None
+    real = port.mandate
+
+    async def silent(*args: Any) -> Any:
+        raise Unavailable("mandates")
+
+    monkeypatch.setattr(port, "mandate", silent)
+    world.tick(bot_id)
+    assert world.orders(bot_id) == [] and world.get(bot_id)["state"] == "RUNNING"
+    monkeypatch.setattr(port, "mandate", real)
+    assert world.tick(bot_id) == "ORDERED"

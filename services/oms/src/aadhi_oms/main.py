@@ -67,6 +67,7 @@ def _bots_from_env(oms: Oms) -> Bots:
     tokens = ServiceTokenClient.from_env(SERVICE)
     research_url = os.environ.get("AADHI_RESEARCH_URL", "").strip()
     data_url = os.environ.get("AADHI_DATA_SERVICE_URL", "").strip()
+    risk_url = os.environ.get("AADHI_RISK_URL", "").strip()
     return Bots(
         oms,
         strategies=HttpStrategies(research_url, tokens) if research_url and tokens else None,
@@ -74,6 +75,7 @@ def _bots_from_env(oms: Oms) -> Bots:
         signals=HttpSignals(research_url, tokens, timeout_seconds=2.0)
         if research_url and tokens
         else None,
+        mandates=HttpMandates(risk_url, tokens) if risk_url and tokens else None,
     )
 
 
@@ -125,7 +127,7 @@ def create_app(
         """Let go of the connections to the other services and to the database."""
         ports = (
             venue_prices, state.risk, state.passport,
-            runtime.strategies, runtime.prices, runtime.signals,
+            runtime.strategies, runtime.prices, runtime.signals, runtime.mandates,
             proposals.mandates, proposals.terms, proposals.market,
         )  # fmt: skip
         for port in ports:
