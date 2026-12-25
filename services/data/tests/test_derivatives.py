@@ -17,7 +17,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from aadhi_contracts import models
-from aadhi_data.calendars import get_calendar
 from aadhi_data.corporate_actions import load_schedule
 from aadhi_data.derivatives import FAMILIES, MONTHS_OPEN, Listing, expiry_of
 from aadhi_data.instruments import InstrumentMaster, load_seed
@@ -26,6 +25,7 @@ from aadhi_data.market import MarketService
 from aadhi_data.quality import QualityMonitor
 from aadhi_data.synthetic import ANCHOR, SyntheticFeed, SyntheticMarket, pricing
 from aadhi_sdk import eligibility
+from aadhi_sdk.calendars import get_calendar
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st

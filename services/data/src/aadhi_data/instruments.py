@@ -25,10 +25,9 @@ from importlib import resources
 from typing import Any
 
 from aadhi_contracts import models
+from aadhi_sdk.calendars import get_calendar
 from aadhi_sdk.ids import is_valid_id
 from aadhi_sdk.money import to_decimal
-
-from aadhi_data.calendars import get_calendar
 
 __all__ = ["InstrumentMaster", "SyntheticProfile", "load_seed"]
 
