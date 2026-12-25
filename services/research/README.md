@@ -321,4 +321,20 @@ shows the state and, once every test has run, the outcome.
 - It approves no version, proposes no mandate and creates no bot. The clients lead the
   person through those steps with the existing operations.
 
+### Autopilot
+
+`POST …/plans/{id}/autopilot` lets a finished plan run by itself for the plan's 30 days
+([ADR 0051](../../docs/adr/0051-a-guided-start-runs-by-itself.md)); `…/autopilot/off` ends it
+for good. `guided/autopilot.py` decides and `guided/worker.py` looks every five minutes for
+plans that are due.
+
+- Once a day the plan's own backtests are repeated on newer prices
+  (`BacktestService.monitor`) with the service's identity. The repeat is kept on the plan only.
+- The rules name one strategy version whose bot may buy, or none. It keeps its place while it
+  passes. Without a completed check for three days the name lapses.
+- The order manager reads the name at `GET /internal/v1/guided-start/plans/{id}/selection`.
+  This service approves nothing, creates no bot and has no way to an order.
+- Migration `0009_guided_autopilot.sql` adds when a plan is due and the worker's right to
+  read that, and nothing else, across tenants.
+
 A passed test is not a forecast, and a suggested strategy can lose money.

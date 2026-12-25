@@ -52,6 +52,8 @@ class Registry:
     def __init__(self) -> None:
         self.versions: dict[str, dict[str, Any]] = {}
         self.down = False
+        self.autopilot: models.GuidedSelection | None = None
+        self.autopilot_down = False
 
     def add(self, spec: dict[str, Any], *, approved: bool = True) -> str:
         version_id = new_id("strategy_version")
@@ -76,6 +78,12 @@ class Registry:
             raise Unavailable("research")
         found = self.versions.get(strategy_version_id)
         return models.StrategyVersionDetail.model_validate(found) if found else None
+
+    async def selection(self, tenant_id: str, guided_start_id: str) -> models.GuidedSelection | None:  # fmt: skip
+        if self.down or self.autopilot_down:
+            raise Unavailable("research")
+        pilot = self.autopilot
+        return pilot if pilot is not None and pilot.guided_start_id == guided_start_id else None
 
 
 class Candles:
