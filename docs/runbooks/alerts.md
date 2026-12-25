@@ -154,6 +154,13 @@ Running bots rest on a permission that has ended or ends within three days. Noth
 risk refuses the orders of a bot without a permission, and the bot stops. Tell the workspace, so that
 its owner renews the permission or stops the bot on purpose.
 
+## PermitEnding
+
+A connector or a legal rule has reached its end date or does so within 14 days. On that date new
+orders that add exposure and depend on it are refused for everyone. `operator.sh permits list` names
+it. Renew it with evidence, or suspend it on purpose, which also ends this alert:
+[connectors-and-legal-rules.md](connectors-and-legal-rules.md).
+
 ## ReleaseNotRunning
 
 `platform/release` on `main` names one commit and the server runs another for over an hour.
