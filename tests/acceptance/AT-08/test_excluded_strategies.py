@@ -96,4 +96,7 @@ async def test_the_orders_that_manipulation_needs_are_refused(
     assert (enough["state"], enough["reason_codes"]) == ("RISK_REJECTED", ["RISK_LIMIT"])
     # Somebody who stops doing it may trade again.
     p.advance(minutes=61)
-    assert (await place(low))["state"] == "WORKING"
+    # The market has moved in that hour, so what is below it is worked out again.
+    quote = (await p.call("getQuotes", who, params={"instrument_ids": ws.instrument}))["items"][0]
+    again = await place(Decimal(quote["bid"]) * Decimal("0.99"))
+    assert again["state"] == "WORKING", again["reason_codes"]

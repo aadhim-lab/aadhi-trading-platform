@@ -61,3 +61,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-10.01]
+  - id: AT-05.13
+    proves: "Before an order is placed a person sees its value, its charges and the own money it ties up, on the web, the phone and the API alike; the answer is the one placing it gets, a valid order has an ID at once, and asking keeps nothing"
+    evidence: automated
+    due: beta
+    closes: [V3-13.08]

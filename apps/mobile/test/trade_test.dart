@@ -102,6 +102,9 @@ void main() {
     await tap(tester, button(Strings.reviewOrder));
     expect(find.text('24500.00 INR'), findsOneWidget);
     expect(find.text('4.42 INR'), findsOneWidget); // the total, as the server stated it
+    expect(find.text('12250.00 INR'), findsOneWidget); // the own money it ties up
+    expect(find.text('67750.00 INR'), findsOneWidget); // and what stays free
+    expect(find.text(Strings.ownMoneyNote('2')), findsOneWidget);
     expect(find.text(Strings.wouldBeAccepted), findsOneWidget);
     expect(find.byType(SimulatedBadge), findsOneWidget);
     expect(sent(t.server), isEmpty); // nothing is sent by reviewing
@@ -119,6 +122,20 @@ void main() {
     expect(jsonDecode(t.server.calls('/v1/orders/preview').single.body), order); // what was reviewed is what was sent
     expect(find.text(Strings.order), findsOneWidget);
     expect(find.text('Working'), findsOneWidget);
+  });
+
+  testWidgets('the review opens at its top, however far down the form was read', (tester) async {
+    await open(tester);
+    await enter(tester);
+    tester.view.physicalSize = const Size(900, 900); // a phone's screen, so there is something to scroll
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(button(Strings.reviewOrder));
+    await tester.pumpAndSettle();
+    ScrollPosition position() => Scrollable.of(tester.element(find.text(Strings.estimate))).position;
+    await tap(tester, button(Strings.reviewOrder));
+    expect(find.text(Strings.reviewTitle), findsOneWidget);
+    expect(position().maxScrollExtent, greaterThan(0));
+    expect(position().pixels, 0);
   });
 
   testWidgets('quantity and price must fit the lot and tick size before anything is sent', (tester) async {

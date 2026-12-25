@@ -46,3 +46,8 @@ scenarios:
     evidence: external
     due: later
     needs: "Apple and Google store approval"
+  - id: AT-31.11
+    proves: "The same through web, the mobile app and the API: how close an account is to its loss limits, as prices move, and when risk begins to refuse"
+    evidence: automated
+    due: beta
+    closes: [V3-04.06]

@@ -213,6 +213,50 @@ def test_concentration_and_leverage_are_measured_against_equity() -> None:
     assert "max_leverage" in failed(engine.evaluate(inputs(account=nothing)))
 
 
+@pytest.mark.req("V3-13.08", "V3-11.04")
+@given(
+    leverage=st.decimals(min_value="0.5", max_value="5", places=2),
+    equity=st.integers(min_value=1, max_value=20_000),
+    held=st.integers(min_value=0, max_value=20_000),
+    waiting=st.integers(min_value=0, max_value=20_000),
+    quantity=st.integers(min_value=1, max_value=200),
+    side=st.sampled_from(["BUY", "SELL"]),
+)
+def test_the_margin_a_person_is_shown_is_the_one_that_is_enforced(
+    leverage: Decimal, equity: int, held: int, waiting: int, quantity: int, side: str
+) -> None:
+    """The order fits in the account's own money exactly when the leverage check says so, and
+    an order that only reduces what is held needs none."""
+    facts = replace(ACCOUNT_FACTS, equity=D(equity))
+    seen = engine.evaluate(
+        inputs(
+            intent(side=side, quantity=str(quantity)), account=facts,
+            limits=replace(LIMITS, max_leverage=leverage),
+            exposures={INSTRUMENT: engine.Exposure(position=D(held), pending_buys=D(waiting))},
+        )
+    )  # fmt: skip
+    margin = seen.margin
+    assert margin is not None and seen.estimate is not None
+    fits = margin.required_in_total <= margin.equity
+    adds = margin.required_by_order > 0
+    if adds:
+        assert fits is ("max_leverage" not in failed(seen))
+    else:
+        assert "max_leverage" not in failed(seen)
+    gross = D(held + waiting) + (seen.estimate.notional if side == "BUY" else 0)
+    if side == "BUY":
+        cent = D("0.01")
+        assert 0 <= margin.required_in_total - gross / leverage < cent
+        assert abs(margin.required_by_order - seen.estimate.notional / leverage) <= cent
+
+
+def test_a_mandates_own_leverage_limit_counts_when_it_is_lower() -> None:
+    order = bot_intent()
+    for own, counted in [(D("0.5"), D("0.5")), (D("3"), D("1")), (None, D("1"))]:
+        seen = engine.evaluate(inputs(order, mandate=replace(MANDATE, max_leverage=own)))
+        assert seen.margin is not None and seen.margin.max_leverage == counted
+
+
 @pytest.mark.req("V3-11.07")
 def test_loss_and_drawdown_block_new_exposure_but_not_a_reduction() -> None:
     lost_today = replace(ACCOUNT_FACTS, equity=D("980000"))

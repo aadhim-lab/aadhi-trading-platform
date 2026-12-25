@@ -64,3 +64,24 @@ def test_one_backlog_keeps_every_original_identifier() -> None:
     version_2 = [line for name, line in known.requirements.items() if name < "V3-27"]
     judged_by = {group for line in version_2 for group in line.groups}
     assert {f"AT-{number:02d}" for number in range(1, 19)} <= judged_by & set(known.groups)
+
+
+@pytest.mark.req("V3-19.01")
+def test_what_needs_an_approval_comes_after_what_needs_none() -> None:
+    """Nothing was dropped: every requirement has one of the five phases. What only a real
+    broker or real money needs belongs to the third phase or a later one, is no part of the
+    beta, and none of it is shown as proven. The beta itself is complete in simulation."""
+    known = tracker.load().requirements
+    phase = {name: int(line.phase[0]) for name, line in known.items()}
+    assert set(phase.values()) == {1, 2, 3, 4, 5}
+    needs_a_partner = {
+        "V3-10.03", "V3-10.07", "V3-14.11", "V3-14.12", "V3-17.13", "V3-19.05", "V3-23.12",
+        "V3-25.05", "V3-30.08", "V3-30.14",
+    }  # fmt: skip
+    for name in needs_a_partner:
+        assert phase[name] >= 3 and known[name].in_beta == "Later", name
+        assert known[name].status != "TESTED", name
+    # Section 30 holds the approvals themselves: none of them is due before live trading.
+    assert min(phase[name] for name in known if name.startswith("V3-30.")) == 3
+    for name, line in known.items():
+        assert (phase[name] == 1) == (line.in_beta == "Full, in simulation"), name

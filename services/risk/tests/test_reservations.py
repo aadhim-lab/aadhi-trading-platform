@@ -385,6 +385,9 @@ def test_a_preview_runs_every_check_and_keeps_nothing(world: World) -> None:
     assert fine.json()["would_be_accepted"] is True and fine.json()["reason_codes"] == ["OK"]
     assert fine.json()["estimated_notional"] == {"amount": "1000.00", "currency": "INR"}
     assert fine.json()["quote_stale"] is False and fine.json()["simulated"] is True
+    margin = fine.json()["margin"]
+    assert margin["required_by_order"] == margin["required_in_total"] == {"amount": "1000.00", "currency": "INR"}  # fmt: skip
+    assert Decimal(margin["left"]["amount"]) == Decimal(margin["equity"]["amount"]) - 1000
     big = world.client.post(
         url, headers=world.oms | world.key(), json=world.intent(quantity="60").to_wire()
     )
@@ -394,6 +397,7 @@ def test_a_preview_runs_every_check_and_keeps_nothing(world: World) -> None:
         url, headers=world.oms | world.key(), json=world.intent().to_wire()
     ).json()
     assert stale["quote_stale"] is True and stale["estimated_notional"] is None
+    assert stale["margin"] is None
     assert world.client.post(url, headers=world.trader | world.key(), json=world.intent().to_wire()).status_code == 403  # fmt: skip
     for table in ("risk_decisions", "reservations", "outbox", "account_books"):
         assert world.sql(f"SELECT count(*) FROM {table} WHERE tenant_id = %s", [world.tenant])[0][0] == (1 if table == "account_books" else 0), table  # fmt: skip
