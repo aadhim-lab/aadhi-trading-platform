@@ -996,7 +996,7 @@ components:
       properties:
         notice_id: { $ref: '#/components/schemas/Id' }
         account_id: { $ref: '#/components/schemas/Id' }
-        kind: { type: string, example: MAX_DAILY_LOSS, description: 'For choosing an icon only. MAX_DAILY_LOSS or MAX_DRAWDOWN_PCT: the account reached that limit. Others will follow; treat an unknown one as a warning.' }
+        kind: { type: string, example: MAX_DAILY_LOSS, description: 'For choosing an icon only. MAX_DAILY_LOSS or MAX_DRAWDOWN_PCT: the account reached that limit. BOT_STOPPED: a bot stopped by itself and waits for a person. Others will follow; treat an unknown one as a warning.' }
         status: { allOf: [{ $ref: '#/components/schemas/AlertStatus' }], description: OPEN until what the notice is about has ended. }
         title: { type: string }
         detail: { type: string }

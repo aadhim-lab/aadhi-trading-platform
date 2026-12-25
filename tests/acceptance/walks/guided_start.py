@@ -1,5 +1,6 @@
 """A guided start: the manager gives an amount and an accepted loss, and the research
-service tests its candidates. It approves and starts nothing, so the walk ends there."""
+service tests its candidates. The manager lets the plan run by itself, the order manager
+asks which strategy may buy, and the manager turns it off. No bot exists, so nothing trades."""
 
 from __future__ import annotations
 
@@ -30,11 +31,18 @@ async def walk(ws: Workspace) -> None:
     for item in plan["candidates"]:
         if item["backtest_id"]:
             ws.own(item["backtest_id"], account=False)
+    plan_id = plan["guided_start_id"]
+    on = await p.call("turnOnGuidedAutopilot", who, guided_start_id=plan_id, json={"allow_practice": False})  # fmt: skip
+    assert on["autopilot"]["status"] == "ON" and on["autopilot"]["simulated"] is True, on
+    chosen = await p.call("getGuidedSelection", await p.service("oms", ws.tenant_id), guided_start_id=plan_id)  # fmt: skip
+    assert chosen["created_by"] == plan["created_by"] and chosen["simulated"] is True, chosen
+    off = await p.call("turnOffGuidedAutopilot", who, guided_start_id=plan_id)
+    assert off["autopilot"]["status"] == "OFF", off
 
 
 WALK = Walk(
     order=55,
     run=walk,
     # A plan is read by its author and by those who oversee the workspace; nobody else.
-    lacks={"planGuidedStart": R.RISK_OFFICER},
+    lacks={"planGuidedStart": R.RISK_OFFICER, "turnOnGuidedAutopilot": R.RISK_OFFICER},
 )

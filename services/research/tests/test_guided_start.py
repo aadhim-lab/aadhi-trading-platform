@@ -13,6 +13,7 @@ import pytest
 from aadhi_contracts import models
 from aadhi_research import cli
 from aadhi_research.guided import rules
+from aadhi_research.guided.autopilot import next_check
 from aadhi_research.guided.ports import (
     HttpInstrumentFinder,
     InMemoryGuidedStore,
@@ -56,7 +57,13 @@ class Finder:
 
 
 class Guided:
-    def __init__(self, *, crypto: list[Bar] | None = None, shares: list[Bar] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        crypto: list[Bar] | None = None,
+        shares: list[Bar] | None = None,
+        monitor: Any = None,
+    ) -> None:
         self.market = Market()
         self.btc = self.market.add(
             "BTCINR", crypto if crypto is not None else make_bars(rules.LOOKBACK_DAYS, start=START, price="5000000", tick="1", seed=3),
@@ -72,11 +79,11 @@ class Guided:
         self.tenant, self.user = new_id("tenant"), new_id("user")
         self.now = NOW
         self.store = InMemoryResearchStore()
-        app = create_app(
+        self.app = create_app(
             store=self.store, market=self.market, token_verifier=self.tokens.verifier(),
-            clock=lambda: self.now, guided_instruments=self.finder,
+            clock=lambda: self.now, guided_instruments=self.finder, guided_monitor=monitor,
         )  # fmt: skip
-        self.client = TestClient(app)
+        self.client = TestClient(self.app)
         self._keys = 0
 
     def headers(self, role: models.Role = R.RETAIL_TRADER, *, key: str | None = "", subject: str | None = None, tenant: str | None = None) -> dict[str, str]:  # fmt: skip
@@ -400,7 +407,9 @@ def database() -> testing.TestDatabase:
 async def test_plans_are_kept_per_tenant_in_memory_and_in_postgres(kind: str, database: testing.TestDatabase, guided: Guided) -> None:  # fmt: skip
     plan = models.GuidedStartPlan.model_validate(guided.plan(market="SHARES"))
     pg = Database(database.service_dsn("research"), service="research") if kind == "postgres" else None  # fmt: skip
-    store = PostgresGuidedStore(pg) if pg is not None else InMemoryGuidedStore()
+    store = (
+        PostgresGuidedStore(pg, next_check) if pg is not None else InMemoryGuidedStore(next_check)
+    )
     tenant, other = new_id("tenant"), new_id("tenant")
     try:
         await store.put(tenant, plan)

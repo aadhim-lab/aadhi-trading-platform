@@ -29,7 +29,7 @@ from aadhi_research.strategy.service import StrategyService
 from aadhi_research.strategy.spec import parse_spec, spec_hash
 from aadhi_research.strategy.store import IdempotencyMismatch, ResearchStore
 
-__all__ = ["STALE_AFTER", "GuidedStartService"]
+__all__ = ["STALE_AFTER", "GuidedStartService", "judged"]
 
 log = logging.getLogger("aadhi.research.guided")
 
@@ -60,6 +60,18 @@ def _sub_key(key: str, *parts: str) -> str:
 
 def _with(plan: models.GuidedStartPlan, **changes: object) -> models.GuidedStartPlan:
     return models.GuidedStartPlan.model_validate({**plan.model_dump(by_alias=True), **changes})
+
+
+def judged(
+    candidate: models.GuidedStartCandidate, max_loss_pct: Decimal, **changes: object
+) -> models.GuidedStartCandidate:
+    """The candidate with new figures, and every check made again on them."""
+    updated = models.GuidedStartCandidate.model_validate(
+        {**candidate.model_dump(by_alias=True), **changes}
+    )
+    updated.checks = rules.checks(updated, max_loss_pct)
+    updated.suitable = all(check.passed for check in updated.checks)
+    return updated
 
 
 class GuidedStartService:
@@ -273,16 +285,16 @@ class GuidedStartService:
             backtest = await self._backtests.get(principal, backtest.backtest_id)
         except ApiError as error:
             reason = "Other tests of this workspace are running. Try again when they have finished." if error.status == 429 else (error.detail or error.title)  # fmt: skip
-            return self._judged(candidate, pct, status="NOT_TESTED", not_tested_reason=reason)
+            return judged(candidate, pct, status="NOT_TESTED", not_tested_reason=reason)
         tested = backtest.out_of_sample
         if backtest.status.value != "SUCCEEDED" or tested is None or backtest.assessment is None:
-            return self._judged(
+            return judged(
                 candidate, pct, status="NOT_TESTED", backtest_id=backtest.backtest_id,
                 not_tested_reason=backtest.failure_reason or "The test did not finish.",
             )  # fmt: skip
         amount = plan.request.amount
         fall = tested.max_drawdown_pct
-        return self._judged(
+        return judged(
             candidate, pct, status="TESTED", backtest_id=backtest.backtest_id,
             verdict=backtest.assessment.verdict, gate_reason=backtest.assessment.plain_reason,
             tested_from=tested.from_, tested_to=tested.to, result_after_costs=tested.net_pnl,
@@ -291,17 +303,6 @@ class GuidedStartService:
             worst_fall_pct=fall, worst_fall=rules.share_of(amount, fall), trades=tested.trades,
             attempts_before_this=backtest.attempts_before_this, data_source=backtest.data_source,
         )  # fmt: skip
-
-    @staticmethod
-    def _judged(
-        candidate: models.GuidedStartCandidate, max_loss_pct: Decimal, **changes: object
-    ) -> models.GuidedStartCandidate:
-        updated = models.GuidedStartCandidate.model_validate(
-            {**candidate.model_dump(by_alias=True), **changes}
-        )
-        updated.checks = rules.checks(updated, max_loss_pct)
-        updated.suitable = all(check.passed for check in updated.checks)
-        return updated
 
     def _decide(self, plan: models.GuidedStartPlan) -> models.GuidedStartPlan:
         outcome, suggested, practice = rules.choose(plan.candidates)
