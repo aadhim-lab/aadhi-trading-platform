@@ -18,6 +18,7 @@ from fastapi import FastAPI
 
 from aadhi_passport import __version__
 from aadhi_passport.api import IDEMPOTENCY_EXEMPT, build_router
+from aadhi_passport.audit import AuditTrail, audit_from_env
 from aadhi_passport.keyhistory import attach_key_history
 from aadhi_passport.keys import KeyRing, SigningKey, load_keys
 from aadhi_passport.pgstore import PostgresPassportStore
@@ -61,6 +62,7 @@ def create_app(
     keys: KeyRing | None = None,
     token_verifier: TokenVerifier | None = None,
     clock: Callable[[], datetime] | None = None,
+    audit: AuditTrail | None = None,
 ) -> FastAPI:
     """Build the app. With no arguments it reads its signing key (``aadhi_passport.keys``),
     its database (``AADHI_DATABASE_URL``) and the token key set (``AADHI_AUTH_JWKS_URL``)
@@ -70,7 +72,10 @@ def create_app(
     passport_store = store or _default_store()
     signer = Signer(signing_key) if signing_key is not None else None
     options: dict[str, Any] = {"clock": clock} if clock is not None else {}
-    service = PassportService(passport_store, signer, keys, brand=_load_brand(), **options)
+    audit = audit or audit_from_env()
+    service = PassportService(
+        passport_store, signer, keys, brand=_load_brand(), audit=audit, **options
+    )
 
     async def signing_key_ready() -> bool:
         return service.can_sign
@@ -89,9 +94,10 @@ def create_app(
         attach_key_history(app, passport_store.database, keys)
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
         attach_relay(app, relay_from_env(SERVICE, passport_store.database, table=OUTBOX))
-    close = getattr(passport_store, "close", None)
-    if close is not None:
-        app.router.on_shutdown.append(close)
+    for held in (passport_store, audit):
+        close = getattr(held, "close", None)
+        if close is not None:
+            app.router.on_shutdown.append(close)
     return app
 
 

@@ -17,7 +17,7 @@ scenarios:
     proves: "A venue timeout marks the order UNKNOWN; it is reconciled, never retried blindly"
     evidence: automated
     due: beta
-    closes: [V3-10.06]
+    closes: [V3-10.06, V3-09.20]
   - id: AT-05.04
     proves: "A fill that arrives late, after a timeout or cancel request, is applied and reconciled"
     evidence: automated
@@ -46,3 +46,13 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-10.02]
+  - id: AT-05.10
+    proves: "An order says what state it is in, to those who may see it; a cancel is done only when the venue confirms it, and a fill that got there first stands"
+    evidence: automated
+    due: beta
+    closes: [V3-13.09]
+  - id: AT-05.11
+    proves: "New terms are a new order with its own risk decision; refused or unconfirmed they leave the old order as it was, the two never work together, and they are not sent for an order somebody cancelled meanwhile"
+    evidence: automated
+    due: beta
+    closes: [V3-13.10]

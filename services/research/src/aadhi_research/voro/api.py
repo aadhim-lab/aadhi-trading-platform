@@ -9,15 +9,18 @@ from aadhi_sdk.auth import CurrentPrincipal
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
-from aadhi_research.voro.service import VoroService
+from aadhi_research.voro.intake import counting_route
+from aadhi_research.voro.service import SUBMITTERS, VoroService
 
 __all__ = ["build_router"]
 
 
 def build_router(service: VoroService) -> APIRouter:
     router = APIRouter(tags=["research"])
+    # Also counts what the contract refuses before the handler sees it.
+    input_router = APIRouter(route_class=counting_route(service.intake, SUBMITTERS))
 
-    @router.post(
+    @input_router.post(
         "/internal/v1/opportunities",
         status_code=201,
         responses={201: {"model": models.DecisionEvidence}},
@@ -27,6 +30,12 @@ def build_router(service: VoroService) -> APIRouter:
     ) -> JSONResponse:
         record = await service.submit(principal, body, request.headers["idempotency-key"])
         return JSONResponse(record, status_code=201)
+
+    router.include_router(input_router)
+
+    @router.get("/v1/opportunities/intake")
+    async def get_opportunity_intake(principal: CurrentPrincipal) -> models.OpportunityIntake:
+        return await service.intake_report(principal)
 
     @router.get("/v1/opportunities", responses={200: {"model": models.OpportunityPage}})
     async def list_opportunities(

@@ -578,16 +578,17 @@ class Workspace:
 
     def venue_statement(self, fills: list[dict[str, Any]], cash: Decimal) -> dict[str, Any]:
         """What the simulated venue would state about the practice account, which began with
-        ``cash``: the trades it reported to the order manager, and the holding and cash they
+        ``cash``: the trades it reported to the order manager, and the holdings and cash they
         leave. The books of the ledger are not looked at.
 
         The simulated venue dates a fill a moment ahead, for its latency, and a venue states a
         trade only once it has happened. So this waits until the last of them has: a statement
         made sooner would end before its own trades."""
-        held = Decimal(0)
+        held: dict[str, Decimal] = {}
         for fill in fills:
             sign = 1 if fill["side"] == "BUY" else -1
-            held += sign * Decimal(fill["quantity"])
+            before = held.get(fill["instrument_id"], Decimal(0))
+            held[fill["instrument_id"]] = before + sign * Decimal(fill["quantity"])
             cash -= sign * Decimal(fill["quantity"]) * Decimal(fill["price"]["amount"])
             cash -= Decimal(fill["fees"]["total"])
         happened = max(datetime.fromisoformat(fill["executed_at"]) for fill in fills)
@@ -605,7 +606,7 @@ class Workspace:
                 }
                 for f in fills
             ],
-            "positions": [{"instrument_id": self.instrument, "quantity": str(held)}],
+            "positions": [{"instrument_id": i, "quantity": str(q)} for i, q in held.items()],
             "cash": [{"amount": str(cash), "currency": "INR"}],
         }  # fmt: skip
 

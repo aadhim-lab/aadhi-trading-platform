@@ -207,7 +207,7 @@ def test_loss_limits_deny_new_exposure_once_reached(session: Session) -> None:
 
 
 @pytest.mark.scenario("AT-06.06")
-@pytest.mark.req("V3-11.10", "V3-13.11")
+@pytest.mark.req("V3-11.03", "V3-11.10", "V3-13.11")
 def test_the_kill_switch_denies_new_exposure_at_once_and_still_allows_cancels(session: Session) -> None:  # fmt: skip
     """After a halt nothing new is approved, an approval from before it is refused at the
     recheck, and a resting order can still be cancelled."""

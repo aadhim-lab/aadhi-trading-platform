@@ -24,6 +24,7 @@ scenarios:
     proves: "When two feeds disagree the instrument is flagged and its orders are blocked"
     evidence: automated
     due: beta
+    closes: [V3-07.04]
   - id: AT-17.06
     proves: "An invalid signature is refused wherever a signature is checked"
     evidence: automated
@@ -50,6 +51,7 @@ scenarios:
     proves: "A bot runs on the server without anyone signed in, stays in its mandate, and each of its orders can be followed to the ledger"
     evidence: automated
     due: beta
+    closes: [V3-06.07]
   - id: AT-17.12
     proves: "A halt, a lost service, a restart or a revoked mandate never makes a bot order more, and only a person starts it again"
     evidence: automated
