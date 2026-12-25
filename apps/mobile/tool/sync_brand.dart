@@ -1,4 +1,5 @@
-// Copies the brand (name, colours, logos, app icon) from packages/brand into this app.
+// Copies the brand (name, colours, logos, app icon) from packages/brand into this app, and the
+// user guide from docs/user-guide.md.
 //
 // Brand lives in one place: packages/brand/brand.json (execution plan rule 9). Nothing this
 // script writes is committed; run it before every build and test (`make brand`).
@@ -63,6 +64,10 @@ void main() {
     '// Written by tool/sync_brand.dart from packages/brand/brand.json. Not committed.\n'
     'APP_DISPLAY_NAME=$shortName\n',
   );
+
+  // 4. The user guide, the same text as on the web and in the repository.
+  Directory('${app.path}/assets/guide').createSync(recursive: true);
+  File('${app.path}/../../docs/user-guide.md').copySync('${app.path}/assets/guide/user-guide.md');
 
   stdout.writeln('brand: ${brand['product_name']} copied into apps/mobile');
 }

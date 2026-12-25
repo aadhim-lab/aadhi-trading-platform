@@ -1,5 +1,5 @@
 import type { Schemas } from "@aadhi/contracts";
-import { ArrowLeftRight, Bot, CandlestickChart, ChartPie, Compass, FileText, FlaskConical, House, MessageCircleQuestionMark, ReceiptText, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, BookOpen, Bot, CandlestickChart, ChartPie, Compass, FileText, FlaskConical, House, MessageCircleQuestionMark, ReceiptText, ScrollText, Settings, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { Route } from "next";
 import { copy } from "@/lib/copy";
 import { OVERSIGHT } from "@/lib/roles";
@@ -49,6 +49,7 @@ export const NAV: readonly NavItem[] = [
     icon: ScrollText,
     roles: OVERSIGHT,
   },
+  { href: "/guide", label: copy.userGuide, icon: BookOpen },
   { href: "/settings", label: copy.settings, icon: Settings },
 ];
 

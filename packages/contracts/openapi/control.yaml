@@ -884,7 +884,7 @@ components:
     ProductScreen:
       type: string
       description: The only things that can be counted. A screen's name, never what was on it.
-      enum: [HOME, MARKETS, INSTRUMENT, OPPORTUNITIES, STRATEGIES, BACKTEST, BOTS, TRADE, PORTFOLIO, RISK, DECISION, REPORTS, COSTS, IMPORT, ALERTS, ASSISTANT, ACCOUNTS, PEOPLE, AUDIT, SETTINGS]
+      enum: [HOME, MARKETS, INSTRUMENT, OPPORTUNITIES, STRATEGIES, BACKTEST, BOTS, TRADE, PORTFOLIO, RISK, DECISION, REPORTS, COSTS, IMPORT, ALERTS, ASSISTANT, ACCOUNTS, PEOPLE, AUDIT, SETTINGS, GUIDE]
     ProductEvents:
       type: object
       additionalProperties: false

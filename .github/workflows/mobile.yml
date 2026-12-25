@@ -10,6 +10,7 @@ on:
     paths:
       - apps/mobile/**
       - packages/brand/**
+      - docs/user-guide.md
       - packages/sdk/dart/**
       - packages/contracts/**
       - .github/workflows/mobile.yml
@@ -18,6 +19,7 @@ on:
     paths:
       - apps/mobile/**
       - packages/brand/**
+      - docs/user-guide.md
       - packages/sdk/dart/**
       - packages/contracts/**
       - .github/workflows/mobile.yml

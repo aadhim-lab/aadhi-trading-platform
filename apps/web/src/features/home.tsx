@@ -56,7 +56,11 @@ export function HomeScreen() {
             }
           >
             A paper account trades on a simulated venue with simulated money, so you can try everything without
-            risk.
+            risk. New here? Read the{" "}
+            <Link href="/guide" className="font-medium text-accent-text hover:underline">
+              user guide
+            </Link>{" "}
+            first.
           </Empty>
         </Card>
       </>

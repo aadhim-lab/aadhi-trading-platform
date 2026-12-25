@@ -43,6 +43,9 @@ export function GuidedStartScreen({ planId }: { planId: string | null }) {
     <>
       <PageHeader title={copy.guidedStart}>
         <span>Say how much to use and how much you can accept to lose. The system tests strategies, sets the limits and can then run by itself with simulated money.</span>
+        <Link href="/guide" className="font-medium text-accent-text hover:underline">
+          How it works
+        </Link>
       </PageHeader>
       {isLoading || me.isPending ? (
         <Loading rows={5} label="Loading the guided start" />

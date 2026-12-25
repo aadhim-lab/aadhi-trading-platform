@@ -17,6 +17,7 @@ COPY packages/sdk/ts/package.json packages/sdk/ts/package.json
 COPY apps/web/package.json apps/web/package.json
 RUN pnpm install --frozen-lockfile --filter @aadhi/web...
 COPY packages/brand packages/brand
+COPY docs/user-guide.md docs/user-guide.md
 COPY packages/contracts/ts packages/contracts/ts
 COPY packages/sdk/ts packages/sdk/ts
 COPY apps/web apps/web
