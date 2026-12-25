@@ -371,7 +371,7 @@ components:
         required_by_order: { allOf: [{ $ref: '#/components/schemas/Money' }], description: What this order adds. Zero when it only reduces what is held. }
         required_in_total: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'With this order, everything held and every open order.' }
         equity: { allOf: [{ $ref: '#/components/schemas/Money' }], description: What the account is worth. }
-        left: { allOf: [{ $ref: '#/components/schemas/Money' }], description: Equity less what is required in total. Below zero when the order would exceed the limit. }
+        left: { allOf: [{ $ref: '#/components/schemas/Money' }], description: Equity less what is required in total, before this order's charges. Below zero when the order would exceed the limit. }
         leverage_after: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Null when the account is worth nothing. }
         max_leverage: { $ref: '#/components/schemas/DecimalString' }
         simulated: { type: boolean }

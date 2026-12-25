@@ -431,7 +431,7 @@ function OwnMoney({ margin }: { margin: NonNullable<Preview["margin"]> }) {
       </dl>
       <p className="text-xs text-fg-muted">
         Worked out with this account&apos;s limit: everything held and ordered may be at most {formatQuantity(margin.max_leverage)} times what
-        the account is worth. It is this platform&apos;s own rule, not a broker&apos;s margin.
+        the account is worth. It is before charges, and this platform&apos;s own rule, not a broker&apos;s margin.
       </p>
     </>
   );

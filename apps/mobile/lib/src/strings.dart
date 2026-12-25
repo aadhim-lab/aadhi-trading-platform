@@ -155,7 +155,7 @@ abstract final class Strings {
   static const ownMoneyTiedUp = 'Own money this order ties up';
   static const ownMoneyLeft = 'Own money still free after it';
   static String ownMoneyNote(String times) =>
-      'Worked out with this account’s limit: everything held and ordered may be at most $times times what the account is worth. It is this platform’s own rule, not a broker’s margin.';
+      'Worked out with this account’s limit: everything held and ordered may be at most $times times what the account is worth. It is before charges, and this platform’s own rule, not a broker’s margin.';
   static const chargesTotal = 'Charges in total';
   static const brokerage = 'Brokerage';
   static const exchangeCharges = 'Exchange charges';
