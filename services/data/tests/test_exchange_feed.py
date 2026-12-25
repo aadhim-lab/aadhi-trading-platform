@@ -4,6 +4,7 @@ V3-07.02, acceptance group AT-03. The exchange here is a stand-in; no test uses 
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -289,3 +290,47 @@ async def test_what_a_workspace_may_see_fails_closed(tenants: tuple[str, str]) -
     assert await workspace_sources(None, holder)(mine) == OPEN_SOURCES
     assert await workspace_sources(tokens, None)(mine) == OPEN_SOURCES
     assert visible_sources(Principal.from_claims(plain.claims)) == OPEN_SOURCES
+
+
+@pytest.mark.req("V3-17.08")
+@pytest.mark.at("AT-10")
+def test_the_age_of_real_prices_is_counted_when_they_leave_and_when_they_are_seen(
+    world: dict[str, Any], tester: dict[str, str], trader: dict[str, str]
+) -> None:
+    client, btc = world["client"], world["btc"]
+    url = f"/v1/markets/quotes?instrument_ids={btc}"
+
+    def counted(line: str) -> float:
+        lines = client.get("/metrics").text.splitlines()
+        return float(next((x for x in lines if x.startswith(line + " ")), "x 0").split()[-1])
+
+    source = 'source="EXCHANGE_PUBLIC_INTERNAL"'
+    answer = client.get(url, headers=tester).json()
+    assert datetime.fromisoformat(answer["served_at"]) == world["clock"]()
+    (quote,) = answer["items"]
+    age = datetime.fromisoformat(answer["served_at"]) - datetime.fromisoformat(quote["as_of"])
+    assert counted(f"aadhi_price_age_seconds_sum{{{source}}}") == age.total_seconds()
+    assert counted(f"aadhi_screen_price_lag_seconds_count{{{source}}}") == 0
+
+    # The next request says when the screen showed the answer before it.
+    client.get(url + "&screen_lag_ms=950", headers=tester)
+    client.get(url + "&screen_lag_ms=1600", headers=tester)
+    assert counted(f"aadhi_screen_price_lag_seconds_count{{{source}}}") == 2
+    assert counted(f'aadhi_screen_price_lag_seconds_bucket{{le="1.0",{source}}}') == 1
+    assert client.get(url + "&screen_lag_ms=-1", headers=tester).status_code == 422
+    assert client.get(url + "&screen_lag_ms=600001", headers=tester).status_code == 422
+
+    # Generated prices have no exchange, and who may not see a price measures nothing.
+    made_up = f"/v1/markets/quotes?instrument_ids={world['sim']}&screen_lag_ms=5"
+    assert client.get(made_up, headers=trader).status_code == 200
+    assert client.get(url + "&screen_lag_ms=5", headers=trader).status_code == 404
+    text = client.get("/metrics").text
+    assert counted(f"aadhi_screen_price_lag_seconds_count{{{source}}}") == 2
+    assert 'aadhi_screen_price_lag_seconds_count{source="SYNTHETIC"}' not in text
+    # Nothing says who looked at what.
+    assert btc not in text and "8512345" not in text
+
+    world["exchange"].down = True
+    world["clock"].advance(minutes=1)
+    client.get(url, headers=tester)
+    assert counted(f'aadhi_price_answers_total{{{source},state="stale"}}') == 1

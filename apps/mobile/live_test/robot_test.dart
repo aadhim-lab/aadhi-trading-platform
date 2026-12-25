@@ -1,21 +1,47 @@
 // Starts the robot on this machine, on a screen of a phone's size. The key store and the
 // fingerprint reader are stand-ins too. It is not in test/, because it only runs when somebody
 // drives it.
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:aadhi_mobile/src/session/stores.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../test/support/fakes.dart' show FakeDeviceAuth, MemorySessionStore, loadBrand;
 import 'robot.dart';
 
+/// Stands in for the phone's key store when the app is to be opened again: it keeps what it is
+/// given in a file of the test.
+class _FileSessionStore extends MemorySessionStore {
+  _FileSessionStore(this.file) {
+    if (!file.existsSync()) return;
+    final kept = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    session = StoredSession(access: kept['access'] as String, refresh: kept['refresh'] as String);
+  }
+
+  final File file;
+
+  @override
+  Future<void> write(StoredSession session) async {
+    await super.write(session);
+    file.writeAsStringSync(jsonEncode({'access': session.access, 'refresh': session.refresh}));
+  }
+
+  @override
+  Future<void> clear() async {
+    await super.clear();
+    if (file.existsSync()) file.deleteSync();
+  }
+}
+
 void main() {
   LiveTestWidgetsFlutterBinding.ensureInitialized().framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
-  final address = Platform.environment['ROBOT_API'];
+  final kept = Platform.environment['ROBOT_STORE'];
   final port = int.tryParse(Platform.environment['ROBOT_PORT'] ?? '');
 
   testWidgets('somebody uses the app', (tester) async {
-    if (address == null || port == null) fail('started by tests/acceptance/_phone.py only');
+    if (port == null) fail('started by tests/acceptance/_phone.py only');
     tester.view.physicalSize = const Size(1236, 2745);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -33,10 +59,9 @@ void main() {
 
     await serveRobot(
       tester,
-      address: address,
       port: port,
       brand: loadBrand(),
-      store: MemorySessionStore(),
+      store: kept == null ? MemorySessionStore() : _FileSessionStore(File(kept)),
       deviceAuth: FakeDeviceAuth(),
       beforeDrawing: keyboard,
     );

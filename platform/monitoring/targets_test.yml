@@ -1,0 +1,95 @@
+# What targets.yml makes of made-up measurements. Run by promtool (platform tests and pipeline).
+rule_files: [targets.yml, alerts.yml]
+evaluation_interval: 15s
+tests:
+  - name: two hours without a fault
+    interval: 15s
+    input_series: &probes_up
+      - { series: 'probe_success{job="public",instance="https://example.com/sign-in"}', values: "1x600" }
+      - { series: 'probe_success{job="public",instance="https://api.example.com/v1/auth/jwks"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="control"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="data"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="ledger"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="oms"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="passport"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="risk"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="research"}', values: "0x600" }
+    promql_expr_test:
+      - { expr: "round(aadhi:measured_seconds, 60)", eval_time: 2h, exp_samples: [{ labels: "{}", value: 7200 }] }
+      # Nobody asked for anything: only the time counts. Research is not part of an order.
+      - { expr: aadhi:api_availability, eval_time: 2h, exp_samples: [{ labels: "aadhi:api_availability", value: 1 }] }
+      - { expr: aadhi:trading_availability, eval_time: 2h, exp_samples: [{ labels: "aadhi:trading_availability", value: 1 }] }
+
+  - name: risk was down for a minute and its probe was missing for another, the web app for half a minute
+    interval: 15s
+    input_series:
+      - { series: 'probe_success{job="public",instance="https://example.com/sign-in"}', values: "1x100 0x1 1x400" }
+      - { series: 'probe_success{job="public",instance="https://api.example.com/v1/auth/jwks"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="control"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="data"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="ledger"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="oms"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="passport"}', values: "1x600" }
+      - { series: 'probe_success{job="service-ready",service="risk"}', values: "1x100 0x3 1x99 stale _x3 1x400" }
+    promql_expr_test:
+      - { expr: aadhi:api_down_seconds, eval_time: 2h, exp_samples: [{ labels: "aadhi:api_down_seconds", value: 30 }] }
+      - { expr: "round(aadhi:api_availability * 10000)", eval_time: 2h, exp_samples: [{ labels: "{}", value: 9958 }] }
+      - { expr: aadhi:trading_down_seconds, eval_time: 2h, exp_samples: [{ labels: "aadhi:trading_down_seconds", value: 120 }] }
+
+  - name: requests, orders and prices
+    interval: 1m
+    input_series:
+      - { series: 'aadhi_requests_total{audience="public",outcome="answered",service="control"}', values: "0+99x120" }
+      - { series: 'aadhi_requests_total{audience="public",outcome="failed",service="oms"}', values: "0+1x120" }
+      # Not authorized, and what the services ask each other, are not part of it.
+      - { series: 'aadhi_requests_total{audience="public",outcome="refused",service="control"}', values: "0+500x120" }
+      - { series: 'aadhi_requests_total{audience="internal",outcome="failed",service="risk"}', values: "0+500x120" }
+      - { series: "aadhi_orders_asked", values: "200x120" }
+      - { series: "aadhi_orders_unanswered", values: "1x120" }
+      - { series: 'aadhi_screen_price_lag_seconds_bucket{source="EXCHANGE_PUBLIC_INTERNAL",le="0.75"}', values: "0+5x120" }
+      - { series: 'aadhi_screen_price_lag_seconds_bucket{source="EXCHANGE_PUBLIC_INTERNAL",le="1.0"}', values: "0+9x120" }
+      - { series: 'aadhi_screen_price_lag_seconds_bucket{source="EXCHANGE_PUBLIC_INTERNAL",le="2.0"}', values: "0+10x120" }
+      - { series: 'aadhi_screen_price_lag_seconds_bucket{source="EXCHANGE_PUBLIC_INTERNAL",le="+Inf"}', values: "0+10x120" }
+      - { series: 'aadhi_screen_price_lag_seconds_count{source="EXCHANGE_PUBLIC_INTERNAL"}', values: "0+10x120" }
+      - { series: 'aadhi_price_answers_total{source="EXCHANGE_PUBLIC_INTERNAL",state="stale"}', values: "0+6x120" }
+      - { series: 'aadhi_price_answers_total{source="EXCHANGE_PUBLIC_INTERNAL",state="current"}', values: "0+4x120" }
+      - { series: 'aadhi_price_answers_total{source="SYNTHETIC",state="current"}', values: "0+100x120" }
+    promql_expr_test:
+      - { expr: "round(aadhi:api_failed_share, 0.0001)", eval_time: 2h, exp_samples: [{ labels: "{}", value: 0.01 }] }
+      - { expr: aadhi:orders_unanswered_share, eval_time: 2h, exp_samples: [{ labels: "aadhi:orders_unanswered_share", value: 0.005 }] }
+      - expr: round(aadhi:screen_prices_within_a_second, 0.0001)
+        eval_time: 2h
+        exp_samples: [{ labels: '{source="EXCHANGE_PUBLIC_INTERNAL"}', value: 0.9 }]
+      - expr: round(aadhi:screen_price_lag_p95_seconds, 0.01)
+        eval_time: 2h
+        exp_samples: [{ labels: '{source="EXCHANGE_PUBLIC_INTERNAL"}', value: 1.5 }]
+    alert_rule_test:
+      - alertname: PricesStale
+        eval_time: 1h
+        exp_alerts:
+          - exp_labels: { severity: warning, source: EXCHANGE_PUBLIC_INTERNAL }
+            exp_annotations:
+              summary: Most prices from EXCHANGE_PUBLIC_INTERNAL are older than they may be
+              description: Orders on them are refused until they are current again.
+              runbook: docs/runbooks/alerts.md#pricesstale
+
+  - name: the alert speaks while the allowed time is gone and more goes, then stops
+    interval: 1m
+    input_series:
+      - { series: 'probe_success{job="service-ready",service="risk"}', values: "1x10 0x30 1x200" }
+      - { series: 'probe_success{job="service-ready",service="control"}', values: "1x241" }
+      - { series: 'probe_success{job="service-ready",service="data"}', values: "1x241" }
+      - { series: 'probe_success{job="service-ready",service="ledger"}', values: "1x241" }
+      - { series: 'probe_success{job="service-ready",service="oms"}', values: "1x241" }
+      - { series: 'probe_success{job="service-ready",service="passport"}', values: "1x241" }
+    alert_rule_test:
+      - { alertname: TradingUptimeTargetMissed, eval_time: 30m, exp_alerts: [] }
+      - alertname: TradingUptimeTargetMissed
+        eval_time: 45m
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Orders could not be decided for more than the 0.05% of 30 days that is allowed
+              description: "No order was released in that time: the platform refuses what it cannot check."
+              runbook: docs/runbooks/alerts.md#uptimetargetmissed
+      - { alertname: TradingUptimeTargetMissed, eval_time: 200m, exp_alerts: [] }

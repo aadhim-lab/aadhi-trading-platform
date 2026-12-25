@@ -382,6 +382,39 @@ paths:
       parameters: [{ name: guided_start_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Plan., content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartPlan' } } } }
+  /v1/guided-start/plans/{guided_start_id}/autopilot:
+    post:
+      operationId: turnOnGuidedAutopilot
+      summary: >-
+        Let a finished guided start run by itself. Once a day the service repeats the plan's own tests on newer
+        prices and names, by the same fixed rules, the one strategy whose bot may buy, or none. It approves
+        nothing, creates no bot and places nothing: the bots run only versions the person approved, inside the
+        person's mandate, and a bot that is not named can only sell what it holds.
+      x-phase: beta
+      x-req: [V3-01.10, V3-09.25, V3-08.10]
+      parameters: [{ name: guided_start_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GuidedAutopilotRequest' } } } }
+      responses:
+        '200': { description: Plan with its autopilot., content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartPlan' } } } }
+  /v1/guided-start/plans/{guided_start_id}/autopilot/off:
+    post:
+      operationId: turnOffGuidedAutopilot
+      summary: Turn the autopilot of a guided start off for good. From then on no bot of the plan buys; each still sells what it holds by its own rules. Safe to repeat.
+      x-phase: beta
+      x-req: [V3-01.10, V3-09.25]
+      parameters: [{ name: guided_start_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Plan with its autopilot off., content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartPlan' } } } }
+  /internal/v1/guided-start/plans/{guided_start_id}/selection:
+    get:
+      operationId: getGuidedSelection
+      summary: Which strategy version of a guided start may buy now. Service callers only; the tenant comes from the token.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-01.10, V3-09.25]
+      parameters: [{ name: guided_start_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: Selection., content: { application/json: { schema: { $ref: '#/components/schemas/GuidedSelection' } } } }
 components:
   schemas:
     StrategyKind:
@@ -1416,6 +1449,73 @@ components:
         created_by: { $ref: '#/components/schemas/Id' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        autopilot: { allOf: [{ $ref: '#/components/schemas/GuidedAutopilot' }], nullable: true, description: Null until the person lets the plan run by itself. }
+        simulated: { type: boolean }
+    GuidedAutopilotRequest:
+      type: object
+      required: [allow_practice]
+      additionalProperties: false
+      properties:
+        allow_practice: { type: boolean, description: 'True when the person also wants a bot to trade simulated money while no strategy passes. Such a run is shown as practice, and the names of its bots say that practice is allowed. False keeps the money in cash until a strategy passes.' }
+    GuidedAutopilotResult:
+      type: object
+      description: What the last daily repeat of one candidate's test showed.
+      x-carries-results: true
+      required: [candidate_id, suitable, plain, simulated]
+      properties:
+        candidate_id: { type: string }
+        suitable: { type: boolean, nullable: true, description: Null when the test could not be repeated. That is neither a pass nor a failure. }
+        plain: { type: string }
+        worst_fall_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        trades: { type: integer, nullable: true }
+        tested_to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: 'The end of the period the repeat covered. The last candle can be older, for example after a holiday.' }
+        result_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: 'The repeat is kept nowhere else: it is no backtest of the strategy and no evidence for an approval.' }
+        simulated: { type: boolean }
+    GuidedAutopilotChange:
+      type: object
+      required: [at, practice, plain, simulated]
+      properties:
+        at: { $ref: '#/components/schemas/Timestamp' }
+        candidate_id: { type: string, nullable: true, description: The strategy named from then on. Null when none was. }
+        practice: { type: boolean }
+        plain: { type: string }
+        simulated: { type: boolean }
+    GuidedAutopilot:
+      type: object
+      description: >-
+        The person's standing permission for a plan to choose, day by day, which of its approved strategies may
+        buy. The choice lapses by itself: without a completed check it ends at `valid_until`, and then no bot of the
+        plan buys. The mandate's limits and the risk checks bind every order in any case.
+      x-carries-results: true
+      required: [status, allow_practice, practice, plain, turned_on_at, ends_at, valid_until, checks_made, results, changes, simulated]
+      properties:
+        status: { type: string, enum: ['ON', 'OFF'] }
+        allow_practice: { type: boolean }
+        selected_candidate_id: { type: string, nullable: true, description: The strategy whose bot may buy. Null when none may. }
+        practice: { type: boolean, description: True when the strategy named did not pass its test and runs as practice. }
+        plain: { type: string, description: 'What it is doing now, in plain words.' }
+        turned_on_at: { $ref: '#/components/schemas/Timestamp' }
+        ends_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: The permission ends here. Going on needs a new guided start and a new confirmation. }
+        turned_off_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        valid_until: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: Without another completed check no bot of the plan buys after this. }
+        last_tried_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        last_checked_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The last check that could be completed. }
+        checks_made: { type: integer, description: Completed daily checks. The more often tests are repeated the likelier one passes by luck. }
+        results: { type: array, items: { $ref: '#/components/schemas/GuidedAutopilotResult' } }
+        changes: { type: array, items: { $ref: '#/components/schemas/GuidedAutopilotChange' }, description: Every change of the strategy named and why. Newest first. }
+        simulated: { type: boolean }
+    GuidedSelection:
+      type: object
+      required: [guided_start_id, status, created_by, strategy_version_ids, practice, valid_until, plain, simulated]
+      properties:
+        guided_start_id: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: ['ON', 'OFF'] }
+        created_by: { $ref: '#/components/schemas/Id' }
+        strategy_version_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: Every version of the plan. A bot of the plan runs one of them. }
+        strategy_version_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The version whose bot may buy. Null when none may. }
+        practice: { type: boolean }
+        valid_until: { $ref: '#/components/schemas/Timestamp' }
+        plain: { type: string }
         simulated: { type: boolean }
 x-events:
   opportunity.candidate/v1:

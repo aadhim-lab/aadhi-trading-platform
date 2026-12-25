@@ -8,6 +8,7 @@ dependencies = [
   "aadhi-contracts",
   "aadhi-adapter-coindcx",
   "fastapi>=0.115,<1",
+  "prometheus-client>=0.21,<1",
   "uvicorn[standard]>=0.32",
 ]
 

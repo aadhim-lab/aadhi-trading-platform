@@ -1,8 +1,8 @@
 # The tools the platform tests drive for real (platform/platform_tests): the edge proxy with its
-# rate-limit module, and age. With AADHI_PLATFORM_TOOLS=required a missing tool fails those
+# rate-limit module, age, and promtool of the Prometheus release we run. With AADHI_PLATFORM_TOOLS=required a missing tool fails those
 # tests instead of skipping them.
 name: Platform test tools
-description: Install the edge proxy and age for platform/platform_tests
+description: Install the edge proxy, age and promtool for platform/platform_tests
 runs:
   using: composite
   steps:
@@ -26,5 +26,9 @@ runs:
     - shell: bash
       run: |
         sudo platform/server/install-age.sh
+        curl -fsSL -o /tmp/prometheus.tar.gz \
+          https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz
+        echo "9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427  /tmp/prometheus.tar.gz" | sha256sum -c -
+        sudo tar -xzf /tmp/prometheus.tar.gz -C /usr/local/bin --strip-components=1 prometheus-3.17.0.linux-amd64/promtool
         echo "AADHI_CADDY=$HOME/.local/bin/caddy" >> "$GITHUB_ENV"
         echo "AADHI_PLATFORM_TOOLS=required" >> "$GITHUB_ENV"

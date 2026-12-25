@@ -157,8 +157,8 @@ function AccountNoticeRow({ notice, account }: { notice: AccountNotice; account:
       </p>
       <FormError error={acknowledge.error} />
       <div className="flex flex-wrap gap-2">
-        <Link href="/risk" className={buttonClass("secondary", "sm")}>
-          See the limits
+        <Link href={notice.kind === "BOT_STOPPED" ? "/bots" : "/risk"} className={buttonClass("secondary", "sm")}>
+          {notice.kind === "BOT_STOPPED" ? "See the bots" : "See the limits"}
         </Link>
         {open && !notice.acknowledged_at ? (
           <Button

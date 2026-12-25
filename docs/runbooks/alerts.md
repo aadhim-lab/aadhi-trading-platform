@@ -36,6 +36,28 @@ being blocked.
 Monitoring cannot reach one of its own sources. Restart that container. While it is down,
 the alerts that depend on it are blind.
 
+## UptimeTargetMissed
+
+Version 3.0 allows 43 minutes in 30 days in which the web app or the API does not answer, and 22
+minutes in which an order could not be decided. More than that is gone, and it is still growing.
+`sudo /opt/aadhi/repo/platform/server/targets.sh` prints the numbers. The alerts ServiceNotReady,
+PublicAddressDown and ManyServerErrors say what is failing now; fix that first. Every deployment
+costs some seconds, so hold back releases that can wait. A gap in the monitoring itself counts as
+time down, because a server that is off does not measure either.
+
+## OrdersNotAnswered
+
+An order was refused because its record could not be started or signed, or because risk did not
+answer. That was the safe outcome. `docker compose logs --since 1h oms risk passport | grep -i
+warning` names the service. If it happened during a deployment, nothing has to be done.
+
+## PricesStale
+
+Most prices given out from one source are older than its limit, although its market is open. For
+`EXCHANGE_PUBLIC_INTERNAL` that is CoinDCX: look for `feed did not answer` in
+`docker compose logs --since 1h data`. The service waits longer after each failure and tries again
+by itself. Orders on stale prices are refused, and the generated markets are not affected.
+
 ## ManyServerErrors
 
 More than 5% of requests fail with a server error. Find the service in the edge log
