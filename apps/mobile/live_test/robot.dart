@@ -224,11 +224,10 @@ class _Robot {
   }
 }
 
-/// Opens the app against the services at [address] and does what is asked on [port] of this
-/// machine, until it is told to end.
+/// Connects to [port] of this machine. The first request, `start`, names the address of the
+/// services; the app is then opened and does what is asked, until it is told to end.
 Future<void> serveRobot(
   WidgetTester tester, {
-  required String address,
   required int port,
   required Brand brand,
   required SessionStore store,
@@ -238,14 +237,17 @@ Future<void> serveRobot(
   HttpOverrides.global = null; // the real network
   WidgetController.hitTestWarningShouldBeFatal = true; // a touch that lands elsewhere is an error
   final robot = _Robot(tester, beforeDrawing);
-  final session = SessionController(
-    store: store,
-    deviceAuth: deviceAuth,
-    backend: Backend(baseUrl: address),
-    liveConnector: openWebSocket,
-  );
-  await tester.pumpWidget(AadhiApp(brand: brand, session: session, picker: robot.picker, sharer: robot.sharer));
-  await session.restore();
+
+  Future<void> open(String address) async {
+    final session = SessionController(
+      store: store,
+      deviceAuth: deviceAuth,
+      backend: Backend(baseUrl: address),
+      liveConnector: openWebSocket,
+    );
+    await tester.pumpWidget(AadhiApp(brand: brand, session: session, picker: robot.picker, sharer: robot.sharer));
+    await session.restore();
+  }
 
   final socket = await Socket.connect(InternetAddress.loopbackIPv4, port);
   final requests = socket.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter());
@@ -254,7 +256,8 @@ Future<void> serveRobot(
     if (request['do'] == 'end') break;
     Map<String, Object?> answer;
     try {
-      answer = {'ok': await robot.obey(request)};
+      if (request['do'] == 'start') await open(request['name'] as String);
+      answer = {'ok': request['do'] == 'start' ? null : await robot.obey(request)};
     } on Object catch (error) {
       answer = {'error': '$error'};
     }

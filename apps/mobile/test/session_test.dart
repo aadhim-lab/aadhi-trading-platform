@@ -4,11 +4,28 @@
 import 'package:aadhi_mobile/src/api/backend.dart';
 import 'package:aadhi_mobile/src/session/session_controller.dart';
 import 'package:aadhi_mobile/src/session/sign_in_flow.dart';
+import 'package:aadhi_mobile/src/session/stores.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
 void main() {
+  // These names are on every phone that has the app. A new version that looks elsewhere would
+  // sign everybody out and drop their app lock.
+  test('V3-04.13: what an older version of the app stored is found after an upgrade', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    FlutterSecureStorage.setMockInitialValues({
+      'session.access': 'access-1',
+      'session.refresh': 'refresh-1',
+      'settings.app_lock': 'on',
+    });
+    final store = SecureSessionStore();
+    final kept = await store.read();
+    expect((kept?.access, kept?.refresh), ('access-1', 'refresh-1'));
+    expect(await store.readAppLock(), isTrue);
+  });
+
   test('with nothing stored the app starts signed out and calls nobody', () async {
     final t = buildSession();
     await t.session.restore();

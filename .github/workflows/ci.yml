@@ -209,7 +209,8 @@ jobs:
   phone-journeys:
     name: Phone journeys on an emulator
     # Builds the Android app, installs it on an emulator and does the nine journeys of AT-02
-    # in it, against the services running on this machine (tests/acceptance/_phone.py).
+    # in it, then those of AT-12 (no connection, killed, upgraded) and AT-09 (security),
+    # against the services running on this machine (tests/acceptance/_phone.py).
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -251,7 +252,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Do the nine journeys and record one result per test
+      - name: Do the journeys and record one result per test
         uses: reactivecircus/android-emulator-runner@v2
         env:
           AADHI_PHONE_DEVICE: emulator-5554
@@ -260,7 +261,7 @@ jobs:
           arch: x86_64
           profile: pixel_7
           disable-animations: true
-          script: uv run pytest -q tests/acceptance/AT-02/test_phone.py --show-capture=no --evidence-out .evidence/emulator.json
+          script: uv run pytest -q tests/acceptance/AT-02/test_phone.py tests/acceptance/AT-12/test_phone_lifecycle.py tests/acceptance/AT-09/test_phone_security.py --show-capture=no --evidence-out .evidence/emulator.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
