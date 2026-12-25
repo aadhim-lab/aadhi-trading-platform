@@ -19,9 +19,9 @@ line() {
   local got
   got="$(value "$2")"
   if [ -z "$got" ] || [ "$got" = NaN ]; then
-    printf '%-52s %12s   target %s\n' "$1" "no data" "$3"
+    printf '%-52s %12s%s\n' "$1" "no data" "${3:+   target $3}"
   else
-    printf '%-52s %12s   target %s\n' "$1" "$(awk -v v="$got" -v t="$5" 'BEGIN { printf "%.3f", v * t }')$4" "$3"
+    printf '%-52s %12s%s\n' "$1" "$(awk -v v="$got" -v t="$5" 'BEGIN { printf "%.3f", v * t }')$4" "${3:+   target $3}"
   fi
 }
 seconds="$(value aadhi:measured_seconds)"

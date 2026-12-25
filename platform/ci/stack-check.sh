@@ -205,13 +205,14 @@ measured=""
 for _ in $(seq 1 60); do
   measured="$("$AADHI_REPO/platform/server/targets.sh" 2>/dev/null || true)"
   # Not the public address: this machine has no certificate that the probe would trust.
-  ! grep -Eq "Trading available .* [0-9.]+%" <<< "$measured" || break
+  if grep -Eq "Trading available .* [0-9.]+%" <<< "$measured" \
+    && grep -Eq "requests that failed .* [0-9.]+%" <<< "$measured"; then break; fi
   sleep 5
 done
 printf '%s\n' "$measured"
 grep -Eq "Platform available .* [0-9.]+%" <<< "$measured" || die "the platform's uptime is not measured"
 grep -Eq "Trading available .* [0-9.]+%" <<< "$measured" || die "the uptime of trading is not measured"
-"$AADHI_REPO/platform/server/targets.sh" | grep -q "requests that failed .* [0-9.]*%" || die "the services do not count"
+grep -Eq "requests that failed .* [0-9.]+%" <<< "$measured" || die "the services do not count"
 
 say "THE LAST MINUTES"
 # The workspace above is newer than the full copy that the first deployment made, so it is
