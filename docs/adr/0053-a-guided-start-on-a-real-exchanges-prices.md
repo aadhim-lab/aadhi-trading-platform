@@ -25,8 +25,7 @@ pattern, so nothing learned there says anything about a market.
   one that takes orders. The plan says so in its first note.
 - **The provider's line stays with the results.** A plan, a backtest with its curve and its trades,
   a comparison of versions and a final check worked out from such prices carry `sharing_notice`,
-  and the web shows it. A backtest stored before this record names no provider in it. The phone
-  still has to show it for a guided start and a strategy test.
+  and the web and the phone show it. A backtest stored before this record names no provider in it.
 - **Attempts are counted apart.** Rules tried on real prices are a strategy of their own, so tests
   on generated prices do not count as earlier attempts at them.
 

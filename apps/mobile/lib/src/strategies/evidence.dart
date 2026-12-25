@@ -46,7 +46,8 @@ class Evidence {
       engine = check.engineVersion,
       costs = check.costModelVersion,
       before = check.earlierEvaluations ?? 0,
-      baseline = check.protocol.baseline;
+      baseline = check.protocol.baseline,
+      sharingNotice = check.sharingNotice;
 
   Evidence._test(api.Backtest this.test, this.metrics)
     : checkStatus = null,
@@ -60,7 +61,8 @@ class Evidence {
       engine = test.engineVersion,
       costs = test.request.costModelVersion,
       before = test.attemptsBeforeThis ?? 0,
-      baseline = null;
+      baseline = null,
+      sharingNotice = test.sharingNotice;
 
   /// The one result that speaks for a version. A final check comes first, then a test judged on
   /// prices it had not seen, then any other test. Of each kind the newest, never the best
@@ -100,6 +102,9 @@ class Evidence {
   /// How many of the same kind were run on this strategy earlier.
   final int before;
   final api.ExperimentProtocolBaselineEnum? baseline;
+
+  /// The server's line when the prices behind the figures may not be passed on.
+  final String? sharingNotice;
 
   bool get isCheck => checkStatus != null;
 }

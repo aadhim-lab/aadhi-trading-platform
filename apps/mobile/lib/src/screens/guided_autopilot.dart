@@ -299,7 +299,10 @@ class _AutopilotStatusState extends State<AutopilotStatus> {
             PartCard(
               title: Strings.autopilotLastCheck,
               simulated: true,
-              children: [for (final result in pilot.results) _result(context, result)],
+              children: [
+                SharingNotice(widget.plan.sharingNotice),
+                for (final result in pilot.results) _result(context, result),
+              ],
             ),
           PartCard(
             title: Strings.autopilotChanges,

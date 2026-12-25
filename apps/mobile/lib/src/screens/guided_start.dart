@@ -414,6 +414,7 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
         title: Strings.guidedTried(plan.candidatesTried),
         simulated: true,
         children: [
+          SharingNotice(plan.sharingNotice),
           for (final candidate in plan.candidates) _CandidateTile(candidate, suggested: candidate == suggested),
         ],
       ),

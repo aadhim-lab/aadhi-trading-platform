@@ -174,6 +174,17 @@ void main() {
     expect(find.text('40%'), findsNothing);
   });
 
+  testWidgets('V3-14.03: a final check on prices not for sharing says so', (tester) async {
+    const line = 'Worked out from CoinDCX prices. Not for sharing.';
+    await show(
+      tester,
+      checks: [
+        {...checkJson(), 'sharing_notice': line},
+      ],
+    );
+    expect(find.text(line), findsOneWidget);
+  });
+
   testWidgets('a version without a result borrows none, and a missing stop loss is said', (tester) async {
     await show(tester, tests: [testJson()], versions: [version(1), version(2)]);
     expect(find.text('\u22123.3895%'), findsOneWidget);
