@@ -118,7 +118,9 @@ def test_a_backup_holds_everything_and_nothing_readable(server: Server) -> None:
     assert rows["ledger.entries"] == "250"
     assert rows['control."Odd Name"'] == "3"
     assert not list((server.root / "backups").glob(".partial-*"))
-    metric = (server.root / "state" / "metrics" / "backup.prom").read_text()
+    written = server.root / "state" / "metrics" / "backup.prom"
+    metric = written.read_text()
+    assert written.stat().st_mode & 0o777 == 0o644  # the monitoring reads it as another user
     assert "aadhi_backup_last_success_timestamp_seconds " in metric
     # No second location is configured here, and the script does not pretend otherwise.
     assert not (server.root / "state" / "metrics" / "backup_offsite.prom").exists()

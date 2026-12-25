@@ -69,7 +69,9 @@ jobs:
         run: cd packages/contracts/dist/dart && dart pub get && dart analyze --no-fatal-warnings
       - name: No breaking change to the published contract
         if: github.event_name == 'pull_request'
-        run: tools/contract-breaking-check.sh "origin/${{ github.base_ref }}"
+        # The checkout is this change merged into main, and its first parent is that main. The
+        # newest main can have more: what another change has just added would seem removed here.
+        run: tools/contract-breaking-check.sh "HEAD^1"
 
   python:
     name: Python
@@ -228,16 +230,22 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-      # Keeps the Android build libraries between runs, as in mobile.yml.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            apps/mobile/android/**/*.gradle.kts
-            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
-            .github/workflows/ci.yml
+      # The Android build libraries, as in mobile.yml. Without the nearest older set, a change
+      # of this file made every library a new download, and Maven Central refused some (429).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-journeys-${{ env.FLUTTER_VERSION }}-${{ hashFiles('apps/mobile/android/**/*.gradle.kts', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-journeys-
+            gradle-debug-
+            gradle-
       - run: uv sync --all-packages --frozen
       - run: pnpm install --frozen-lockfile
       - run: |

@@ -200,6 +200,9 @@ for quiet in aadhi_passport_unsigned_approvals aadhi_tenant_tables_unprotected \
   aadhi_approvals_on_ended_permission 'aadhi_role_reaches_too_far{service="replay"}'; do
   grep -qF "$quiet 0" "$AADHI_STATE/metrics/monitors.prom" || die "$quiet is not 0 on a new server"
 done
+# The monitoring runs as another user and must be able to read every one of these files.
+unreadable="$(find "$AADHI_STATE/metrics" -name '*.prom' ! -perm -o=r)"
+[ -z "$unreadable" ] || die "the monitoring cannot read $unreadable"
 # The targets of version 3.0 are measured: both uptimes have a number, and the services count.
 measured=""
 for _ in $(seq 1 60); do
