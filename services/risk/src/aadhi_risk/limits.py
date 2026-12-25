@@ -29,15 +29,25 @@ MAX_AMOUNT: Final = Decimal("1000000000000")
 DEFAULTS: Final[dict[str, Decimal]] = {
     "max_concentration_pct": Decimal("25"),
     "price_collar_pct": Decimal("5"),
+    "max_volatility_ratio": Decimal("4"),
 }
 CEILINGS: Final[dict[str, Decimal]] = {
     "max_concentration_pct": Decimal("100"),
     "max_drawdown_pct": Decimal("50"),
     "max_leverage": Decimal("5"),
     "price_collar_pct": Decimal("20"),
+    "max_volatility_ratio": Decimal("20"),
 }
-COUNT_DEFAULTS: Final[dict[str, int]] = {"max_orders_per_minute": 60, "max_quote_age_ms": 5_000}
-COUNT_CEILINGS: Final[dict[str, int]] = {"max_orders_per_minute": 600, "max_quote_age_ms": 60_000}
+COUNT_DEFAULTS: Final[dict[str, int]] = {
+    "max_orders_per_minute": 60,
+    "max_quote_age_ms": 5_000,
+    "max_losing_streak": 5,
+}
+COUNT_CEILINGS: Final[dict[str, int]] = {
+    "max_orders_per_minute": 600,
+    "max_quote_age_ms": 60_000,
+    "max_losing_streak": 20,
+}
 # Market conduct. The same for every account: set by the platform, not by a policy.
 MAX_OPEN_ORDERS_PER_INSTRUMENT: Final = 50
 MAX_ORDERS_PER_INSTRUMENT_PER_DAY: Final = 500
@@ -65,6 +75,8 @@ class Limits:
     max_orders_per_minute: int
     max_quote_age_ms: int
     price_collar_pct: Decimal
+    max_losing_streak: int
+    max_volatility_ratio: Decimal
     # Market conduct: how much order traffic one instrument may see from one account.
     max_open_orders_per_instrument: int = MAX_OPEN_ORDERS_PER_INSTRUMENT
     max_orders_per_instrument_per_day: int = MAX_ORDERS_PER_INSTRUMENT_PER_DAY
@@ -100,13 +112,19 @@ def validate(limits: models.RiskLimits) -> None:
         raise _invalid(
             "max_position_notional", "A position cannot be larger than the exposure limit."
         )
-    for name in ("max_drawdown_pct", "max_leverage", "max_concentration_pct", "price_collar_pct"):
+    for name in (
+        "max_drawdown_pct",
+        "max_leverage",
+        "max_concentration_pct",
+        "price_collar_pct",
+        "max_volatility_ratio",
+    ):
         value: Decimal | None = getattr(limits, name)
         if value is None:
             continue
         if value <= 0 or value > CEILINGS[name]:
             raise _invalid(name, f"Must be above zero and at most {CEILINGS[name]}.")
-    for name in ("max_orders_per_minute", "max_quote_age_ms"):
+    for name in ("max_orders_per_minute", "max_quote_age_ms", "max_losing_streak"):
         count: int | None = getattr(limits, name)
         if count is not None and not 1 <= count <= COUNT_CEILINGS[name]:
             raise _invalid(name, f"Must be between 1 and {COUNT_CEILINGS[name]}.")
@@ -133,4 +151,6 @@ def effective(limits: models.RiskLimits) -> Limits:
         max_orders_per_minute=count("max_orders_per_minute", limits.max_orders_per_minute),
         max_quote_age_ms=count("max_quote_age_ms", limits.max_quote_age_ms),
         price_collar_pct=capped("price_collar_pct", limits.price_collar_pct),
+        max_losing_streak=count("max_losing_streak", limits.max_losing_streak),
+        max_volatility_ratio=capped("max_volatility_ratio", limits.max_volatility_ratio),
     )

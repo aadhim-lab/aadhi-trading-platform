@@ -44,12 +44,25 @@ Built (WP-12): every contract operation. Decision record:
   through a fill or through prices alone, is stored and published once as `risk.limit/v1`,
   and the order manager is told which resting orders would add exposure so that it cancels
   them. Orders that reduce a position are left, and nothing is halted.
+- **Losses in a row and prices that jump** (`triggers.py`,
+  [ADR 0052](../../docs/adr/0052-pauses-after-losses-in-a-row-and-when-prices-jump.md)): after 5
+  losing trades in a row the account adds no exposure for 24 hours, and while an instrument
+  moves 4 times more than on a usual day nothing adds exposure to it. Both numbers can be set
+  per account, both end by themselves, and neither holds back an order that reduces a position.
 - **The audit trail** (`audit.py`) and **the status a person reads** (`status.py`).
-- **What it asks others** (`ports.py`): prices and instrument terms from the data service,
+- **What it asks others** (`ports.py`): prices, daily candles and instrument terms from the data service,
   the account's equity from the ledger.
 
-Not built yet: conversion between currencies, margin and options risk (later phase), loss
-streak and volatility triggers, and conduct checks across accounts or against the wider
+**To decide before futures and options may trade** (open item of
+[ADR 0052](../../docs/adr/0052-pauses-after-losses-in-a-row-and-when-prices-jump.md), part of the
+futures and options risk work): their own trigger for a price that jumps. `movement_ratio` compares a
+contract with its own usual day, and an option moves many times more than its underlying, more so
+near expiry and far from the strike, while a new contract has too few days to be judged at all.
+Judging the underlying's movement is the likely start. Until then no such order may be approved on
+the strength of this check.
+
+Not built yet: conversion between currencies, margin and options risk (later phase), and conduct
+checks across accounts or against the wider
 market (spoofing and manipulation need the order book of a real venue). Conduct checks on
 one account's own orders (self-trades, stacked orders and churn) are built.
 

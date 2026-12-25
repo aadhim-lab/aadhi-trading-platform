@@ -35,6 +35,8 @@ LIMITS = Limits(
     max_orders_per_minute=60,
     max_quote_age_ms=5000,
     price_collar_pct=D("5"),
+    max_losing_streak=3,
+    max_volatility_ratio=D("4"),
 )
 INSTRUMENT_FACTS = engine.InstrumentFacts(
     instrument_id=INSTRUMENT, active=True, quote_currency="INR", tick_size=D("0.05"),
@@ -59,7 +61,7 @@ def intent(**fields: Any) -> models.OrderIntent:
 def inputs(order: models.OrderIntent | None = None, **changes: Any) -> engine.Inputs:
     base = engine.Inputs(
         intent=order or intent(), now=NOW, limits=LIMITS, instrument=INSTRUMENT_FACTS,
-        quote=QUOTE, account=ACCOUNT_FACTS, permits=PERMITS,
+        quote=QUOTE, account=ACCOUNT_FACTS, permits=PERMITS, days=(),
     )  # fmt: skip
     return replace(base, **changes)
 

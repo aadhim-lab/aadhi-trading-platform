@@ -102,6 +102,19 @@ def test_a_drawdown_is_a_percentage(world: World) -> None:
     assert "was 10.4% and the limit is 10%." in notices(world, person)["items"][0]["detail"]
 
 
+@pytest.mark.req("V3-11.07")
+def test_losses_in_a_row_are_a_count_and_say_how_long_the_pause_is(world: World) -> None:
+    person = world.new_workspace("INDIVIDUAL")
+    account = open_account(world, person)
+    lost = new_id("limit_breach")
+    run = {"limit": "MAX_LOSING_STREAK", "limit_value": "5", "observed": "5"}
+    deliver(world, "risk", person.tenant_id, breach(person, account, lost, **run))
+    [notice] = notices(world, person)["items"]
+    assert notice["title"] == "An account paused after losing trades in a row"
+    assert "The last 5 closed trades lost money and the limit is 5." in notice["detail"]
+    assert "24 hours after the last loss" in notice["detail"]
+
+
 @pytest.mark.req("V3-01.01")
 def test_only_people_who_may_see_the_account_see_its_notice(world: World) -> None:
     admin = world.new_workspace()

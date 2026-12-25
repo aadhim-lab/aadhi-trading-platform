@@ -17,8 +17,8 @@ const TOO_MANY = 4429;
 const LISTS: Record<Topic, readonly string[]> = {
   orders: ["orders", "order", "order-history", "decision-timeline"],
   fills: ["orders", "order", "order-history", "decision-timeline", "cost-summary", "cost-reports"],
-  portfolio: ["portfolio", "positions", "ledger", "order-books", "risk-status", "settlements", "statements", "outside-activity", "fx-rates"],
-  risk: ["risk-status", "risk-policy", "risk-events", "halts", "mandates"],
+  portfolio: ["portfolio", "positions", "ledger", "order-books", "risk-status", "risk-pauses", "settlements", "statements", "outside-activity", "fx-rates"],
+  risk: ["risk-status", "risk-pauses", "risk-policy", "risk-events", "halts", "mandates"],
   bots: ["bots", "bot"],
   alerts: ["alerts", "price-alerts"],
 };

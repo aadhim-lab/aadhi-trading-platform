@@ -1175,8 +1175,10 @@ abstract final class Strings {
     'max_drawdown_pct' => 'Fall from the peak (%)',
     'max_gross_exposure' => 'Total exposure',
     'max_leverage' => 'Leverage',
+    'max_losing_streak' => 'Losing trades in a row',
     'max_order_notional' => 'Size of a single order',
     'max_position_notional' => 'Position in one instrument',
+    'max_volatility_ratio' => 'Price movement against a usual day (times)',
     'min_notional' => 'Smallest order value',
     'min_quantity' => 'Smallest quantity',
     'orders_per_minute' => 'Orders per minute',
@@ -1267,6 +1269,9 @@ abstract final class Strings {
   static const dayResult = 'Result of the day';
   static const dayLoss = 'Loss of the day';
   static const fallFromPeak = 'Fall from the peak';
+  static const losingTrades = 'Losing trades in a row';
+  static String pausedAfterLosses(DateTime until) =>
+      'Paused after losing trades in a row. New positions are refused until ${moment(until)}.';
   static String ofLimit(String used, String limit) => '$used of $limit';
   static String riskDaySince(DateTime start, String zone) => 'The risk day began ${moment(start)} ($zone).';
 

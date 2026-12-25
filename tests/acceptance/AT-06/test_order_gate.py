@@ -8,12 +8,14 @@ manager reaches it only over its API with its own service token.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from decimal import Decimal
 from typing import Any
 
 import psycopg
 import pytest
 from aadhi_contracts import models
 from aadhi_oms.testing import OmsHarness, migrated_database
+from aadhi_risk.triggers import Day
 from aadhi_sdk import testing
 
 
@@ -170,5 +172,44 @@ def test_a_loss_limit_reached_between_orders_cancels_what_adds_exposure_and_is_t
 
     refused = submit(h, tenant, account, instrument, type="MARKET")
     assert refused["state"] == "RISK_REJECTED" and refused["reason_codes"] == ["RISK_LIMIT"]
+    closing = submit(h, tenant, account, instrument, side="SELL", quantity="6", type="MARKET")
+    assert closing["state"] == "FILLED" and closing["simulated"] is True
+
+
+@pytest.mark.scenario("AT-06.19")
+@pytest.mark.req("V3-11.07", "V3-09.25")
+def test_losses_in_a_row_and_a_jump_stop_new_exposure_and_end_by_themselves(
+    harness: OmsHarness,
+) -> None:
+    """Five purchases sold at a loss. The sixth is refused, while the account loses far less
+    than its money limits allow. A day later it goes on with nobody acting. Then the price
+    falls eight percent in a market that moves two: the resting purchase is cancelled, a new
+    one is refused, and what is held can be sold."""
+    h = harness
+    tenant, account, instrument = h.open()
+    for _ in range(5):
+        assert submit(h, tenant, account, instrument, type="MARKET")["state"] == "FILLED"
+        h.risk.market.set_price(instrument, "98.95", "99.05")
+        assert submit(h, tenant, account, instrument, side="SELL", type="MARKET")["state"] == "FILLED"  # fmt: skip
+        h.risk.market.set_price(instrument, "99.95", "100.05")
+        h.pump()
+    refused = submit(h, tenant, account, instrument, type="MARKET")
+    assert refused["state"] == "RISK_REJECTED" and refused["reason_codes"] == ["RISK_LIMIT"]
+
+    h.clock.advance(hours=24, minutes=1)
+    assert submit(h, tenant, account, instrument, type="MARKET")["state"] == "FILLED"
+    h.pump()
+
+    day = {"high": Decimal("101"), "low": Decimal("99"), "close": Decimal("100")}
+    h.risk.market.history[instrument] = [Day(**day) for _ in range(21)]
+    resting = submit(h, tenant, account, instrument, type="LIMIT", limit_price="90.00")
+    way_out = submit(h, tenant, account, instrument, side="SELL", quantity="4", type="LIMIT", limit_price="104.00")  # fmt: skip
+    assert {resting["state"], way_out["state"]} == {"WORKING"}
+    h.risk.market.set_price(instrument, "91.95", "92.05")
+    for _ in range(3):
+        h.pump()
+    assert stored(h, tenant, account, resting["order_id"])["state"] == "CANCELED"
+    assert stored(h, tenant, account, way_out["order_id"])["state"] == "WORKING"
+    assert submit(h, tenant, account, instrument, type="MARKET")["state"] == "RISK_REJECTED"
     closing = submit(h, tenant, account, instrument, side="SELL", quantity="6", type="MARKET")
     assert closing["state"] == "FILLED" and closing["simulated"] is True

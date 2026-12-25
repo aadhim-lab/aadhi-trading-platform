@@ -87,3 +87,13 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-11.02, V3-06.07]
+  - id: AT-06.19
+    proves: "After losing trades in a row, and while a price jumps, bots and people add no exposure, resting orders that would are cancelled, getting out still works, and trading goes on by itself afterwards"
+    evidence: automated
+    due: beta
+    closes: [V3-11.07]
+  - id: AT-06.20
+    proves: "A jump is judged on the daily prices the market data service serves, takes resting purchases out, never holds back a sale, and ends when the price is back"
+    evidence: automated
+    due: beta
+    closes: [V3-11.07]

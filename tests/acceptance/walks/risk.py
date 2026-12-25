@@ -17,6 +17,8 @@ async def walk(ws: Workspace) -> None:
     await p.call("getRiskPolicy", who, account_id=ws.account)
     standing = await p.call("getRiskStatus", who, account_id=ws.account)
     assert standing["simulated"] is True and standing["state"] in ("OK", "NEAR_LIMIT", "REACHED", "UNKNOWN")  # fmt: skip
+    pauses = await p.call("getRiskPauses", who, account_id=ws.account)
+    assert pauses["simulated"] is True and pauses["paused_until"] is None
     await p.call(
         "updateRiskPolicy", officer, account_id=ws.account, headers={"If-Match": '"1"'},
         json=limits(),

@@ -26,6 +26,7 @@ from aadhi_risk.context import Risk, Settings
 from aadhi_risk.main import create_app, migrations_directory
 from aadhi_risk.ports import AccountValue, DecisionRecord, Refused, Unavailable
 from aadhi_risk.signing import HaltSigner
+from aadhi_risk.triggers import Day
 
 __all__ = [
     "FakeMarket",
@@ -66,6 +67,8 @@ class FakeMarket:
         self.liquidity: dict[str, dict[str, str]] = {}
         """Per instrument, any of ``bid_size``, ``ask_size`` and ``volume``. A feed that
         gives none of them is the default."""
+        self.history: dict[str, list[Day]] = {}
+        """Finished trading days per instrument. None are the default."""
         self.quote_age = timedelta(0)
         self.down = False
 
@@ -110,6 +113,11 @@ class FakeMarket:
         if self.down:
             raise Unavailable("data service")
         return self.instruments.get(instrument_id)
+
+    async def days(self, tenant_id: str, instrument_id: str, now: datetime) -> list[Day]:
+        if self.down:
+            raise Unavailable("data service")
+        return self.history.get(instrument_id, [])
 
     async def quotes(
         self, tenant_id: str, instrument_ids: Sequence[str]
