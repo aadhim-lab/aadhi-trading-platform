@@ -329,6 +329,7 @@ class _StrategyScreenState extends State<StrategyScreen> {
         const Text(Strings.notTested, style: TextStyle(fontWeight: FontWeight.w600)),
         const Text(Strings.notTestedDetail),
       ],
+      for (final notice in {for (final test in page.items) ?test.sharingNotice}) SharingNotice(notice),
       for (final test in page.items)
         ListTile(
           contentPadding: EdgeInsets.zero,

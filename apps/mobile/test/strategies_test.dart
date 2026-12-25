@@ -252,6 +252,36 @@ void main() {
     expect(find.textContaining('Costs 174.12 INR'), findsOneWidget);
   });
 
+  testWidgets('V3-14.03: a line about prices not for sharing stands with the list, the test and its trades', (
+    tester,
+  ) async {
+    const line = 'Worked out from CoinDCX prices. Not for sharing.';
+    await start(
+      tester,
+      tests: [
+        {...backtestJson(), 'sharing_notice': line},
+      ],
+      prepare: (s) => s.answers
+        ..['$backtestPath/equity-curve'] = ((_) => {...curveJson(), 'sharing_notice': line})
+        ..['$backtestPath/trades'] = (_) => {
+          'backtest_id': backtestId,
+          'strategy_version_id': versionId,
+          'currency': 'INR',
+          'trades': <Object>[],
+          'sharing_notice': line,
+          'simulated': true,
+        },
+    );
+    await openStrategy(tester);
+    // With the evidence of the version and with the list of its tests.
+    expect(find.text(line), findsNWidgets(2));
+    await tester.tap(find.text('2026-12-22 10:00:00 UTC'));
+    await settle(tester);
+    await tester.tap(find.text(Strings.showTrades));
+    await settle(tester);
+    expect(find.text(line), findsNWidgets(3));
+  });
+
   testWidgets('a single run has one column and too short a curve is not drawn', (tester) async {
     await start(
       tester,

@@ -144,6 +144,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
           if (test.simulated) const SimulatedBadge(),
         ],
       ),
+      SharingNotice(test.sharingNotice),
       if (_hasResults(test))
         ..._results(context, test, test.inSample!)
       else
@@ -223,6 +224,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
         ),
         const SizedBox(height: 8),
         EquityChart(points: curve.points, currency: curve.currency),
+        SharingNotice(curve.sharingNotice),
         if (curve.fills.isNotEmpty)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -282,6 +284,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(Strings.completedTradesIntro),
+                SharingNotice(list.sharingNotice),
                 if (list.tradesTruncated ?? false) const WarningNote(Strings.tradesCut),
                 if (list.trades.isEmpty)
                   const Text(Strings.noCompletedTrades)

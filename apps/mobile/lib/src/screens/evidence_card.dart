@@ -115,6 +115,7 @@ class EvidenceCardState extends State<EvidenceCard> {
       Align(alignment: AlignmentDirectional.centerStart, child: _EvidenceChip(evidence)),
       const SizedBox(height: 8),
       if (evidence.reason != null) Text(evidence.reason!),
+      SharingNotice(evidence.sharingNotice),
       Text(
         Strings.evidenceFrom(version.version, check: evidence.isCheck),
         style: Theme.of(context).textTheme.bodySmall,

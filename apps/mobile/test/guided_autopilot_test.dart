@@ -455,6 +455,20 @@ void main() {
     expect(find.text('It did not pass the last test.'), findsOneWidget);
   });
 
+  testWidgets('V3-14.03: a line about prices not for sharing stays with the plan and its daily check', (tester) async {
+    const line = 'Worked out from CoinDCX prices. Not for sharing.';
+    plan = {...plan, 'sharing_notice': line};
+    await openRunning(
+      tester,
+      pilotJson(
+        results: [
+          {'candidate_id': 'one', 'suitable': false, 'plain': 'Holding did better.', 'simulated': true},
+        ],
+      ),
+    );
+    expect(find.text(line), findsNWidgets(2));
+  });
+
   testWidgets('it is turned off for good only after a second look', (tester) async {
     final server = await openRunning(tester, pilotJson());
     await tap(tester, find.text(Strings.autopilotTurnOff));
