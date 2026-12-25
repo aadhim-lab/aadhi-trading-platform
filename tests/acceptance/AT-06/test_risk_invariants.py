@@ -23,6 +23,7 @@ from aadhi_contracts import models
 from aadhi_risk import engine
 from aadhi_risk.limits import Limits
 from aadhi_risk.testing import RiskHarness, limits, make_intent, migrated_database
+from aadhi_risk.triggers import Day, Streak
 from aadhi_sdk import testing
 from aadhi_sdk.ids import new_id
 from fastapi.testclient import TestClient
@@ -186,6 +187,7 @@ def facts(case: random.Random) -> engine.Inputs:
         engine.HaltFacts(f"halt-{n}", "ACCOUNT", account if case.random() < 0.1 else "x", n)
         for n in range(3)
     ]  # fmt: skip
+    swings = [Decimal(case.randrange(1, 400)) / 100 for _ in range(case.randrange(25))]
     return engine.Inputs(
         intent=order, now=now,
         limits=Limits(
@@ -193,6 +195,7 @@ def facts(case: random.Random) -> engine.Inputs:
             max_gross_exposure=money(500000), max_concentration_pct=Decimal(case.randrange(5, 100)),
             max_daily_loss=Decimal(20000), max_drawdown_pct=Decimal(20), max_leverage=Decimal(1),
             max_orders_per_minute=60, max_quote_age_ms=5000, price_collar_pct=Decimal(5),
+            max_losing_streak=3, max_volatility_ratio=Decimal(4),
         ),
         instrument=engine.InstrumentFacts(
             instrument_id=ids[0], active=True, quote_currency="INR", tick_size=Decimal("0.05"),
@@ -207,6 +210,8 @@ def facts(case: random.Random) -> engine.Inputs:
         exposures={i: engine.Exposure(money(90000), money(9000), money(9000)) for i in ids},
         halts=halts, permits=permits, held=Decimal(case.randrange(900)),
         orders_last_minute=case.randrange(62), open_reconciliation_cases=case.randrange(2),
+        streak=Streak(case.randrange(5), now - timedelta(hours=case.randrange(1, 30))),
+        days=[Day(100 + swing, 100 - swing, Decimal(100)) for swing in swings],
     )  # fmt: skip
 
 
