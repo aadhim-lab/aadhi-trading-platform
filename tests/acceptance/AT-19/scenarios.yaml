@@ -56,4 +56,4 @@ scenarios:
     proves: "A candidate's timeline leads from its admission through the validator's signed verdict and the risk decision to the order and its fills, or to the refusal that ended it"
     evidence: automated
     due: beta
-    closes: [V3-13.19, V3-27.01]
+    closes: [V3-13.19, V3-27.01, V3-06.18]

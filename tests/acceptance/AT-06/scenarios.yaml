@@ -8,11 +8,12 @@ scenarios:
     proves: "Concurrent budget reservations never overspend the budget"
     evidence: automated
     due: beta
-    closes: [V3-11.11]
+    closes: [V3-11.11, V3-06.10]
   - id: AT-06.02
     proves: "Hard limits on order size, position and exposure deny what exceeds them"
     evidence: automated
     due: beta
+    closes: [V3-06.10]
   - id: AT-06.03
     proves: "The leverage limit denies what exceeds it"
     evidence: automated
@@ -26,11 +27,12 @@ scenarios:
     proves: "Loss limits deny new exposure once reached"
     evidence: automated
     due: beta
+    closes: [V3-06.10]
   - id: AT-06.06
     proves: "The kill switch denies new exposure at once and still allows cancels"
     evidence: automated
     due: beta
-    closes: [V3-11.03]
+    closes: [V3-11.03, V3-06.10]
   - id: AT-06.07
     proves: "Risk fails closed: when the risk service cannot answer, the order is refused"
     evidence: automated
@@ -61,6 +63,7 @@ scenarios:
     proves: "A loss limit reached between orders cancels the resting orders that add exposure, leaves the way out open, halts nothing and is published once"
     evidence: automated
     due: beta
+    closes: [V3-06.10]
   - id: AT-06.14
     proves: "An approved mandate and a set of limits are never changed afterwards: more authority takes a new approval, and new limits are a new version"
     evidence: automated
@@ -83,4 +86,4 @@ scenarios:
     proves: "An automated order is refused unless an approved, unexpired mandate covers its instrument, account, strategy, venue, mode, leverage and time, and a bot is refused without a registered and approved strategy version"
     evidence: automated
     due: beta
-    closes: [V3-11.02]
+    closes: [V3-11.02, V3-06.07]

@@ -30,7 +30,7 @@ def _announced(p: Platform, ws: Workspace) -> list[dict[str, Any]]:
 
 
 @pytest.mark.scenario("AT-13.10")
-@pytest.mark.req("V3-09.16")
+@pytest.mark.req("V3-09.16", "V3-06.18")
 async def test_a_signal_is_one_candidate_however_often_it_is_seen(
     platform: Platform, organisation: Workspace
 ) -> None:
@@ -85,7 +85,7 @@ async def test_a_signal_is_one_candidate_however_often_it_is_seen(
 
 
 @pytest.mark.scenario("AT-13.11")
-@pytest.mark.req("V3-13.21")
+@pytest.mark.req("V3-13.21", "V3-06.18")
 async def test_what_voro_decided_is_announced_once_and_orders_nothing(
     platform: Platform, organisation: Workspace
 ) -> None:

@@ -16,6 +16,7 @@ scenarios:
     proves: "The author of a strategy cannot approve its promotion"
     evidence: automated
     due: later
+    closes: [V3-06.07]
   - id: AT-14.04
     proves: "Champion and challenger run side by side, and a promotion can be rolled back"
     evidence: automated
