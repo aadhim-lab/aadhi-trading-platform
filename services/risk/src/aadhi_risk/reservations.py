@@ -760,7 +760,8 @@ async def _record(
 async def _mandate_ended(
     conn: Connection, row: Mapping[str, Any], now: datetime
 ) -> models.ReasonCode | None:
-    """Why the mandate the order was approved under no longer covers it, or None."""
+    """Why the mandate the order was approved under no longer covers it, or None. One that
+    reached its end date still covers an order that only reduces the position."""
     if row["mandate_id"] is None:
         return None
     mandate = await (
@@ -768,7 +769,16 @@ async def _mandate_ended(
     ).fetchone()
     if mandate is None:
         return models.ReasonCode.INELIGIBLE
-    return engine.mandate_ended(mandates.mandate_facts(mandate), now)
+    facts = mandates.mandate_facts(mandate)
+    way_out = now >= facts.expires_at and await _only_reduces(conn, row)
+    return engine.mandate_ended(facts, now, way_out=way_out)
+
+
+async def _only_reduces(conn: Connection, row: Mapping[str, Any]) -> bool:
+    held, closing = await _way_out(
+        conn, row["account_id"], row["instrument_id"], row["side"], row["reservation_id"]
+    )
+    return engine.only_reduces(row["side"], row["remaining_quantity"], held, closing)
 
 
 async def _still_permitted(conn: Connection, row: Mapping[str, Any], now: datetime) -> bool:
@@ -776,10 +786,7 @@ async def _still_permitted(conn: Connection, row: Mapping[str, Any], now: dateti
     only reduces the position always may."""
     if engine.permitted(await permits.current(conn), row["venue"], row["legal_subject"], now):
         return True
-    held, closing = await _way_out(
-        conn, row["account_id"], row["instrument_id"], row["side"], row["reservation_id"]
-    )
-    return engine.only_reduces(row["side"], row["remaining_quantity"], held, closing)
+    return await _only_reduces(conn, row)
 
 
 @router.post(
@@ -790,8 +797,8 @@ async def confirm_risk_reservation(
     reservation_id: str, body: models.ReservationConfirm, principal: OrderManager, risk: RiskDep
 ) -> models.RiskReservation:
     """The recheck just before an order is sent: still the same intent, still in time, no
-    halt since, its mandate not withdrawn or ended, and its connector and legal rule still in
-    force unless it only reduces the position. Only then is the reservation WORKING and the
+    halt since, its mandate not withdrawn, and its mandate, connector and legal rule not ended
+    unless it only reduces the position. Only then is the reservation WORKING and the
     order may go."""
     require_id(reservation_id, "reservation", "Reservation")
     tenant, now = principal.tenant_id, risk.clock()

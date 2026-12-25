@@ -12,6 +12,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from aadhi_risk.engine import ENDED_ONLY_REDUCES
 from aadhi_sdk import db, testing
 
 from .conftest import PLATFORM, REPO, tool
@@ -69,15 +70,19 @@ def count(database: testing.TestDatabase, tmp_path: Path) -> Count:
     return _count
 
 
-def approve(conn: psycopg.Connection[Any], name: str, signature: str | None, mandate: str) -> None:
+def approve(
+    conn: psycopg.Connection[Any], name: str, signature: str | None, mandate: str, seen: str | None = None
+) -> None:  # fmt: skip
     conn.execute(
         """INSERT INTO risk.risk_decisions
              (tenant_id, risk_decision_id, account_id, intent_id, client_order_id, intent_hash,
               outcome, decided_at, decision, intent)
            VALUES ('t1', %(n)s, 'a1', %(n)s, %(n)s, 'h', 'APPROVED', now(),
-                   jsonb_build_object('passport_event_hash', %(s)s::text, 'mandate_id', %(m)s::text),
+                   jsonb_build_object('passport_event_hash', %(s)s::text, 'mandate_id', %(m)s::text,
+                     'checks', jsonb_build_array(jsonb_build_object(
+                       'check', 'mandate_not_expired', 'passed', true, 'observed', %(o)s::text))),
                    '{}')""",
-        {"n": name, "s": signature, "m": mandate},
+        {"n": name, "s": signature, "m": mandate, "o": seen},
     )
 
 
@@ -223,6 +228,11 @@ def test_permissions_that_ended_are_found(admin: psycopg.Connection[Any], count:
     approve(admin, "o3", None, "expired")
     approve(admin, "o4", None, "revoked")
     assert count()["aadhi_approvals_on_ended_permission"] == 2
+    # What only reduces a position may go after the end date, and not after a withdrawal.
+    approve(admin, "o5", None, "expired", seen=ENDED_ONLY_REDUCES)
+    assert count()["aadhi_approvals_on_ended_permission"] == 2
+    approve(admin, "o6", None, "revoked", seen=ENDED_ONLY_REDUCES)
+    assert count()["aadhi_approvals_on_ended_permission"] == 3
 
 
 def test_a_connector_or_legal_rule_that_ends_soon_is_counted(

@@ -231,3 +231,56 @@ async def test_a_halt_a_lost_service_or_a_restart_never_makes_a_bot_do_more(
     for _ in range(2):
         await candle(p)
     assert len(await orders()) == resumed and await state() != "RUNNING"
+
+
+@pytest.mark.scenario("AT-17.20")
+@pytest.mark.req("V3-11.02", "V3-01.10")
+async def test_an_ended_permission_ends_buying_and_not_the_way_out(
+    platform: Any, organisation: Any
+) -> None:
+    """The permission ends right after the first purchase, before the bot could place its stop
+    loss. The stop loss still goes in, no other purchase does, and the bot keeps running. An
+    order larger than the position is refused. Withdrawn, the permission covers nothing."""
+    ws, p, who = organisation, platform, organisation.manager
+    noon(p)
+    spec = {**BUY_EVERY_CANDLE, "risk": {**BUY_EVERY_CANDLE["risk"], "stop_loss_pct": "5"}}  # type: ignore[dict-item]
+    version = await ws.strategy_version(spec, "DCA", "Regular buying with a stop")
+    ends = p.market_clock() + timedelta(minutes=20)
+    mandate = await ws.mandate(version, expires_at=ends.isoformat())
+    bot = await ws.bot(version, mandate)
+    await p.call("controlBot", who, bot_id=bot, action="start")
+
+    async def orders() -> list[dict[str, Any]]:
+        found = await p.call("listOrders", who, params={"account_id": ws.account})
+        return [o for o in found["items"] if o["intent"]["bot_id"] == bot]
+
+    await candle(p)
+    [bought] = await orders()
+    assert (bought["intent"]["side"], bought["state"]) == ("BUY", "FILLED")
+    for _ in range(3):
+        await candle(p)
+    seen = await orders()
+    sells = [o for o in seen if o["intent"]["side"] == "SELL"]
+    assert len(seen) - len(sells) == 1, "it bought again on a permission that had ended"
+    assert sells and all(o["risk_decision_id"] for o in sells)
+    assert {o["intent"]["type"] for o in sells} == {"STOP"}
+    assert sells[0]["intent"]["quantity"] == bought["filled_quantity"]
+    assert any(o["state"] in ("ACCEPTED", "ACKNOWLEDGED", "OPEN", "WORKING", "FILLED") for o in sells), [o["state"] for o in sells]  # fmt: skip
+    shown = await p.call("getBot", who, bot_id=bot)
+    assert shown["state"] == "RUNNING" and "permission" in shown["stand_by_reason"]
+
+    # A bot of the same permission asks for more than the position, and then for any sale once
+    # a person has withdrawn it.
+    async def asked(quantity: str) -> tuple[str, list[str]]:
+        answer = await ws.reserve(
+            source="BOT", bot_id=bot, strategy_version_id=version, mandate_id=mandate,
+            side="SELL", type="MARKET", limit_price=None, quantity=quantity,
+        )  # fmt: skip
+        return answer["outcome"], answer["reason_codes"]
+
+    outcome, reasons = await asked(str(Decimal(bought["filled_quantity"]) * 2))
+    assert outcome == "REJECTED" and "EXPIRED" in reasons
+    await p.call("revokeMandate", ws.officer, mandate_id=mandate)
+    await p.call("controlBot", who, bot_id=bot, action="stop")
+    outcome, reasons = await asked(bought["filled_quantity"])
+    assert outcome == "REJECTED" and "INELIGIBLE" in reasons

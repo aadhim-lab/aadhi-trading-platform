@@ -355,7 +355,7 @@ components:
         state: { $ref: '#/components/schemas/BotState' }
         state_reason: { type: string, nullable: true }
         guided_start_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The guided start whose autopilot decides when this bot may buy. }
-        stand_by_reason: { type: string, nullable: true, description: 'Why a running bot of an autopilot may not buy now, in plain words. It may still sell. Null when it may buy, and for every other bot.' }
+        stand_by_reason: { type: string, nullable: true, description: 'Why a running bot may not buy now, in plain words: its permission has ended or, for a bot of an autopilot, it is not the one that may. It may still sell. Null when it may buy.' }
         last_heartbeat_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         last_decision_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         open_orders: { type: integer }

@@ -35,6 +35,7 @@ from aadhi_research.strategy.builtin import build_strategy
 from aadhi_research.strategy.sdk import (
     Bar,
     Context,
+    Decision,
     Fill,
     InstrumentRules,
     OrderRequest,
@@ -63,6 +64,8 @@ from aadhi_oms.bots.book import Book, Working
 from aadhi_oms.bots.ports import PricePort, SignalPort, StrategyPort
 from aadhi_oms.orders.core import FINAL, OVERSEERS, Oms, Origin
 from aadhi_oms.orders.ports import Refused, Unavailable
+from aadhi_oms.orders.worker import deliver
+from aadhi_oms.rebalance.ports import Mandates
 
 __all__ = ["Bots", "bot_model"]
 
@@ -81,6 +84,10 @@ BUY_BUFFER: Final = Decimal("1.005")
 price moving before the fill does not take the bot past its cash."""
 # Refusals that will not go away on the next candle. The bot stops and a person looks.
 _STOPPING: Final = frozenset({"INELIGIBLE", "EXPIRED", "HALTED", "LIVE_TRADING_DISABLED"})
+PERMISSION_ENDED: Final = (
+    "The permission of this bot has ended, so it buys nothing more. "
+    "It still sells what it holds by its own rules."
+)
 _ZERO = Decimal(0)
 
 
@@ -249,14 +256,49 @@ def _spec_of(row: Row) -> StrategySpec:
     return with_parameters(spec, dict(row["parameters"].get("tunable") or {}))
 
 
+def _leave(
+    book: Book, decision: Decision, closes: dict[str, Decimal]
+) -> tuple[list[OrderRequest], list[str]]:
+    """What the strategy decided, with every exit it ever asked for carried through. Once the
+    rules say to sell all of an instrument, that is the only order the bot wants in it, and
+    its resting orders there are cancelled, on each candle until nothing is held.
+
+    A stop and a take-profit both speak for everything held. Only the stop rests in the
+    market, so that the two can never both sell; the target is compared with each close."""
+    stopped = {o.instrument_id for o in decision.orders if o.side == "SELL" and o.order_type == "STOP"}  # fmt: skip
+    targets = [
+        o for o in decision.orders
+        if o.sell_all and o.order_type == "LIMIT" and o.side == "SELL" and o.instrument_id in stopped
+    ]  # fmt: skip
+    for request in decision.orders:
+        close = closes.get(request.instrument_id)
+        reached = request in targets and close is not None and close >= (request.price or close)
+        if reached or (request.side == "SELL" and request.sell_all and request.order_type == "MARKET"):  # fmt: skip
+            book.leaving[request.instrument_id] = request.reason
+    book.leaving = {i: why for i, why in book.leaving.items() if i in book.holdings}
+    orders = [o for o in decision.orders if o.instrument_id not in book.leaving and o not in targets]  # fmt: skip
+    cancel = [
+        *decision.cancel,
+        *(o.tag for o in targets),
+        *(w.tag for w in book.working.values() if w.tag and w.instrument_id in book.leaving),
+    ]
+    exits = [
+        OrderRequest(i, "SELL", sell_all=True, reason=why) for i, why in book.leaving.items()
+    ]  # sells first: what they bring in is there for the next candle
+    return [*exits, *orders], cancel
+
+
 class Bots:
     """Bot records, their controls and the pass that runs them."""
 
     def __init__(
         self, oms: Oms, *, strategies: StrategyPort | None, prices: PricePort | None,
-        signals: SignalPort | None = None,
+        signals: SignalPort | None = None, mandates: Mandates | None = None,
     ) -> None:  # fmt: skip
         self.oms, self.strategies, self.prices, self.signals = oms, strategies, prices, signals
+        self.mandates = mandates
+        # When each mandate ends. Its terms never change once it is proposed.
+        self._mandate_ends: dict[tuple[str, str], datetime] = {}
         self._telling: set[asyncio.Task[None]] = set()
         # Strategy versions research has no tested forecast for, and when to ask again.
         self._untested: dict[tuple[str, str], datetime] = {}
@@ -988,9 +1030,8 @@ class Bots:
         decision = strategy.on_bar(context)
         book.step += 1
         book.strategy_state = strategy.snapshot()
-        plan = self._plan(
-            row, book, decision.orders, decision.cancel, closes, rules, latest, sources
-        )
+        orders, cancel = _leave(book, decision, closes)
+        plan = self._plan(row, book, orders, cancel, closes, rules, latest, sources)
         if stand_by is not None:
             plan = _only_sells(plan)
 
@@ -1008,8 +1049,27 @@ class Bots:
             )  # fmt: skip
         return await self._execute(row, book, run_id, plan, latest)
 
+    async def _permission_ended(self, row: Row) -> bool:
+        """Whether the bot's mandate has reached its end date. Risk decides that for every
+        order; the bot asks so that it stops trying to buy and goes on selling."""
+        key = (row["tenant_id"], row["mandate_id"])
+        if key not in self._mandate_ends:
+            if self.mandates is None:
+                return False
+            try:
+                mandate = await self.mandates.mandate(row["tenant_id"], row["account_id"], row["mandate_id"])  # fmt: skip
+            except Refused as refused:
+                raise Unavailable(f"mandates: {refused.status}") from refused
+            if mandate is None:
+                return False  # risk refuses its orders and says why
+            self._mandate_ends[key] = mandate.terms.expires_at
+        return bool(self.clock() >= self._mandate_ends[key])
+
     async def _stand_by(self, row: Row, now: datetime) -> str | None:
-        """Why a bot of an autopilot may not buy now, or None. No answer means it may not."""
+        """Why a bot may not buy now, or None: its permission has ended or, for a bot of an
+        autopilot, it is not the one that may. No answer means it may not."""
+        if await self._permission_ended(row):
+            return PERMISSION_ENDED
         plan_id = row["guided_start_id"]
         if plan_id is None:
             return None
@@ -1066,13 +1126,11 @@ class Bots:
     async def _set_stand_by(self, row: Row, book: Book, reason: str | None) -> Row:
         """Record why the bot may not buy, once for each change, and take its buy orders out
         of the market while that lasts."""
-        if row["guided_start_id"] is None:
-            return row
         if row["stand_by_reason"] != reason:
             async with self.oms.db.tenant(row["tenant_id"]) as conn:
                 locked = await self._row(conn, row["bot_id"], lock=True)
                 assert locked is not None
-                await self._note(conn, locked, "CONTROL", reason or "The autopilot has named this bot's strategy: it may buy.")  # fmt: skip
+                await self._note(conn, locked, "CONTROL", reason or "The autopilot has named this bot's strategy: it may buy.", alert=reason == PERMISSION_ENDED)  # fmt: skip
                 row = await self._update(
                     conn, locked, stand_by_reason=reason, state_sequence=locked["state_sequence"] + 1,
                     updated_at=self.clock(),
@@ -1170,6 +1228,9 @@ class Bots:
             resting = book.by_tag(tag)
             if resting is not None and resting.order_id not in cancels:
                 cancels.append(resting.order_id)
+        # Sells that leave the market first: what they speak for can be sold again. Not the
+        # ones replaced below, whose replacement speaks for the same units.
+        withdrawn = [i for i in cancels if book.working[i].side == "SELL"]
         cash = book.available_cash()
         stem = re.sub(r"[^A-Za-z0-9]", "", row["bot_id"])[-20:]
         request: OrderRequest
@@ -1198,7 +1259,7 @@ class Bots:
                     quantity = indicators.CONTEXT.divide(budget, reference)
                 reserve = reference
             else:
-                held = book.sellable(request.instrument_id, without_tag=request.tag or None)
+                held = book.sellable(request.instrument_id, without_tag=request.tag or None, without=withdrawn)  # fmt: skip
                 quantity = held if request.sell_all or request.quantity is None else min(request.quantity, held)  # fmt: skip
                 reserve = _ZERO
             quantity = quantize_to_step(quantity, rule.lot_size, Rounding.DOWN)
@@ -1218,6 +1279,9 @@ class Bots:
                     cancels.append(resting.order_id)
                 replaces = resting.order_id
             if quantity <= 0 or too_small:
+                holding = book.holdings.get(request.instrument_id)
+                if request.sell_all and holding is not None and held == holding.quantity:
+                    book.leaving.pop(request.instrument_id, None)  # too little ever to be sold
                 if request.side == "BUY" or request.sell_all or request.quantity:
                     notes.append(f"A {request.side.lower()} order was left out: its size is below the smallest order of the instrument.")  # fmt: skip
                 continue
@@ -1241,6 +1305,10 @@ class Bots:
                     "reason": request.reason,
                     "reserve": format(reserve, "f"),
                     "replaces": replaces,
+                    "waits_for": [
+                        i for i in dict.fromkeys([*withdrawn, *([replaces] if replaces else [])])
+                        if request.side == "SELL" and book.working[i].instrument_id == request.instrument_id
+                    ],
                     # Stored with the plan, so a pass finished later records the same.
                     "price_sources": (sources or {}).get(request.instrument_id, []),
                 }
@@ -1279,20 +1347,51 @@ class Bots:
     async def _execute(self, row: Row, book: Book, run_id: int, plan: dict[str, Any], bar_at: datetime | None) -> str:  # fmt: skip
         tenant, bot_id = row["tenant_id"], row["bot_id"]
         notes: list[str] = list(plan.get("notes", []))
-        order_ids: list[str] = []
+        # A pass that waited for a cancel left its refused orders here, to be listed at the end.
+        refused_ids: list[str] = list(plan.get("refused", []))
+        order_ids: list[str] = [*refused_ids]
+        done: list[dict[str, Any]] = []
+        waiting: list[dict[str, Any]] = []
+        only_sells = False
         stopping: str | None = None
         placed = 0  # orders risk approved; refused ones are listed with the pass all the same
         for order_id in plan.get("cancel", []):
             if order_id in book.working:
                 await self.oms.cancel(tenant, order_id)
         fills = await self._sync(row, book)
+        # A sell goes once the orders it takes over from have left the market and risk knows it:
+        # until then risk counts them as well and refuses what would be more than is held.
+        before = {i for p in plan.get("orders", []) if not p.get("booked") for i in p.get("waits_for", [])}  # fmt: skip
+        in_the_way = before & book.working.keys() | await self._untold(tenant, before)
         origin_source = "REBALANCE" if row["kind"] == "REBALANCING" else "BOT"
         for planned in plan.get("orders", []):
             if planned.get("booked"):  # sent by a pass that was cut off, and in the book since
                 order_ids.append(planned["booked"])
+                done.append(planned)
                 placed += 1
                 continue
-            if planned.get("replaces") and planned["replaces"] in book.working:
+            if only_sells and planned["side"] == "BUY":
+                continue
+            if in_the_way.intersection(planned.get("waits_for", [])):
+                waiting.append(planned)
+                continue
+            if planned.get("waits_for"):
+                # The orders it waited for are gone, but may have sold something first.
+                left = min(Decimal(planned["quantity"]), book.sellable(planned["instrument_id"]))
+                if left <= 0:
+                    notes.append("A sell order was left out: a resting order had sold it first.")
+                    continue
+                # Decided anew, now that it may go: a record that is as old as the wait would
+                # no longer be signed. Stored first, so a pass that is cut off after sending
+                # repeats exactly this order.
+                ready = {
+                    **planned, "quantity": format(left, "f"), "waits_for": [],
+                    "decided_at": self.clock().isoformat(),
+                }  # fmt: skip
+                plan = {**plan, "orders": [ready if o is planned else o for o in plan["orders"]]}
+                await self._store_plan(tenant, run_id, plan)
+                planned = ready
+            if planned["side"] == "BUY" and planned.get("replaces") in book.working:
                 notes.append(
                     "A replacement waits until the order it replaces is confirmed cancelled."
                 )
@@ -1333,19 +1432,34 @@ class Bots:
             order_ids.append(order["order_id"])
             if order["state"] in ("RISK_REJECTED", "REJECTED"):
                 reasons = [str(code) for code in order["reason_codes"] or []]
-                book.rejections += 1
+                refused_ids.append(order["order_id"])
                 notes.append(f"A {planned['side'].lower()} order was refused ({', '.join(reasons) or 'no reason given'}).")  # fmt: skip
+                if "EXPIRED" in reasons and await self._permission_ended(row):
+                    # Ended since this pass began: from now on the bot only sells. A buy that
+                    # came too late says nothing about the bot; a refused sell still counts.
+                    book.rejections += planned["side"] == "SELL"
+                    only_sells = True
+                    notes.append(STANDING_BY)
+                    continue
+                book.rejections += 1
                 if _STOPPING.intersection(reasons):
                     stopping = stopping or f"Risk refused the bot's order ({', '.join(reasons)}). Check its mandate and any halt."  # fmt: skip
                 continue
             book.rejections = 0
             placed += 1
             book.working[order["order_id"]] = _working(order["order_id"], planned)
+            done.append({**planned, "booked": order["order_id"]})
         fills += await self._sync(row, book)
         if fills:
             self._strategy(row, book, fills)
         if stopping is None and book.rejections >= MAX_REJECTIONS:
             stopping = f"Risk refused {book.rejections} orders of the bot in a row."
+        if waiting and stopping is None:
+            rest = {**plan, "orders": [*done, *waiting], "notes": notes, "refused": refused_ids}
+            if await self._wait(row, book, run_id, rest):
+                return "WAITING"
+        if waiting:
+            notes.append("A sell order waited for the end of the order it takes over from.")
 
         if placed:
             summary = f"Placed {placed} order{'s' if placed != 1 else ''}."
@@ -1373,6 +1487,39 @@ class Bots:
         # waiting, research is told what the rules decided.
         self._tell(row, plan, bar_at)
         return "ORDERED" if placed else "NO_ACTION"
+
+    async def _store_plan(self, tenant: str, run_id: int, plan: dict[str, Any]) -> None:
+        async with self.oms.db.tenant(tenant) as conn:
+            await conn.execute("UPDATE bot_runs SET plan = %s WHERE run_id = %s", [Jsonb(plan), run_id])  # fmt: skip
+
+    async def _untold(self, tenant: str, order_ids: set[str]) -> set[str]:
+        """Which of these orders have ended without risk having heard of it. What is waiting
+        is delivered first, so this is usually none."""
+        if not order_ids:
+            return set()
+        await deliver(self.oms, tenant)
+        async with self.oms.db.tenant(tenant) as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT DISTINCT order_id FROM follow_ups "
+                    "WHERE order_id = ANY(%s) AND kind = 'RISK' AND done_at IS NULL",
+                    [list(order_ids)],
+                )
+            ).fetchall()
+        return {r["order_id"] for r in rows}
+
+    async def _wait(self, row: Row, book: Book, run_id: int, plan: dict[str, Any]) -> bool:
+        """Keep the rest of a plan whose sell may only go once a cancel is confirmed, and look
+        again shortly. False when the bot was stopped meanwhile, which ends the plan."""
+        async with self.oms.db.tenant(row["tenant_id"]) as conn:
+            locked = await self._row(conn, row["bot_id"], lock=True)
+            assert locked is not None
+            if locked["state"] != "RUNNING":
+                return False
+            await conn.execute("UPDATE bot_runs SET plan = %s WHERE run_id = %s", [Jsonb(plan), run_id])  # fmt: skip
+            now = self.clock()
+            await self._update(conn, locked, book=Jsonb(book.to_json()), updated_at=now, next_run_at=now + schedule.POLL)  # fmt: skip
+        return True
 
     # -- telling research ----------------------------------------------------------------
 

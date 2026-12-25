@@ -109,7 +109,7 @@ function DecideForm({ mandate, action, onDone }: { mandate: Mandate; action: Act
       <p className="text-sm text-fg-muted">
         {approve
           ? "The bot may place simulated orders on this account inside these bounds, without asking each time. You can withdraw it at any moment."
-          : "The bot can place no more orders under this mandate. This cannot be undone; a new mandate would have to be approved."}
+          : "The bot can place no more orders under this mandate, not even to sell what it holds. This cannot be undone; a new mandate would have to be approved."}
       </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
         <dt className="text-fg-muted">Capital</dt>
