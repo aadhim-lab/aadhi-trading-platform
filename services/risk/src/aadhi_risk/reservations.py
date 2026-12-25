@@ -39,7 +39,7 @@ from aadhi_sdk.tokens import require_service
 from fastapi import APIRouter, Depends, Query, Request, Response
 from psycopg.types.json import Jsonb
 
-from aadhi_risk import engine, halts, mandates, policies, shares
+from aadhi_risk import engine, halts, mandates, permits, policies, shares
 from aadhi_risk.context import (
     OVERSEERS,
     RISK_DAY_ZONE,
@@ -166,6 +166,7 @@ def _instrument_facts(instrument: models.Instrument) -> engine.InstrumentFacts:
         multiplier=instrument.contract_multiplier if instrument.contract_multiplier is not None else Decimal(1),
         asset_class=instrument.asset_class,
         prices=models.PriceKind.REAL if has_real_prices(instrument.data_source) else models.PriceKind.GENERATED,
+        venue=instrument.venue,
     )  # fmt: skip
 
 
@@ -372,6 +373,29 @@ async def _conduct(
     )
 
 
+async def _way_out(
+    conn: Connection, account_id: str, instrument_id: str, side: str, without: str = ""
+) -> tuple[Decimal, Decimal]:
+    """The position in an instrument, and what the account's open orders on ``side`` could
+    still fill, not counting the reservation ``without``."""
+    row = await (
+        await conn.execute(
+            """
+            SELECT
+              coalesce((SELECT quantity FROM positions
+                WHERE account_id = %(a)s AND instrument_id = %(i)s), 0) AS held,
+              coalesce((SELECT sum(remaining_quantity) FROM reservations
+                WHERE account_id = %(a)s AND instrument_id = %(i)s AND side = %(s)s
+                  AND reservation_id <> %(w)s
+                  AND status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')), 0) AS closing
+            """,
+            {"a": account_id, "i": instrument_id, "s": side, "w": without},
+        )
+    ).fetchone()
+    assert row is not None
+    return row["held"], row["closing"]
+
+
 async def _evaluate(
     conn: Connection,
     intent: models.OrderIntent,
@@ -428,6 +452,7 @@ async def _evaluate(
         raise RuntimeError("counts were not returned")
     quote = quotes.get(intent.instrument_id)
     conduct = await _conduct(conn, intent.account_id, intent.instrument_id, now)
+    held, closing = await _way_out(conn, intent.account_id, intent.instrument_id, intent.side.value)
     verdict = engine.evaluate(
         engine.Inputs(
             intent=intent,
@@ -439,6 +464,9 @@ async def _evaluate(
             account=await _account_facts(conn, book, value, now),
             exposures=await _exposures(conn, intent.account_id, quotes, now),
             halts=await halts.active_halts(conn),
+            permits=await permits.current(conn),
+            held=held,
+            closing=closing,
             mandate=mandates.mandate_facts(mandate_row) if mandate_row else None,
             orders_last_minute=int(counts["recent"]),
             unknown_orders=int(counts["unknown"]),
@@ -538,6 +566,8 @@ async def reserve_risk(
         reservation: models.RiskReservation | None = None
         if verdict.approved and verdict.reserve is not None:
             held = verdict.reserve
+            assert facts[0] is not None, "nothing is approved without the instrument"
+            terms = _instrument_facts(facts[0])
             row = await (
                 await conn.execute(
                     """
@@ -546,9 +576,9 @@ async def reserve_risk(
                       side, currency, unit_price, multiplier, reserved_quantity, remaining_quantity,
                       reserved_notional, remaining_notional, status, mandate_id,
                       strategy_version_id, bot_id, expires_at, created_at, updated_at,
-                      resting_price)
+                      resting_price, venue, legal_subject)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'HELD', %s, %s,
-                            %s, %s, %s, %s, %s)
+                            %s, %s, %s, %s, %s, %s, %s)
                     RETURNING *
                     """,
                     [
@@ -573,6 +603,8 @@ async def reserve_risk(
                         now,
                         now,
                         intent.limit_price,
+                        terms.venue,
+                        engine.legal_subject(terms.asset_class, terms.prices),
                     ],
                 )
             ).fetchone()
@@ -681,6 +713,17 @@ async def _record(
 # time. A refusal still commits what it had to change (an expiry, a release) before it answers.
 
 
+async def _still_permitted(conn: Connection, row: Mapping[str, Any], now: datetime) -> bool:
+    """Whether the order may still go, as far as connectors and legal rules decide. One that
+    only reduces the position always may."""
+    if engine.permitted(await permits.current(conn), row["venue"], row["legal_subject"], now):
+        return True
+    held, closing = await _way_out(
+        conn, row["account_id"], row["instrument_id"], row["side"], row["reservation_id"]
+    )
+    return engine.only_reduces(row["side"], row["remaining_quantity"], held, closing)
+
+
 @router.post(
     "/internal/v1/risk/reservations/{reservation_id}/confirm",
     response_model=models.RiskReservation,
@@ -688,8 +731,8 @@ async def _record(
 async def confirm_risk_reservation(
     reservation_id: str, body: models.ReservationConfirm, principal: OrderManager, risk: RiskDep
 ) -> models.RiskReservation:
-    """The recheck just before an order is sent: still the same intent, still in time, and
-    no halt since. Only then is the reservation WORKING and the order may go."""
+    """The recheck just before an order is sent: still the same intent, still in time, no
+    halt since, and its connector and legal rule still in force unless it only reduces the position. Only then is the reservation WORKING and the order may go."""
     require_id(reservation_id, "reservation", "Reservation")
     tenant, now = principal.tenant_id, risk.clock()
     refusal: ApiError | None = None
@@ -718,6 +761,12 @@ async def confirm_risk_reservation(
                 await _set(conn, reservation_id, status="RELEASED", remaining_quantity=_ZERO,
                            remaining_notional=_ZERO, updated_at=now)  # fmt: skip
                 refusal = ApiError.halted()
+            elif not await _still_permitted(conn, row, now):
+                await _set(conn, reservation_id, status="RELEASED", remaining_quantity=_ZERO,
+                           remaining_notional=_ZERO, updated_at=now)  # fmt: skip
+                refusal = ApiError(models.ErrorCode.CONFLICT, 409, "No longer permitted",
+                                   "The connector or the legal rule this order depends on was suspended or has ended.",
+                                   reason_codes=["INELIGIBLE"])  # fmt: skip
             else:
                 row = await _set(conn, reservation_id, status="WORKING", updated_at=now)
         elif row["status"] != "WORKING":

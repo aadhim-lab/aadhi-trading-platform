@@ -188,6 +188,17 @@ describe("an order refused because the books differ (V3-12.02)", () => {
     expect(why.queryByText(/Limit 0/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["connector_in_force", "SIM SUSPENDED", "The connection to this market is suspended or has ended"],
+    ["legal_rule_in_force", "EQUITY:GENERATED EXPIRED", "The rule that allows this kind of market is suspended or has ended"],
+  ])("says what still works when %s fails", async (check, observed, title) => {
+    const api = refused([{ check, passed: false, limit: null, observed }]);
+    renderScreen(<OrderDialog orderId={api.state.orders[0]!.order_id} onOpen={() => {}} onClose={() => {}} />, api);
+    const why = within(await screen.findByRole("region", { name: "Why it was refused" }));
+    expect(await why.findByText(title)).toBeInTheDocument();
+    expect(why.getByText(/You can still cancel orders and reduce a position/)).toBeInTheDocument();
+  });
+
   it("falls back to the reason when the decision is no longer among the newest", async () => {
     const api = refused([]);
     api.state.riskDecisions = [];
