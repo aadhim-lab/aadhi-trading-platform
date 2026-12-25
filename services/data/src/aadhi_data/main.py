@@ -145,6 +145,7 @@ def create_app(
         token_verifier=verifier,
         readiness_checks={"instruments": _has(master), "feeds": feeds_ready},
     )
+    service.measure_in(app.state.metrics)
     if own_news is not None:
         app.router.on_shutdown.append(own_news.aclose)
     if exchange_feed is not None:

@@ -856,6 +856,7 @@ python,pathspec,1.1.1,MPL-2.0,development
 python,platformdirs,4.16.0,MIT,development
 python,playwright,1.66.1,Apache-2.0,development
 python,pluggy,1.7.0,MIT,product
+python,prometheus-client,0.27.0,Apache-2.0 AND BSD-2-Clause,product
 python,psycopg,3.3.11,LGPL-3.0-only,product
 python,psycopg-binary,3.3.11,LGPL-3.0-only,product
 python,psycopg-pool,3.3.4,LGPL-3.0-only,product

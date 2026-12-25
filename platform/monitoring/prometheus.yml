@@ -6,7 +6,8 @@ global:
   evaluation_interval: 15s
 
 rule_files:
-  - /etc/prometheus/alerts.yml
+  - alerts.yml
+  - targets.yml
 
 alerting:
   alertmanagers:
@@ -58,6 +59,28 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: blackbox:9115
+
+  # What each service counts about its own requests, and the data service about its prices
+  # (V3-17.03, V3-17.08). Once a minute is enough: these are totals.
+  - job_name: service-counts
+    scrape_interval: 60s
+    static_configs:
+      - targets:
+          - assistant:8000
+          - control:8000
+          - data:8000
+          - ingress:8000
+          - ledger:8000
+          - oms:8000
+          - passport:8000
+          - replay:8000
+          - research:8000
+          - risk:8000
+          - tca:8000
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: "([^:]+):.*"
+        target_label: service
 
   # The web app as the edge serves it inside the server.
   - job_name: web

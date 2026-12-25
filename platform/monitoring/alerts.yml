@@ -40,6 +40,45 @@ groups:
           summary: "Monitoring cannot reach {{ $labels.job }}"
           runbook: docs/runbooks/alerts.md#monitoringtargetdown
 
+  # The targets of version 3.0 (targets.yml). The loss of one bad hour stays in the 30 days, so
+  # these speak only while it still grows.
+  - name: targets
+    rules:
+      - alert: ApiUptimeTargetMissed
+        expr: |
+          (aadhi:api_down_seconds > 0.001 * 30 * 86400 and delta(aadhi:api_down_seconds[1h]) > 0)
+            or (aadhi:api_failed_share > 0.001 and aadhi:api_requests > 1000
+                and sum(increase(aadhi_requests_total{audience="public",outcome="failed"}[1h])) > 0)
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The platform has been unavailable for more than the 0.1% of 30 days that is allowed"
+          runbook: docs/runbooks/alerts.md#uptimetargetmissed
+      - alert: TradingUptimeTargetMissed
+        expr: aadhi:trading_down_seconds > 0.0005 * 30 * 86400 and delta(aadhi:trading_down_seconds[1h]) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Orders could not be decided for more than the 0.05% of 30 days that is allowed"
+          description: "No order was released in that time: the platform refuses what it cannot check."
+          runbook: docs/runbooks/alerts.md#uptimetargetmissed
+      - alert: OrdersNotAnswered
+        expr: delta(aadhi_orders_unanswered[1h]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "An order was refused because a service did not answer"
+          runbook: docs/runbooks/alerts.md#ordersnotanswered
+      - alert: PricesStale
+        expr: |
+          sum by (source) (increase(aadhi_price_answers_total{state="stale"}[10m]))
+            / (sum by (source) (increase(aadhi_price_answers_total[10m])) > 20) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Most prices from {{ $labels.source }} are older than they may be"
+          description: "Orders on them are refused until they are current again."
+          runbook: docs/runbooks/alerts.md#pricesstale
+
   - name: edge
     rules:
       - alert: ManyServerErrors

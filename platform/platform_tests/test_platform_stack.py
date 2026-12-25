@@ -170,6 +170,9 @@ def test_everything_that_runs_is_watched() -> None:
     assert probed == set(SERVICES)
     for target in jobs["service-ready"]["static_configs"][0]["targets"]:
         assert target.endswith(":8000/readyz")
+    assert set(jobs["service-counts"]["static_configs"][0]["targets"]) == {
+        f"{service}:8000" for service in SERVICES
+    }
     reached = set()
     for job in jobs.values():
         for config in job.get("static_configs", []):
@@ -215,8 +218,12 @@ def test_every_alert_says_what_it_means_and_what_to_do() -> None:
         for p in (PLATFORM / folder).iterdir()
         if p.suffix in {".sh", ".sql"}
     )
+    # A service counts these itself; the library adds the ending to a counter's name.
+    counted = (REPO / "packages/sdk/python/src/aadhi_sdk/service.py").read_text() + (
+        REPO / "services/data/src/aadhi_data/price_lag.py"
+    ).read_text()
     for metric in re.findall(r"\baadhi_[a-z_]+", json.dumps(rules)):
-        assert metric in scripts, metric
+        assert metric in scripts or f'"{metric.removesuffix("_total")}"' in counted, metric
 
 
 @pytest.mark.req("V3-17.10")

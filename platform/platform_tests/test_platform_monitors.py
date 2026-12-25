@@ -42,7 +42,7 @@ def admin(database: testing.TestDatabase) -> Iterator[psycopg.Connection[Any]]:
         yield conn
         # The Passport's table refuses this, and its one row disturbs no other test.
         conn.execute(
-            """TRUNCATE risk.risk_decisions, risk.mandates, risk.outbox, risk.audit_outbox,
+            """TRUNCATE oms.orders, risk.risk_decisions, risk.mandates, risk.outbox, risk.audit_outbox,
                         oms.bots, research.cost_observations CASCADE"""
         )
 
@@ -253,6 +253,57 @@ def test_a_connector_or_legal_rule_that_ends_soon_is_counted(
         assert record(3, None, of=rule) == 0
     finally:
         admin.execute("DELETE FROM risk.permits WHERE decided_by = 'monitor test'")
+
+
+@pytest.mark.req("V3-17.04")
+def test_an_order_refused_because_a_service_did_not_answer_counts_against_trading(
+    admin: psycopg.Connection[Any], count: Count
+) -> None:
+    def order(name: str, state: str, reasons: str, risk: str | None, days_ago: int = 0) -> None:
+        admin.execute(
+            """INSERT INTO oms.orders
+                 (tenant_id, order_id, account_id, client_order_id, request_hash, state, intent,
+                  intent_hash, decision_id, risk_decision_id, reason_codes, quantity, venue,
+                  created_at, updated_at)
+               VALUES ('t1', %(n)s, 'a1', %(n)s, 'h', %(s)s, '{}', 'h', 'd', %(r)s, %(c)s::jsonb, 1,
+                       'PAPER', now() - make_interval(days => %(d)s), now())""",
+            {"n": name, "s": state, "c": reasons, "r": risk, "d": days_ago},
+        )
+
+    def refusal(name: str, checks: str) -> None:
+        admin.execute(
+            """INSERT INTO risk.risk_decisions
+                 (tenant_id, risk_decision_id, account_id, intent_id, client_order_id, intent_hash,
+                  outcome, decided_at, decision, intent)
+               VALUES ('t1', %(n)s, 'a1', %(n)s, %(n)s, 'h', 'REJECTED', now(),
+                       jsonb_build_object('checks', %(c)s::jsonb), '{}')""",
+            {"n": name, "c": checks},
+        )
+
+    silent = '["INCOMPLETE_EVIDENCE"]'
+    order("filled", "FILLED", '["OK"]', "r0")
+    order("over-the-limit", "RISK_REJECTED", '["RISK_LIMIT"]', "r1")
+    refusal("no-policy", '[{"check": "risk_policy", "passed": false}]')
+    order("the-person-set-no-limits", "RISK_REJECTED", silent, "no-policy")
+    refusal("suspended", '[{"check": "instrument_active", "passed": false}]')
+    order("the-instrument-is-suspended", "RISK_REJECTED", '["INELIGIBLE"]', "suspended")
+    order("long-ago", "RISK_REJECTED", silent, None, days_ago=31)
+    metrics = count()
+    assert metrics["aadhi_orders_asked"] == 4
+    assert metrics["aadhi_orders_unanswered"] == 0
+
+    order("risk-did-not-answer", "RISK_REJECTED", silent, None)
+    order("no-record", "REJECTED", silent, None)
+    order("risk-did-not-confirm", "REJECTED", silent, "r2")
+    refusal("unsigned", '[{"check": "decision_recorded", "passed": false}]')
+    order("could-not-be-signed", "RISK_REJECTED", silent, "unsigned")
+    refusal("no-instrument", '[{"check": "instrument_active", "passed": false}]')
+    order("data-did-not-answer", "RISK_REJECTED", silent, "no-instrument")
+    refusal("no-account", '[{"check": "account_state", "passed": false}]')
+    order("ledger-did-not-answer", "RISK_REJECTED", '["INCOMPLETE_EVIDENCE", "RISK_LIMIT"]', "no-account")  # fmt: skip
+    metrics = count()
+    assert metrics["aadhi_orders_asked"] == 10
+    assert metrics["aadhi_orders_unanswered"] == 6
 
 
 def test_a_failed_count_leaves_the_old_time_for_the_alarm(
