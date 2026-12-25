@@ -1499,3 +1499,196 @@ def test_while_the_end_of_its_permission_cannot_be_read_a_bot_orders_nothing(
     assert world.orders(bot_id) == [] and world.get(bot_id)["state"] == "RUNNING"
     monkeypatch.setattr(port, "mandate", real)
     assert world.tick(bot_id) == "ORDERED"
+
+
+@pytest.mark.req("V3-11.02")
+def test_many_buys_refused_because_the_permission_just_ended_do_not_halt_the_bot(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grid = spec_of("GRID", {"lower": "50", "upper": "101", "levels": 9, "order_amount": "2000"})
+    world.history("100", "100")
+    version_id = world.registry.add(grid)
+    ends = world.h.clock() + timedelta(seconds=30)
+    mandate = world.mandate(version_id, expires_at=ends.isoformat())
+    bot_id = world.started(grid, version_id=version_id, mandate_id=mandate)["bot_id"]
+    real, late = world.h.oms.process, [31]
+
+    async def process(*args: Any, **kwargs: Any) -> Any:
+        if late:
+            world.h.clock.advance(seconds=late.pop())
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(world.h.oms, "process", process)
+    world.tick(bot_id)
+    assert len(world.orders(bot_id)) == 1, "after the first refusal it asks for no other buy"
+    assert world.get(bot_id)["state"] == "RUNNING"
+
+
+# -- an exit while a protective order rests ------------------------------------------------
+
+
+def _with_a_resting_stop(world: BotWorld, *, minutes: float = 5000) -> str:
+    """A trend bot that bought and has its stop loss, far below, in the market."""
+    spec = spec_of("TREND_FOLLOWING", TREND["params"], risk={"stop_loss_pct": "20"})
+    world.history("100", "100", "100", "100", "100")
+    version_id = world.registry.add(spec)
+    ends = world.h.clock() + timedelta(minutes=minutes)
+    mandate = world.mandate(version_id, expires_at=ends.isoformat())
+    bot_id = str(world.started(spec, version_id=version_id, mandate_id=mandate)["bot_id"])
+    world.tick(bot_id)
+    for close in ("104", "106", "107"):
+        world.step(bot_id, close)
+    assert [(o["intent"]["side"], o["intent"]["type"]) for o in world.orders(bot_id)] == [
+        ("BUY", "MARKET"), ("SELL", "STOP"),
+    ]  # fmt: skip
+    return bot_id
+
+
+@pytest.mark.req("V3-02.12", "V3-11.02")
+@pytest.mark.parametrize("minutes", [2.5, 5000], ids=["permission ended", "permission stands"])
+def test_the_exit_rule_sells_although_a_stop_loss_rests(world: BotWorld, minutes: float) -> None:
+    bot_id = _with_a_resting_stop(world, minutes=minutes)
+    quantity = world.get(bot_id)["holdings"][0]["quantity"]
+    assert world.step(bot_id, "90") == "ORDERED"
+    _, stop, leaving = world.orders(bot_id)
+    assert stop["state"] == "CANCELED"
+    assert (leaving["intent"]["type"], leaving["intent"]["quantity"]) == ("MARKET", quantity)
+    bot = world.get(bot_id)
+    assert (bot["holdings"], bot["open_orders"], bot["state"]) == ([], 0, "RUNNING")
+
+
+class _NoAnswer(Exception):
+    pass
+
+
+async def _silent(*args: Any, **kwargs: Any) -> Any:
+    raise _NoAnswer
+
+
+@pytest.mark.req("V3-02.12", "V3-09.02")
+def test_an_exit_waits_for_the_cancel_of_the_stop_and_then_goes(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot_id = _with_a_resting_stop(world)
+    with monkeypatch.context() as venue:
+        venue.setattr(world.h.oms.venue, "cancel", _silent)
+        assert world.step(bot_id, "90") == "WAITING"
+        assert world.tick(bot_id) == "WAITING"
+        assert len(world.orders(bot_id)) == 2, "never two sells for the same units"
+    world.h.pump()
+    assert world.tick(bot_id) == "ORDERED", "in the same candle, as soon as the cancel is known"
+    assert world.get(bot_id)["holdings"] == [] and len(world.orders(bot_id)) == 3
+    (run,) = [r for r in world.runs(bot_id) if r["outcome"] == "ORDERED"][-1:]
+    assert run["order_ids"] == [world.orders(bot_id)[-1]["order_id"]]
+
+
+@pytest.mark.req("V3-02.12", "V3-09.02")
+def test_a_stop_that_sells_before_its_cancel_leaves_nothing_for_the_exit(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot_id = _with_a_resting_stop(world)
+    with monkeypatch.context() as venue:
+        venue.setattr(world.h.oms.venue, "cancel", _silent)
+        assert world.step(bot_id, "90") == "WAITING"
+    world.h.market.set_price(world.instrument, "79.95", "80.05")  # through the stop
+    world.h.pump()
+    world.tick(bot_id)
+    world.step(bot_id, "80")
+    bot = world.get(bot_id)
+    sold = sum(Decimal(o["filled_quantity"]) for o in world.orders(bot_id) if o["intent"]["side"] == "SELL")  # fmt: skip
+    bought = Decimal(world.orders(bot_id)[0]["filled_quantity"])
+    assert bot["holdings"] == [] and sold == bought and bot["state"] == "RUNNING"
+
+
+@pytest.mark.req("V3-02.12", "V3-09.02")
+def test_an_exit_whose_plan_grew_old_is_asked_for_again(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rules cross on one candle only. The cancel is not confirmed until that candle is
+    too old to act on; the bot still leaves, on the next one."""
+    bot_id = _with_a_resting_stop(world)
+    with monkeypatch.context() as venue:
+        venue.setattr(world.h.oms.venue, "cancel", _silent)
+        assert world.step(bot_id, "90") == "WAITING"
+        for close in ("89", "89", "89", "89"):
+            world.bar(close)
+        assert world.tick(bot_id) == "DROPPED"
+    world.h.pump()
+    assert world.step(bot_id, "89") == "ORDERED"
+    assert world.get(bot_id)["holdings"] == []
+    assert world.step(bot_id, "89") == "NO_ACTION", "and it is done"
+
+
+@pytest.mark.req("V3-02.12", "V3-11.02")
+def test_an_exit_that_risk_refused_is_asked_for_again(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot_id = _with_a_resting_stop(world)
+    with monkeypatch.context() as risk:
+        assert world.h.oms.risk is not None
+        risk.setattr(world.h.oms.risk, "reserve", _unavailable)
+        world.step(bot_id, "90")
+    assert world.orders(bot_id)[-1]["state"] == "RISK_REJECTED"
+    assert world.step(bot_id, "89") == "ORDERED"
+    assert world.get(bot_id)["holdings"] == []
+
+
+async def _unavailable(*args: Any, **kwargs: Any) -> Any:
+    raise Unavailable("risk")
+
+
+@pytest.mark.req("V3-02.12", "V3-09.07")
+def test_a_stop_and_a_take_profit_never_both_sell(world: BotWorld) -> None:
+    """Only the stop rests in the market. The target is compared with each close."""
+    risk = {"stop_loss_pct": "20", "take_profit_pct": "20"}
+    spec = spec_of("TREND_FOLLOWING", TREND["params"], risk=risk)
+    world.history("100", "100", "100", "100", "100")
+    bot_id = world.started(spec)["bot_id"]
+    world.tick(bot_id)
+    for close in ("104", "106", "107"):
+        world.step(bot_id, close)
+    assert [o["intent"]["type"] for o in world.orders(bot_id)] == ["MARKET", "STOP"]
+    assert world.step(bot_id, "130") == "ORDERED"
+    buy, stop, target = world.orders(bot_id)
+    assert stop["state"] == "CANCELED" and target["filled_quantity"] == buy["filled_quantity"]
+    bot = world.get(bot_id)
+    assert bot["holdings"] == [] and Decimal(bot["realized_pnl"]["amount"]) > 0
+
+
+@pytest.mark.req("V3-02.12", "V3-11.02")
+def test_a_trailing_stop_is_raised_after_the_permission_ended(world: BotWorld) -> None:
+    spec = spec_of("TREND_FOLLOWING", TREND["params"], risk={"trailing_stop_pct": "10"})
+    world.history("100", "100", "100", "100", "100")
+    version_id = world.registry.add(spec)
+    ends = world.h.clock() + timedelta(minutes=2, seconds=30)
+    mandate = world.mandate(version_id, expires_at=ends.isoformat())
+    bot_id = world.started(spec, version_id=version_id, mandate_id=mandate)["bot_id"]
+    world.tick(bot_id)
+    for close in ("104", "106", "110", "115"):
+        world.step(bot_id, close)
+        assert world.get(bot_id)["state"] == "RUNNING"
+    assert all(o["state"] != "RISK_REJECTED" for o in world.orders(bot_id))
+    last = world.orders(bot_id)[-1]
+    assert (last["state"], Decimal(last["intent"]["stop_price"])) == ("WORKING", Decimal("103.5"))
+    assert world.get(bot_id)["open_orders"] == 1
+
+
+@pytest.mark.req("V3-02.12", "V3-11.02")
+def test_an_exit_waits_until_risk_knows_that_the_stop_is_gone(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot_id = _with_a_resting_stop(world, minutes=2.5)
+    assert world.h.oms.risk is not None
+    real = world.h.oms.risk.reservation
+
+    async def no_release(tenant: str, reservation: str, action: str, *rest: Any) -> Any:
+        if action == "release":
+            raise Unavailable("risk")
+        return await real(tenant, reservation, action, *rest)
+
+    with monkeypatch.context() as risk:
+        risk.setattr(world.h.oms.risk, "reservation", no_release)
+        assert world.step(bot_id, "90") == "WAITING"
+        assert len(world.orders(bot_id)) == 2
+    assert world.tick(bot_id) == "ORDERED"
+    assert world.get(bot_id)["holdings"] == [] and world.get(bot_id)["state"] == "RUNNING"

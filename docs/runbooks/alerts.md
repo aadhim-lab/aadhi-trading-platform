@@ -169,6 +169,8 @@ calibration; a risk officer approves it.
 An order was approved although the permission (mandate) it rests on had expired or been revoked. An
 order that only reduces a position may still go after the end date, and is not counted
 ([ADR 0055](../adr/0055-an-ended-permission-still-lets-a-bot-sell.md)); after a withdrawal none may. The
+alert relies on what risk recorded, so it cannot show a mistake in that rule itself; the tests of
+`only_reduces` guard it. The
 risk engine checks this for every order, so this is a defect. Halt the affected workspace and keep
 the risk log.
 
