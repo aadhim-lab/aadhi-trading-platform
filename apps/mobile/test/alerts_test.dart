@@ -197,6 +197,12 @@ void main() {
     expect(find.text(Strings.alertOver), findsOneWidget);
     await tap(tester, find.text(Strings.alertsOpen));
     expect(find.text(Strings.noOpenAccountNotices), findsOneWidget);
+    // A bot that stopped by itself waits for a person, at the bots and not at the limits.
+    server.accountNotices = [notice('BOT_STOPPED', seen: '2026-12-23T10:45:00Z')];
+    await tap(tester, find.text(Strings.alertsAll));
+    await tap(tester, find.text(Strings.seeBots));
+    expect(find.text(Strings.botsIntro), findsOneWidget);
+    await tap(tester, find.byType(BackButton));
     await tap(tester, find.byType(BackButton));
     expect(find.byTooltip(Strings.alerts), findsOneWidget);
   });

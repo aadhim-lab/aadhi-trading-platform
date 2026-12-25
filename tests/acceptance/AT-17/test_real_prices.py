@@ -1,4 +1,4 @@
-"""AT-17.18: a guided start that runs by itself on a real exchange's prices.
+"""AT-17.19: a guided start that runs by itself on a real exchange's prices.
 
 One person has the exchange's prices for their own use. The whole platform and the real
 CoinDCX adapter take part; only the exchange itself is stood in (``_exchange``).
@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from aadhi_sdk.ids import new_id
 
-pytestmark = [pytest.mark.at("AT-17"), pytest.mark.scenario("AT-17.18")]
+pytestmark = [pytest.mark.at("AT-17"), pytest.mark.scenario("AT-17.19")]
 _guided = importlib.import_module("tests.acceptance.AT-17.test_guided_start")
 _autopilot = importlib.import_module("tests.acceptance.AT-17.test_autopilot")
 LINE = "Contains figures derived from CoinDCX prices. Not for sharing."

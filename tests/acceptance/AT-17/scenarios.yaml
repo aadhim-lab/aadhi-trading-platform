@@ -77,6 +77,10 @@ scenarios:
     evidence: automated
     due: beta
   - id: AT-17.18
+<<<<<<< HEAD
     proves: "For the one person allowed a real exchange's prices a guided start tests, checks daily and trades simulated money on them, a jump of the real price pauses buying, an exchange that does not answer stops it, and nobody else sees those prices"
+=======
+    proves: "On the phone one confirmation sets the autopilot up; what the app then says it does, waits for and changed is what the services hold, and turning it off there ends all buying"
+>>>>>>> origin/main
     evidence: automated
     due: beta

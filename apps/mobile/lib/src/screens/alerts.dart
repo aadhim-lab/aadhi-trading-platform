@@ -84,10 +84,11 @@ class _AlertsActionState extends State<AlertsAction> {
 /// What needs a person's attention: halts, orders with an unknown outcome and refusals. After
 /// them, accounts that reached a loss limit, and the prices the person asked to watch.
 class AlertsSection extends StatefulWidget {
-  const AlertsSection({super.key, required this.session, required this.onOpenRisk});
+  const AlertsSection({super.key, required this.session, required this.onOpenRisk, required this.onOpenBots});
 
   final SessionController session;
   final VoidCallback onOpenRisk;
+  final VoidCallback onOpenBots;
 
   @override
   State<AlertsSection> createState() => _AlertsSectionState();
@@ -287,7 +288,9 @@ class _AlertsSectionState extends State<AlertsSection> {
           Wrap(
             spacing: 8,
             children: [
-              TextButton(onPressed: widget.onOpenRisk, child: const Text(Strings.seeRisk)),
+              notice.kind == 'BOT_STOPPED'
+                  ? TextButton(onPressed: widget.onOpenBots, child: const Text(Strings.seeBots))
+                  : TextButton(onPressed: widget.onOpenRisk, child: const Text(Strings.seeRisk)),
               if (open && notice.acknowledgedAt == null) _markSeen(() => _acknowledgeAccount(notice.noticeId)),
             ],
           ),

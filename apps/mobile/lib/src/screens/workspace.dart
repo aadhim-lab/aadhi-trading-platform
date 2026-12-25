@@ -107,7 +107,10 @@ class _WorkspaceState extends State<Workspace> {
 
   void _openRisk() => _open(Strings.risk, RiskSection(session: widget.session));
 
-  Future<void> _openAlerts() => _open(Strings.alerts, AlertsSection(session: widget.session, onOpenRisk: _openRisk));
+  void _openBots() => _open(Strings.bots, BotsSection(session: widget.session));
+
+  Future<void> _openAlerts() =>
+      _open(Strings.alerts, AlertsSection(session: widget.session, onOpenRisk: _openRisk, onOpenBots: _openBots));
 
   Future<void> _tradeInstrument(api.Instrument instrument) async {
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -166,7 +169,7 @@ class _WorkspaceState extends State<Workspace> {
               ),
               onRisk: _openRisk,
               onStrategies: () => _open(Strings.strategies, StrategiesSection(session: session)),
-              onBots: () => _open(Strings.bots, BotsSection(session: session)),
+              onBots: _openBots,
               onOpportunities: () => _open(Strings.opportunities, OpportunitiesSection(session: session)),
               onCosts: () => _open(Strings.costs, CostsSection(session: session)),
               onAssistant: () => _open(Strings.assistant, AssistantSection(session: session)),

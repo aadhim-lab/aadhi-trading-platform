@@ -201,6 +201,8 @@ class Backend {
 
   Future<api.AccountPage> accounts({String? cursor}) => _signedIn(() => _control.listAccounts(cursor: cursor));
 
+  Future<api.Account> account(String id) => _signedIn(() => _control.getAccount(id));
+
   /// Every account the caller may see, across pages.
   Future<List<api.Account>> allAccounts() async {
     final all = <api.Account>[];
@@ -672,6 +674,16 @@ class Backend {
   }) => _signedIn(() => _research.planGuidedStart(key, api.GuidedStartRequest(amount: amount, maxLossPct: maxLossPct)));
 
   Future<api.GuidedStartPlan> guidedStartPlan(String id) => _signedIn(() => _research.getGuidedStartPlan(id));
+
+  /// Lets the plan name, day by day, which of its approved strategies may buy. It makes no bot.
+  Future<api.GuidedStartPlan> turnOnAutopilot(String planId, {required bool allowPractice, required String key}) =>
+      _signedIn(
+        () => _research.turnOnGuidedAutopilot(planId, key, api.GuidedAutopilotRequest(allowPractice: allowPractice)),
+      );
+
+  /// For good: no bot of the plan buys any more.
+  Future<api.GuidedStartPlan> turnOffAutopilot(String planId, {required String key}) =>
+      _signedIn(() => _research.turnOffGuidedAutopilot(planId, key));
 
   Future<List<api.CostModel>> costModels() async => (await _signedIn(_research.listCostModels)).items;
 
