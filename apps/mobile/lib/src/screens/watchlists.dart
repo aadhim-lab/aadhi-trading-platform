@@ -149,11 +149,7 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
       final some = await Future.wait(ids.skip(at).take(10).map(backend.knownInstrument));
       instruments.addAll({for (final i in some) i.instrumentId: i});
     }
-    final quotes = <String, api.Quote>{};
-    for (var at = 0; at < ids.length; at += 100) {
-      final some = (await backend.quotes(ids.skip(at).take(100).toList())).items;
-      quotes.addAll({for (final q in some) q.instrumentId: q});
-    }
+    final quotes = {for (final q in await backend.quotes(ids)) q.instrumentId: q};
     return (list: list, instruments: instruments, quotes: quotes);
   }
 
