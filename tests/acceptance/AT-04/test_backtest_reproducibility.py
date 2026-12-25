@@ -221,7 +221,7 @@ def test_the_cost_model_is_recorded_with_the_result_and_reproduces_its_costs() -
 
 
 @pytest.mark.scenario("AT-04.05")
-@pytest.mark.req("V3-13.05", "V3-01.03")
+@pytest.mark.req("V3-13.05", "V3-01.03", "V3-06.07")
 def test_a_strategy_version_is_an_immutable_hashed_artifact() -> None:
     """A draft is created, frozen as version 1 with the hash of its specification, changed
     into version 2; version 1 stays exactly as it was, cannot be edited through the API,

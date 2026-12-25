@@ -220,7 +220,7 @@ async def test_an_export_is_readable_verifiable_and_only_for_those_who_may_see_i
 
 
 @pytest.mark.scenario("AT-19.12")
-@pytest.mark.req("V3-13.19", "V3-27.01")
+@pytest.mark.req("V3-13.19", "V3-27.01", "V3-06.18")
 async def test_a_candidate_can_be_followed_through_the_validator_to_its_order_or_refusal(
     platform: Any, organisation: Any
 ) -> None:

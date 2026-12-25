@@ -80,6 +80,7 @@ async def test_an_automated_order_outside_its_mandate_is_refused(
     assert "mandate_not_expired" in checks and "EXPIRED" in reasons
 
 
+@pytest.mark.req("V3-06.07")
 async def test_a_bot_needs_a_registered_and_approved_strategy_version(
     platform: Platform, organisation: Workspace
 ) -> None:

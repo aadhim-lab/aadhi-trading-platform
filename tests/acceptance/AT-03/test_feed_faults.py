@@ -53,6 +53,7 @@ def moment(text: str) -> datetime:
 
 
 @pytest.mark.scenario("AT-03.01")
+@pytest.mark.req("V3-07.07")
 async def test_a_gap_is_reported_with_its_limits_and_not_filled(tape: Tape) -> None:
     """Two minutes without data: the quality record names the last quote before and the
     first after, and no quote is published for the time in between."""

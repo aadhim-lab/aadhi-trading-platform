@@ -178,7 +178,7 @@ async def test_using_the_whole_platform_opens_no_connection_outside_it(
     assert reached <= own, f"connections outside the platform: {reached - own}"
 
 
-@pytest.mark.req("V3-05.08")
+@pytest.mark.req("V3-05.08", "V3-07.04")
 @pytest.mark.scenario("AT-08.03")
 def test_the_code_that_talks_to_the_outside_can_only_read() -> None:
     """Every address outside the platform that appears in the services and adapters is on a

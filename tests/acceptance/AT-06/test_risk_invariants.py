@@ -93,7 +93,7 @@ def session(database: testing.TestDatabase, request: pytest.FixtureRequest) -> I
 
 
 @pytest.mark.scenario("AT-06.01")
-@pytest.mark.req("V3-11.11")
+@pytest.mark.req("V3-11.11", "V3-06.10")
 async def test_concurrent_reservations_never_overspend(database: testing.TestDatabase) -> None:
     """Sixty orders of 5,000 arrive at once against a position limit of 100,000: exactly
     twenty are approved, and what is reserved never passes the limit."""
@@ -128,7 +128,7 @@ async def test_concurrent_reservations_never_overspend(database: testing.TestDat
 
 
 @pytest.mark.scenario("AT-06.02")
-@pytest.mark.req("V3-11.04")
+@pytest.mark.req("V3-11.04", "V3-06.10")
 @pytest.mark.parametrize(
     "session",
     [{"max_order_notional": "10000", "max_position_notional": "15000", "max_gross_exposure": "20000"}],
@@ -185,7 +185,7 @@ def test_a_price_off_the_tick_or_a_quantity_off_the_lot_is_denied(session: Sessi
 
 
 @pytest.mark.scenario("AT-06.05")
-@pytest.mark.req("V3-11.07")
+@pytest.mark.req("V3-11.07", "V3-06.10")
 @pytest.mark.parametrize("session", [{"max_daily_loss": "10000", "max_drawdown_pct": "5"}], indirect=True)  # fmt: skip
 def test_loss_limits_deny_new_exposure_once_reached(session: Session) -> None:
     """A day's loss of 10,000 or a 5% fall from the peak stops new exposure. Reducing a
@@ -207,7 +207,7 @@ def test_loss_limits_deny_new_exposure_once_reached(session: Session) -> None:
 
 
 @pytest.mark.scenario("AT-06.06")
-@pytest.mark.req("V3-11.03", "V3-11.10", "V3-13.11")
+@pytest.mark.req("V3-11.03", "V3-11.10", "V3-13.11", "V3-06.10")
 def test_the_kill_switch_denies_new_exposure_at_once_and_still_allows_cancels(session: Session) -> None:  # fmt: skip
     """After a halt nothing new is approved, an approval from before it is refused at the
     recheck, and a resting order can still be cancelled."""
