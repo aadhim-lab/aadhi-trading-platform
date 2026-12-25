@@ -34,4 +34,6 @@ sudo platform/server/operator.sh permits allow --legal-rule EQUITY:GENERATED \
 A name that is not on record is refused, so a typing mistake cannot look like a suspension. A
 new connector needs `--new`. Allowing one opens nothing that the eligibility table refuses.
 
+The alert `PermitEnding` warns 14 days before an end date.
+
 A bot whose order is refused for this reason stops, and a person starts it again.

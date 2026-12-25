@@ -96,3 +96,9 @@ FROM oms.bots b
 JOIN risk.mandates m ON m.tenant_id = b.tenant_id AND m.mandate_id = b.mandate_id
 WHERE b.state IN ('STARTING', 'RUNNING')
   AND (m.revoked_at IS NOT NULL OR m.expires_at < now() + interval '3 days');
+-- Connectors and legal rules (ADR 0049) that ended or end within fourteen days, by their newest
+-- record. One that somebody suspended is a decision, not a surprise, and is left out.
+SELECT 'aadhi_permits_ending ' || count(*)
+FROM (SELECT DISTINCT ON (kind, subject) suspended, valid_until
+      FROM risk.permits ORDER BY kind, subject, version DESC) p
+WHERE NOT p.suspended AND p.valid_until < now() + interval '14 days';
