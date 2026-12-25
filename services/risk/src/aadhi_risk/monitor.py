@@ -14,6 +14,8 @@ module looks without waiting for an order:
 - The answer names the orders in flight that would add exposure, so that the order manager
   cancels them. An order that only reduces a position is never named: getting out stays
   possible. Nothing is halted: a halt refuses every new order, and that is a person's call.
+- Orders in flight at a connector, or under a legal rule, that was suspended or has ended are
+  named in the same way (ADR 0049), and so are those of an account whose books do not reconcile.
 
 The order manager asks on every pass of its worker, and risk asks itself on a timer, so a
 limit reached through prices alone is noticed too. When the account's value cannot be known
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final
@@ -34,8 +37,9 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.service import trace_id
 from fastapi import APIRouter, FastAPI
 
-from aadhi_risk import engine, reconcile
+from aadhi_risk import engine, permits, reconcile
 from aadhi_risk.context import RISK_DAY_ZONE, Risk, RiskDep, queue_event
+from aadhi_risk.engine import adds_exposure
 from aadhi_risk.limits import effective
 from aadhi_risk.policies import latest_policy
 from aadhi_risk.ports import AccountValue, Unavailable
@@ -50,14 +54,6 @@ DAILY: Final = "MAX_DAILY_LOSS"
 DRAWDOWN: Final = "MAX_DRAWDOWN_PCT"
 _ZERO = Decimal(0)
 _IN_FLIGHT = ("HELD", "WORKING")
-
-
-def adds_exposure(side: str, quantity: Decimal, held: Decimal) -> bool:
-    """Whether an order for ``quantity`` on ``side``, filled in full, leaves the position
-    larger than it is. A sale of what is held, or a purchase of what is short, only reduces
-    it. This is the rule a decision uses for one order: larger after than before."""
-    after = held + (quantity if side == "BUY" else -quantity)
-    return abs(after) > abs(held)
 
 
 def _breach_model(row: dict[str, Any]) -> models.LimitBreach:
@@ -106,7 +102,10 @@ async def _accounts(conn: Any) -> list[str]:
     return [r["account_id"] for r in rows]
 
 
-async def _in_flight_adding(conn: Any, account_id: str) -> list[str]:
+async def _in_flight_adding(
+    conn: Any, account_id: str, barred: Callable[[dict[str, Any]], bool] = lambda _: True
+) -> list[str]:
+    """The orders in flight that would add exposure, of those ``barred`` holds for."""
     held = {
         r["instrument_id"]: r["quantity"]
         for r in await (
@@ -117,7 +116,8 @@ async def _in_flight_adding(conn: Any, account_id: str) -> list[str]:
     }
     rows = await (
         await conn.execute(
-            "SELECT intent_id, instrument_id, side, remaining_quantity FROM reservations "
+            "SELECT intent_id, instrument_id, side, remaining_quantity, venue, legal_subject "
+            "FROM reservations "
             "WHERE account_id = %s AND status = ANY(%s) ORDER BY created_at, reservation_id",
             [account_id, list(_IN_FLIGHT)],
         )
@@ -125,7 +125,8 @@ async def _in_flight_adding(conn: Any, account_id: str) -> list[str]:
     return [
         r["intent_id"]
         for r in rows
-        if adds_exposure(r["side"], r["remaining_quantity"], held.get(r["instrument_id"], _ZERO))
+        if barred(r)
+        and adds_exposure(r["side"], r["remaining_quantity"], held.get(r["instrument_id"], _ZERO))
     ]
 
 
@@ -233,6 +234,13 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
     async with risk.db.tenant(tenant) as conn:
         accounts = await _accounts(conn)
         unreconciled = await reconcile.open_accounts(conn)
+        on_record = await permits.current(conn)
+    now = risk.clock()
+    all_in_force = all(p.state(now) == "IN_FORCE" for p in on_record)
+
+    def out_of_force(row: dict[str, Any]) -> bool:
+        return not engine.permitted(on_record, row["venue"], row["legal_subject"], now)
+
     found: list[models.ReachedAccount] = []
     for account_id in accounts:
         value: AccountValue | None = None
@@ -247,6 +255,12 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
             async with risk.db.tenant(tenant) as conn:
                 adding = await _in_flight_adding(conn, account_id)
             at_limit = models.ReachedAccount(account_id=account_id, limits=[], intent_ids=adding)
+        if at_limit is None and not all_in_force:
+            # A connector or a legal rule ended: only the orders that depend on it are named.
+            async with risk.db.tenant(tenant) as conn:
+                adding = await _in_flight_adding(conn, account_id, out_of_force)
+            if adding:
+                at_limit = models.ReachedAccount(account_id=account_id, limits=[], intent_ids=adding)  # fmt: skip
         if at_limit is not None:
             found.append(at_limit)
     return found

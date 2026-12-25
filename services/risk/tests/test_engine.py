@@ -39,9 +39,13 @@ LIMITS = Limits(
 INSTRUMENT_FACTS = engine.InstrumentFacts(
     instrument_id=INSTRUMENT, active=True, quote_currency="INR", tick_size=D("0.05"),
     lot_size=D("1"), min_quantity=D("1"), min_notional=None, multiplier=D("1"),
-    asset_class=models.AssetClass.EQUITY, prices=models.PriceKind.GENERATED,
+    asset_class=models.AssetClass.EQUITY, prices=models.PriceKind.GENERATED, venue="SIM",
 )  # fmt: skip
 QUOTE = engine.QuoteFacts(bid=D("99.95"), ask=D("100.05"), last=D("100"), as_of=NOW, stale=False)
+PERMITS = tuple(
+    engine.PermitFacts(kind, subject, False, None)
+    for kind, subject in (("CONNECTOR", "SIM"), ("CONNECTOR", "PAPER"), ("LEGAL_RULE", "EQUITY:GENERATED"))
+)  # fmt: skip
 ACCOUNT_FACTS = engine.AccountFacts(
     currency="INR", equity=D("1000000"), day_start_equity=D("1000000"), peak_equity=D("1000000")
 )
@@ -55,7 +59,7 @@ def intent(**fields: Any) -> models.OrderIntent:
 def inputs(order: models.OrderIntent | None = None, **changes: Any) -> engine.Inputs:
     base = engine.Inputs(
         intent=order or intent(), now=NOW, limits=LIMITS, instrument=INSTRUMENT_FACTS,
-        quote=QUOTE, account=ACCOUNT_FACTS,
+        quote=QUOTE, account=ACCOUNT_FACTS, permits=PERMITS,
     )  # fmt: skip
     return replace(base, **changes)
 
@@ -562,10 +566,45 @@ def test_a_market_that_is_not_eligible_is_refused_whatever_else_is_right() -> No
     kinds, prices = models.AssetClass, models.PriceKind
     for asset_class, price in [(k, p) for k in kinds for p in prices]:
         facts = replace(INSTRUMENT_FACTS, asset_class=asset_class, prices=price)
-        verdict = engine.evaluate(inputs(instrument=facts))
+        # Even with its legal rule in force on the register, the table has the last word.
+        legal = engine.PermitFacts("LEGAL_RULE", engine.legal_subject(asset_class, price), False, None)  # fmt: skip
+        verdict = engine.evaluate(inputs(instrument=facts, permits=(*PERMITS, legal)))
         rule = eligibility.rule(asset_class, models.ExecutionMode.PAPER, price)
         assert verdict.approved is rule.allowed
         if not rule.allowed:
             assert failed(verdict) == {"market_eligible"}
             assert verdict.reason_codes == (models.ReasonCode.INELIGIBLE,)
             assert verdict.reserve is None
+
+
+@pytest.mark.req("V3-02.01", "V3-23.11")
+@pytest.mark.at("AT-15")
+@given(
+    held=st.integers(min_value=-500, max_value=500),
+    quantity=st.integers(min_value=1, max_value=900),
+    side=st.sampled_from(["BUY", "SELL"]),
+    subject=st.sampled_from([p.subject for p in PERMITS]),
+    how=st.sampled_from(["suspended", "ended", "not on record"]),
+)
+def test_what_is_not_in_force_refuses_new_exposure_and_never_the_way_out(
+    held: int, quantity: int, side: str, subject: str, how: str
+) -> None:
+    changed = []
+    for permit in PERMITS:
+        if permit.subject != subject:
+            changed.append(permit)
+        elif how == "suspended":
+            changed.append(replace(permit, suspended=True, valid_until=NOW + timedelta(days=1)))
+        elif how == "ended":  # the end itself is already too late
+            changed.append(replace(permit, valid_until=NOW))
+    verdict = engine.evaluate(
+        inputs(intent(side=side, quantity=str(quantity)), permits=changed,
+               exposures={INSTRUMENT: engine.Exposure(position=D(held) * 100)})
+    )  # fmt: skip
+    refused = failed(verdict) & {"connector_in_force", "legal_rule_in_force"}
+    after = held + (quantity if side == "BUY" else -quantity)
+    if abs(after) > abs(held):
+        assert refused == {"legal_rule_in_force" if ":" in subject else "connector_in_force"}
+        assert models.ReasonCode.INELIGIBLE in verdict.reason_codes
+    elif abs(after) < abs(held):
+        assert not refused
