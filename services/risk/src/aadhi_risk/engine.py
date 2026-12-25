@@ -556,7 +556,7 @@ def evaluate(inputs: Inputs) -> Verdict:
     if quote is not None:
         _liquidity(run, intent, quote, limits, adds_exposure)
     if inputs.days is None:
-        run.add("max_volatility_ratio", not adds_exposure, R.STALE_DATA,
+        run.add("max_volatility_ratio", not adds_exposure, R.INCOMPLETE_EVIDENCE,
                 limit=limits.max_volatility_ratio, observed="not answered")  # fmt: skip
     else:
         moving = movement_ratio(inputs.days, mark)

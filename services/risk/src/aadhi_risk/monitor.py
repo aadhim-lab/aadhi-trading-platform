@@ -45,7 +45,7 @@ from aadhi_risk.context import RISK_DAY_ZONE, Risk, RiskDep, queue_event
 from aadhi_risk.engine import adds_exposure
 from aadhi_risk.limits import effective
 from aadhi_risk.policies import latest_policy
-from aadhi_risk.ports import AccountValue, Unavailable
+from aadhi_risk.ports import AccountValue, MarketView, Unavailable
 from aadhi_risk.reservations import OrderManager, account_marks, lock_account, losing_streak
 from aadhi_risk.triggers import PAUSE, movement_ratio
 
@@ -59,6 +59,9 @@ DRAWDOWN: Final = "MAX_DRAWDOWN_PCT"
 STREAK: Final = "MAX_LOSING_STREAK"
 _ZERO = Decimal(0)
 _IN_FLIGHT = ("HELD", "WORKING")
+_QUOTES_AT_ONCE: Final = 100
+"""The most instruments the data service gives quotes for in one answer."""
+_ASKED_AT_ONCE: Final = 8
 
 
 def _breach_model(row: dict[str, Any]) -> models.LimitBreach:
@@ -287,21 +290,47 @@ async def _jumping(risk: Risk, tenant: str) -> dict[str, Decimal]:
                 [list(_IN_FLIGHT)],
             )
         ).fetchall()
-    ids = sorted(r["instrument_id"] for r in rows)
-    found: dict[str, Decimal] = {}
+    return await movements(risk.market, tenant, [r["instrument_id"] for r in rows], risk.clock())
+
+
+async def movements(
+    market: MarketView, tenant: str, instrument_ids: list[str], now: datetime
+) -> dict[str, Decimal]:
+    """The movement of each instrument for which it is known. One that cannot be priced
+    leaves out itself and no other."""
+    ids = sorted(instrument_ids)
+    quotes: dict[str, models.Quote] = {}
+    for start in range(0, len(ids), _QUOTES_AT_ONCE):
+        quotes |= await _quotes(market, tenant, ids[start : start + _QUOTES_AT_ONCE])
+    few = asyncio.Semaphore(_ASKED_AT_ONCE)
+
+    async def ratio(quote: models.Quote) -> Decimal | None:
+        mark = (quote.bid + quote.ask) / 2 if quote.bid and quote.ask else quote.last
+        if quote.stale or quote.disputed or mark is None:
+            return None
+        try:
+            async with few:
+                days = await market.days(tenant, quote.instrument_id, now)
+        except Unavailable:
+            # Only this instrument is left out. Others may have a source that answers.
+            log.warning("daily prices unavailable for the volatility check")
+            return None
+        return movement_ratio(days, mark)
+
+    known = [quotes[i] for i in ids if i in quotes]
+    ratios = await asyncio.gather(*(ratio(quote) for quote in known))
+    return {q.instrument_id: r for q, r in zip(known, ratios, strict=True) if r is not None}
+
+
+async def _quotes(market: MarketView, tenant: str, ids: list[str]) -> dict[str, models.Quote]:
+    """The quotes there are. The data service answers for all of ``ids`` or for none, so when
+    one of them is not the workspace's to see any more, each is asked for by itself."""
+    found: dict[str, models.Quote] = {}
     try:
-        quotes = await risk.market.quotes(tenant, ids)
-        for instrument_id in ids:
-            quote = quotes.get(instrument_id)
-            if quote is None or quote.stale or quote.disputed:
-                continue
-            mark = (quote.bid + quote.ask) / 2 if quote.bid and quote.ask else quote.last
-            if mark is None:
-                continue
-            days = await risk.market.days(tenant, instrument_id, risk.clock())
-            ratio = movement_ratio(days, mark)
-            if ratio is not None:
-                found[instrument_id] = ratio
+        found |= await market.quotes(tenant, ids)
+        if not found and len(ids) > 1:
+            for instrument_id in ids:
+                found |= await market.quotes(tenant, [instrument_id])
     except Unavailable:
         log.warning("prices unavailable for the volatility check")
     return found

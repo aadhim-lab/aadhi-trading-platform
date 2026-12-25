@@ -9,8 +9,10 @@ from typing import Any
 
 import httpx
 import pytest
+from aadhi_contracts import models
 from aadhi_risk import engine, monitor
 from aadhi_risk.ports import HttpMarketView, Unavailable
+from aadhi_risk.testing import FakeMarket
 from aadhi_risk.triggers import PAUSE, Day, Streak, movement_ratio, streak_of
 from aadhi_sdk.ids import new_id
 from hypothesis import given
@@ -100,6 +102,8 @@ def test_the_engine_refuses_new_exposure_and_never_the_way_out() -> None:
         assert refused(engine.evaluate(inputs(**facts))) == {check}
         out = inputs(intent(side="SELL"), exposures=held, held=D("50"), **facts)
         assert engine.evaluate(out).approved, check
+    unanswered = engine.evaluate(inputs(days=None))
+    assert [r.value for r in unanswered.reason_codes] == ["INCOMPLETE_EVIDENCE"]
     assert engine.evaluate(inputs(streak=Streak(3, NOW - PAUSE))).approved
     assert engine.evaluate(inputs(streak=Streak(2, NOW))).approved
 
@@ -174,6 +178,32 @@ def test_a_jump_refuses_new_exposure_and_takes_resting_buys_out(world: World) ->
     assert told(world) == []
     world.h.market.set_price(world.instrument, "98.95", "99.05")
     assert reached(world) == [] and world.reserve(limit_price="99.00")["outcome"] == "APPROVED"
+
+
+async def test_one_instrument_that_cannot_be_priced_leaves_out_no_other(world: World) -> None:
+    """More instruments than one answer holds, one whose daily prices do not come and one the
+    workspace may not see any more: every other jump is still found."""
+
+    class Strict(FakeMarket):
+        async def quotes(self, tenant_id: str, ids: Any) -> dict[str, models.Quote]:
+            if len(ids) > 100:
+                raise Unavailable("422")
+            return {} if hidden in ids else await super().quotes(tenant_id, ids)
+
+        async def days(self, tenant_id: str, instrument_id: str, now: datetime) -> list[Day]:
+            if instrument_id == silent:
+                raise Unavailable("503")
+            return await super().days(tenant_id, instrument_id, now)
+
+    market = Strict(world.h.clock)
+    ids = [market.add(f"T{n}", bid="109.95", ask="110.05") for n in range(230)]
+    hidden, silent = sorted(ids)[3], sorted(ids)[150]
+    market.history = {i: calm() for i in ids}
+    found = await monitor.movements(market, "ten_1", ids, NOW)
+    assert set(found) == set(ids) - {hidden, silent}
+    assert set(found.values()) == {D("5.0000")}
+    market.down = True
+    assert await monitor.movements(market, "ten_1", ids, NOW) == {}
 
 
 async def test_the_days_are_asked_for_once_in_a_while_and_an_error_is_no_answer() -> None:
