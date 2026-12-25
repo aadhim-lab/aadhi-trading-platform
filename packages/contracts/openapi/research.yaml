@@ -836,6 +836,7 @@ components:
         assessment: { allOf: [{ $ref: '#/components/schemas/BacktestAssessment' }], nullable: true }
         folds: { type: array, items: { $ref: '#/components/schemas/BacktestFold' } }
         equity_curve_url: { type: string, nullable: true }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
         failure_reason: { type: string, nullable: true }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
@@ -1485,6 +1486,7 @@ components:
         created_by: { $ref: '#/components/schemas/Id' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
         autopilot: { allOf: [{ $ref: '#/components/schemas/GuidedAutopilot' }], nullable: true, description: Null until the person lets the plan run by itself. }
         simulated: { type: boolean }
     GuidedAutopilotRequest:

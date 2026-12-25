@@ -14,6 +14,7 @@ from typing import Any, Protocol
 
 import httpx
 from aadhi_contracts import models
+from aadhi_contracts.base import ContractModel
 from aadhi_sdk.db import Connection, Database
 from aadhi_sdk.errors import ApiError
 
@@ -32,7 +33,7 @@ _NAME = "The market data service"
 class InstrumentFinder(Protocol):
     async def find(self, token: str, venue: str, symbol: str) -> models.Instrument | None:
         """The instrument with exactly this symbol on this venue, or None when the caller
-        cannot see one."""
+        cannot see one or nothing serves its daily prices."""
         ...
 
 
@@ -47,14 +48,29 @@ class HttpInstrumentFinder:
         self._transport = transport
 
     async def find(self, token: str, venue: str, symbol: str) -> models.Instrument | None:
+        page = await self._get(
+            models.InstrumentPage, token, "/v1/markets/instruments",
+            {"venue": venue, "q": symbol, "limit": 100},
+        )  # fmt: skip
+        for instrument in page.items:
+            if instrument.venue == venue and instrument.symbol == symbol:
+                known = await self._get(models.ConnectorList, token, "/v1/markets/connectors")
+                priced = any(
+                    c.venue == venue and models.CandleInterval.field_1d in c.candle_intervals
+                    for c in known.items
+                )
+                return instrument if priced else None
+        return None
+
+    async def _get[T: ContractModel](
+        self, model: type[T], token: str, path: str, params: dict[str, Any] | None = None
+    ) -> T:
         try:
             async with httpx.AsyncClient(
                 base_url=self._base_url, transport=self._transport, timeout=10.0
             ) as client:
                 response = await client.get(
-                    "/v1/markets/instruments",
-                    params={"venue": venue, "q": symbol, "limit": 100},
-                    headers={"Authorization": f"Bearer {token}"},
+                    path, params=params, headers={"Authorization": f"Bearer {token}"}
                 )
         except httpx.HTTPError:
             raise ApiError.dependency_unavailable(_NAME) from None
@@ -63,13 +79,9 @@ class HttpInstrumentFinder:
         if response.status_code != 200:
             raise ApiError.dependency_unavailable(_NAME)
         try:
-            page = models.InstrumentPage.model_validate(response.json())
+            return model.model_validate(response.json())
         except ValueError:
             raise ApiError.dependency_unavailable(_NAME) from None
-        for instrument in page.items:
-            if instrument.venue == venue and instrument.symbol == symbol:
-                return instrument
-        return None
 
 
 class GuidedStore(Protocol):

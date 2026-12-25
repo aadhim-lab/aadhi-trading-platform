@@ -19,6 +19,7 @@ from decimal import Decimal
 from typing import Final
 
 from aadhi_contracts import models
+from aadhi_sdk import sharing
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
@@ -210,8 +211,10 @@ class BacktestService:
             raise ApiError.validation("The whole period lies inside the locked held-out data of this strategy.")  # fmt: skip
 
         currency = body.initial_capital.currency
+        restricted: list[str | None] = []
         for instrument_id in body.instrument_ids:
             instrument = await self._market.instrument(token, instrument_id)
+            restricted.append(sharing.restricted_source(instrument.data_source.value, instrument.venue))  # fmt: skip
             if instrument.quote_currency != currency:
                 raise ApiError.validation(f"{instrument.symbol} is priced in {instrument.quote_currency}, not {currency}.")  # fmt: skip
             if not cost.accepts(instrument.asset_class, currency):
@@ -236,6 +239,7 @@ class BacktestService:
             effective_to=effective_to,
             cost_model=cost.to_contract(),
             folds=[],
+            sharing_notice=sharing.notice(restricted),
             created_at=now,
             simulated=True,
         )

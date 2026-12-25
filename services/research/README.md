@@ -313,8 +313,10 @@ order; bots keep to the bot-rules route. What a backtest showed is not a promise
 ## Guided start
 
 `POST /v1/guided-start/plans` takes an amount and the loss a person accepts, and optionally
-one market (`guided/`, rules `guided-start@1`,
-[ADR 0047](../../docs/adr/0047-guided-start-by-fixed-rules.md)). It answers at once with the
+one market (`guided/`, rules `guided-start@2`,
+[ADR 0047](../../docs/adr/0047-guided-start-by-fixed-rules.md), and
+[ADR 0053](../../docs/adr/0053-a-guided-start-on-a-real-exchanges-prices.md) for the few who have
+a real exchange's prices). It answers at once with the
 limits and the candidates, and tests them afterwards; `GET /v1/guided-start/plans/{id}`
 shows the state and, once every test has run, the outcome.
 

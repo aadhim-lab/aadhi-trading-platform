@@ -76,3 +76,7 @@ scenarios:
     proves: "With nobody signed in a guided start tests its strategies again every day, lets only one that passes buy, stops buying when none passes or the checks stop, and never goes past the person's approval, mandate or halt"
     evidence: automated
     due: beta
+  - id: AT-17.18
+    proves: "For the one person allowed a real exchange's prices a guided start tests, checks daily and trades simulated money on them, a jump of the real price pauses buying, an exchange that does not answer stops it, and nobody else sees those prices"
+    evidence: automated
+    due: beta
