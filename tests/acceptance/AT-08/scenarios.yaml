@@ -44,3 +44,8 @@ scenarios:
     proves: "Every kind of market in the catalogue is listed, with what is simulated and why the rest is refused; none is offered as live"
     evidence: automated
     due: beta
+  - id: AT-08.10
+    proves: "Binary options and strategies that manipulate a market can be neither drafted nor saved, and risk refuses the orders they need: trading with oneself, layers of resting orders, and orders placed only to be cancelled"
+    evidence: automated
+    due: beta
+    closes: [V3-02.14]
