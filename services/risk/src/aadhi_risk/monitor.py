@@ -102,11 +102,8 @@ async def _accounts(conn: Any) -> list[str]:
     return [r["account_id"] for r in rows]
 
 
-async def _in_flight_adding(
-    conn: Any, account_id: str, barred: Callable[[dict[str, Any]], bool] = lambda _: True
-) -> list[str]:
-    """The orders in flight that would add exposure, of those ``barred`` holds for."""
-    held = {
+async def _held(conn: Any, account_id: str) -> dict[str, Decimal]:
+    return {
         r["instrument_id"]: r["quantity"]
         for r in await (
             await conn.execute(
@@ -114,10 +111,45 @@ async def _in_flight_adding(
             )
         ).fetchall()
     }
+
+
+async def _in_flight_barred(
+    conn: Any, account_id: str, barred: Callable[[dict[str, Any]], bool]
+) -> list[str]:
+    """The orders in flight that ``barred`` holds for and that are not part of the way out.
+    The oldest orders against a position keep their place, up to the size of the position. An
+    order with an unknown outcome cannot be cancelled, so it takes its share first."""
+    held = await _held(conn, account_id)
     rows = await (
         await conn.execute(
-            "SELECT intent_id, instrument_id, side, remaining_quantity, venue, legal_subject "
-            "FROM reservations "
+            "SELECT intent_id, instrument_id, side, remaining_quantity, venue, legal_subject, status "
+            "FROM reservations WHERE account_id = %s AND status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN') "
+            "ORDER BY status <> 'LOCKED_UNKNOWN', created_at, reservation_id",
+            [account_id],
+        )
+    ).fetchall()
+    closing: dict[tuple[str, str], Decimal] = {}
+    named = []
+    for row in rows:
+        key = (row["instrument_id"], row["side"])
+        taken, quantity = closing.get(key, _ZERO), row["remaining_quantity"]
+        unknown = row["status"] == "LOCKED_UNKNOWN"
+        if (
+            unknown
+            or not barred(row)
+            or engine.only_reduces(row["side"], quantity, held.get(key[0], _ZERO), taken)
+        ):
+            closing[key] = taken + quantity
+        else:
+            named.append(row["intent_id"])
+    return named
+
+
+async def _in_flight_adding(conn: Any, account_id: str) -> list[str]:
+    held = await _held(conn, account_id)
+    rows = await (
+        await conn.execute(
+            "SELECT intent_id, instrument_id, side, remaining_quantity FROM reservations "
             "WHERE account_id = %s AND status = ANY(%s) ORDER BY created_at, reservation_id",
             [account_id, list(_IN_FLIGHT)],
         )
@@ -125,8 +157,7 @@ async def _in_flight_adding(
     return [
         r["intent_id"]
         for r in rows
-        if barred(r)
-        and adds_exposure(r["side"], r["remaining_quantity"], held.get(r["instrument_id"], _ZERO))
+        if adds_exposure(r["side"], r["remaining_quantity"], held.get(r["instrument_id"], _ZERO))
     ]
 
 
@@ -255,12 +286,14 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
             async with risk.db.tenant(tenant) as conn:
                 adding = await _in_flight_adding(conn, account_id)
             at_limit = models.ReachedAccount(account_id=account_id, limits=[], intent_ids=adding)
-        if at_limit is None and not all_in_force:
-            # A connector or a legal rule ended: only the orders that depend on it are named.
+        if not all_in_force:
+            # A connector or a legal rule ended: the orders that depend on it are named too.
             async with risk.db.tenant(tenant) as conn:
-                adding = await _in_flight_adding(conn, account_id, out_of_force)
-            if adding:
-                at_limit = models.ReachedAccount(account_id=account_id, limits=[], intent_ids=adding)  # fmt: skip
+                ended = await _in_flight_barred(conn, account_id, out_of_force)
+            if ended:
+                limits = at_limit.limits if at_limit else []
+                named = dict.fromkeys([*(at_limit.intent_ids if at_limit else []), *ended])
+                at_limit = models.ReachedAccount(account_id=account_id, limits=limits, intent_ids=list(named))  # fmt: skip
         if at_limit is not None:
             found.append(at_limit)
     return found

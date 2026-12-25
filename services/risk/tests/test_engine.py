@@ -582,12 +582,13 @@ def test_a_market_that_is_not_eligible_is_refused_whatever_else_is_right() -> No
 @given(
     held=st.integers(min_value=-500, max_value=500),
     quantity=st.integers(min_value=1, max_value=900),
+    closing=st.integers(min_value=0, max_value=300),
     side=st.sampled_from(["BUY", "SELL"]),
     subject=st.sampled_from([p.subject for p in PERMITS]),
     how=st.sampled_from(["suspended", "ended", "not on record"]),
 )
 def test_what_is_not_in_force_refuses_new_exposure_and_never_the_way_out(
-    held: int, quantity: int, side: str, subject: str, how: str
+    held: int, quantity: int, closing: int, side: str, subject: str, how: str
 ) -> None:
     changed = []
     for permit in PERMITS:
@@ -598,13 +599,13 @@ def test_what_is_not_in_force_refuses_new_exposure_and_never_the_way_out(
         elif how == "ended":  # the end itself is already too late
             changed.append(replace(permit, valid_until=NOW))
     verdict = engine.evaluate(
-        inputs(intent(side=side, quantity=str(quantity)), permits=changed,
+        inputs(intent(side=side, quantity=str(quantity)), permits=changed, held=D(held), closing=D(closing),
                exposures={INSTRUMENT: engine.Exposure(position=D(held) * 100)})
     )  # fmt: skip
     refused = failed(verdict) & {"connector_in_force", "legal_rule_in_force"}
-    after = held + (quantity if side == "BUY" else -quantity)
-    if abs(after) > abs(held):
+    against = held > 0 if side == "SELL" else held < 0
+    if against and quantity + closing <= abs(held):
+        assert not refused
+    else:
         assert refused == {"legal_rule_in_force" if ":" in subject else "connector_in_force"}
         assert models.ReasonCode.INELIGIBLE in verdict.reason_codes
-    elif abs(after) < abs(held):
-        assert not refused

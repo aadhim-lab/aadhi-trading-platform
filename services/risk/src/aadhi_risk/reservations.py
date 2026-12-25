@@ -370,6 +370,29 @@ async def _conduct(
     )
 
 
+async def _way_out(
+    conn: Connection, account_id: str, instrument_id: str, side: str, without: str = ""
+) -> tuple[Decimal, Decimal]:
+    """The position in an instrument, and what the account's open orders on ``side`` could
+    still fill, not counting the reservation ``without``."""
+    row = await (
+        await conn.execute(
+            """
+            SELECT
+              coalesce((SELECT quantity FROM positions
+                WHERE account_id = %(a)s AND instrument_id = %(i)s), 0) AS held,
+              coalesce((SELECT sum(remaining_quantity) FROM reservations
+                WHERE account_id = %(a)s AND instrument_id = %(i)s AND side = %(s)s
+                  AND reservation_id <> %(w)s
+                  AND status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')), 0) AS closing
+            """,
+            {"a": account_id, "i": instrument_id, "s": side, "w": without},
+        )
+    ).fetchone()
+    assert row is not None
+    return row["held"], row["closing"]
+
+
 async def _evaluate(
     conn: Connection,
     intent: models.OrderIntent,
@@ -426,6 +449,7 @@ async def _evaluate(
         raise RuntimeError("counts were not returned")
     quote = quotes.get(intent.instrument_id)
     conduct = await _conduct(conn, intent.account_id, intent.instrument_id, now)
+    held, closing = await _way_out(conn, intent.account_id, intent.instrument_id, intent.side.value)
     verdict = engine.evaluate(
         engine.Inputs(
             intent=intent,
@@ -437,6 +461,8 @@ async def _evaluate(
             exposures=await _exposures(conn, intent.account_id, quotes, now),
             halts=await halts.active_halts(conn),
             permits=await permits.current(conn),
+            held=held,
+            closing=closing,
             mandate=mandates.mandate_facts(mandate_row) if mandate_row else None,
             orders_last_minute=int(counts["recent"]),
             unknown_orders=int(counts["unknown"]),
@@ -688,14 +714,10 @@ async def _still_permitted(conn: Connection, row: Mapping[str, Any], now: dateti
     only reduces the position always may."""
     if engine.permitted(await permits.current(conn), row["venue"], row["legal_subject"], now):
         return True
-    position = await (
-        await conn.execute(
-            "SELECT quantity FROM positions WHERE account_id = %s AND instrument_id = %s",
-            [row["account_id"], row["instrument_id"]],
-        )
-    ).fetchone()
-    held = position["quantity"] if position else _ZERO
-    return not engine.adds_exposure(row["side"], row["remaining_quantity"], held)
+    held, closing = await _way_out(
+        conn, row["account_id"], row["instrument_id"], row["side"], row["reservation_id"]
+    )
+    return engine.only_reduces(row["side"], row["remaining_quantity"], held, closing)
 
 
 @router.post(
@@ -706,7 +728,7 @@ async def confirm_risk_reservation(
     reservation_id: str, body: models.ReservationConfirm, principal: OrderManager, risk: RiskDep
 ) -> models.RiskReservation:
     """The recheck just before an order is sent: still the same intent, still in time, no
-    halt since, and its connector and legal rule still in force if it adds exposure. Only then is the reservation WORKING and the order may go."""
+    halt since, and its connector and legal rule still in force unless it only reduces the position. Only then is the reservation WORKING and the order may go."""
     require_id(reservation_id, "reservation", "Reservation")
     tenant, now = principal.tenant_id, risk.clock()
     refusal: ApiError | None = None

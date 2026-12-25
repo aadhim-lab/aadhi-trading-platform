@@ -18,9 +18,11 @@ takes a release, and it also refuses the order that closes a position.
   record of its venue, of `PAPER` and of its market to be in force.
 - **What is not on record permits nothing.** The migration records what the platform relies on
   today, with no end date, because nobody has given one. It confirms nothing legally.
-- Two checks, `connector_in_force` and `legal_rule_in_force`, refuse with `INELIGIBLE` an order
-  that adds exposure, by the rule of ADR 0018. One that only reduces a position passes. This is unlike a halt,
-  which refuses every new order.
+- Two checks, `connector_in_force` and `legal_rule_in_force`, refuse an order with
+  `INELIGIBLE` unless it is part of the way out: it goes against the position and, with the
+  account's other open orders on the same side, is no larger than it. This is stricter than
+  the rule of ADR 0018, which lets a sale of 18 against 10 held open a short of 8. A halt is
+  different again: it refuses every new order.
 - The end date is compared with the clock at each decision, so nobody has to act on the day.
 - The check is made again when the order is about to be sent, and an approval that depends on
   something no longer in force is withdrawn. Orders already resting that would add exposure are
@@ -29,7 +31,9 @@ takes a release, and it also refuses the order that closes a position.
 - Clients decide nothing: every order from the web, the phone, a bot or the API passes risk.
 - The register is the platform's, not a tenant's. Only the operator changes it, with a command
   on the server, and no request can. Each change is a new version with who, why and on what
-  evidence; row-level security lets no version be changed or deleted.
+  evidence. Row-level security lets no version be changed or deleted, and a trigger refuses to
+  empty the table. This holds against requests and mistakes, not against somebody who controls
+  the risk service: its role owns the table.
 
 ## Consequences
 
@@ -38,6 +42,8 @@ takes a release, and it also refuses the order that closes a position.
 - `GET /v1/eligibility` still shows the table alone. People learn of a suspension from the
   order review and from the refusal, not from that list.
 - Nobody is warned before an end date. Add a monitor before the first real contract is recorded.
+- While something is not in force, changing the price of an order that closes a whole position
+  is refused, because the old order still counts. Cancel it and place a new one.
 - A bot stops when its order is refused for this reason, as for every ineligible order.
 - Country is not part of a legal rule yet, for the reason given in ADR 0033.
 - AT-15.05, the same with a real partner contract, needs a contract.

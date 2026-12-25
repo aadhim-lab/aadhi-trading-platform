@@ -95,6 +95,44 @@ def test_a_suspension_stops_new_exposure_until_it_is_allowed_again(
     assert named(world) == [] and world.reserve()["outcome"] == "APPROVED"
 
 
+def test_the_way_out_never_opens_a_position_on_the_other_side(
+    world: World, register: Register
+) -> None:
+    fill(world, world.reserve())  # 10 held
+    ready = world.reserve(side="SELL", quantity="18", limit_price="100.05")
+    sales = [world.reserve(side="SELL", quantity="6", limit_price="100.05") for _ in range(2)]
+    for sale in sales:
+        assert confirm(world, sale).status_code == 200
+    register.run("suspend", "--connector", "SIM", *BY)
+    assert confirm(world, ready).status_code == 409
+    # Two sales of 6 rest against 10: the older one stays, the younger could open a short.
+    assert named(world) == [sales[1]["intent_id"]]
+    for sale in sales:
+        rid = sale["reservation"]["reservation_id"]
+        assert world.step(rid, "release", reason="CANCELED").status_code == 200
+
+    assert failed(world.reserve(side="SELL", quantity="18", limit_price="100.05")) == {"connector_in_force"}  # fmt: skip
+    first = world.reserve(side="SELL", limit_price="100.05")
+    assert first["outcome"] == "APPROVED" and confirm(world, first).status_code == 200
+    again = world.reserve(side="SELL", limit_price="100.05")
+    assert failed(again) == {"connector_in_force"}, "the first sale already closes it all"
+    assert named(world) == []
+
+
+def test_what_a_loss_limit_names_and_what_an_ended_permit_names_come_together(
+    world: World, register: Register
+) -> None:
+    fill(world, world.reserve())
+    buy = world.reserve(limit_price="99.00")
+    flip = world.reserve(side="SELL", quantity="18", limit_price="100.05")
+    for order in (buy, flip):
+        assert confirm(world, order).status_code == 200
+    world.h.portfolio.set(world.account, "970000")
+    assert named(world) == [buy["intent_id"]], "the rule of a loss limit"
+    register.run("suspend", "--connector", "SIM", *BY)
+    assert named(world) == [buy["intent_id"], flip["intent_id"]]
+
+
 @pytest.mark.req("V3-23.11")
 def test_an_end_date_works_by_itself_and_a_suspension_does_not_move_it(
     world: World, register: Register
@@ -147,6 +185,8 @@ def test_the_history_is_kept_and_only_the_operators_command_adds_to_it(
     with psycopg.connect(world.h.database.service_dsn("risk"), autocommit=True) as conn:
         assert conn.execute("UPDATE permits SET suspended = true").rowcount == 0
         assert conn.execute("DELETE FROM permits").rowcount == 0
+        with pytest.raises(psycopg.errors.RaiseException, match="never emptied"):
+            conn.execute("TRUNCATE permits")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(
                 "INSERT INTO permits SELECT 'x', kind, subject, 9, false, NULL, 'x', NULL, 'x', now() "

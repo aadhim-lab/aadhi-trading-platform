@@ -44,6 +44,7 @@ __all__ = [
     "halt_for",
     "intent_hash",
     "legal_subject",
+    "only_reduces",
     "parse_time_window",
     "permit_state",
     "permitted",
@@ -191,6 +192,10 @@ class Inputs:
     halts: Sequence[HaltFacts] = ()
     permits: Sequence[PermitFacts] = ()
     """Every connector and legal rule on record. What is not on record permits nothing."""
+    held: Decimal = _ZERO
+    closing: Decimal = _ZERO
+    """The position in the instrument of the intent, signed, and what other open orders on
+    the intent's side could still fill. Both are quantities."""
     mandate: MandateFacts | None = None
     orders_last_minute: int = 0
     unknown_orders: int = 0
@@ -266,6 +271,14 @@ def adds_exposure(side: str, quantity: Decimal, held: Decimal) -> bool:
     it. This is the rule a decision uses for one order: larger after than before."""
     after = held + (quantity if side == "BUY" else -quantity)
     return abs(after) > abs(held)
+
+
+def only_reduces(side: str, quantity: Decimal, held: Decimal, closing: Decimal) -> bool:
+    """Whether an order goes against the position and, with ``closing`` (what is still open on
+    the same side), is no larger than it: it can never open a position on the other side. The
+    stricter rule while a connector or legal rule is not in force (ADR 0049)."""
+    against = held > 0 if side == "SELL" else held < 0
+    return against and quantity + closing <= abs(held)
 
 
 def legal_subject(asset_class: models.AssetClass, prices: models.PriceKind) -> str:
@@ -536,11 +549,12 @@ def evaluate(inputs: Inputs) -> Verdict:
 
     if quote is not None:
         _liquidity(run, intent, quote, limits, adds_exposure)
+    way_out = only_reduces(intent.side.value, intent.quantity, inputs.held, inputs.closing)
     connected, seen = permit_state(inputs.permits, "CONNECTOR", (instrument.venue, VENUE), now)
-    run.add("connector_in_force", not adds_exposure or connected, R.INELIGIBLE, observed=seen)
+    run.add("connector_in_force", way_out or connected, R.INELIGIBLE, observed=seen)
     legal = legal_subject(instrument.asset_class, instrument.prices)
     lawful, seen = permit_state(inputs.permits, "LEGAL_RULE", (legal,), now)
-    run.add("legal_rule_in_force", not adds_exposure or lawful, R.INELIGIBLE, observed=seen)
+    run.add("legal_rule_in_force", way_out or lawful, R.INELIGIBLE, observed=seen)
     run.add("external_trades_counted",
             not adds_exposure or inputs.uncounted_external_trades == 0, R.INCOMPLETE_EVIDENCE,
             limit=0, observed=inputs.uncounted_external_trades)  # fmt: skip

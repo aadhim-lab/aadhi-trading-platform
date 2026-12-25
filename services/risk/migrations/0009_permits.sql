@@ -35,6 +35,10 @@ ALTER TABLE permits FORCE ROW LEVEL SECURITY;
 CREATE POLICY anyone_reads ON permits FOR SELECT USING (true);
 CREATE POLICY operator_adds ON permits FOR INSERT
   WITH CHECK (current_setting('app.risk_operator', true) = 'on');
+CREATE FUNCTION permits_are_kept() RETURNS trigger LANGUAGE plpgsql AS
+  $$ BEGIN RAISE EXCEPTION 'the history of permits is never emptied'; END $$;
+CREATE TRIGGER permits_are_kept BEFORE TRUNCATE ON permits
+  FOR EACH STATEMENT EXECUTE FUNCTION permits_are_kept();
 
 -- Where an approved order trades and which legal rule it relies on, so that both can be
 -- looked at again before it is sent and while it rests. NULL for orders approved earlier.
