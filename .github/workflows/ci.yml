@@ -69,7 +69,9 @@ jobs:
         run: cd packages/contracts/dist/dart && dart pub get && dart analyze --no-fatal-warnings
       - name: No breaking change to the published contract
         if: github.event_name == 'pull_request'
-        run: tools/contract-breaking-check.sh "origin/${{ github.base_ref }}"
+        # The checkout is this change merged into main, and its first parent is that main. The
+        # newest main can have more: what another change has just added would seem removed here.
+        run: tools/contract-breaking-check.sh "HEAD^1"
 
   python:
     name: Python
