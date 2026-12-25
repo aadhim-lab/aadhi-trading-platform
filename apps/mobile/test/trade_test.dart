@@ -124,6 +124,20 @@ void main() {
     expect(find.text('Working'), findsOneWidget);
   });
 
+  testWidgets('the review opens at its top, however far down the form was read', (tester) async {
+    await open(tester);
+    await enter(tester);
+    tester.view.physicalSize = const Size(900, 900); // a phone's screen, so there is something to scroll
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(button(Strings.reviewOrder));
+    await tester.pumpAndSettle();
+    ScrollPosition position() => Scrollable.of(tester.element(find.text(Strings.estimate))).position;
+    await tap(tester, button(Strings.reviewOrder));
+    expect(find.text(Strings.reviewTitle), findsOneWidget);
+    expect(position().maxScrollExtent, greaterThan(0));
+    expect(position().pixels, 0);
+  });
+
   testWidgets('quantity and price must fit the lot and tick size before anything is sent', (tester) async {
     final t = await open(tester);
     await enter(tester, quantity: '1.5', limit: '2450.03');

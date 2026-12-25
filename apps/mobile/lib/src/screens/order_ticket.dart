@@ -115,6 +115,8 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
           ),
           body: SafeArea(
             child: SingleChildScrollView(
+              // Each step opens at its top, however far down the one before was read.
+              key: ValueKey((waiting, review != null)),
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
