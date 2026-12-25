@@ -29,7 +29,7 @@ describe("the user guide", () => {
   it("says first that the money is simulated and that nothing promises a profit", () => {
     const intro = guide.intro.flatMap((block) => ("text" in block ? block.text : [])).map((part) => part.text).join("");
     expect(intro).toContain("All money here is simulated.");
-    expect(intro).toContain("can promise a profit");
+    expect(intro).toContain("No bot, strategy or test can promise a profit.");
   });
 
   it("is in the navigation", () => {
