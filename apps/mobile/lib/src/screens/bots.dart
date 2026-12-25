@@ -16,6 +16,7 @@ import '../widgets/loader_card.dart';
 import '../widgets/order_parts.dart';
 import 'bot_form.dart';
 import 'emergency_stop.dart';
+import 'guided_autopilot.dart';
 import 'guided_start.dart';
 import 'orders.dart';
 import 'strategies.dart';
@@ -133,7 +134,15 @@ class _AccountBotsState extends State<_AccountBots> {
                         Text(Strings.strategyKind(bot.kind)),
                         if (bot.stateReason != null) Text(bot.stateReason!),
                         const SizedBox(height: 4),
-                        BotStateChip(bot.state),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            BotStateChip(bot.state),
+                            if (bot.standByReason != null)
+                              StatusChip(Strings.botWaiting, color: Theme.of(context).colorScheme.outline),
+                          ],
+                        ),
                       ],
                     ),
                     trailing: const Icon(Icons.chevron_right),
@@ -261,6 +270,25 @@ class _BotScreenState extends State<BotScreen> {
     if (mounted) await Future.wait([_rules.load(), _bot.load()]);
   }
 
+  Future<void> _openAutopilot(api.Bot bot, String guidedStartId) async {
+    final navigator = Navigator.of(context);
+    final made = await navigator.push(
+      MaterialPageRoute<api.Bot>(
+        builder: (_) =>
+            BotAutopilotScreen(session: widget.session, accountId: bot.accountId, guidedStartId: guidedStartId),
+      ),
+    );
+    // From there a new guided start can be made, which ends on its own bot.
+    if (mounted && made != null) {
+      await navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => BotScreen(session: widget.session, botId: made.botId),
+        ),
+      );
+    }
+    if (mounted) await _bot.load();
+  }
+
   Widget _approval() => ListenableBuilder(
     listenable: _rules,
     builder: (context, _) {
@@ -335,6 +363,18 @@ class _BotScreenState extends State<BotScreen> {
         ],
       ),
       if (bot.stateReason != null) ...[const SizedBox(height: 8), Text(bot.stateReason!)],
+      if (bot.standByReason != null) ...[
+        const SizedBox(height: 8),
+        Text(Strings.botWaitingFor(bot.standByReason!), style: const TextStyle(fontWeight: FontWeight.w600)),
+      ],
+      if (bot.guidedStartId case final guidedStartId?)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton(
+            onPressed: () => _openAutopilot(bot, guidedStartId),
+            child: const Text(Strings.botAutopilot),
+          ),
+        ),
       _approval(),
       if (bot.nextRunAt != null) ValueRow(Strings.nextLook, Strings.moment(bot.nextRunAt!)),
       if (bot.lastDecisionAt != null) ValueRow(Strings.lastDecision, Strings.moment(bot.lastDecisionAt!)),

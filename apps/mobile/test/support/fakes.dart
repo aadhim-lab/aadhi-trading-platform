@@ -163,6 +163,9 @@ class FakeServer {
   /// Paths that answer 503.
   Set<String> failing = {};
 
+  /// Changes the rules do not allow, as `POST /v1/...`: they are answered with a refusal.
+  Set<String> refusing = {};
+
   /// What an invited person agrees to.
   Map<String, dynamic> betaNotice = {
     'version': 3,
@@ -221,6 +224,7 @@ class FakeServer {
     final path = request.url.path.replaceFirst('/api', '');
     if (dropOnce.remove('${request.method} $path')) throw http.ClientException('no route to host');
     if (failing.contains(path)) return _problem(503, code: 'DEPENDENCY_UNAVAILABLE');
+    if (refusing.contains('${request.method} $path')) return _problem(409, code: 'CONFLICT', detail: 'Not allowed.');
     final isJson = request.headers['content-type']?.startsWith('application/json') ?? false;
     final body = isJson && request.body.isNotEmpty
         ? jsonDecode(request.body) as Map<String, dynamic>

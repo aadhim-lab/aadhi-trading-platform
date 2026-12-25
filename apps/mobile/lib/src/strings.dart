@@ -1676,8 +1676,8 @@ abstract final class Strings {
 
   static const guidedStart = 'Guided start';
   static const guidedStartIntro =
-      'Say how much to use and how much you can accept to lose. The system tests strategies, sets the limits and runs '
-      'the bot with simulated money.';
+      'Say how much to use and how much you can accept to lose. The system tests strategies, sets the limits and can '
+      'then run by itself with simulated money.';
   static const guidedQuestions = 'Two questions';
   static const guidedAmount = 'Amount the bot may use (INR)';
   static const guidedAmountHint = 'Simulated money. The bot cannot spend more than this.';
@@ -1780,6 +1780,82 @@ abstract final class Strings {
   static const guidedPracticeNote = 'Practice run: these rules did not pass the research gate.';
   static const guidedKept = 'Steps already done are kept. Press the button again to carry on from where it stopped.';
   static const guidedMadeNotStarted = 'The bot was created with its limits, but it could not be started.';
+
+  // A guided start that runs by itself, in the words of the web app.
+  static const autopilot = 'Autopilot';
+  static const autopilotOffer = 'Let it run by itself';
+  static String autopilotOnce(int days) =>
+      'You confirm once. After that the platform does the rest for $days days, also when this app is closed:';
+  static const autopilotDoes = [
+    'Every day it repeats the tests on newer prices. Fixed rules name the one strategy that may buy, or none.',
+    'The bot of that strategy buys and sells by its own rules. Every order still passes the risk check.',
+    'When a strategy stops passing, its bot stops buying and only sells what it holds.',
+    'When no strategy passes, or a daily check is overdue, nothing is bought and the money stays in cash. That is a '
+        'normal outcome.',
+  ];
+  static String autopilotRules(int count) => 'The rules you approve ($count)';
+  static const autopilotEvidence = 'See the evidence';
+  static const autopilotPractice = 'Also trade while no strategy passes, as practice';
+  static const autopilotPracticeHint =
+      'Then the strategy that fell least trades simulated money although it did not pass its test. Its bots carry '
+      '“practice allowed” in their name.';
+  static String autopilotLimits(String capital, String loss) =>
+      'All bots together may use at most $capital, and buy no more once closed trades have lost $loss. You can turn it '
+      'off, stop a bot, withdraw the permission or use the emergency stop at any time.';
+  static const autopilotNoLimits =
+      'No risk limits are set for this account, so every order would be refused. Set them first; the guided start does '
+      'not set them for you.';
+  static const autopilotAgree =
+      'I approve these rules as my own review, not an independent one, and let the platform trade simulated money '
+      'inside these limits by itself';
+  static const autopilotTurnOn = 'Turn on the autopilot';
+  static const autopilotNotLoaded = 'It cannot be started until this has loaded. Nothing has been started.';
+  static const autopilotNote = 'Approved for the autopilot. It lets these rules buy only while they pass their test.';
+  static const autopilotPracticeNote =
+      'Approved for the autopilot, with practice allowed: these rules may also buy simulated money while they do not '
+      'pass their test.';
+  static const autopilotOneBot = 'Set up one bot myself instead';
+  static const autopilotOneBotDetail = 'One strategy, which is not tested again each day. You decide when it stops.';
+
+  /// The same name as on the web. The server takes at most 80 characters.
+  static String autopilotBotName(String title, String symbol, {required bool practice}) {
+    final name = 'Autopilot${practice ? ', practice allowed' : ''}: ${title.split(':').first} on $symbol';
+    return name.length > 80 ? name.substring(0, 80) : name;
+  }
+
+  static const autopilotOn = 'On';
+  static const autopilotOff = 'Off';
+  static const autopilotPracticeChip = 'Practice';
+  static const autopilotCash = 'Waiting in cash';
+  static const autopilotEnded = 'It buys nothing more';
+  static const autopilotUnfinished = 'The setup is not finished: not every strategy has a running bot yet.';
+  static const autopilotFinish = 'Finish the setup';
+  static const autopilotChecked = 'Last completed check';
+  static const autopilotChecks = 'Daily checks so far';
+  static const autopilotValid = 'Buying ends without a check by';
+  static const autopilotEnds = 'Permission ends';
+  static const autopilotTurnedOff = 'Turned off';
+  static String autopilotLate(DateTime tried) =>
+      'The last check, at ${moment(tried)}, could not be completed. It is tried again every six hours.';
+  static const autopilotLuck =
+      'The more often tests are repeated, the likelier one passes by luck. A pass is not a forecast of profit.';
+  static const autopilotBots = 'Its bots';
+  static const autopilotNoBots = 'None on this account.';
+  static const autopilotLastCheck = 'The last daily check';
+  static const autopilotPassed = 'Passed';
+  static String autopilotFall(String percent) => 'Largest fall in the test: $percent.';
+  static String autopilotTestedTo(String day) => 'Tested up to $day.';
+  static const autopilotChanges = 'What it changed, newest first';
+  static const autopilotTurnOff = 'Turn off the autopilot';
+  static const autopilotOffDetail =
+      'It cannot be turned on again for this guided start. Its bots buy nothing more and still sell what they hold by '
+      'their own rules.';
+  static const autopilotOffForGood = 'Turn it off for good';
+  static const autopilotKeep = 'Keep it on';
+  static const botWaiting = 'Waiting';
+  static String botWaitingFor(String reason) => 'Waiting: $reason';
+  static const botAutopilot = 'See the autopilot this bot belongs to';
+  static const seeBots = 'See the bots';
 
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {
