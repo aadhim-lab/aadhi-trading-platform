@@ -13,6 +13,7 @@ scenarios:
     proves: "No false claim of passed evidence: the tracker never shows more than the tests of the build prove, and PASS needs a named independent reviewer"
     evidence: automated
     due: beta
+    closes: [V3-20.01]
   - id: AT-32.03
     proves: "Every acceptance group has its scenario list, every evidence link is checked, and every gate starts as SPECIFIED"
     evidence: automated
@@ -40,3 +41,4 @@ scenarios:
     proves: "The repository stands on its own: every service has its contract, code, migrations and tests, and the backlog keeps every original identifier"
     evidence: automated
     due: beta
+    closes: [V3-06.17, V3-26.17, V3-26.18]

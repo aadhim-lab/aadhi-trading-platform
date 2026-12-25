@@ -114,6 +114,7 @@ def bench() -> Bench:
 
 
 @pytest.mark.scenario("AT-13.01")
+@pytest.mark.req("V3-09.20")
 async def test_costs_above_the_expected_edge_mean_no_trade(bench: Bench) -> None:
     thin = {"low": "999", "expected": "1003", "high": "1006", "horizon_seconds": 600}
     candidate = await bench.decide(forecast_range=thin)

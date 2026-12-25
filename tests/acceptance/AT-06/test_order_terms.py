@@ -21,6 +21,7 @@ from .._platform import Platform, Workspace
 pytestmark = [pytest.mark.scenario("AT-06.16"), pytest.mark.req("V3-11.03")]
 
 
+@pytest.mark.req("V3-09.20")
 async def test_terms_a_venue_or_a_policy_would_not_take_are_refused(
     platform: Platform, organisation: Workspace
 ) -> None:

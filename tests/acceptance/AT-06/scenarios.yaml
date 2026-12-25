@@ -73,4 +73,9 @@ scenarios:
     proves: "An order whose price, size, value, side, terms or name cannot stand, or whose market is closed or halted, is refused before anything is held or sent"
     evidence: automated
     due: beta
-    closes: [V3-11.03]
+    closes: [V3-11.03, V3-09.20]
+  - id: AT-06.17
+    proves: "When risk, prices, the account's value or the signed record is lost, a new order is refused and a resting order can still be cancelled"
+    evidence: automated
+    due: beta
+    closes: [V3-05.09]

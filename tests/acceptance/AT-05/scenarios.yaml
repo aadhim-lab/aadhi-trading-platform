@@ -17,7 +17,7 @@ scenarios:
     proves: "A venue timeout marks the order UNKNOWN; it is reconciled, never retried blindly"
     evidence: automated
     due: beta
-    closes: [V3-10.06]
+    closes: [V3-10.06, V3-09.20]
   - id: AT-05.04
     proves: "A fill that arrives late, after a timeout or cancel request, is applied and reconciled"
     evidence: automated

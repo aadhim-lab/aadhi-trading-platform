@@ -376,7 +376,10 @@ def evaluate(inputs: Inputs) -> Verdict:
     have_account = run.add("account_state", account is not None, R.INCOMPLETE_EVIDENCE)
     instrument = inputs.instrument
     have_instrument = run.add(
-        "instrument_active", instrument is not None and instrument.active, R.INELIGIBLE,
+        "instrument_active", instrument is not None and instrument.active,
+        # Nothing known about it, for example while the data service is away, is not a verdict
+        # on the instrument.
+        R.INCOMPLETE_EVIDENCE if instrument is None else R.INELIGIBLE,
         observed=intent.instrument_id,
     )  # fmt: skip
 
