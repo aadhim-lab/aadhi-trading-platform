@@ -53,7 +53,7 @@ In an organisation the last step differs: a second person approves the strategy 
 - That strategy's bot buys and sells by its own rules. It does not ask you before each order.
 - It waits for its own signal, so the first order can take days.
 - When a strategy stops passing, its bot buys nothing more and only sells what it holds.
-- After 30 days the permission ends and its bots can place no orders at all, not even to sell. Look before that day: if a bot still holds something, sell it under **Trade**. To go on, make a new guided start.
+- After 30 days its bots buy nothing more. They do not sell just because the day came: they still sell what they hold by their own rules, the stop loss included. To go on, make a new guided start.
 
 ### When no strategy passes
 
@@ -81,7 +81,7 @@ Choose this if you have an idea of your own. Here you run the test.
 5. Open **Bots** and choose **New bot**. Say how much it may use, the largest loss and the last day. In the phone app you first give a permission with these limits and approve it, then make the bot.
 6. The bot is created stopped. Open it and choose **Start**.
 
-After the last day the bot can place no orders at all, not even to sell. Look before that day and sell under **Trade** what you do not want to keep.
+After the last day the bot buys nothing more and still sells what it holds by its own rules. If your rules say nothing about selling and have no stop loss, it keeps what it holds until you sell it under **Trade**.
 
 A bot of your own is not tested again each day. You decide when it stops.
 
@@ -114,9 +114,10 @@ Selling to reduce a position is not held back by the first three.
 - **Pause** a bot: it places no new orders. Orders already waiting can still fill.
 - **Stop** a bot: it places no new orders and its waiting orders are cancelled.
 - **Turn off the autopilot**: its bots buy nothing more and still sell what they hold by their own rules. It cannot be turned on again; you make a new guided start.
+- **Withdraw** a bot's permission, under **Risk**: the bot can place no order at all, not even to sell. This cannot be undone.
 - **Emergency stop**, on every screen: refuses new orders at once, for one account or for everything. It stays until someone resumes it on the **Risk** screen.
 
-Stopping does not sell what you hold. While a bot is paused or stopped, or after an emergency stop, nobody sells for you when the price falls. If you do not want to keep it, sell it under **Trade**. After an emergency stop you must resume first.
+Stopping does not sell what you hold. While a bot is paused or stopped, after you withdraw its permission, or after an emergency stop, nobody sells for you when the price falls. If you do not want to keep it, sell it under **Trade**. After an emergency stop you must resume first.
 
 ## Where to find things
 
