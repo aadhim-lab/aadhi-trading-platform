@@ -16,7 +16,6 @@ void main() {
   testWidgets('somebody uses the app', (tester) async {
     await serveRobot(
       tester,
-      address: 'http://127.0.0.1:18080',
       port: 18081,
       brand: await Brand.load(rootBundle),
       store: SecureSessionStore(),
