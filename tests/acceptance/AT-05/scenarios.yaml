@@ -46,3 +46,13 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-10.02]
+  - id: AT-05.10
+    proves: "An order says what state it is in, to those who may see it; a cancel is done only when the venue confirms it, and a fill that got there first stands"
+    evidence: automated
+    due: beta
+    closes: [V3-13.09]
+  - id: AT-05.11
+    proves: "New terms are a new order with its own risk decision; refused or unconfirmed they leave the old order as it was, and the two never work together"
+    evidence: automated
+    due: beta
+    closes: [V3-13.10]

@@ -617,13 +617,23 @@ class Oms:
             if old["state"] not in ("ACKNOWLEDGED", "WORKING", "PARTIALLY_FILLED"):
                 raise ApiError.conflict(f"An order that is {old['state']} cannot be replaced.")
             old = await self._move(conn, old, "REPLACE_PENDING")
+            tried = await (
+                await conn.execute(
+                    "SELECT count(*) AS n FROM orders WHERE replaces_order_id = %s AND state = 'REJECTED'",
+                    [order_id],
+                )
+            ).fetchone()
+            assert tried is not None
         intent = old["intent"]
         filled_before = Decimal(old["filled_quantity"])
         total = change.quantity if change.quantity is not None else Decimal(old["quantity"])
         if total <= filled_before:
             await self._restore(tenant_id, order_id)
             raise ApiError.conflict("The new quantity is not more than what already filled.")
-        suffix = hashlib.sha256(canonical.canonical_bytes(change.to_wire())).hexdigest()[:8]
+        # The same change asked for twice is one order, but not when the earlier one ended
+        # without being sent: that attempt is over, and asking again is a new one.
+        wanted = {**change.to_wire(), "attempt": tried["n"]}
+        suffix = hashlib.sha256(canonical.canonical_bytes(wanted)).hexdigest()[:8]
         request = models.OrderRequest.model_validate(
             {
                 "account_id": old["account_id"],

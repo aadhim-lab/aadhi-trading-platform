@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from aadhi_contracts import models
 
 from .conftest import World
 
@@ -545,3 +546,25 @@ def test_an_old_halt_is_still_enforced_behind_any_number_of_later_ones(
     world.h.pump()
     world.h.pump()
     assert world.get(resting["order_id"])["state"] == "CANCELED"
+
+
+@pytest.mark.req("V3-13.10")
+def test_a_replace_that_was_not_sent_can_be_asked_for_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The venue does not confirm the cancel, so the new terms are not sent. The person asks
+    for the same terms again and gets an order, not the attempt that came to nothing."""
+    old = world.submit(limit_price="99.00")
+
+    async def no_answer(order: models.Order) -> models.Order:
+        raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.h.venue, "cancel", no_answer)
+        for _ in range(2):
+            assert world.act(old["order_id"], "replace", limit_price="98.00").status_code == 409
+            assert world.get(old["order_id"])["state"] == "WORKING"
+    again = world.act(old["order_id"], "replace", limit_price="98.00")
+    assert again.status_code == 202 and again.json()["state"] == "WORKING", again.text
+    assert again.json()["intent"]["replaces_order_id"] == old["order_id"]
+    assert world.get(old["order_id"])["state"] == "CANCELED" and len(venue_orders(world)) == 2
