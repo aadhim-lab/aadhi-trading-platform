@@ -18,6 +18,7 @@ import { formatDay, formatPercent, isPositiveDecimal, plainDecimal } from "@/lib
 import { useCreateGuidedStart, useGuidedStart, useMe, useRiskPolicy, useStartGuidedBot, useStrategy, useStrategyVersion } from "@/lib/queries";
 import { canTrade } from "@/lib/roles";
 import { EvidenceCard } from "./evidence-card";
+import { Autopilot, daysAhead, mayBeNamed } from "./guided-autopilot";
 import { Notice } from "./trade";
 
 type Plan = Schemas["GuidedStartPlan"];
@@ -40,7 +41,7 @@ export function GuidedStartScreen({ planId }: { planId: string | null }) {
   return (
     <>
       <PageHeader title={copy.guidedStart}>
-        <span>Say how much to use and how much you can accept to lose. The system tests strategies, sets the limits and runs the bot with simulated money.</span>
+        <span>Say how much to use and how much you can accept to lose. The system tests strategies, sets the limits and can then run by itself with simulated money.</span>
       </PageHeader>
       {isLoading || me.isPending ? (
         <Loading rows={5} label="Loading the guided start" />
@@ -128,6 +129,7 @@ function StartForm() {
 function PlanView({ planId, account, personal }: { planId: string; account: Account; personal: boolean }) {
   const plan = useGuidedStart(planId);
   const [practice, setPractice] = useState(false);
+  const [oneBot, setOneBot] = useState(false);
   if (plan.isPending) return <Loading rows={6} label="Loading the tests" />;
   if (plan.isError) return <Failure error={plan.error} onRetry={() => void plan.refetch()} what="the guided start" />;
   const data = plan.data;
@@ -135,6 +137,10 @@ function PlanView({ planId, account, personal }: { planId: string; account: Acco
   const suggested = data.candidates.find((item) => item.candidate_id === data.suggested_candidate_id);
   const practiceCandidate = data.candidates.find((item) => item.candidate_id === data.practice_candidate_id);
   const chosen = suggested ?? (practice ? practiceCandidate : undefined);
+  const done = data.status === "DONE";
+  // One confirmation at a time: running by itself comes first, one bot of the person's own choice on request.
+  // In an organisation a second person approves each version, so there the plan ends at that person.
+  const auto = personal && (Boolean(data.autopilot) || (done && !oneBot && mayBeNamed(data).length > 0));
   return (
     <div className="grid max-w-5xl items-start gap-4 lg:grid-cols-2">
       <Card title="Your limits" aside={<SimulatedBadge />}>
@@ -184,7 +190,18 @@ function PlanView({ planId, account, personal }: { planId: string; account: Acco
           </ul>
         </Card>
       </div>
-      {data.status === "DONE" && !suggested && practiceCandidate && !practice ? (
+      {auto ? (
+        <div className="space-y-4 lg:col-span-2">
+          <Autopilot plan={data} account={account} />
+          {!data.autopilot && (suggested || practiceCandidate) ? (
+            <p className="text-sm">
+              <Button onClick={() => setOneBot(true)}>Set up one bot myself instead</Button>
+              <span className="mt-1 block text-xs text-fg-muted">One strategy, which is not tested again each day. You decide when it stops.</span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {!auto && done && !suggested && practiceCandidate && !practice ? (
         <div className="lg:col-span-2">
           <Card title="Practice run">
             <div className="space-y-3 text-sm">
@@ -197,7 +214,7 @@ function PlanView({ planId, account, personal }: { planId: string; account: Acco
           </Card>
         </div>
       ) : null}
-      {data.status === "DONE" && chosen ? (
+      {!auto && done && chosen ? (
         <div className="space-y-4 lg:col-span-2">
           <Confirm key={chosen.candidate_id} plan={data} candidate={chosen} account={account} personal={personal} practice={chosen !== suggested} />
         </div>
@@ -285,10 +302,6 @@ function Figure({ label, children }: { label: string; children: React.ReactNode 
       <dd className="num font-medium">{children}</dd>
     </div>
   );
-}
-
-function daysAhead(days: number): string {
-  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** The one confirmation: the rules in words, the evidence, the limits, then the person's own yes. */

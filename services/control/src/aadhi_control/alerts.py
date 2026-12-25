@@ -177,8 +177,13 @@ async def apply(
             else:
                 counts.ignored += 1
             continue
-        if isinstance(payload, models.LimitBreach):
-            changed = await account_notices.apply(conn, tenant_id, payload)
+        if isinstance(payload, models.LimitBreach | models.Bot):
+            if isinstance(payload, models.Bot):
+                changed = await account_notices.apply_bot(
+                    conn, tenant_id, payload, envelope.sequence, envelope.event_time
+                )
+            else:
+                changed = await account_notices.apply(conn, tenant_id, payload)
             if changed is None:
                 counts.ignored += 1
             else:

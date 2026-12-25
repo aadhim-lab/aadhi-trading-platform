@@ -1259,6 +1259,8 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const me = state.me.user.user_id;
         if (!state.me.membership.roles.includes("RETAIL_TRADER") && version.created_by === me) return problem(403, "FORBIDDEN", "A second person approves it.");
         if (input.spec_hash !== version.spec_hash) return problem(409, "CONFLICT", "The hash does not belong to this version.");
+        const same = version.review?.status === (input.decision === "APPROVE" ? "APPROVED" : "REJECTED") && version.review.decided_by === me;
+        if (same) return remember({ ...strategy }, 200); // the same decision sent again
         if (version.review) return problem(409, "CONFLICT", "This version was already decided.");
         version.review = {
           status: input.decision === "APPROVE" ? "APPROVED" : "REJECTED",
@@ -1360,6 +1362,27 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/guided-start\/plans\/([^/]+)$/)) && method === "GET") {
         const plan = state.guidedStarts.find((item) => item.guided_start_id === found![1]);
         return plan ? json(plan) : problem(404, "NOT_FOUND", "Guided start not found");
+      }
+      if ((found = match(/^\/v1\/guided-start\/plans\/([^/]+)\/autopilot(\/off)?$/)) && method === "POST") {
+        const plan = state.guidedStarts.find((item) => item.guided_start_id === found![1]);
+        if (!plan) return problem(404, "NOT_FOUND", "Guided start not found");
+        if (found[2]) {
+          if (!plan.autopilot) return problem(409, "CONFLICT", "This guided start has no autopilot.");
+          const plain = "You turned the autopilot off. Its bots buy nothing more; each still sells what it holds by its own rules.";
+          plan.autopilot = { ...plan.autopilot, status: "OFF", selected_candidate_id: null, practice: false, plain, turned_off_at: T0, changes: [{ at: T0, candidate_id: null, practice: false, plain, simulated: true }, ...plan.autopilot.changes] };
+          return remember(structuredClone(plan), 200);
+        }
+        const allow = (body as S["GuidedAutopilotRequest"]).allow_practice;
+        if (plan.autopilot) return plan.autopilot.status === "ON" && plan.autopilot.allow_practice === allow ? remember(structuredClone(plan), 200) : problem(409, "CONFLICT", "This guided start already has its autopilot.");
+        const named = plan.suggested_candidate_id ?? (allow ? plan.practice_candidate_id : null) ?? null;
+        const practice = named !== null && !plan.suggested_candidate_id;
+        const plain = named === null ? "No strategy passes its test now, so nothing is bought." : practice ? "It trades simulated money as practice, as you allowed." : "It passes its test and may trade.";
+        plan.autopilot = {
+          status: "ON", allow_practice: allow, selected_candidate_id: named, practice, plain,
+          turned_on_at: T0, ends_at: "2027-01-23T09:15:00Z", valid_until: "2026-12-27T09:15:00Z",
+          checks_made: 0, results: [], changes: [{ at: T0, candidate_id: named, practice, plain, simulated: true }], simulated: true,
+        };
+        return remember(structuredClone(plan), 200);
       }
       if (path === "/v1/mandates" && method === "GET") {
         const account = url.searchParams.get("account_id");

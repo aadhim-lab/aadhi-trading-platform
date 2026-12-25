@@ -7,6 +7,7 @@ from aadhi_contracts.base import IdStr
 from aadhi_sdk.auth import CurrentPrincipal
 from fastapi import APIRouter, BackgroundTasks, Request
 
+from aadhi_research.guided.autopilot import Autopilot
 from aadhi_research.guided.service import GuidedStartService
 
 __all__ = ["build_router"]
@@ -18,7 +19,7 @@ def _token(request: Request) -> str:
     return request.headers.get("authorization", "").partition(" ")[2].strip()
 
 
-def build_router(service: GuidedStartService) -> APIRouter:
+def build_router(service: GuidedStartService, autopilot: Autopilot) -> APIRouter:
     router = APIRouter(tags=["guided-start"])
 
     @router.post(
@@ -44,5 +45,33 @@ def build_router(service: GuidedStartService) -> APIRouter:
         principal: CurrentPrincipal, guided_start_id: IdStr
     ) -> models.GuidedStartPlan:
         return await service.get(principal, guided_start_id)
+
+    @router.post(
+        "/v1/guided-start/plans/{guided_start_id}/autopilot",
+        response_model=models.GuidedStartPlan, operation_id="turnOnGuidedAutopilot",
+    )  # fmt: skip
+    async def turn_on(
+        principal: CurrentPrincipal, guided_start_id: IdStr, body: models.GuidedAutopilotRequest
+    ) -> models.GuidedStartPlan:
+        # Asking again for what is already so changes nothing, whatever the key.
+        return await autopilot.turn_on(principal, guided_start_id, body)
+
+    @router.post(
+        "/v1/guided-start/plans/{guided_start_id}/autopilot/off",
+        response_model=models.GuidedStartPlan, operation_id="turnOffGuidedAutopilot",
+    )  # fmt: skip
+    async def turn_off(
+        principal: CurrentPrincipal, guided_start_id: IdStr
+    ) -> models.GuidedStartPlan:
+        return await autopilot.turn_off(principal, guided_start_id)
+
+    @router.get(
+        "/internal/v1/guided-start/plans/{guided_start_id}/selection",
+        response_model=models.GuidedSelection, operation_id="getGuidedSelection",
+    )  # fmt: skip
+    async def selection(
+        principal: CurrentPrincipal, guided_start_id: IdStr
+    ) -> models.GuidedSelection:
+        return await autopilot.selection(principal, guided_start_id)
 
     return router

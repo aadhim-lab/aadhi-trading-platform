@@ -1,7 +1,7 @@
 "use client";
 
 import { ApiProblemError, newIdempotencyKey, unwrap, type Schemas } from "@aadhi/contracts";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { isProblem, useApi } from "./api";
 import { OPEN_ORDER_STATES } from "./copy";
@@ -1195,6 +1195,18 @@ export function useStrategyVersion(versionId: string) {
   });
 }
 
+/** The rules in words of several versions at once, in the order asked. */
+export function useStrategyVersions(versionIds: readonly string[]) {
+  const api = useApi();
+  return useQueries({
+    queries: versionIds.map((versionId) => ({
+      queryKey: ["strategy-version", versionId] as const,
+      queryFn: async ({ signal }: { signal: AbortSignal }) =>
+        unwrap(await api.GET("/v1/strategy-versions/{strategy_version_id}", { params: { path: { strategy_version_id: versionId } }, signal })),
+    })),
+  });
+}
+
 export function useBot(botId: string) {
   const api = useApi();
   return useQuery({
@@ -1624,13 +1636,20 @@ export function useCreateGuidedStart() {
   });
 }
 
-/** A guided start, asked again while its tests run. */
+/** The autopilot decides once a day; the page asks often enough to show that soon. */
+const AUTOPILOT_MS = 60_000;
+
+/** A guided start, asked again while its tests run and while it runs by itself. */
 export function useGuidedStart(planId: string | null) {
   const api = useApi();
   return useQuery<Schemas["GuidedStartPlan"]>({
     queryKey: ["guided-start", planId],
     enabled: planId !== null,
-    refetchInterval: (query) => (query.state.data && query.state.data.status !== "TESTING" ? false : 1_500),
+    refetchInterval: (query) => {
+      const plan = query.state.data;
+      if (!plan || plan.status === "TESTING") return 1_500;
+      return plan.autopilot?.status === "ON" ? AUTOPILOT_MS : false;
+    },
     queryFn: async ({ signal }) =>
       unwrap(await api.GET("/v1/guided-start/plans/{guided_start_id}", { params: { path: { guided_start_id: planId! } }, signal })),
   });
@@ -1692,6 +1711,119 @@ export function useStartGuidedBot() {
     },
     onSettled: async () => {
       await Promise.all([["bots"], ["mandates"], ["strategies"], ["strategy"], ["strategy-version"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
+    },
+  });
+}
+
+/** What a permission allows, for comparing two of them. The order of its lists has no meaning. */
+function termsOf(terms: Schemas["MandateCreate"]): string {
+  const { account_id, mode, max_capital, max_loss, expires_at } = terms;
+  return JSON.stringify([
+    account_id, mode, Number.isNaN(Date.parse(expires_at)) ? expires_at : new Date(expires_at).toISOString(),
+    max_capital.currency, max_capital.amount, max_loss.currency, max_loss.amount,
+    [...terms.strategy_version_ids].sort(), [...terms.instrument_ids].sort(),
+  ]);
+}
+
+/** True for a bot that was created and never started. One that stopped carries the reason. */
+export function neverStarted(bot: Schemas["Bot"]): boolean {
+  return bot.state === "STOPPED" && !bot.state_reason && !bot.last_decision_at;
+}
+
+export interface AutopilotSetup {
+  planId: string;
+  allowPractice: boolean;
+  mandate: Schemas["MandateCreate"];
+  /** One entry for each strategy the autopilot may name: the version read and agreed to, and its bot. */
+  runs: ReadonlyArray<{ specHash: string; note: string; bot: Omit<Schemas["BotCreate"], "mandate_id" | "guided_start_id"> }>;
+  /** Each step gets its own key made from this one, so that asking again never does a step twice. */
+  key: string;
+}
+
+/**
+ * The one confirmation of the autopilot, as the person's own steps in order: approve every
+ * version they read, propose and approve one set of bounds for all of them, turn the
+ * autopilot on, then create and start one bot for each version. The autopilot is on before
+ * there is a bot, because a bot of the plan is refused without it.
+ *
+ * Bots that already exist are kept with their permission, so the same call also finishes a
+ * setup that was cut off, also after the page was closed. A bot that ran before is never
+ * started here: a person or the platform stopped it for a reason.
+ */
+export function useStartAutopilot() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ planId, allowPractice, mandate, runs, key }: AutopilotSetup): Promise<{ notStarted: unknown[] }> => {
+      const step = (name: string) => ({ "Idempotency-Key": `${key}:${name}` });
+      const all = unwrap(await api.GET("/v1/bots", { params: { query: { account_id: mandate.account_id, limit: 100 } } })).items;
+      const had = all.filter((item) => item.guided_start_id === planId);
+      for (const [at, run] of runs.entries()) {
+        unwrap(
+          await api.POST("/v1/strategy-versions/{strategy_version_id}/decision", {
+            params: { path: { strategy_version_id: run.bot.strategy_version_id }, header: step(`decide-${at}`) },
+            body: { spec_hash: run.specHash, decision: "APPROVE", note: run.note },
+          }),
+        );
+      }
+      let mandateId = had[0]?.mandate_id;
+      if (!mandateId) {
+        // One approved on an earlier visit that no bot uses yet is taken, not doubled.
+        const held = unwrap(await api.GET("/v1/mandates", { params: { query: { account_id: mandate.account_id, limit: 100 } } })).items;
+        const wanted = termsOf(mandate);
+        mandateId = held.find((item) => item.status === "APPROVED" && termsOf(item.terms) === wanted && !all.some((bot) => bot.mandate_id === item.mandate_id))?.mandate_id;
+      }
+      if (!mandateId) {
+        mandateId = unwrap(await api.POST("/v1/mandates", { params: { header: step("propose") }, body: mandate })).mandate_id;
+        unwrap(await api.POST("/v1/mandates/{mandate_id}/approve", { params: { path: { mandate_id: mandateId }, header: step("approve") } }));
+      }
+      const notStarted: unknown[] = [];
+      let made = had.length;
+      try {
+        unwrap(
+          await api.POST("/v1/guided-start/plans/{guided_start_id}/autopilot", {
+            params: { path: { guided_start_id: planId }, header: step("autopilot") },
+            body: { allow_practice: allowPractice },
+          }),
+        );
+        for (const [at, run] of runs.entries()) {
+          let bot = had.find((item) => item.strategy_version_id === run.bot.strategy_version_id);
+          if (!bot) {
+            bot = unwrap(await api.POST("/v1/bots", { params: { header: step(`create-${at}`) }, body: { ...run.bot, mandate_id: mandateId, guided_start_id: planId } }));
+            made += 1;
+          }
+          if (!neverStarted(bot)) continue;
+          try {
+            unwrap(await api.POST("/v1/bots/{bot_id}/{action}", { params: { path: { bot_id: bot.bot_id, action: "start" }, header: step(`start-${at}`) } }));
+          } catch (error) {
+            notStarted.push(error);
+          }
+        }
+      } catch (error) {
+        // A refusal leaves no permission without a bot. A lost connection leaves the outcome open: the same keys settle it.
+        if (error instanceof ApiProblemError && error.status < 500 && made === 0) {
+          await api.POST("/v1/mandates/{mandate_id}/revoke", { params: { path: { mandate_id: mandateId }, header: { "Idempotency-Key": newIdempotencyKey() } } });
+        }
+        throw error;
+      }
+      return { notStarted };
+    },
+    onSettled: async () => {
+      await Promise.all(
+        [["guided-start"], ["bots"], ["mandates"], ["strategies"], ["strategy"], ["strategy-version"]].map((queryKey) => queries.invalidateQueries({ queryKey })),
+      );
+    },
+  });
+}
+
+export function useTurnOffAutopilot() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ planId, key }: { planId: string; key: string }) =>
+      unwrap(await api.POST("/v1/guided-start/plans/{guided_start_id}/autopilot/off", { params: { path: { guided_start_id: planId }, header: { "Idempotency-Key": key } } })),
+    onSuccess: async () => {
+      await Promise.all([["guided-start"], ["bots"], ["bot"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
     },
   });
 }
