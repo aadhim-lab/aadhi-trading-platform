@@ -96,7 +96,7 @@ async def test_oversight_records_come_in_pages_to_those_who_may_see_them(
 
 
 @pytest.mark.scenario("AT-01.13")
-@pytest.mark.req("V3-13.02")
+@pytest.mark.req("V3-13.02", "V3-02.01")
 async def test_market_data_goes_to_those_entitled_and_says_how_fresh_it_is(
     platform: Platform, organisation: Workspace
 ) -> None:

@@ -8,14 +8,17 @@ scenarios:
     proves: "An expired or suspended connector blocks new exposure"
     evidence: automated
     due: beta
+    closes: [V3-02.01]
   - id: AT-15.02
     proves: "An expired legal scope or policy blocks new exposure"
     evidence: automated
     due: beta
+    closes: [V3-02.01]
   - id: AT-15.03
     proves: "The block is enforced by the server, so it holds on web, mobile and the API alike"
     evidence: automated
     due: beta
+    closes: [V3-02.01]
   - id: AT-15.04
     proves: "Cancelling orders and reconciliation stay available while new exposure is blocked"
     evidence: automated

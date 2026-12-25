@@ -23,6 +23,7 @@ scenarios:
     proves: "The disabled scope is explicit: every service reports that live trading is off, and only simulated modes and the paper venue are accepted"
     evidence: automated
     due: beta
+    closes: [V3-19.01]
   - id: AT-32.05
     proves: "A deployment is rolled back in a tested drill"
     evidence: automated
@@ -41,4 +42,4 @@ scenarios:
     proves: "The repository stands on its own: every service has its contract, code, migrations and tests, and the backlog keeps every original identifier"
     evidence: automated
     due: beta
-    closes: [V3-06.17, V3-26.17, V3-26.18]
+    closes: [V3-06.17, V3-26.17, V3-26.18, V3-19.01]
