@@ -265,6 +265,7 @@ def test_requests_are_counted_by_how_they_ended() -> None:
     for status in (404, 409, 422, 401, 403, 429, 500, 503):
         client.get(f"/v1/ends/{status}")
     client.get("/readyz")
+    client.get("/v1/auth/jwks")  # asked by the monitoring every 15 seconds
     client.post("/internal/v1/ok")  # without its key: refused as a mistake, which is an answer
     client.post("/internal/v1/ok", headers={"Idempotency-Key": IDEMPOTENCY})
     assert counted("public", "answered") == 3
