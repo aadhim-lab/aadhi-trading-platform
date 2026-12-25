@@ -69,6 +69,15 @@ carries. If the first submission stopped midway, the repeat carries it to its en
 submission without a signal ID is never compared with another; nothing is guessed from
 similar numbers. 
 
+Every input is counted (`voro/intake.py`, table `voro_intake`): once when it arrives, and once
+for what became of it: admitted, repeated, a duplicate, or refused with its reason. Admission is
+counted in the transaction that stores the candidate. `GET /v1/opportunities/intake` shows the
+counts to risk officers, compliance officers and administrators, says whether they add up and
+compares them with the stored candidates. Candidates stored by a release that did not count yet
+are added when the counts are read. An error while a candidate is being stored is not a refusal:
+if it was not stored, the input shows as unfinished. Requests without a valid identity, permission or
+idempotency key are turned away before they count as inputs.
+
 With `AADHI_DATABASE_URL` set, candidates, the drafts that let a retry continue, and the
 events owed to the bus are kept in PostgreSQL (`voro/pgstore.py`, `migrations/0001_voro.sql`),
 every statement scoped to the caller's tenant. Apply the schema with

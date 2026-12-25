@@ -8,12 +8,14 @@ request and its events are written in one transaction.
 from __future__ import annotations
 
 import json
-from typing import Any
+from datetime import UTC, date, datetime
+from typing import Any, Final
 
 import psycopg
 from aadhi_sdk.db import Database
 from psycopg.types.json import Jsonb
 
+from aadhi_research.voro.intake import ADMITTED, Count
 from aadhi_research.voro.ports import (
     SIGNAL_OWNER,
     IdempotencyMismatch,
@@ -24,6 +26,11 @@ from aadhi_research.voro.ports import (
 __all__ = ["PostgresCandidateStore"]
 
 Record = dict[str, Any]
+_COUNT: Final = (
+    "INSERT INTO voro_intake AS i (tenant_id, day, outcome, reason, inputs) "
+    "VALUES (%s, %s, %s, %s, 1) "
+    "ON CONFLICT (tenant_id, day, outcome, reason) DO UPDATE SET inputs = i.inputs + 1"
+)
 
 
 def _text(value: Any) -> str:
@@ -101,8 +108,9 @@ class PostgresCandidateStore:
         return stored
 
     async def complete(
-        self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record]
-    ) -> None:
+        self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record],
+        *, day: date | None = None,
+    ) -> bool:  # fmt: skip
         candidate = record["candidate"]
         async with self._db.tenant(tenant_id) as conn:
             row = await (
@@ -116,7 +124,7 @@ class PostgresCandidateStore:
                 raise KeyError(idempotency_key)
             if row["completed"]:
                 # Two retries finished together; the first one's evidence stands.
-                return
+                return False
             await conn.execute(
                 "UPDATE voro_requests SET draft = %s, completed = true "
                 "WHERE tenant_id = %s AND idempotency_key = %s",
@@ -124,8 +132,8 @@ class PostgresCandidateStore:
             )
             await conn.execute(
                 "INSERT INTO voro_candidates "
-                "(tenant_id, candidate_id, decision_id, account_scope, decision_code, record) "
-                "VALUES (%s, %s, %s, %s, %s, %s)",
+                "(tenant_id, candidate_id, decision_id, account_scope, decision_code, record, "
+                "counted) VALUES (%s, %s, %s, %s, %s, %s, true)",
                 [
                     tenant_id,
                     candidate["candidate_id"],
@@ -141,6 +149,43 @@ class PostgresCandidateStore:
                     "VALUES (%s, %s, %s, %s)",
                     [envelope["event_id"], tenant_id, envelope["event_type"], Jsonb(envelope)],
                 )
+            # Last: other inputs of this tenant wait for the day's count.
+            await conn.execute(_COUNT, [tenant_id, day or datetime.now(UTC).date(), ADMITTED, ""])
+        return True
+
+    async def count(self, tenant_id: str, day: date, outcome: str, reason: str = "") -> None:
+        async with self._db.tenant(tenant_id) as conn:
+            await conn.execute(_COUNT, [tenant_id, day, outcome, reason])
+
+    async def counts(self, tenant_id: str) -> tuple[list[Count], int]:
+        async with self._db.tenant(tenant_id) as conn:
+            # A candidate stored by a release that did not count was received and admitted once.
+            await conn.execute(
+                "WITH missed AS (UPDATE voro_candidates SET counted = true "
+                "WHERE tenant_id = %s AND NOT counted RETURNING created_at) "
+                "INSERT INTO voro_intake AS i (tenant_id, day, outcome, inputs) "
+                "SELECT %s, (created_at AT TIME ZONE 'UTC')::date, outcome, count(*) "
+                "FROM missed CROSS JOIN (VALUES ('RECEIVED'), ('ADMITTED')) AS o (outcome) "
+                "GROUP BY 2, 3 ORDER BY 2, 3 "
+                "ON CONFLICT (tenant_id, day, outcome, reason) "
+                "DO UPDATE SET inputs = i.inputs + excluded.inputs",
+                [tenant_id, tenant_id],
+            )
+            # One statement, so both numbers are of the same moment.
+            rows = await (
+                await conn.execute(
+                    "SELECT i.day, i.outcome, i.reason, i.inputs, c.stored FROM "
+                    "(SELECT count(*) AS stored FROM voro_candidates WHERE tenant_id = %s) c "
+                    "LEFT JOIN voro_intake i ON i.tenant_id = %s",
+                    [tenant_id, tenant_id],
+                )
+            ).fetchall()
+        counts = [
+            Count(row["day"], row["outcome"], row["reason"], int(row["inputs"]))
+            for row in rows
+            if row["day"] is not None
+        ]
+        return counts, int(rows[0]["stored"])
 
     async def get(self, tenant_id: str, candidate_id: str) -> Record | None:
         async with self._db.tenant(tenant_id) as conn:

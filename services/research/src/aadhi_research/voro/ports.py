@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, date, datetime
 from typing import Any, Final, Protocol
 
 import httpx
 from aadhi_contracts import models
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import is_valid_id
+
+from aadhi_research.voro.intake import ADMITTED, Count
 
 __all__ = [
     "SIGNAL_OWNER",
@@ -261,10 +263,19 @@ class CandidateStore(Protocol):
         ...
 
     async def complete(
-        self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record]
-    ) -> None:
-        """Store the finished evidence and its events together."""
+        self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record],
+        *, day: date | None = None,
+    ) -> bool:  # fmt: skip
+        """Store the finished evidence and its events together, and count the candidate as
+        admitted on ``day``. False when another request had already finished it: then nothing
+        is stored and nothing counted."""
         ...
+
+    async def count(self, tenant_id: str, day: date, outcome: str, reason: str = "") -> None:
+        """One more input with this outcome (``intake.py``)."""
+        ...
+
+    async def counts(self, tenant_id: str) -> tuple[list[Count], int]: ...
 
     async def get(self, tenant_id: str, candidate_id: str) -> Record | None: ...
 
@@ -310,6 +321,7 @@ class InMemoryCandidateStore:
         self._signals: dict[tuple[str, str], str] = {}
         self._records: dict[tuple[str, str], Record] = {}
         self._outbox: list[tuple[str, Record]] = []
+        self._counts: dict[tuple[str, date, str, str], int] = {}
 
     async def begin(
         self,
@@ -334,13 +346,30 @@ class InMemoryCandidateStore:
             return seen[1]
 
     async def complete(
-        self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record]
-    ) -> None:
+        self, tenant_id: str, idempotency_key: str, record: Record, envelopes: list[Record],
+        *, day: date | None = None,
+    ) -> bool:  # fmt: skip
         async with self._lock:
             request_hash, draft = self._drafts[(tenant_id, idempotency_key)]
+            if draft["record"] is not None:
+                return False
             self._drafts[(tenant_id, idempotency_key)] = (request_hash, {**draft, "record": record})
             self._records[(tenant_id, str(record["candidate"]["candidate_id"]))] = record
             self._outbox.extend((tenant_id, envelope) for envelope in envelopes)
+            await self.count(tenant_id, day or datetime.now(UTC).date(), ADMITTED)
+            return True
+
+    async def count(self, tenant_id: str, day: date, outcome: str, reason: str = "") -> None:
+        key = (tenant_id, day, outcome, reason)
+        self._counts[key] = self._counts.get(key, 0) + 1
+
+    async def counts(self, tenant_id: str) -> tuple[list[Count], int]:
+        counts = [
+            Count(day, outcome, reason, inputs)
+            for (tenant, day, outcome, reason), inputs in self._counts.items()
+            if tenant == tenant_id
+        ]
+        return counts, sum(tenant == tenant_id for tenant, _ in self._records)
 
     async def get(self, tenant_id: str, candidate_id: str) -> Record | None:
         return self._records.get((tenant_id, candidate_id))

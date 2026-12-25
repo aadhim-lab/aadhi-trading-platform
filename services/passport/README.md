@@ -106,7 +106,8 @@ Has its own signing identity and no path to an order. If a required event cannot
 
 An export and each download of it are written to the workspace's audit trail (control service) before
 the file is handed over: `passport.export.created` and `passport.export.downloaded`. If the trail cannot
-take the entry, the answer is 503 and nothing is handed over.
+take the entry, the answer is 503 and nothing is handed over. So while the control service is down, a
+replay that needs an export from here cannot be made either.
 
 ## Status
 

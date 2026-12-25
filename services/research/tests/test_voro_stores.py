@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from collections.abc import AsyncIterator
+from datetime import date
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -236,3 +239,78 @@ async def test_twenty_submissions_of_one_signal_at_once_make_one_decision(
     assert len(decisions) == 1, "every submission was handed the same decision"
     owners = [result for result in results if "signal_owner" not in result]
     assert len(owners) == 1
+
+
+@pytest.mark.req("V3-27.02")
+async def test_counts_are_exact_when_many_inputs_arrive_and_finish_at_once(
+    store: CandidateStore,
+) -> None:
+    tenant, other, today = new_id("tenant"), new_id("tenant"), date(2026, 12, 25)
+    assert await store.counts(tenant) == ([], 0)
+    await asyncio.gather(*(store.count(tenant, today, "RECEIVED") for _ in range(30)))
+    await store.count(tenant, today, "REFUSED", "MARKET_DATA_UNAVAILABLE")
+    await store.count(tenant, date(2026, 12, 26), "RECEIVED")
+    made = draft()
+    await store.begin(tenant, "voro-key-0001", "hash", made)
+    record = {"candidate": made["final"], "simulated": True}
+    # One decision finished by five requests at once is one admission.
+    first = await asyncio.gather(
+        *(
+            store.complete(tenant, "voro-key-0001", record, envelopes(record), day=today)
+            for _ in range(5)
+        )
+    )
+    assert sorted(first) == [False] * 4 + [True]
+    counts, stored = await store.counts(tenant)
+    assert {(c.day, c.outcome, c.reason): c.inputs for c in counts} == {
+        (today, "RECEIVED", ""): 30,
+        (date(2026, 12, 26), "RECEIVED", ""): 1,
+        (today, "REFUSED", "MARKET_DATA_UNAVAILABLE"): 1,
+        (today, "ADMITTED", ""): 1,
+    }
+    assert stored == 1 and len(await store.outbox(tenant)) == 2
+    assert await store.counts(other) == ([], 0)
+
+
+@pytest.mark.req("V3-27.02")
+def test_candidates_of_a_release_without_counts_are_counted_once(tmp_path: Path) -> None:
+    """Candidates from before the counts, and one that the old release stores beside them
+    while the new one is deployed, are added when the counts are read, however often and by
+    how many at once."""
+    db = testing.postgres().create_database()
+    dsn = db.service_dsn("research")
+    every = cli.migrations_directory()
+    for file in every.glob("*.sql"):
+        if file.name != "0010_voro_intake.sql":
+            shutil.copy(file, tmp_path)
+    asyncio.run(migrate(dsn, service="research", directory=tmp_path))
+
+    async def check() -> None:
+        store = PostgresCandidateStore(Database(dsn, service="research"))
+        tenants = {new_id("tenant"): 2, new_id("tenant"): 1}
+
+        async def old_release_stores(tenant: str) -> None:
+            async with store.database.tenant(tenant) as conn:
+                await conn.execute(
+                    "INSERT INTO voro_candidates (tenant_id, candidate_id, decision_id, "
+                    "account_scope, decision_code, record) VALUES (%s, %s, %s, 'a', 'NO_TRADE', '{}')",
+                    [tenant, new_id("candidate"), new_id("decision")],
+                )
+
+        for tenant, candidates in tenants.items():
+            for _ in range(candidates):
+                await old_release_stores(tenant)
+        await migrate(dsn, service="research", directory=every)
+        for more in range(2):
+            for tenant, candidates in tenants.items():
+                for counts, stored in await asyncio.gather(
+                    *(store.counts(tenant) for _ in range(5))
+                ):
+                    assert {c.outcome: c.inputs for c in counts} == {
+                        "RECEIVED": candidates + more, "ADMITTED": candidates + more,
+                    }  # fmt: skip
+                    assert stored == candidates + more
+                await old_release_stores(tenant)
+        await store.close()
+
+    asyncio.run(check())

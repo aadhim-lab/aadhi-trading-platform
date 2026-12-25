@@ -62,3 +62,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-28.08]
+  - id: AT-19.14
+    proves: "Every input VORO is given is admitted under its own decision ID, a repeat, a duplicate or refused with a counted reason, and the counts agree with the stored candidates and their signed records"
+    evidence: automated
+    due: beta
+    closes: [V3-27.02]

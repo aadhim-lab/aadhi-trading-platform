@@ -23,8 +23,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from aadhi_research.voro import forecast as tested
+from aadhi_research.voro.intake import Outcome, counting_route
 from aadhi_research.voro.ports import MarketUnavailable
-from aadhi_research.voro.service import VoroService
+from aadhi_research.voro.service import VoroService, away
 
 __all__ = ["NO_TESTED_FORECAST", "SENDERS", "SignalService", "TradeEvidence", "build_router"]
 
@@ -58,7 +59,7 @@ def _signal_id(signal: models.SignalSubmission) -> str:
 
 class SignalService:
     def __init__(self, voro: VoroService, evidence: TradeEvidence) -> None:
-        self._voro = voro
+        self.voro = voro
         self._evidence = evidence
         self._market = voro.market
 
@@ -72,7 +73,7 @@ class SignalService:
         try:
             instrument = await self._market.instrument(tenant_id, signal.instrument_id)
         except MarketUnavailable:
-            raise ApiError.dependency_unavailable("Market data") from None
+            raise away("Market data", "MARKET_DATA_UNAVAILABLE") from None
         if instrument is None:
             return "UNKNOWN"
         sound = (
@@ -87,7 +88,16 @@ class SignalService:
     ) -> Record:
         if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(SENDERS):
             raise ApiError.forbidden("Only the bot runtime may send a signal.")
-        tenant_id = principal.tenant_id
+        async with self.voro.intake.input(principal.tenant_id) as outcome:
+            return await self._evaluate(principal.tenant_id, signal, idempotency_key, outcome)
+
+    async def _evaluate(
+        self,
+        tenant_id: str,
+        signal: models.SignalSubmission,
+        idempotency_key: str,
+        outcome: Outcome,
+    ) -> Record:
         side = signal.side.value
         try:
             found = tested.derive(
@@ -142,13 +152,13 @@ class SignalService:
             # Without a served quote there is no price to forecast from: VORO abstains.
             return models.OpportunitySubmission.model_validate({**sub.model_dump(), **update})
 
-        return await self._voro.submit(
-            principal, submission, idempotency_key, submitters=SENDERS, prepare=with_forecast
+        return await self.voro.evaluate(
+            tenant_id, submission, idempotency_key, outcome, prepare=with_forecast
         )
 
 
 def build_router(service: SignalService) -> APIRouter:
-    router = APIRouter(tags=["research"])
+    router = APIRouter(tags=["research"], route_class=counting_route(service.voro.intake, SENDERS))
 
     @router.post(
         "/internal/v1/signals",
