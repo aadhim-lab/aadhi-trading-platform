@@ -37,9 +37,9 @@ from itertools import accumulate
 from math import isqrt
 
 from aadhi_contracts import models
+from aadhi_sdk.calendars import Session, TradingCalendar, get_calendar
 from aadhi_sdk.money import Rounding, quantize_to_step
 
-from aadhi_data.calendars import Session, TradingCalendar, get_calendar
 from aadhi_data.instruments import SyntheticProfile
 
 __all__ = ["ANCHOR", "GENERATOR_VERSION", "INTERVAL_MINUTES", "Regime", "SyntheticMarket"]

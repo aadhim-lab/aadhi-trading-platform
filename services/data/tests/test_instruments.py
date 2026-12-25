@@ -8,8 +8,8 @@ from decimal import Decimal
 
 import pytest
 from aadhi_contracts import models
-from aadhi_data.calendars import CALENDARS, get_calendar
 from aadhi_data.instruments import InstrumentMaster, SyntheticProfile, load_seed
+from aadhi_sdk.calendars import CALENDARS, get_calendar
 from aadhi_sdk.ids import is_valid_id, new_id
 
 pytestmark = [pytest.mark.req("V3-06.04", "V3-07.03"), pytest.mark.at("AT-03")]

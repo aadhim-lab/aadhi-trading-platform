@@ -21,7 +21,7 @@ Marks quotes stale instead of hiding them. Stale or missing prices block new ord
 
 Built (WP-04 and decision record 0016): all 21 contract operations. WP-06: the CoinDCX price feed.
 
-- **Instrument master** (`instruments.py`, `seed/instruments.json`, `calendars.py`): 69
+- **Instrument master** (`instruments.py`, `seed/instruments.json`; trading calendars are in `aadhi_sdk.calendars`): 69
   instruments with tick, lot, minimum quantity, currency, calendar and ISIN. Search by symbol
   prefix, name or ISIN, with paging.
 - **Synthetic market** (`synthetic/`): deterministic candles (1m, 5m, 15m, 1h, 1d) and

@@ -14,6 +14,9 @@ How an order fills (schedule ``paper-v1``):
 - A stop waits until the last price reaches the stop, then acts as a market order;
   a stop-limit then acts as a limit order.
 - IOC cancels what did not trade at once. FOK trades in full at once or is rejected.
+- A DAY order ends at the close of the session it was placed in, or of the next one when the
+  market was closed. A market that never closes ends its day at midnight UTC. What had not
+  traded by then is EXPIRED, before anything else is matched.
 - A stale or missing quote never fills anything.
 
 The same orders against the same quotes always give the same fills and the same
@@ -23,6 +26,7 @@ execution identifiers, so a run can be replayed.
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -30,6 +34,7 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from aadhi_contracts import models
+from aadhi_sdk import calendars
 from aadhi_sdk.adapters import CapabilityManifest, ExecutionVenue
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
@@ -37,13 +42,21 @@ from aadhi_sdk.safety import assert_simulated_mode
 
 from . import ADAPTER, KIND, __version__
 
-__all__ = ["FEE_SCHEDULE", "VENUE", "PaperConfig", "PaperVenue", "QuoteSource", "estimate_fees"]
+__all__ = [
+    "FEE_SCHEDULE", "VENUE", "CalendarSource", "PaperConfig", "PaperVenue", "QuoteSource",
+    "estimate_fees",
+]  # fmt: skip
+
+log = logging.getLogger("aadhi.paper")
 
 VENUE = "PAPER"
 FEE_SCHEDULE = "paper-v1"
 
 QuoteSource = Callable[[str, str], Awaitable[models.Quote | None]]
 """``(tenant_id, instrument_id) -> latest quote``. Returns None when there is none."""
+
+CalendarSource = Callable[[str, str], Awaitable[str | None]]
+"""``(tenant_id, instrument_id) -> trading calendar ID``. None means the market never closes."""
 
 _OPEN = {"ACKNOWLEDGED", "WORKING", "PARTIALLY_FILLED"}
 _ZERO = Decimal(0)
@@ -93,6 +106,8 @@ class _Book:
     currency: str | None = None
     fills: list[models.Fill] = field(default_factory=list)
     reason: str | None = None
+    day_ends: datetime | None = None
+    """When a resting DAY order ends. Looked up once, when it is first needed."""
 
 
 class PaperVenue:
@@ -102,10 +117,12 @@ class PaperVenue:
         self,
         quotes: QuoteSource,
         *,
+        calendar_of: CalendarSource | None = None,
         config: PaperConfig | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._quotes = quotes
+        self._calendar_of = calendar_of
         self._config = config or PaperConfig()
         self._clock = clock or (lambda: datetime.now(UTC))
         self._books: dict[tuple[str, str], _Book] = {}
@@ -203,19 +220,14 @@ class PaperVenue:
         for book in list(self._books.values()):
             if book.state in _OPEN:
                 before = (book.state, book.filled)
-                await self._match(book, first=False)
+                over = await self._day_is_over(book)
+                if over:
+                    book.state = "EXPIRED"
+                elif over is not None:
+                    await self._match(book, first=False)
                 if (book.state, book.filled) != before:
                     changed.append(self._view(book))
         return changed
-
-    def end_of_day(self) -> list[models.Order]:
-        """Expire open DAY orders."""
-        expired = []
-        for book in self._books.values():
-            if book.state in _OPEN and book.order.intent.time_in_force.value == "DAY":
-                book.state = "EXPIRED"
-                expired.append(self._view(book))
-        return expired
 
     def restore(self, orders: list[models.Order]) -> None:
         """Take back orders the order manager still holds as open, after a restart."""
@@ -238,6 +250,22 @@ class PaperVenue:
             )
 
     # Matching ------------------------------------------------------------------------
+
+    async def _day_is_over(self, book: _Book) -> bool | None:
+        """Whether a DAY order has reached the end of its day. None while nobody can say when
+        that is: such an order waits and does not trade."""
+        intent = book.order.intent
+        if intent.time_in_force.value != "DAY":
+            return False
+        if book.day_ends is None:
+            try:
+                name = await self._calendar_of(book.tenant_id, intent.instrument_id) if self._calendar_of else None  # fmt: skip
+                calendar = calendars.get_calendar(name or "24x7")
+            except Exception as exc:  # out of reach or unknown: asked again on the next pass
+                log.warning("order %s: end of day unknown: %s", book.order.order_id, type(exc).__name__)  # fmt: skip
+                return None
+            book.day_ends = calendar.day_ends(intent.decision_time)
+        return self._clock() >= book.day_ends
 
     @staticmethod
     def _terms_problem(book: _Book) -> str | None:

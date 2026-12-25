@@ -30,6 +30,7 @@ from typing import Any, Protocol
 
 from aadhi_contracts import models, topics
 from aadhi_sdk.auth import Principal
+from aadhi_sdk.calendars import get_calendar
 from aadhi_sdk.db import Database
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
@@ -37,7 +38,6 @@ from aadhi_sdk.ids import is_valid_id, new_id
 from psycopg.types.json import Jsonb
 
 from aadhi_data.adjustment import ShareChanges, share_changes
-from aadhi_data.calendars import get_calendar
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.market import MarketService
 

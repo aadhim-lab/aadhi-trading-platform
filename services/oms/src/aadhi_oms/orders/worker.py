@@ -183,14 +183,17 @@ async def enforce_loss_limits(oms: Oms, tenant_id: str) -> int:
     return asked
 
 
-async def _guarded(what: str, step: Awaitable[Any]) -> None:
-    """Run one step of the pass. Its failure is logged and never stops the steps after it."""
+async def _guarded(what: str, step: Awaitable[Any]) -> bool:
+    """Run one step of the pass. Its failure is logged and never stops the steps after it.
+    Returns whether it was done."""
     try:
         await step
+        return True
     except asyncio.CancelledError:
         raise
     except Exception:
         log.exception("order manager worker: %s failed", what)
+        return False
 
 
 async def _look_after(oms: Oms, tenant_id: str, row: Row) -> None:
@@ -212,7 +215,15 @@ async def _look_after(oms: Oms, tenant_id: str, row: Row) -> None:
 async def _match(oms: Oms) -> None:
     assert oms.venue is not None
     for seen in await oms.venue.advance():
-        await _guarded(f"applying the venue's report for {seen.order_id}", oms.apply(seen.intent.tenant_id, seen.order_id, seen))  # fmt: skip
+        oms.reported[seen.order_id] = seen
+    # The venue tells of a change once. It is kept here until it is stored.
+    for order_id, seen in list(oms.reported.items()):
+        stored = await _guarded(
+            f"applying the venue's report for {order_id}",
+            oms.apply(seen.intent.tenant_id, order_id, seen),
+        )
+        if stored and oms.reported.get(order_id) is seen:
+            del oms.reported[order_id]
 
 
 async def _tenant_pass(oms: Oms, tenant_id: str) -> None:

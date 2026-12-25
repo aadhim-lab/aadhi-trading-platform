@@ -137,6 +137,8 @@ class Oms:
         self.verifier = verifier
         self.clock = clock or (lambda: datetime.now(UTC))
         self.intent_ttl = intent_ttl
+        self.reported: dict[str, models.Order] = {}
+        """What the venue last reported of an order and is not stored yet, by order ID."""
 
     @property
     def db(self) -> Database:
