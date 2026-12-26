@@ -9,6 +9,7 @@ import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import 'emergency_stop.dart';
+import 'import_columns.dart';
 
 /// What an import left behind for the rest of the app to show.
 class ImportOutcome {
@@ -48,6 +49,15 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
     super.dispose();
   }
 
+  void _send(api.ImportMapping mapping) => _flow.upload(newAccountName: _name.text, mapping: mapping);
+
+  void _chooseBroker(bool any) {
+    // A name the person typed stays; the one that was filled in follows the broker.
+    final other = _flow.anyBroker ? Strings.defaultHistoryName : Strings.defaultImportAccountName;
+    if (_name.text == other) _name.text = any ? Strings.defaultHistoryName : Strings.defaultImportAccountName;
+    _flow.chooseBroker(any: any);
+  }
+
   void _leave({bool openPortfolio = false}) =>
       Navigator.of(context)
           .pop(ImportOutcome(accountId: _flow.job?.accountId ?? _flow.accountId, openPortfolio: openPortfolio));
@@ -69,6 +79,16 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
           listenable: _flow,
           builder: (context, _) {
             if (_flow.loading) return const Center(child: CircularProgressIndicator());
+            if (_flow.choosing) {
+              return ImportColumnsForm(
+                read: _flow.columns!,
+                initial: _flow.job?.mapping,
+                busy: _flow.busy,
+                failure: _flow.failure,
+                onSubmit: _send,
+                onBack: _flow.startAgain,
+              );
+            }
             return _flow.job == null ? _form(context) : _preview(context, _flow.job!);
           },
         ),
@@ -87,75 +107,98 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
       null => null,
     };
     final opensAccount = _flow.accountId == null;
-    return ListView(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
-      children: [
-        const Text(Strings.importIntro),
-        const SizedBox(height: 16),
-        DropdownButtonFormField<String>(
-          key: ValueKey(_flow.accountId),
-          initialValue: _flow.accountId ?? _newAccount,
-          isExpanded: true,
-          decoration: const InputDecoration(
-            labelText: Strings.account,
-            helperText: Strings.importAccountHint,
-            helperMaxLines: 3,
-            border: OutlineInputBorder(),
-          ),
-          items: [
-            for (final a in _flow.accounts) DropdownMenuItem(value: a.accountId, child: Text(a.name)),
-            const DropdownMenuItem(value: _newAccount, child: Text(Strings.newImportedAccount)),
-          ],
-          onChanged: _flow.busy ? null : (id) => _flow.chooseAccount(id == _newAccount ? null : id),
-        ),
-        if (opensAccount) ...[
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(Strings.importIntro),
           const SizedBox(height: 16),
-          TextField(
-            controller: _name,
-            maxLength: 80,
-            enabled: !_flow.busy,
-            decoration: const InputDecoration(labelText: Strings.newAccountName, border: OutlineInputBorder()),
+          DropdownButtonFormField<bool>(
+            initialValue: _flow.anyBroker,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: Strings.broker, border: OutlineInputBorder()),
+            items: const [
+              DropdownMenuItem(value: false, child: Text(Strings.zerodha)),
+              DropdownMenuItem(value: true, child: Text(Strings.anotherBroker)),
+            ],
+            onChanged: _flow.busy ? null : (any) => _chooseBroker(any ?? false),
           ),
-        ],
-        const SizedBox(height: 16),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.description_outlined),
-            title: Text(file?.name ?? Strings.tradebookFile),
-            subtitle: Text(
-              problem ?? Strings.tradebookHint,
-              style: problem == null ? null : TextStyle(color: theme.colorScheme.error),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<String>(
+            key: ValueKey(_flow.accountId),
+            initialValue: _flow.accountId ?? _newAccount,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: Strings.account,
+              helperText: Strings.importAccountHint,
+              helperMaxLines: 3,
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (final a in _flow.accounts) DropdownMenuItem(value: a.accountId, child: Text(a.name)),
+              const DropdownMenuItem(value: _newAccount, child: Text(Strings.newImportedAccount)),
+            ],
+            onChanged: _flow.busy ? null : (id) => _flow.chooseAccount(id == _newAccount ? null : id),
+          ),
+          if (opensAccount) ...[
+            const SizedBox(height: 16),
+            TextField(
+              controller: _name,
+              maxLength: 80,
+              enabled: !_flow.busy,
+              decoration: const InputDecoration(labelText: Strings.newAccountName, border: OutlineInputBorder()),
+            ),
+          ],
+          const SizedBox(height: 16),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.description_outlined),
+              title: Text(file?.name ?? (_flow.anyBroker ? Strings.tradeFile : Strings.tradebookFile)),
+              subtitle: Text(
+                problem ?? (_flow.anyBroker ? Strings.tradeFileHint : Strings.tradebookHint),
+                style: problem == null ? null : TextStyle(color: theme.colorScheme.error),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _flow.busy ? null : _flow.chooseFile,
-          icon: const Icon(Icons.folder_open),
-          label: Text(file == null ? Strings.chooseFile : Strings.chooseAnotherFile),
-        ),
-        const SizedBox(height: 16),
-        Text(Strings.importPreviewNote, style: theme.textTheme.bodySmall),
-        if (_flow.failure != null) FailureView(failure: _flow.failure!, compact: true),
-        const SizedBox(height: 16),
-        ValueListenableBuilder(
-          valueListenable: _name,
-          builder: (context, name, _) => FilledButton(
-            onPressed: _flow.busy || file == null || problem != null || (opensAccount && name.text.trim().isEmpty)
-                ? null
-                : () => _flow.upload(newAccountName: _name.text),
-            child: const Text(Strings.readTheFile),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _flow.busy ? null : _flow.chooseFile,
+            icon: const Icon(Icons.folder_open),
+            label: Text(file == null ? Strings.chooseFile : Strings.chooseAnotherFile),
           ),
-        ),
-        if (_flow.busy) const Padding(padding: EdgeInsets.only(top: 16), child: LinearProgressIndicator(minHeight: 2)),
-      ],
+          const SizedBox(height: 16),
+          Text(Strings.importPreviewNote, style: theme.textTheme.bodySmall),
+          if (_flow.failure != null) FailureView(failure: _flow.failure!, compact: true),
+          const SizedBox(height: 16),
+          ValueListenableBuilder(
+            valueListenable: _name,
+            builder: (context, name, _) => FilledButton(
+              onPressed: _flow.busy || file == null || problem != null || (opensAccount && name.text.trim().isEmpty)
+                  ? null
+                  : _flow.anyBroker
+                  ? _flow.readColumns
+                  : () => _flow.upload(newAccountName: _name.text),
+              child: const Text(Strings.readTheFile),
+            ),
+          ),
+          if (_flow.busy)
+            const Padding(padding: EdgeInsets.only(top: 16), child: LinearProgressIndicator(minHeight: 2)),
+        ],
+      ),
     );
   }
 
   Widget _preview(BuildContext context, api.ImportJob job) {
     final theme = Theme.of(context);
     final colors = SemanticColors.of(context);
-    final issues = _flow.rejected ? const <api.ImportIssue>[] : job.issues;
+    final issues = _flow.rejected
+        ? const <api.ImportIssue>[]
+        : [
+            // A trade without a time of day is added all the same, so it is not left out.
+            for (final issue in job.issues)
+              if (issue.kind != api.ImportIssueKindEnum.AMBIGUOUS_TIMESTAMP) issue,
+          ];
     final counts = job.counts;
     Widget count(String label, int value) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -214,6 +257,10 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
                   const SizedBox(height: 8),
                   const Text(Strings.sameFile),
                 ],
+                if (_flow.undated > 0 && !_flow.applied) ...[
+                  const SizedBox(height: 8),
+                  Text(Strings.undatedRows(_flow.undated)),
+                ],
                 const SizedBox(height: 8),
                 Text(Strings.sourceConfidence(job.sourceConfidence), style: theme.textTheme.bodySmall),
               ],
@@ -231,12 +278,37 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
               onPressed: _flow.busy || _flow.toAdd == 0 ? null : _flow.confirm,
               child: Text(_flow.toAdd == 0 ? Strings.nothingNew : 'Add ${Strings.trades(_flow.toAdd)}'),
             ),
+          if (_flow.columns != null)
+            OutlinedButton(
+              onPressed: _flow.busy ? null : _flow.chooseColumns,
+              child: const Text(Strings.changeColumns),
+            ),
           TextButton(
             onPressed: _flow.busy ? null : _flow.startAgain,
             child: Text(_flow.rejected ? Strings.chooseAnotherFile : Strings.cancel),
           ),
         ],
         if (_flow.busy) const LinearProgressIndicator(minHeight: 2),
+        if (!_flow.applied && !_flow.rejected) ...[
+          if (job.mapping case final mapping? when job.unmappedSymbols.isNotEmpty)
+            ImportIsinForm(
+              key: ValueKey(job.importId),
+              symbols: job.unmappedSymbols,
+              busy: _flow.busy,
+              onSubmit: (isins) => _send(
+                api.ImportMapping(
+                  broker: mapping.broker,
+                  headerRow: mapping.headerRow,
+                  columns: mapping.columns,
+                  exchange: mapping.exchange,
+                  dateOrder: mapping.dateOrder,
+                  timeZone: mapping.timeZone,
+                  isins: {...mapping.isins, ...isins},
+                ),
+              ),
+            ),
+          if (job.sample.isNotEmpty) ImportSample(rows: job.sample),
+        ],
         if (issues.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),

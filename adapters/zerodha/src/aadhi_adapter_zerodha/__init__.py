@@ -11,6 +11,8 @@ from aadhi_adapter_zerodha.tradebook import (  # noqa: E402
     TradebookFile,
     TradebookRow,
     ZerodhaTradebookParser,
+    cell_text,
+    read_table,
     read_tradebook,
 )
 
@@ -23,5 +25,7 @@ __all__ = [
     "TradebookFile",
     "TradebookRow",
     "ZerodhaTradebookParser",
+    "cell_text",
+    "read_table",
     "read_tradebook",
 ]

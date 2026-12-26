@@ -50,6 +50,11 @@ class Tx(Protocol):
     async def get_import(self, import_id: str) -> models.ImportJob | None: ...
     async def update_import(self, job: models.ImportJob) -> None: ...
     async def earliest_import_with_hash(self, account_id: str, sha256: str) -> str | None: ...
+    async def applied_import_with_hash(
+        self, account_id: str, sha256: str
+    ) -> models.ImportJob | None:
+        """The newest import of exactly this file that was added to the account."""
+
     async def staged_rows(self, import_id: str) -> list[StagedRow]: ...
     async def lock_account(self, account_id: str) -> None:
         """Serialise changes to one account's trades until the transaction ends."""
@@ -112,6 +117,14 @@ class _MemoryTx:
         for job in self._d.imports.values():  # insertion order is creation order
             if job.account_id == account_id and job.source_sha256 == sha256:
                 return job.import_id
+        return None
+
+    async def applied_import_with_hash(
+        self, account_id: str, sha256: str
+    ) -> models.ImportJob | None:
+        for job in reversed(self._d.imports.values()):
+            if (job.account_id, job.source_sha256) == (account_id, sha256) and job.applied_at:
+                return job
         return None
 
     async def staged_rows(self, import_id: str) -> list[StagedRow]:

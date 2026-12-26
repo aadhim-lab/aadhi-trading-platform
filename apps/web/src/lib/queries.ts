@@ -559,23 +559,45 @@ export interface ImportUpload {
   accountId: string;
   source: Schemas["ImportSource"];
   file: File;
+  /** Which column is which, for a file of a broker other than Zerodha. */
+  mapping?: Schemas["ImportMapping"] | undefined;
   key: string;
+}
+
+/** Read the columns of a trade file of any broker. Nothing is stored. */
+export function useReadImportColumns() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ source, file }: Pick<ImportUpload, "source" | "file">) =>
+      unwrap(
+        await api.POST("/v1/imports/columns", {
+          body: { source, file: file as unknown as string },
+          bodySerializer(body) {
+            const form = new FormData();
+            form.set("source", body.source);
+            form.set("file", body.file as unknown as Blob, file.name);
+            return form;
+          },
+        }),
+      ),
+  });
 }
 
 /** Send a file for preview. Nothing is added to the account until the import is confirmed. */
 export function useCreateImport() {
   const api = useApi();
   return useMutation({
-    mutationFn: async ({ accountId, source, file, key }: ImportUpload) =>
+    mutationFn: async ({ accountId, source, file, mapping, key }: ImportUpload) =>
       unwrap(
         await api.POST("/v1/imports", {
           params: { header: { "Idempotency-Key": key } },
           // The generated type describes the file as text; it is sent as the file itself.
-          body: { account_id: accountId, source, file: file as unknown as string },
+          body: { account_id: accountId, source, file: file as unknown as string, ...(mapping ? { mapping: JSON.stringify(mapping) } : {}) },
           bodySerializer(body) {
             const form = new FormData();
             form.set("account_id", body.account_id);
             form.set("source", body.source);
+            if (body.mapping) form.set("mapping", body.mapping);
             form.set("file", body.file as unknown as Blob, file.name);
             return form;
           },

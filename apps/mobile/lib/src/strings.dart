@@ -603,11 +603,65 @@ abstract final class Strings {
   static const checksFailed = 'Checks failed';
   static const importTrades = 'Import trades';
   static const importIntro =
-      'Add your own trade history from a Zerodha tradebook file. It is read-only history: nothing here places an order.';
+      'Add your own trade history from a file of your broker. It is read-only history: nothing here places an order.';
   static const importAccountHint = 'Imported trades go to an imported account, apart from paper trading.';
   static const newImportedAccount = 'New imported account';
   static const newAccountName = 'Name of the new account';
   static const defaultImportAccountName = 'Zerodha history';
+  static const defaultHistoryName = 'Trade history';
+  static const broker = 'Broker';
+  static const zerodha = 'Zerodha';
+  static const anotherBroker = 'Another broker';
+  static const tradeFile = 'Trade file';
+  static const tradeFileHint =
+      'A file with one row for each trade, often called trade history or trade book. CSV or XLSX, up to 10 MB, '
+      'prices in rupees. You say which column is which in the next step.';
+  static const whichColumn = 'Which column is which?';
+  static String columnsFound(int row, int rows) =>
+      'The headings were found in row $row, with $rows rows below. What could be told from them is filled in. '
+      'Check it and choose the rest.';
+  static const brokerName = 'Name of the broker';
+  static const brokerNameHint =
+      'Use the same name for every file of this broker. It keeps a trade from being added twice.';
+  static String importField(api.ImportField field) => switch (field) {
+    api.ImportField.SYMBOL => 'Symbol or name',
+    api.ImportField.SIDE => 'Buy or sell',
+    api.ImportField.QUANTITY => 'Quantity',
+    api.ImportField.PRICE => 'Price of one, in rupees',
+    api.ImportField.EXECUTED_AT => 'Date and time in one column',
+    api.ImportField.TRADE_DATE => 'Date',
+    api.ImportField.TRADE_TIME => 'Time',
+    api.ImportField.EXCHANGE => 'Exchange',
+    api.ImportField.ISIN => 'ISIN',
+    api.ImportField.TRADE_ID => 'Trade number',
+    api.ImportField.ORDER_ID => 'Order number',
+  };
+  static const notInFile = 'Not in the file';
+  static String inFile(String samples) => 'In the file: $samples';
+  static const everyExchange = 'Exchange of every trade';
+  static const everyExchangeHint = 'For example NSE or BSE.';
+  static const dateOrder = 'How dates are written';
+  static const clearFromFile = 'Clear from the file';
+  static const choose = 'Choose';
+  static const dayFirst = 'Day first, 31/12/2026';
+  static const monthFirst = 'Month first, 12/31/2026';
+  static const timesAreIn = 'Times are in';
+  static const indianTime = 'Indian time';
+  static String stillNeeded(List<String> missing) => 'Still needed: ${missing.join(', ')}.';
+  static const columnTwice = 'One column is chosen for two things.';
+  static const readTheTrades = 'Read the trades';
+  static const changeColumns = 'Change the columns';
+  static const firstRows = 'The first rows as they were read';
+  static const compareRows = 'Compare them with your file, above all the dates.';
+  static String undatedRows(int rows) => rows == 1
+      ? '1 row has no time of day and is dated at the start of the day.'
+      : '$rows rows have no time of day and are dated at the start of the day.';
+  static const isinIntro =
+      'These names match no instrument. Give the ISIN of a share to include its trades. Your broker shows it with '
+      'your holdings. Leave a field empty to leave those trades out.';
+  static String isinOf(String symbol) => 'ISIN of $symbol';
+  static const isinWrong = 'An ISIN has 12 characters, such as INE002A01018.';
+  static const readAgain = 'Read the file again';
   static const tradebookFile = 'Tradebook file';
   static const tradebookHint =
       'In Zerodha Console, open Reports, then Tradebook, and download the file. CSV or XLSX, up to 10 MB.';

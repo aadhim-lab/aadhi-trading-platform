@@ -16,15 +16,19 @@ Confirm records the trades and writes the events, in one transaction:
 
 Unrecognised and invalid rows are never applied. They stay listed on the import, and
 uploading the file again after the instrument list has grown picks up the unrecognised ones.
+
+A file of a broker other than Zerodha comes with a mapping that says which column is which
+(``anyfile.py``, ADR 0058). The mapping is kept with the import.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from aadhi_adapter_zerodha import FileRejected, Limits, TradebookFile, read_tradebook
+from aadhi_adapter_zerodha import FileRejected, Limits, TradebookFile, TradebookRow, read_tradebook
 from aadhi_contracts import models, topics
 from aadhi_contracts.base import ContractModel
 from aadhi_sdk.auth import Principal
@@ -33,19 +37,33 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 
+from aadhi_ingress.anyfile import GENERIC, identity, read_columns, read_mapped
 from aadhi_ingress.resolver import InstrumentResolver, RowIdentity
 from aadhi_ingress.store import ImportStore, StagedRow, Tx
 
 __all__ = ["ImportService"]
 
 PRODUCER = "ingress"
-_ZERODHA = (models.ImportSource.ZERODHA_TRADEBOOK_CSV, models.ImportSource.ZERODHA_TRADEBOOK_XLSX)
 _MAX_ISSUES = 500
+_SAMPLE_ROWS = 5
+_MAX_SYMBOLS = 200
 Status = models.ImportStatus
 
 
 def _issue(row: int, kind: str, message: str) -> models.ImportIssue:
     return models.ImportIssue.model_validate({"row": row, "kind": kind, "message": message})
+
+
+def _sample(row: TradebookRow) -> models.ImportSampleRow:
+    return models.ImportSampleRow(
+        row=row.row,
+        symbol=row.symbol,
+        exchange=row.exchange,
+        side=row.side,
+        quantity=row.quantity,
+        price=models.Money(amount=row.price, currency=row.currency),
+        executed_at=row.executed_at,
+    )
 
 
 def _counts(**values: int) -> models.ImportCounts:
@@ -106,6 +124,20 @@ class ImportService:
         if not principal.can_access_account(account_id):
             raise ApiError.forbidden("You do not have access to this account.")
 
+    # -- columns ----------------------------------------------------------------------
+
+    async def columns(
+        self, *, source: models.ImportSource, data: bytes
+    ) -> models.ImportFileColumns:
+        """What the columns of a file are called. Nothing is stored and nothing is looked up."""
+        if source is not GENERIC:
+            raise ApiError.validation("A Zerodha tradebook needs no choice of columns.")
+        try:
+            # A large file takes a while to read; other callers must not wait for it.
+            return await asyncio.to_thread(read_columns, data, source, self._limits)
+        except FileRejected as error:
+            raise ApiError.validation(str(error)) from None
+
     # -- upload -----------------------------------------------------------------------
 
     async def create(
@@ -117,23 +149,29 @@ class ImportService:
         data: bytes,
         idempotency_key: str,
         authorization: str,
+        mapping: models.ImportMapping | None = None,
     ) -> models.ImportJob:
         self._authorise(principal, account_id)
-        if source not in _ZERODHA:
-            raise ApiError.unsupported(f"{source.value} imports are not available yet.")
+        if (source is GENERIC) != (mapping is not None):
+            raise ApiError.validation(
+                "A Zerodha tradebook needs no choice of columns."
+                if mapping
+                else "Say which column of this file is which."
+            )
         if len(data) > self._limits.max_bytes:
             raise ApiError.validation(
                 f"The file is larger than {self._limits.max_bytes // (1024 * 1024)} MB."
             )
         digest = hashlib.sha256(data).hexdigest()
-        fingerprint = sha256_hex(
-            {
-                "op": "createImport",
-                "account_id": account_id,
-                "source": source.value,
-                "sha256": digest,
-            }
-        )
+        request = {
+            "op": "createImport",
+            "account_id": account_id,
+            "source": source.value,
+            "sha256": digest,
+        }
+        if mapping is not None:
+            request["mapping"] = sha256_hex(mapping.to_wire())
+        fingerprint = sha256_hex(request)
         async with self._store.transaction(principal.tenant_id) as tx:
             replay = await self._replay(tx, idempotency_key, fingerprint)
             if replay is not None:
@@ -142,12 +180,18 @@ class ImportService:
         book: TradebookFile | None
         rejection: str | None = None
         try:
-            book = read_tradebook(data, source, self._limits)
+            if mapping is None:
+                book = read_tradebook(data, source, self._limits)
+            else:
+                book = await asyncio.to_thread(
+                    read_mapped, data, source, mapping, self._limits, now=self._clock()
+                )
         except FileRejected as error:
             book, rejection = None, str(error)
 
         staged: list[StagedRow] = []
         issues: list[models.ImportIssue] = []
+        known: dict[RowIdentity, str] = {}
         if book is not None:
             identities: set[RowIdentity] = {(r.exchange, r.symbol, r.isin) for r in book.rows}
             # Asked outside the transaction: a slow lookup must not hold database locks.
@@ -186,6 +230,9 @@ class ImportService:
             if replay is not None:  # the same request arrived twice at once
                 return replay
             earlier = await tx.earliest_import_with_hash(account_id, digest)
+            added = await tx.applied_import_with_hash(account_id, digest)
+            if added is not None and book is not None:
+                self._same_trades(added, mapping)
             if book is None:
                 status = Status.REJECTED
                 counts = _counts()
@@ -210,10 +257,32 @@ class ImportService:
                 issues=issues[:_MAX_ISSUES],
                 created_at=self._clock(),
                 applied_at=None,
-            )
+                mapping=mapping,
+                sample=[_sample(row) for row in (book.rows if book else [])[:_SAMPLE_ROWS]],
+                unmapped_symbols=sorted(
+                    {r.symbol for r in (book.rows if book else [])
+                     if known.get((r.exchange, r.symbol, r.isin)) is None}
+                )[:_MAX_SYMBOLS],
+            )  # fmt: skip
             await tx.insert_import(job, staged, principal.subject)
             await tx.idempotency_put(idempotency_key, fingerprint, job.import_id)
             return job
+
+    @staticmethod
+    def _same_trades(added: models.ImportJob, mapping: models.ImportMapping | None) -> None:
+        """Refuses a second reading of a file already added that could not recognise its own
+        trades: it would add every one of them again instead of correcting it."""
+        if identity(mapping) == identity(added.mapping):
+            return
+        if added.mapping is None:
+            message = "This file was already added to this account as a Zerodha tradebook."
+        else:
+            message = (
+                f"This file was already added to this account as a file of {added.mapping.broker}. "
+                "Use the same broker name and the same column for the trade number, so that its "
+                "trades are corrected and not added twice."
+            )
+        raise ApiError.conflict(message)
 
     @staticmethod
     async def _replay(tx: Tx, key: str, fingerprint: str) -> models.ImportJob | None:

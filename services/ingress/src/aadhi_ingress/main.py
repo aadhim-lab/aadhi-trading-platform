@@ -15,7 +15,7 @@ from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
 
 from aadhi_ingress import __version__
-from aadhi_ingress.api import build_router
+from aadhi_ingress.api import IDEMPOTENCY_EXEMPT, build_router
 from aadhi_ingress.resolver import DataServiceResolver, InstrumentResolver
 from aadhi_ingress.service import ImportService
 from aadhi_ingress.store import ImportStore, MemoryStore, Tx
@@ -69,6 +69,7 @@ def create_app(
     )
     app.state.imports = service
     app.state.store = store
+    app.state.idempotency_exempt_paths = IDEMPOTENCY_EXEMPT
     # Deliver confirmed imports to the services subscribed in AADHI_EVENT_ROUTES (ADR 0023).
     attach_relay(app, relay_from_env(SERVICE, database, table=OUTBOX))
     closer = getattr(store, "close", None)

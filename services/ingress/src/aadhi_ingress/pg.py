@@ -92,6 +92,17 @@ class _PgTx:
         row = await cur.fetchone()
         return str(row["import_id"]) if row else None
 
+    async def applied_import_with_hash(
+        self, account_id: str, sha256: str
+    ) -> models.ImportJob | None:
+        cur = await self._c.execute(
+            "SELECT job FROM imports WHERE account_id = %s AND source_sha256 = %s "
+            "AND status = 'APPLIED' ORDER BY created_at DESC, import_id DESC LIMIT 1",
+            (account_id, sha256),
+        )
+        row = await cur.fetchone()
+        return models.ImportJob.model_validate(row["job"]) if row else None
+
     async def staged_rows(self, import_id: str) -> list[StagedRow]:
         cur = await self._c.execute(
             "SELECT payload FROM import_rows WHERE import_id = %s ORDER BY source_row", (import_id,)

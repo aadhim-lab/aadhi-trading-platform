@@ -99,4 +99,72 @@ describe("import screen (V3-13.15)", () => {
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[0]!.headers.get("idempotency-key")).toBe(sent[1]!.headers.get("idempotency-key"));
   });
+
+  async function chooseColumns(user: ReturnType<typeof userEvent.setup>) {
+    await user.selectOptions(await screen.findByLabelText("Broker"), "Another broker");
+    await user.upload(screen.getByLabelText("Trade file"), csv("history.csv"));
+    await user.click(screen.getByRole("button", { name: "Read the file" }));
+    await screen.findByRole("heading", { name: "Which column is which?" });
+  }
+
+  it("reads a file of another broker once the person says which column is which (V3-28.01)", async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi();
+    api.state.nextImport = {
+      ...api.state.nextImport,
+      unmapped_symbols: ["NEWCO"],
+      sample: [{ row: 4, symbol: "RELIANCE", exchange: "NSE", side: "BUY", quantity: "10", price: { amount: "2331.5", currency: "INR" }, executed_at: "2026-11-02T18:30:00Z" }],
+      issues: [...(api.state.nextImport.issues ?? []), { row: 4, kind: "AMBIGUOUS_TIMESTAMP", message: "No time of day." }],
+    };
+    renderScreen(<ImportScreen />, api);
+    await chooseColumns(user);
+    // What the headings tell is filled in; what they do not tell is asked for.
+    expect(screen.getByLabelText("Symbol or name")).toHaveDisplayValue("Scrip");
+    expect(screen.getByText("Still needed: the broker, price of one, in rupees, the exchange, how the dates are written.")).toBeInTheDocument();
+    const read = screen.getByRole("button", { name: "Read the trades" });
+    expect(read).toBeDisabled();
+    await user.type(screen.getByLabelText("Name of the broker"), "Example Securities");
+    await user.selectOptions(screen.getByLabelText("Price of one, in rupees"), "Qty");
+    expect(screen.getByRole("alert")).toHaveTextContent("One column is chosen for two things.");
+    await user.selectOptions(screen.getByLabelText("Price of one, in rupees"), "Net rate");
+    await user.type(screen.getByLabelText("Exchange of every trade"), "nse");
+    expect(read).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("How dates are written"), "DAY_FIRST");
+    await user.click(read);
+
+    expect(await screen.findByRole("table", { name: "First rows" })).toHaveTextContent("NSE:RELIANCE");
+    expect(screen.getByText("1 row has no time of day and is dated at the start of the day.")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Rows left out" })).getAllByRole("row")).toHaveLength(2);
+    const uploads = () => api.requests.filter((item) => item.method === "POST" && item.path === "/v1/imports").map((item) => item.body as FormData);
+    expect(uploads()[0]!.get("source")).toBe("GENERIC_CSV");
+    const mapping = JSON.parse(uploads()[0]!.get("mapping") as string) as Record<string, unknown>;
+    expect(mapping).toMatchObject({ broker: "Example Securities", header_row: 3, exchange: "NSE", date_order: "DAY_FIRST", time_zone: "Asia/Kolkata" });
+    expect(mapping.columns).toContainEqual({ field: "PRICE", column: 5, name: "Net rate" });
+
+    // A share the list does not know by this name is found by its ISIN.
+    await user.type(screen.getByLabelText("ISIN of NEWCO"), "ine000");
+    expect(screen.getByRole("button", { name: "Read the file again" })).toBeDisabled();
+    await user.type(screen.getByLabelText("ISIN of NEWCO"), "a01018");
+    await user.click(screen.getByRole("button", { name: "Read the file again" }));
+    await waitFor(() => expect(uploads()).toHaveLength(2));
+    expect(JSON.parse(uploads()[1]!.get("mapping") as string)).toEqual({ ...mapping, isins: { NEWCO: "INE000A01018" } });
+  });
+
+  it("goes back to the choice of columns with what was chosen", async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi();
+    api.state.importColumns = { ...api.state.importColumns, date_order: "DAY_FIRST", date_order_unclear: false };
+    api.state.nextImport = { ...api.state.nextImport, status: "REJECTED", issues: [{ row: 0, kind: "INVALID_VALUE", message: "The time zone is not known." }] };
+    renderScreen(<ImportScreen />, api);
+    await chooseColumns(user);
+    await user.type(screen.getByLabelText("Name of the broker"), "Example Securities");
+    await user.type(screen.getByLabelText("Exchange of every trade"), "BSE");
+    await user.selectOptions(screen.getByLabelText("Price of one, in rupees"), "Net rate");
+    await user.click(screen.getByRole("button", { name: "Read the trades" }));
+    await user.click(await screen.findByRole("button", { name: "Change the columns" }));
+    expect(screen.getByLabelText("Name of the broker")).toHaveValue("Example Securities");
+    expect(screen.getByLabelText("Exchange of every trade")).toHaveValue("BSE");
+    expect(screen.getByLabelText("Price of one, in rupees")).toHaveDisplayValue("Net rate");
+    expect(screen.getByLabelText("How dates are written")).toHaveValue("DAY_FIRST");
+  });
 });

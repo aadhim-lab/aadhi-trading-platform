@@ -80,7 +80,12 @@ def test_contract_conformance_and_closed_by_default() -> None:
     assert conformance.unexpected_routes(app, SERVICE) == set()
     assert conformance.missing_operations(app, SERVICE) == ()  # every beta operation is built
     served = {op.operation_id for op in conformance.implemented_operations(app, SERVICE)}
-    assert served == {"createImport", "getImport", "confirmImport"}  # signals are Phase 2
+    assert served == {
+        "createImport",
+        "readImportColumns",
+        "getImport",
+        "confirmImport",
+    }  # signals are Phase 2
     assert {op.operation_id for op in operations.owned_by(SERVICE)} - served == {
         "ingestSignal",
         "getSignal",
