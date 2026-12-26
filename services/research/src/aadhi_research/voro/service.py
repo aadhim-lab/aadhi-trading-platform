@@ -43,6 +43,7 @@ from aadhi_research.voro.ports import (
 __all__ = ["SUBMITTERS", "VoroService", "away", "plain_reason", "signal_key"]
 
 PRODUCER: Final = "research"
+A = models.AbsenceReason
 SUBMITTERS: Final = frozenset({service_scope("research")})
 """Platform services that may submit an opportunity: the strategy runtime of this service."""
 _OVERSIGHT: Final = frozenset(
@@ -101,7 +102,31 @@ def signal_key(sub: models.OpportunitySubmission) -> str | None:
 def _shown(record: Record) -> Record:
     """The record as it is answered: with the line it must carry when its figures were
     worked out from prices that are not for sharing."""
-    return {**record, "sharing_notice": sharing.record_notice([record.get("candidate")])}
+    candidate = record["candidate"]
+    return {
+        **record,
+        "empty_fields": empty_fields(candidate),
+        "sharing_notice": sharing.record_notice([candidate]),
+    }
+
+
+_FUNDING = ("funding_rate", "funding_interval_seconds")
+_ONLY_WHEN_RESTRICTED = ("price_sources", "sharing_notice")
+
+
+def empty_fields(candidate: Record) -> list[Record]:
+    """Why each field without a value has none, but for those the record names itself. Worked
+    out when it is read: what is hashed and signed stays as it was."""
+    named = {a["field"] for a in candidate.get("absences") or []}
+    funded = candidate.get("asset_class") == models.AssetClass.CRYPTO_DERIVATIVE.value
+    found = []
+    for name in models.OpportunityCandidate.model_fields:
+        if candidate.get(name) is not None or name in named:
+            continue
+        other = name in _ONLY_WHEN_RESTRICTED or (name in _FUNDING and not funded)
+        reason = A.NOT_APPLICABLE if other else A.NOT_PROVIDED
+        found.append({"field": name, "reason": reason.value})
+    return found
 
 
 def plain_reason(candidate: Record) -> str:

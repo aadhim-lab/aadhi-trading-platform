@@ -15,7 +15,7 @@ import { PageHeader } from "@/components/ui/page";
 import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { isProblem } from "@/lib/api";
-import { ABSENCE, COST_COMPONENT, DECISION, SIDE, copy, humanize, reasonText } from "@/lib/copy";
+import { ABSENCE, COST_COMPONENT, DECISION, SIDE, copy, ideaField, reasonText } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useOpportunities, useOpportunity, useOpportunitySnapshot } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
@@ -174,6 +174,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
   const { candidate, attestation, plain_reason: reason, simulated, sharing_notice: notice } = query.data;
   const reasons = (candidate.reason_codes ?? []).filter((code) => code !== "OK");
   const absences = candidate.absences ?? [];
+  const empty = query.data.empty_fields ?? [];
   return (
     <>
       {back}
@@ -200,7 +201,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
                 <ul className="list-disc pl-5">
                   {absences.map((absence) => (
                     <li key={absence.field}>
-                      {humanize(absence.field)}: {ABSENCE[absence.reason]}
+                      {ideaField(absence.field)}: {ABSENCE[absence.reason]}
                     </li>
                   ))}
                 </ul>
@@ -246,6 +247,18 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
               <span className="break-all">{candidate.strategy_version}</span>
             </Row>
           </dl>
+          {empty.length > 0 ? (
+            <details className="mt-3 text-sm">
+              <summary className="cursor-pointer font-medium text-accent-text">What this record does not have, and why</summary>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-fg-muted">
+                {empty.map((absence) => (
+                  <li key={absence.field}>
+                    {ideaField(absence.field)}: {ABSENCE[absence.reason]}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </Card>
         <Card title="Second check">
           {attestation ? (

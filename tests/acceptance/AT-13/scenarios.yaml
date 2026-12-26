@@ -36,10 +36,10 @@ scenarios:
     evidence: automated
     due: beta
   - id: AT-13.08
-    proves: "Candidate and validation records carry every required field, and the explanation comes from the recorded reason"
+    proves: "Candidate and validation records carry every required field, name every empty one with a typed reason, and the explanation comes from the recorded reason"
     evidence: automated
     due: beta
-    closes: [V3-09.23, V3-09.20]
+    closes: [V3-09.23, V3-09.20, V3-09.24]
   - id: AT-13.09
     proves: "Every cost is counted once, taken from the quote and the published schedule, and a missing input means no estimate"
     evidence: automated

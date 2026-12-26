@@ -228,6 +228,16 @@ abstract final class Strings {
       'The amounts are estimates made before any trade. They are not results and not a promise.';
   static const sentToRisk = 'Sent to the risk check';
   static const whatWasDecided = 'What was decided';
+  static const emptyFields = 'What this record does not have, and why';
+  static String ideaField(String name) => switch (name) {
+    'benchmark_ref' => 'What it is measured against',
+    'calibration_ref' => 'Test behind the confidence',
+    'feature_pipeline_hash' => 'Program that prepared the data',
+    'model_version' => 'Version of the model',
+    'original_model_output_ref' => "The model's own answer",
+    'source_signal_id' => 'Number of the signal',
+    _ => humanise(name),
+  };
   static const missingThen = 'Missing when it was decided';
   static const estimateBefore = 'Estimate before the trade';
   static const beforeCosts = 'Expected before costs';

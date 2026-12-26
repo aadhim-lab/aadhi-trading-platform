@@ -274,10 +274,12 @@ async def test_records_are_complete_and_explain_themselves_from_the_record(bench
         assert candidate.decision_reason.value == expected
         assert {r.value for r in candidate.reason_codes or []} <= reasons
         assert candidate.simulated is True and candidate.policy_version
-        for field in ("forecast_range", "quote", "confidence"):
-            if getattr(candidate, field) is None:
-                named = {a.field: a.reason.value for a in candidate.absences or []}
-                assert named.get(field), f"{expected}: {field} is missing without a reason"
+        # Every field without a value is named once, with a typed reason.
+        named = [a.field for a in [*(candidate.absences or []), *(evidence.empty_fields or [])]]
+        assert len(named) == len(set(named)), expected
+        empty = {f for f in models.OpportunityCandidate.model_fields if getattr(candidate, f) is None}  # fmt: skip
+        assert empty <= set(named), f"{expected}: {empty - set(named)} missing without a reason"
+        assert {a.field for a in evidence.empty_fields or []} <= empty, expected
         assert evidence.plain_reason == plain_reason(record["candidate"])
         told.add(evidence.plain_reason)
     assert len(told) == len(cases), "each reason reads differently"

@@ -1060,6 +1060,7 @@ components:
         attestation: { allOf: [{ $ref: '#/components/schemas/ValidationAttestation' }], nullable: true }
         risk_decision: { allOf: [{ $ref: '#/components/schemas/RiskDecision' }], nullable: true, description: 'What risk decided about an order from this candidate, as signed in the decision''s record. Null while risk has not been asked, and always for a candidate that was not proposed.' }
         plain_reason: { type: string }
+        empty_fields: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: 'Why each field of the candidate that has no value has none. The ones in its own absences, which the decision needed, are not repeated.' }
         sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         duplicate: { type: boolean, nullable: true, description: 'True when the submission repeated a signal that was already submitted (same account, strategy version, instrument, side and source_signal_id). The evidence is that of the first submission; no second candidate, decision or Passport event exists.' }
         cost_basis: { type: string, nullable: true, description: 'Where the fee rates behind the cost estimate come from. They are published or assumed rates, not confirmed by the account owner; the estimate is not the charge.' }
