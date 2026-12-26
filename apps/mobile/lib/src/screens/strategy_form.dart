@@ -265,7 +265,7 @@ class _ChangeRulesScreenState extends State<ChangeRulesScreen> {
 
   Widget _form(BuildContext context, List<api.StrategyTemplate> templates) {
     final spec = widget.strategy.draftSpec;
-    final template = templates.where((t) => t.kind == widget.strategy.kind).firstOrNull;
+    final template = templateOf(templates, widget.strategy.kind, spec);
     if (template == null || spec == null) return const Text(Strings.cannotChangeRules);
     return _RulesForm(
       session: widget.session,

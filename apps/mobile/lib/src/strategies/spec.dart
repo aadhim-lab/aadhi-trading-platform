@@ -39,6 +39,21 @@ bool hasPath(Spec spec, String path) {
   return parent is Map && parent.containsKey(names.last);
 }
 
+/// The template the rules came from. Several can be of one [kind]; the indicators tell them apart.
+api.StrategyTemplate? templateOf(List<api.StrategyTemplate> templates, api.StrategyKind kind, Spec? spec) {
+  final sameKind = templates.where((template) => template.kind == kind);
+  return sameKind.where((template) => _indicatorsOf(template.spec) == _indicatorsOf(spec)).firstOrNull ??
+      sameKind.firstOrNull;
+}
+
+/// The names and types of the indicators the rules use, in a fixed order.
+String _indicatorsOf(Spec? spec) {
+  final indicators = spec == null ? null : readPath(spec, 'params.indicators');
+  if (indicators is! Map) return '';
+  final all = [for (final MapEntry(:key, :value) in indicators.entries) '$key:${value is Map ? value['type'] : null}'];
+  return (all..sort()).join(',');
+}
+
 /// A copy with the value at [path] replaced, or removed when [value] is null.
 Spec writePath(Spec spec, String path, Object? value) =>
     _write(spec, path.split('.'), value).map((name, held) => MapEntry(name, held as Object));

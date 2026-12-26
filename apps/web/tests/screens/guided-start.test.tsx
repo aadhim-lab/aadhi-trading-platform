@@ -465,14 +465,17 @@ describe("autopilot of a guided start (V3-01.10, V3-09.25)", () => {
     const stopped = api.state.bots[0]!;
     stopped.state = "STOPPED";
     stopped.state_reason = "Stopped by a person.";
+    // More newer bots than one answer of the server holds do not hide the plan's own.
+    api.state.bots = [...Array.from({ length: 230 }, (_, at) => ({ ...stopped, bot_id: `bot_other_${at}`, guided_start_id: null, mandate_id: "mdt_other" })), stopped];
+    const own = () => api.state.bots.filter((bot) => bot.guided_start_id === "gst_1");
     renderScreen(<GuidedStartScreen planId="gst_1" />, api);
     await user.click(await screen.findByRole("button", { name: "Finish the setup" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Finish the setup" })).not.toBeInTheDocument());
-    expect(api.state.bots).toHaveLength(2);
+    expect(own()).toHaveLength(2);
     expect(stopped.state).toBe("STOPPED");
-    expect(api.state.bots.find((bot) => bot !== stopped)!.state).toBe("RUNNING");
+    expect(own().find((bot) => bot !== stopped)!.state).toBe("RUNNING");
     expect(api.state.mandates).toHaveLength(1);
-    expect(new Set(api.state.bots.map((bot) => bot.mandate_id)).size).toBe(1);
+    expect(new Set(own().map((bot) => bot.mandate_id)).size).toBe(1);
   });
 
   it("takes the permission of an earlier visit that was cut off before the first bot", async () => {

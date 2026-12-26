@@ -1,4 +1,4 @@
-# 0056. A guided start tries more strategies and counts how many it tried
+# 0057. A guided start tries more strategies and counts how many it tried
 
 Status: Accepted
 
@@ -58,5 +58,11 @@ so real rates are lower. It compares the three rows; it is no estimate of any of
 - The person approves up to 25 versions and their bots with the one confirmation, and the screens
   show a list that long one line each, with reasons and figures on request.
 - The coins move together, so the correction is stricter than it would have to be.
+- The margin counts one plan only. A plan that names one market tries fewer strategies, 5 instead
+  of 25, so its margin is narrower. A new plan, also one that differs in nothing but the largest
+  loss, starts counting again. Somebody who makes plan after plan until one passes has tried more
+  than any of them says.
+- The bot lists on web and phone read every page. An autopilot can own well over a hundred bots
+  after a few renewals, and one from an early month may still hold something.
 - The daily repeats of a test are still not counted. They read nearly the same prices each day;
   record 0051 says what that means.

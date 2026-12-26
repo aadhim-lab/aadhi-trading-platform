@@ -241,8 +241,8 @@ function ChangeRules({ strategy, onDone }: { strategy: Strategy; onDone: () => v
   const { keyFor } = useIdempotencyKey();
   if (templates.isPending) return <Loading label="Loading the form" />;
   if (templates.isError) return <Failure error={templates.error} onRetry={() => void templates.refetch()} what="the form" />;
-  const template = templates.data.find((item) => item.kind === strategy.kind);
   const spec = strategy.draft_spec as Spec | null | undefined;
+  const template = templateOf(templates.data, strategy.kind, spec);
   if (!template || !spec) return <p className="text-sm">These rules cannot be changed here. Create a new strategy instead.</p>;
   // Offer only the values these rules have: rules written in words can differ from the template.
   const own = { ...template, parameters: template.parameters.filter((item) => item.path === "interval" || item.path.startsWith("risk.") || hasPath(spec, item.path)) };
@@ -260,6 +260,21 @@ function ChangeRules({ strategy, onDone }: { strategy: Strategy; onDone: () => v
       <p className="text-sm text-fg-muted">New rules have no evidence yet, whatever the old version showed. Earlier tests stay with the old version.</p>
     </SpecForm>
   );
+}
+
+/** The template the rules came from. Several can be of one kind; the indicators tell them apart. */
+function templateOf(templates: ReadonlyArray<Schemas["StrategyTemplate"]>, kind: Strategy["kind"], spec: Spec | null | undefined) {
+  const sameKind = templates.filter((item) => item.kind === kind);
+  return sameKind.find((item) => indicatorsOf(item.spec) === indicatorsOf(spec)) ?? sameKind[0];
+}
+
+/** The names and types of the indicators the rules use, in a fixed order. */
+function indicatorsOf(spec: Spec | null | undefined): string {
+  const params = spec?.params as { indicators?: Record<string, { type?: string }> } | undefined;
+  return Object.entries(params?.indicators ?? {})
+    .map(([name, item]) => `${name}:${item.type}`)
+    .sort()
+    .join(",");
 }
 
 function hasPath(spec: Spec, path: string): boolean {
