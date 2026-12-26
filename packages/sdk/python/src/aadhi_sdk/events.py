@@ -87,6 +87,13 @@ def parse_event(raw: dict[str, Any] | str | bytes) -> tuple[models.EventEnvelope
         raise ValueError(f"{meta.name}: schema version {envelope.schema_version} is not supported")
     if meta.tenant_scoped and not envelope.tenant_id:
         raise ValueError(f"{meta.name} is a private event and has no tenant_id")
+    # What ``new_event`` makes sure of when an event is written, is true when one is read.
+    if envelope.producer != meta.owner:
+        raise ValueError(f"{meta.name} is produced by {meta.owner}, not {envelope.producer}")
+    if envelope.payload.get("simulated", envelope.simulated) != envelope.simulated:
+        raise ValueError(f"{meta.name}: envelope and payload disagree on 'simulated'")
+    if str(envelope.payload.get(meta.partition_key)) != envelope.partition_key:
+        raise ValueError(f"{meta.name}: envelope and payload disagree on {meta.partition_key!r}")
     return envelope, meta.payload.model_validate(envelope.payload)
 
 
