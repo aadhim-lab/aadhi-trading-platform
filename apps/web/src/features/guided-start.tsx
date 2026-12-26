@@ -271,11 +271,11 @@ function CandidateRow({ item, suggested, folded }: { item: Candidate; suggested:
     return (
       <li className="text-sm">
         <details className="group">
-          <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 px-4 py-2 font-medium">
+          <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 font-medium">
             <span aria-hidden="true" className="text-fg-muted transition-transform group-open:rotate-90">
               ›
             </span>
-            {name}
+            <span className="flex min-w-0 flex-wrap items-center gap-2">{name}</span>
           </summary>
           <div className="space-y-2 px-4 pb-4">
             <CandidateDetail item={item} />
