@@ -191,6 +191,24 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     expect(api.requests.filter((item) => item.method === "POST")).toHaveLength(0);
   });
 
+  it("shows a long list one line each with its outcome, and the figures and reasons on request", async () => {
+    const user = userEvent.setup();
+    const base = suggestedPlan();
+    const others = Array.from({ length: 19 }, (_, at) => ({ ...base.candidates[1]!, candidate_id: `other-${at}`, symbol: `COIN${at}INR` }));
+    renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan({ ...base, candidates: [base.candidates[0]!, ...others], candidates_tried: 20 })));
+    const list = await screen.findByRole("list", { name: "Strategies tested" });
+    const rows = [...list.children] as HTMLElement[];
+    expect(rows).toHaveLength(20);
+    // The one suggested is open; of every other the name and that it did not pass are in sight.
+    expect(within(rows[0]!).getByText("Largest fall")).toBeVisible();
+    for (const row of rows.slice(1)) expect(within(row).getByText("Did not pass")).toBeVisible();
+    const reason = within(rows[7]!).getAllByRole("listitem", { hidden: true })[0]!;
+    expect(reason).not.toBeVisible();
+    await user.click(rows[7]!.querySelector("summary")!);
+    expect(reason).toBeVisible();
+    expect(within(rows[7]!).getByText("Largest fall")).toBeVisible();
+  });
+
   it("runs the one that fell least as practice only when the person asks, and names the bot Practice", async () => {
     const user = userEvent.setup();
     const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan()));

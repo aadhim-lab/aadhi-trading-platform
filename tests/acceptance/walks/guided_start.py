@@ -17,12 +17,12 @@ async def walk(ws: Workspace) -> None:
         json={"amount": {"amount": "20000", "currency": "INR"}, "max_loss_pct": "10",
               "market": "CRYPTO_SPOT"},
     )  # fmt: skip
-    assert accepted["simulated"] is True and accepted["candidates_tried"] == 3, accepted
+    assert accepted["simulated"] is True and accepted["candidates_tried"] == 20, accepted
     ws.own(accepted["guided_start_id"], account=False)
     for item in accepted["candidates"]:
         ws.own(item["strategy_id"], item["strategy_version_id"], account=False)
     plan = accepted
-    for _ in range(200):
+    for _ in range(1200):
         plan = await p.call("getGuidedStartPlan", who, guided_start_id=accepted["guided_start_id"])
         if plan["status"] != "TESTING":
             break

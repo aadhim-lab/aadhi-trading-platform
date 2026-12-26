@@ -27,7 +27,9 @@ async def test_a_guided_start_runs_by_itself_on_real_prices_and_nobody_else_sees
     with nobody signed in, and only the named bot may buy. Without the permission the same
     question gives generated prices."""
     p, tests = platform, platform.apps["research"].state.newer_tests
-    coin = p.exchange.instrument("BTCINR")
+    coins = {
+        p.exchange.instrument(c).instrument_id for c in ("BTCINR", "ETHINR", "SOLINR", "XRPINR")
+    }
     newcomer = _guided.newcomer
 
     async def allowed(platform: Any) -> tuple[Any, str]:
@@ -37,7 +39,7 @@ async def test_a_guided_start_runs_by_itself_on_real_prices_and_nobody_else_sees
     monkeypatch.setattr(_guided, "newcomer", allowed)
     away = await _autopilot.Away.start(p)
     plan = away.plan
-    assert {c["instrument_id"] for c in plan["candidates"]} == {coin.instrument_id}
+    assert {c["instrument_id"] for c in plan["candidates"]} == coins
     assert {c["status"] for c in plan["candidates"]} == {"TESTED"}
     assert {c["data_source"] for c in plan["candidates"]} == {"EXCHANGE_PUBLIC_INTERNAL"}
     assert plan["sharing_notice"] == LINE and plan["simulated"] is True
@@ -48,7 +50,7 @@ async def test_a_guided_start_runs_by_itself_on_real_prices_and_nobody_else_sees
 
     await away.day()
     pilot = await away.pilot()
-    assert pilot["checks_made"] == 1 and len(pilot["results"]) == 3, pilot
+    assert pilot["checks_made"] == 1 and len(pilot["results"]) == 20, pilot
     assert await away.may_buy() == []
     named = next(iter(away.bots))
     tests.passing = {named}
@@ -60,13 +62,14 @@ async def test_a_guided_start_runs_by_itself_on_real_prices_and_nobody_else_sees
         assert bot["state"] == "RUNNING" and bot.get("last_error") is None, bot
 
     other, _ = await newcomer(p)
-    hidden = await p.ask("getInstrument", other, instrument_id=coin.instrument_id)
-    assert hidden.status_code == 404
+    for coin in coins:
+        hidden = await p.ask("getInstrument", other, instrument_id=coin)
+        assert hidden.status_code == 404
     theirs = await p.call(
         "planGuidedStart", other,
         json={"amount": {"amount": "20000", "currency": "INR"}, "max_loss_pct": "10", "market": "CRYPTO_SPOT"},
     )  # fmt: skip
-    assert coin.instrument_id not in {c["instrument_id"] for c in theirs["candidates"]}
+    assert not coins & {c["instrument_id"] for c in theirs["candidates"]}
     assert theirs.get("sharing_notice") is None
     await _guided.finished(p, other, theirs)
 

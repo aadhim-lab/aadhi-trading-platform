@@ -3,8 +3,9 @@
 Everything a guided start decides is decided here, before any result is seen, and carries
 a version. Changing a number means a new version. Nothing here reads a clock, a price or
 a model, and nothing ranks by return: a candidate is suitable only when it passed the
-research gate and fell no further in its test than the person accepts, and among suitable
-candidates the one that fell least is named.
+research gate by a margin that counts how many strategies were tried with it and fell no
+further in its test than the person accepts, and among suitable candidates the one that fell
+least is named.
 """
 
 from __future__ import annotations
@@ -12,7 +13,8 @@ from __future__ import annotations
 import copy
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_UP, Decimal
+from statistics import NormalDist
 from typing import Any, Final
 
 from aadhi_contracts import models
@@ -23,10 +25,16 @@ from aadhi_research.strategy.templates import TEMPLATES
 __all__ = [
     "CURRENCY", "FOLDS", "LOOKBACK_DAYS", "MARKETS", "MAX_AMOUNT", "MAX_LOSS_PCT", "MIN_LOSS_PCT",
     "NOTES", "PERMISSION_DAYS", "REAL_PRICES", "RULES_VERSION", "TEMPLATE_IDS", "MarketRule", "candidate_spec",
-    "checks", "choose", "keep_or_choose", "limits", "share_of", "template",
+    "checks", "choose", "holds_among", "keep_or_choose", "limits", "share_of", "template", "tried_together",
 ]  # fmt: skip
 
-RULES_VERSION: Final = "guided-start@2"
+RULES_VERSION: Final = "guided-start@3"
+_NOT_COUNTED: Final = frozenset({"guided-start@1", "guided-start@2"})
+"""Versions whose plans are judged without counting how many strategies were tried. A plan
+keeps the rules it was made with, also in its daily checks."""
+LUCK: Final = 0.05
+"""The research gate's range of likely results leaves this share of results below it. With
+several strategies tried, this is the chance that is left to all of them together."""
 CURRENCY: Final = "INR"
 MIN_LOSS_PCT: Final = Decimal(2)
 MAX_LOSS_PCT: Final = Decimal(30)
@@ -45,30 +53,39 @@ G = models.GuidedMarket
 
 @dataclass(frozen=True, slots=True)
 class MarketRule:
-    """Where a market of the guided start takes its prices: one instrument, named beforehand,
-    from the first of ``places`` (venue, symbol) that has prices the person may see."""
+    """One instrument of a market of the guided start, named beforehand. Its prices come from
+    the first of ``places`` (venue, symbol) that has prices the person may see."""
 
     market: models.GuidedMarket
     places: tuple[tuple[str, str], ...]
     cost_model: str
 
 
-# One broad, liquid instrument per market. Crypto first: it is where the person starts. A
-# real exchange's prices come before generated ones, for the few who may use them (ADR 0044).
+# Named before any test, and few: every one more widens the margin each has to pass by. The
+# coins are those the platform has rupee prices for. Crypto first: it is where the person
+# starts. A real exchange's prices come before generated ones, for the few who may use them (ADR 0044).
 # Whatever the prices, the simulated venue is the only one that takes orders.
 MARKETS: Final[tuple[MarketRule, ...]] = (
-    MarketRule(G.CRYPTO_SPOT, (("COINDCX", "BTCINR"), ("SIM", "BTCINR")), "in-crypto-spot-v1"),
+    *(
+        MarketRule(G.CRYPTO_SPOT, (("COINDCX", coin), ("SIM", coin)), "in-crypto-spot-v1")
+        for coin in ("BTCINR", "ETHINR", "SOLINR", "XRPINR")
+    ),
     MarketRule(G.SHARES, (("SIM", "SIMINDEXETF"),), "in-equity-delivery-v1"),
 )
 # Templates that sell at a stop below the cost of the position. Regular buying, grids and
 # rebalancing have no such stop, so the accepted loss could not be turned into their rules.
-TEMPLATE_IDS: Final = ("trend-moving-average-cross", "breakout-channel", "mean-reversion-rsi")
+# The slow average cross is left out since version 3: on daily candles it trades too rarely to
+# reach the trades the gate asks for, and would only widen the margin of the others.
+TEMPLATE_IDS: Final = (
+    "trend-fast-average-cross", "breakout-channel", "mean-reversion-rsi", "pullback-in-uptrend",
+    "price-band-return",
+)  # fmt: skip
 
 NOTES: Final = (
     "Every figure is from a test on past prices in simulation, after the costs of the cost model. "
     "It is not a forecast, and passing the test does not mean a strategy will make money.",
-    "Several strategies were tried on the same prices and at most one is named. The one picked "
-    "from several looks better than it is.",
+    "Several strategies were tried and at most one is named. The one picked from several looks "
+    "better than it is. So the more are tried, the wider the margin each has to pass by.",
     "The fall seen in a test can be exceeded. A stop sells after the price has passed it, so a "
     "price that jumps loses more than the stop.",
 )
@@ -132,10 +149,39 @@ def candidate_spec(template_id: str, stop_loss_pct: Decimal) -> dict[str, Any]:
     return spec
 
 
+def tried_together(plan: models.GuidedStartPlan) -> int:
+    """How many strategies a pass in this plan has to be held against. One that could not be
+    tested counts too, so that the margin is fixed before any result is seen."""
+    return 1 if plan.rules_version in _NOT_COUNTED else max(1, plan.candidates_tried)
+
+
+def holds_among(tried: int, return_pct: Decimal | None, return_low_pct: Decimal | None) -> bool:
+    """Whether a result stays above zero once ``tried`` strategies are counted.
+
+    The gate asks that the low end of the likely results, below which one in twenty falls, is
+    above zero. The best of many clears that by luck far more often than one in twenty. So the
+    distance from the result to its low end is widened to where one in twenty times ``tried``
+    falls (Bonferroni's correction, on compounded growth). For one strategy it is the gate's
+    own question; for more it is never easier.
+    """
+    if tried <= 1:
+        return True
+    if return_pct is None or return_low_pct is None or return_pct <= 0 or return_low_pct <= 0:
+        return False
+    normal = NormalDist()
+    # A ratio of two quantiles, not an amount: rounded up, so that it is the same everywhere.
+    wider = Decimal(normal.inv_cdf(1 - LUCK / tried) / normal.inv_cdf(1 - LUCK)).quantize(
+        Decimal("0.0001"), rounding=ROUND_UP
+    )
+    growth, low = (1 + return_pct / 100).ln(), (1 + return_low_pct / 100).ln()
+    return growth - max(growth - low, Decimal(0)) * wider > 0
+
+
 def checks(
-    candidate: models.GuidedStartCandidate, max_loss_pct: Decimal
+    candidate: models.GuidedStartCandidate, max_loss_pct: Decimal, tried: int = 1
 ) -> list[models.GuidedStartCheck]:
-    """Every check of a candidate, passed or not, in plain words."""
+    """Every check of a candidate, passed or not, in plain words. ``tried`` is how many
+    strategies were tried together with it, itself included."""
     C = models.GuidedStartCheck
     tested = candidate.status.value == "TESTED"
     out = [
@@ -150,18 +196,18 @@ def checks(
     if not tested:
         return out
     passed_gate = candidate.verdict is models.BacktestVerdict.PASSES_RESEARCH_GATE
-    out.append(
-        C(
-            code="RESEARCH_GATE",
-            passed=passed_gate,
-            plain=candidate.gate_reason
-            or (
-                "It passed the research check."
-                if passed_gate
-                else "It did not pass the research check."
-            ),
-        )
+    holds = holds_among(tried, candidate.return_pct, candidate.return_low_pct)
+    plain = candidate.gate_reason or (
+        "It passed the research check." if passed_gate else "It did not pass the research check."
     )
+    if passed_gate and not holds:
+        plain = (
+            f"It would have passed the research check alone, but {tried} strategies were tried and "
+            "the best of many can pass by luck. Counting that, a loss is among its likely results."
+        )
+    elif passed_gate and tried > 1:
+        plain += f" It also held up when it was counted that {tried} strategies were tried."
+    out.append(C(code="RESEARCH_GATE", passed=passed_gate and holds, plain=plain))
     fall = candidate.worst_fall_pct
     within = fall is not None and fall <= max_loss_pct
     out.append(

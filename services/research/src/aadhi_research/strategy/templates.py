@@ -158,9 +158,60 @@ TEMPLATES: Final[tuple[models.StrategyTemplate, ...]] = (
         ["It sells what has risen and buys what has fallen, so it trails a single asset that keeps rising.",
          "A tight threshold trades often and costs add up."],
     ),
+    _template(
+        "trend-fast-average-cross", K.TREND_FOLLOWING, "Fast trend following: short averages cross",
+        "Buy when a short average of the price crosses above a slightly longer one, sell when it crosses back. Reacts sooner and trades more often than the slower version.",
+        {
+            "params": {
+                "indicators": {"fast": {"type": "EMA", "period": 10}, "slow": {"type": "EMA", "period": 30}},
+                "entry": _cmp({"indicator": "fast"}, "CROSSES_ABOVE", {"indicator": "slow"}),
+                "exit": _cmp({"indicator": "fast"}, "CROSSES_BELOW", {"indicator": "slow"}),
+            },
+            "risk": {"stop_loss_pct": "8"},
+            "tunable": {"params.indicators.fast.period": [5, 10], "params.indicators.slow.period": [20, 30]},
+        },
+        [_period("params.indicators.fast.period", "Fast average, bars"),
+         _period("params.indicators.slow.period", "Slow average, bars"), _ALLOCATION, _STOP, _INTERVAL],
+        ["Loses in sideways markets, and more often than a slower trend rule: each false signal costs a small loss plus trading costs.",
+         "Short averages react to noise as well as to real turns."],
+    ),
+    _template(
+        "pullback-in-uptrend", K.MEAN_REVERSION, "Pullback: short dip in a rising price",
+        "Buy when the price has dipped for a few days but is still above its longer average, sell when it has recovered.",
+        {
+            "params": {
+                "indicators": {"rsi": {"type": "RSI", "period": 5}, "average": {"type": "SMA", "period": 50}},
+                "entry": {"all": [_cmp({"indicator": "rsi"}, "LT", {"value": "35"}),
+                                  _cmp({"price": "close"}, "GT", {"indicator": "average"})]},
+                "exit": _cmp({"indicator": "rsi"}, "GT", {"value": "65"}),
+            },
+            "risk": {"stop_loss_pct": "6"},
+        },
+        [_period("params.indicators.rsi.period", "RSI period, bars"),
+         _period("params.indicators.average.period", "Average, bars"), _ALLOCATION, _STOP, _INTERVAL],
+        ["Some dips are the start of a lasting fall: then it buys just before the price drops further.",
+         "It sells at the first recovery, so it misses most of a long rise."],
+    ),
+    _template(
+        "price-band-return", K.MEAN_REVERSION, "Price band: return to the average",
+        "Buy when the price closes below its usual range of recent days, sell when it is back above its average.",
+        {
+            "params": {
+                "indicators": {"low": {"type": "BOLLINGER_LOWER", "period": 20}, "average": {"type": "SMA", "period": 20}},
+                "entry": _cmp({"price": "close"}, "LT", {"indicator": "low"}),
+                "exit": _cmp({"price": "close"}, "GT", {"indicator": "average"}),
+            },
+            "risk": {"stop_loss_pct": "6"},
+        },
+        [_period("params.indicators.low.period", "Range, bars"),
+         _period("params.indicators.average.period", "Average, bars"), _ALLOCATION, _STOP, _INTERVAL],
+        ["Buys falling prices: in a lasting downtrend it buys again and again on the way down.",
+         "A price that leaves its usual range often keeps going the same way."],
+    ),
 )  # fmt: skip
 
-_BY_KIND: Final = {template.kind: template for template in TEMPLATES}
+# The first template of a kind is what the builder starts from.
+_BY_KIND: Final = {template.kind: template for template in reversed(TEMPLATES)}
 
 
 def list_templates() -> models.StrategyTemplateList:

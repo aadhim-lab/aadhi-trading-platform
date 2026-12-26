@@ -163,7 +163,7 @@ function PlanView({ planId, account, personal }: { planId: string; account: Acco
         <div role="status" className="space-y-3 text-sm">
           {data.status === "TESTING" ? (
             <p>
-              Testing {data.candidates_tried} strategies with your amount: {tested} of {data.candidates_tried} done. This takes under a minute.
+              Testing {data.candidates_tried} strategies with your amount: {tested} of {data.candidates_tried} done. This usually takes a minute or two.
             </p>
           ) : (
             <p className="font-medium">{data.plain_reason}</p>
@@ -187,7 +187,7 @@ function PlanView({ planId, account, personal }: { planId: string; account: Acco
         <Card title={`Every strategy tested (${data.candidates_tried})`} aside={<SimulatedBadge />} flush>
           <ul aria-label="Strategies tested" className="divide-y divide-line">
             {data.candidates.map((item) => (
-              <CandidateRow key={item.candidate_id} item={item} suggested={item === suggested} />
+              <CandidateRow key={item.candidate_id} item={item} suggested={item === suggested} folded={data.candidates.length > OPEN_ROWS && item !== suggested} />
             ))}
           </ul>
         </Card>
@@ -253,15 +253,46 @@ function candidateBadge(item: Candidate, suggested: boolean): { text: string; to
   return item.suitable ? { text: "Passed the checks", tone: "neutral" } : { text: "Did not pass", tone: "warning" };
 }
 
-function CandidateRow({ item, suggested }: { item: Candidate; suggested: boolean }) {
+/** A longer list shows each strategy as one line with its outcome; the figures open on request. */
+const OPEN_ROWS = 6;
+
+function CandidateRow({ item, suggested, folded }: { item: Candidate; suggested: boolean; folded: boolean }) {
   const badge = candidateBadge(item, suggested);
-  const failed = item.checks.filter((check) => !check.passed);
+  const name = (
+    <>
+      {item.title} on {item.symbol} <span className="font-normal text-fg-muted">({MARKET[item.market]})</span>
+      <Badge tone={badge.tone}>{badge.text}</Badge>
+    </>
+  );
+  if (folded && (item.status === "TESTED" || item.status === "NOT_TESTED")) {
+    return (
+      <li className="text-sm">
+        <details className="group">
+          <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 px-4 py-2 font-medium">
+            <span aria-hidden="true" className="text-fg-muted transition-transform group-open:rotate-90">
+              ›
+            </span>
+            {name}
+          </summary>
+          <div className="space-y-2 px-4 pb-4">
+            <CandidateDetail item={item} />
+          </div>
+        </details>
+      </li>
+    );
+  }
   return (
     <li className="space-y-2 p-4 text-sm">
-      <p className="flex flex-wrap items-center gap-2 font-medium">
-        {item.title} on {item.symbol} <span className="font-normal text-fg-muted">({MARKET[item.market]})</span>
-        <Badge tone={badge.tone}>{badge.text}</Badge>
-      </p>
+      <p className="flex flex-wrap items-center gap-2 font-medium">{name}</p>
+      <CandidateDetail item={item} />
+    </li>
+  );
+}
+
+function CandidateDetail({ item }: { item: Candidate }) {
+  const failed = item.checks.filter((check) => !check.passed);
+  return (
+    <>
       {item.status === "TESTED" ? (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3 lg:grid-cols-6">
           <Figure label="Result after costs">{item.result_after_costs ? <PnlText value={item.result_after_costs} /> : "None"}</Figure>
@@ -293,7 +324,7 @@ function CandidateRow({ item, suggested }: { item: Candidate; suggested: boolean
           ) : null}
         </p>
       ) : null}
-    </li>
+    </>
   );
 }
 

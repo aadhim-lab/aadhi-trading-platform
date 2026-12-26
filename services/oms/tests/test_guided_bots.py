@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from aadhi_contracts import models
+from aadhi_oms.bots import core
 from aadhi_sdk import testing
 from aadhi_sdk.ids import new_id
 
@@ -222,6 +223,21 @@ def test_the_bots_of_a_plan_share_one_permission_and_belong_to_its_maker(world: 
     plan.add(third, expect=404)
     world.registry.autopilot_down = True
     plan.add(third, expect=503)
+
+
+def test_the_bots_of_a_plan_count_as_one_towards_what_an_account_can_have(world: BotWorld, plan: Plan, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    """They take turns, so a plan with many strategies does not use up the account's bots, and
+    a plan that has begun can always finish its set."""
+    monkeypatch.setattr(core, "MAX_BOTS_PER_ACCOUNT", 2)
+    alone = {"version_id": world.registry.add(DCA)}
+    alone["mandate_id"] = world.mandate(alone["version_id"])
+    world.create({}, **alone)
+    world.create({}, expect=409, **alone)
+    third = world.registry.add(EXIT)
+    plan.versions.append(third)
+    plan.name(None)
+    made = plan.add(third)
+    assert made["guided_start_id"] == plan.id
 
 
 def test_a_change_is_told_once_and_other_bots_are_not_touched(world: BotWorld, plan: Plan, database: testing.TestDatabase) -> None:  # fmt: skip

@@ -320,8 +320,9 @@ class Autopilot:
         if figures is None:
             return unknown("it has no part the rules were not tuned on.")
         again = judged(
-            candidate, plan.request.max_loss_pct, status="TESTED", not_tested_reason=None,
+            plan, candidate, status="TESTED", not_tested_reason=None,
             verdict=run.assessment.verdict, gate_reason=run.assessment.plain_reason,
+            return_pct=figures.return_pct, return_low_pct=figures.return_low_pct,
             worst_fall_pct=figures.max_drawdown_pct, trades=figures.trades,
         )  # fmt: skip
         failed = [check.plain for check in again.checks if not check.passed]

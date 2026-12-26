@@ -206,6 +206,24 @@ void main() {
     expect(find.text(Strings.syntheticWarning), findsOneWidget);
   });
 
+  testWidgets('a long list shows each outcome, and the checks and figures on request', (tester) async {
+    plan['candidates'] = [
+      (plan['candidates'] as List).first,
+      for (var n = 0; n < 19; n++) candidateJson('other $n', status: 'TESTED', suitable: false, market: 'CRYPTO_SPOT'),
+    ];
+    plan['candidates_tried'] = 20;
+    await open(tester);
+    await ask(tester);
+    expect(find.text(Strings.guidedTried(20)), findsOneWidget);
+    // The one suggested shows its checks. Every other says that it did not pass.
+    expect(find.text('It beat holding.'), findsOneWidget);
+    expect(find.text(Strings.guidedNotPassed), findsNWidgets(19));
+    expect(find.text('Holding did better.'), findsNothing);
+    await tap(tester, find.text(Strings.guidedChecksAndFigures).first);
+    expect(find.text('Holding did better.'), findsOneWidget);
+    expect(find.text(Strings.syntheticWarning), findsOneWidget);
+  });
+
   testWidgets('the answer is shown from its top', (tester) async {
     await open(tester);
     tester.view.physicalSize = const Size(400, 700);
