@@ -44,6 +44,7 @@ APP_ID = (
     or "com.example.aadhi_mobile"
 )
 START_SECONDS = 900  # the first start compiles the app, and on a device builds and installs it
+ANSWER_SECONDS = 150  # longer than the app itself waits for a screen (live_test/robot.dart)
 
 
 def flutter() -> str | None:
@@ -66,7 +67,7 @@ class Phone:
     async def _ask(self, do: str, name: str = "", value: str = "") -> Any:
         self._writer.write(json.dumps({"do": do, "name": name, "value": value}).encode() + b"\n")
         await self._writer.drain()
-        line = await asyncio.wait_for(self._reader.readline(), 60)
+        line = await asyncio.wait_for(self._reader.readline(), ANSWER_SECONDS)
         assert line, "the app stopped"
         answer = json.loads(line)
         assert "error" not in answer, f"{do} {name!r}: {answer['error']}"
