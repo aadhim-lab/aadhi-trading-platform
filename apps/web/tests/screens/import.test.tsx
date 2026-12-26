@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -29,6 +30,15 @@ describe("import screen (V3-13.15)", () => {
     expect(form.get("source")).toBe("ZERODHA_TRADEBOOK_CSV");
     expect((form.get("file") as File).name).toBe("tradebook-EQ.csv");
     expect(await (form.get("file") as File).text()).toContain("INE002A01018");
+    // The file was announced first, by its size and hash, and is sent with that token (V3-28.06).
+    const announced = api.requests.find((item) => item.path === "/v1/imports/upload-sessions")!;
+    expect(announced.body).toEqual({
+      account_id: IDS.imported,
+      source: "ZERODHA_TRADEBOOK_CSV",
+      file_sha256: createHash("sha256").update(await (form.get("file") as File).text()).digest("hex"),
+      file_bytes: (form.get("file") as File).size,
+    });
+    expect(form.get("upload_token")).toMatch(/^upload_/);
     // Nothing is added by the preview.
     expect(api.state.imports[0]!.status).toBe("NEEDS_MAPPING");
 

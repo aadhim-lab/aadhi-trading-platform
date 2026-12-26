@@ -16,7 +16,8 @@ from aadhi_ingress.service import ImportService
 __all__ = ["IDEMPOTENCY_EXEMPT", "build_router"]
 
 COLUMNS_PATH: Final = "/v1/imports/columns"
-IDEMPOTENCY_EXEMPT: Final = frozenset({COLUMNS_PATH})
+UPLOAD_SESSIONS_PATH: Final = "/v1/imports/upload-sessions"
+IDEMPOTENCY_EXEMPT: Final = frozenset({COLUMNS_PATH, UPLOAD_SESSIONS_PATH})
 
 
 def build_router(service: ImportService) -> APIRouter:
@@ -30,6 +31,17 @@ def build_router(service: ImportService) -> APIRouter:
                 f"The file is larger than {service.max_bytes // (1024 * 1024)} MB."
             )
         return data
+
+    @router.post(
+        "/upload-sessions",
+        response_model=models.UploadSession,
+        status_code=201,
+        operation_id="createUploadSession",
+    )
+    async def create_upload_session(
+        principal: CurrentPrincipal, body: models.UploadAnnouncement
+    ) -> models.UploadSession:
+        return await service.announce(principal, body)
 
     @router.post(
         "/columns", response_model=models.ImportFileColumns, operation_id="readImportColumns"
@@ -50,6 +62,7 @@ def build_router(service: ImportService) -> APIRouter:
         file: Annotated[UploadFile, File()],
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
         mapping: Annotated[str | None, Form(max_length=40_000)] = None,
+        upload_token: Annotated[str | None, Form(max_length=80)] = None,
     ) -> models.ImportJob:
         columns = None
         if mapping:
@@ -59,7 +72,7 @@ def build_router(service: ImportService) -> APIRouter:
                 raise ApiError.validation("The choice of columns is not readable.") from None
         return await service.create(
             principal, account_id=account_id, source=source, data=await content(file),
-            mapping=columns, idempotency_key=idempotency_key,
+            mapping=columns, upload_token=upload_token, idempotency_key=idempotency_key,
             authorization=request.headers.get("authorization", ""),
         )  # fmt: skip
 

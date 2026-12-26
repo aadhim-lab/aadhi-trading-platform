@@ -361,6 +361,10 @@ class FakeServer {
       case '/v1/imports/columns':
         if (!authorised) return _problem(401);
         return _json(200, importColumns);
+      case '/v1/imports/upload-sessions':
+        if (!authorised) return _problem(401);
+        if (tokensWithoutAccount.contains(validAccess)) return _problem(403, code: 'FORBIDDEN');
+        return _json(201, {'upload_token': 'one-upload', 'expires_at': '2026-12-23T10:30:00Z'});
       case '/v1/imports':
         if (!authorised) return _problem(401);
         if (tokensWithoutAccount.contains(validAccess)) return _problem(403, code: 'FORBIDDEN');

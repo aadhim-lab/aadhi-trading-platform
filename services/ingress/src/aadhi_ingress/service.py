@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from aadhi_adapter_zerodha import FileRejected, Limits, TradebookFile, TradebookRow, read_tradebook
@@ -41,7 +42,7 @@ from aadhi_sdk.ids import new_id
 
 from aadhi_ingress.anyfile import GENERIC, MappedFile, read_columns, read_mapped
 from aadhi_ingress.resolver import InstrumentResolver, RowIdentity
-from aadhi_ingress.store import Claim, ImportStore, StagedRow, TradeName, Tx
+from aadhi_ingress.store import AnnouncedFile, Claim, ImportStore, StagedRow, TradeName, Tx
 
 __all__ = ["ImportService"]
 
@@ -50,6 +51,8 @@ _MAX_ISSUES = 500
 _INDIA = ZoneInfo("Asia/Kolkata")
 _SAMPLE_ROWS = 5
 _MAX_SYMBOLS = 200
+UPLOAD_SESSION = timedelta(minutes=15)
+UPLOAD_ENDED = "This upload has ended or was used. Choose the file again."
 Status = models.ImportStatus
 
 
@@ -218,6 +221,10 @@ async def _classify(tx: Tx, account_id: str, rows: list[StagedRow]) -> _Changes:
     return changes
 
 
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 class ImportService:
     def __init__(
         self,
@@ -240,6 +247,56 @@ class ImportService:
     def _authorise(principal: Principal, account_id: str) -> None:
         if not principal.can_access_account(account_id):
             raise ApiError.forbidden("You do not have access to this account.")
+
+    # -- upload session ---------------------------------------------------------------
+
+    async def announce(
+        self, principal: Principal, body: models.UploadAnnouncement
+    ) -> models.UploadSession:
+        """A token for one upload of one file. It adds a check and gives no access."""
+        self._authorise(principal, body.account_id)
+        if body.file_bytes > self._limits.max_bytes:
+            raise ApiError.validation(
+                f"The file is larger than {self._limits.max_bytes // (1024 * 1024)} MB."
+            )
+        token = secrets.token_urlsafe(32)
+        now = self._clock()
+        session = AnnouncedFile(
+            account_id=body.account_id,
+            source=body.source.value,
+            sha256=body.file_sha256,
+            size=body.file_bytes,
+            created_by=principal.subject,
+            expires_at=now + UPLOAD_SESSION,
+        )
+        async with self._store.transaction(principal.tenant_id) as tx:
+            await tx.drop_upload_sessions(before=now)
+            await tx.put_upload_session(_token_hash(token), session)
+        return models.UploadSession(upload_token=token, expires_at=session.expires_at)
+
+    def _check_announced(
+        self,
+        file: AnnouncedFile | None,
+        principal: Principal,
+        account_id: str,
+        source: models.ImportSource,
+        sha256: str,
+        size: int,
+    ) -> None:
+        """Refuses a file that is not the one announced. The token is used up only when the
+        import is stored, so an upload that was refused can be sent again."""
+        if file is None or file.expires_at <= self._clock():
+            raise ApiError.conflict(UPLOAD_ENDED)
+        if (file.created_by, file.account_id, file.source) != (
+            principal.subject,
+            account_id,
+            source.value,
+        ):
+            raise ApiError.forbidden("This upload was announced for something else.")
+        if (file.size, file.sha256) != (size, sha256):
+            raise ApiError.validation(
+                "The file did not arrive as it was sent. Nothing was read from it. Send it again."
+            )
 
     # -- columns ----------------------------------------------------------------------
 
@@ -267,6 +324,7 @@ class ImportService:
         idempotency_key: str,
         authorization: str,
         mapping: models.ImportMapping | None = None,
+        upload_token: str | None = None,
     ) -> models.ImportJob:
         self._authorise(principal, account_id)
         if (source is GENERIC) != (mapping is not None):
@@ -289,10 +347,16 @@ class ImportService:
         if mapping is not None:
             request["mapping"] = sha256_hex(mapping.to_wire())
         fingerprint = sha256_hex(request)
+        token_hash = None if upload_token is None else _token_hash(upload_token)
         async with self._store.transaction(principal.tenant_id) as tx:
+            # Read before the replay: a token that is gone because the same request was just
+            # stored is then answered with that import.
+            announced = None if token_hash is None else await tx.upload_session(token_hash)
             replay = await self._replay(tx, idempotency_key, fingerprint)
             if replay is not None:
                 return replay
+        if token_hash is not None:
+            self._check_announced(announced, principal, account_id, source, digest, len(data))
 
         book: TradebookFile | None
         rejection: str | None = None
@@ -343,9 +407,12 @@ class ImportService:
             issues.sort(key=lambda i: i.row)
 
         async with self._store.transaction(principal.tenant_id) as tx:
+            unused = token_hash is None or await tx.use_upload_session(token_hash)
             replay = await self._replay(tx, idempotency_key, fingerprint)
             if replay is not None:  # the same request arrived twice at once
                 return replay
+            if not unused:
+                raise ApiError.conflict(UPLOAD_ENDED)
             earlier = await tx.earliest_import_with_hash(account_id, digest)
             added = await tx.applied_import_with_hash(account_id, digest)
             if added is not None and book is not None:

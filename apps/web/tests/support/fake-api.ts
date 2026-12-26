@@ -609,6 +609,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
   const requests: Recorded[] = [];
   const failures: Array<{ method: string; path: string; response: () => Response }> = [];
   const idempotent = new Map<string, { body: string; result: unknown; status: number }>();
+  const uploads = new Map<string, S["UploadAnnouncement"]>();
   const accessTokens = new Set<string>();
   const refreshTokens = new Set<string>();
   const mfaTokens = new Set<string>();
@@ -729,7 +730,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
 
       // Every change needs an idempotency key; a repeat returns the first answer.
       const key = request.headers.get("idempotency-key");
-      if (method !== "GET" && !["/v1/auth/step-up", "/v1/orders/preview", "/v1/passport/verify", "/v1/strategies/preview", "/v1/imports/columns"].includes(path)) {
+      if (method !== "GET" && !["/v1/auth/step-up", "/v1/orders/preview", "/v1/passport/verify", "/v1/strategies/preview", "/v1/imports/columns", "/v1/imports/upload-sessions"].includes(path)) {
         if (!key || key.length < 16) return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency key required");
         const seen = idempotent.get(key);
         if (seen) {
@@ -1582,7 +1583,14 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         return json({ items: state.ledger[found[1]!] ?? [] } satisfies S["LedgerEntryPage"]);
       }
       if (path === "/v1/imports/columns" && method === "POST") return json(state.importColumns);
+      if (path === "/v1/imports/upload-sessions" && method === "POST") {
+        const token = id("upload");
+        uploads.set(token, body as S["UploadAnnouncement"]);
+        return json({ upload_token: token, expires_at: new Date(Date.now() + 900_000).toISOString() } satisfies S["UploadSession"], 201);
+      }
       if (path === "/v1/imports" && method === "POST") {
+        const announced = uploads.get(String(form?.get("upload_token")));
+        if (!announced || announced.file_bytes !== (form?.get("file") as Blob).size) return problem(409, "CONFLICT", "This upload has ended or was used.");
         const file = form?.get("file");
         const account = state.accounts.find((item) => item.account_id === form?.get("account_id"));
         if (!account) return problem(403, "FORBIDDEN", "You do not have access to this account.");

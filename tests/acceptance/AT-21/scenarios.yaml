@@ -38,3 +38,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-28.01]
+  - id: AT-21.09
+    proves: "A person's file is announced first and the token takes that one file once: a file that was cut off or changed on the way is refused and nothing is stored, the preview's counts add up to the rows of the file and are the counts that are applied, and no order is placed"
+    evidence: automated
+    due: beta
+    closes: [V3-28.06]

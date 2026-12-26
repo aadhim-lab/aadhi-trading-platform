@@ -79,7 +79,7 @@ def world(request: pytest.FixtureRequest) -> Iterator[dict[str, Any]]:
         created = request.getfixturevalue("database")
         with psycopg.connect(created.admin_dsn, autocommit=True) as conn:
             conn.execute(
-                "TRUNCATE ingress.outbox, ingress.event_sequences, ingress.idempotency_keys, "
+                "TRUNCATE ingress.upload_sessions, ingress.outbox, ingress.event_sequences, ingress.idempotency_keys, "
                 "ingress.trades, ingress.row_trades, ingress.import_rows, ingress.imports"
             )
         store = PostgresStore(Database(created.service_dsn("ingress"), service="ingress"))

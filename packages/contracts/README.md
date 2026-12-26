@@ -31,7 +31,8 @@ and its success response. Optionally `x-req: [V3-13.08]` links it to requirement
 ## What the bundler does for you
 
 - Adds `Idempotency-Key` (required) to every `POST`, `PUT`, `PATCH` and `DELETE`. Opt out
-  with `x-idempotent: false` only for calls that change nothing, such as a preview.
+  with `x-idempotent: false` only for calls that change nothing, such as a preview,
+  or that may be repeated without harm, such as announcing an upload.
 - Adds `X-Request-Id` and the standard error responses (`application/problem+json`).
 - Tags the operation with its owner.
 
