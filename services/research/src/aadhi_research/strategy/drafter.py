@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Final
 
 from aadhi_contracts import models
@@ -20,7 +21,7 @@ from aadhi_research.strategy.spec import RULE_KINDS
 
 __all__ = ["DRAFTER", "Draft", "DraftRefused", "draft"]
 
-DRAFTER: Final = "rules-drafter@1"
+DRAFTER: Final = "rules-drafter@2"
 K = models.StrategyKind
 
 # Version 3.0 section 2: binary options and manipulative strategies are excluded.
@@ -63,6 +64,31 @@ _TRAIL = re.compile(r"trailing[- ]stop(?:[- ]loss)?" + _PCT)
 _STOP = re.compile(r"(?<!trailing )(?<!trailing-)stop[- ]?loss" + _PCT)
 _TAKE = re.compile(r"(?:take[- ]?profit|profit target|target)" + _PCT)
 _ALLOC = re.compile(r"(?:use|allocate|with)\s+" + _NUM + r"\s*(?:%|percent)\s+of")
+_SUM = r"((?:rs\.?|inr|₹|\$|usdt?)\s*)?([\d,]+(?:\.\d+)?)\s*(lakhs?|crores?|k)?(?:\s*(rupees|rs|inr|usdt?|dollars|%|percent|per cent))?"
+_PERCENT: Final = ("%", "percent", "per cent")
+_CAPITAL = re.compile(
+    rf"\b(?:capital|budget|start(?:ing)? with|set(?:ting)? aside|(?:use|invest|spend)\s+(?:up to|at most|no more than))\s*(?::|of|is|=)?\s*{_SUM}"
+)
+_MAX_LOSS = re.compile(
+    rf"(?:\blose\s+(?:at most|no more than|up to|not more than)|\b(?:maximum|max|largest|biggest)\s+loss(?:\s+(?:of|is))?|\bstop (?:altogether )?after losing)\s*(?::|=)?\s*{_SUM}"
+)
+_MARKETS: Final = {
+    models.StrategyMarket.SHARES: re.compile(
+        r"\b(?:shares?|stocks?|equit(?:y|ies)|nse|bse|etfs?|nifty)\b"
+    ),
+    models.StrategyMarket.CRYPTO: re.compile(
+        r"\b(?:crypto(?:currency|currencies)?|coins?|bitcoin|btc|ethereum|eth|solana)\b"
+    ),
+}
+_FILLER = re.compile(r"\b(?:trade|trading|only|for|on|in|the|indian|exchange traded|market)\b")
+_OBJECTIVES: Final = {
+    K.DCA: models.StrategyObjective.BUY_REGULARLY,
+    K.TREND_FOLLOWING: models.StrategyObjective.FOLLOW_RISES,
+    K.MOMENTUM: models.StrategyObjective.FOLLOW_RISES,
+    K.BREAKOUT: models.StrategyObjective.FOLLOW_RISES,
+    K.MEAN_REVERSION: models.StrategyObjective.BUY_DIPS,
+    K.GRID: models.StrategyObjective.TRADE_A_RANGE,
+}
 _INTERVAL = re.compile(
     r"\b(1[- ]?min(?:ute)?|5[- ]?min(?:ute)?|15[- ]?min(?:ute)?|hourly|1[- ]?hour|1h|daily|1[- ]?day|1d)\b"
 )
@@ -80,12 +106,33 @@ class DraftRefused(Exception):
 class Draft:
     kind: models.StrategyKind | None = None
     spec: dict[str, Any] | None = None
+    goal: dict[str, Any] = field(default_factory=dict)
+    """What the text says about the market, the money and the largest loss."""
     understood: list[str] = field(default_factory=list)
     not_understood: list[str] = field(default_factory=list)
 
 
 def _number(text: str) -> str:
     return text.replace(",", "")
+
+
+def _sum(match: re.Match[str], market: models.StrategyMarket | None, capital: dict[str, str] | None) -> dict[str, str] | None:  # fmt: skip
+    """An amount with its currency. A percentage is of the capital, so it needs one."""
+    before, digits, scale, after = match.groups()
+    amount = Decimal(_number(digits))
+    amount *= {"l": 100_000, "c": 10_000_000, "k": 1_000}.get((scale or " ")[0], 1)
+    if after in _PERCENT:
+        if capital is None:
+            return None
+        return {**capital, "amount": format((Decimal(capital["amount"]) * amount / 100).normalize(), "f")}  # fmt: skip
+    said = f"{before or ''}{after or ''}"
+    if "$" in said or "usd" in said or "dollar" in said:
+        currency = "USDT"
+    elif said.strip() or market is not models.StrategyMarket.CRYPTO:
+        currency = "INR"
+    else:
+        currency = capital["currency"] if capital else "INR"
+    return {"amount": format(amount.normalize(), "f"), "currency": currency}
 
 
 def _average(word: str | None) -> str:
@@ -102,7 +149,8 @@ def _up(word: str) -> bool:
 
 def draft(text: str, kind: models.StrategyKind | None = None) -> Draft:
     """Read ``text`` into a draft. Raises ``DraftRefused`` for excluded strategies."""
-    lowered = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", " ".join(text.lower().split()))
+    # Digit groups: 100,000 and, as written in India, 1,00,000.
+    lowered = re.sub(r"(?<=\d),(?=(?:\d{2},)*\d{3}(?!\d))", "", " ".join(text.lower().split()))
     for pattern, message in _EXCLUDED.items():
         if re.search(pattern, lowered):
             raise DraftRefused(message)
@@ -122,16 +170,33 @@ def draft(text: str, kind: models.StrategyKind | None = None) -> Draft:
         indicators[name] = {"type": kind_, "period": period, "source": source}
         return {"indicator": name}
 
+    markets = [market for market, words in _MARKETS.items() if words.search(lowered)]
+    market = markets[0] if len(markets) == 1 else None
+    if market is not None:
+        result.goal["market"] = market.value
+
+    clauses = [c for part in _SPLIT.split(lowered) if (c := part.strip())]
+    # The money first, wherever it stands: a largest loss in percent is a share of it.
+    for clause in clauses:
+        if (match := _CAPITAL.search(clause)) and match.group(4) not in _PERCENT:
+            result.goal["capital"] = _sum(match, market, None)
+            break
+
     side = "entry"
     last_cross: tuple[dict[str, Any], dict[str, Any]] | None = None
-    for clause in (c.strip() for c in _SPLIT.split(lowered)):
-        if not clause:
-            continue
+    for clause in clauses:
         if _EXIT_WORDS.search(clause) and not _ENTRY_WORDS.search(clause):
             side = "exit"
         elif _ENTRY_WORDS.search(clause):
             side = "entry"
-        used = False
+        # A clause that says nothing but the market has been read in full.
+        used = market is not None and not _FILLER.sub("", _MARKETS[market].sub("", clause)).strip()
+        if match := _MAX_LOSS.search(clause):
+            if (loss := _sum(match, market, result.goal.get("capital"))) is not None:
+                result.goal["max_loss"] = loss
+                used = True
+        elif (match := _CAPITAL.search(clause)) and match.group(4) not in _PERCENT:
+            used = _sum(match, market, None) == result.goal.get("capital")
         if match := _INTERVAL.search(clause):
             extra["interval"] = _INTERVALS[match.group(1)[:2]]
             used = True
@@ -228,6 +293,8 @@ def draft(text: str, kind: models.StrategyKind | None = None) -> Draft:
         spec["params"] = params
     else:
         return result  # nothing that says when to buy
+    if result.kind in _OBJECTIVES:
+        result.goal["objective"] = _OBJECTIVES[result.kind].value
     spec["kind"] = result.kind.value
     result.spec = spec
     return result

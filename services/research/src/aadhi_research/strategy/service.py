@@ -23,8 +23,10 @@ from aadhi_research.strategy.access import page, request_hash, require_read, req
 from aadhi_research.strategy.compare import compare
 from aadhi_research.strategy.describe import summarise
 from aadhi_research.strategy.drafter import DRAFTER, Draft, DraftRefused, draft
+from aadhi_research.strategy.goal import cautions, combine
 from aadhi_research.strategy.spec import (
     SUPPORTED_KINDS,
+    Issue,
     SpecError,
     StrategySpec,
     parse_spec,
@@ -83,43 +85,52 @@ class StrategyService:
     def preview(self, principal: Principal, body: models.StrategyPreviewRequest) -> models.StrategyPreview:  # fmt: skip
         """Check a specification or a description. Saves nothing."""
         require_write(principal)
-        understood: list[str] = []
-        ignored: list[str] = []
-        raw = body.spec
-        kind = body.kind
+        raw, kind = body.spec, body.kind
+        drafted = Draft()
         drafted_by = "client"
         if raw is None:
             if not body.natural_language:
                 raise ApiError.validation("Give a specification or a description.")
             drafted = self._draft(body.natural_language, kind)
-            understood, ignored, raw, drafted_by = drafted.understood, drafted.not_understood, drafted.spec, DRAFTER  # fmt: skip
+            raw, drafted_by = drafted.spec, DRAFTER
             kind = drafted.kind or kind
-            if raw is None:
-                return models.StrategyPreview(
-                    valid=False, kind=kind, understood=understood, not_understood=ignored, drafted_by=drafted_by,
-                    issues=[models.StrategyIssue(path="natural_language", code="nothing_understood",
-                                                 message="Nothing in the text says when to buy. Try, for example: "
-                                                 "'Buy when the 20-day average crosses above the 50-day average, "
-                                                 "sell when it crosses below, stop loss 5%'.")],
-                )  # fmt: skip
+        stated = raw.get("goal") if raw is not None else None
+        words = {**drafted.goal, **(stated if isinstance(stated, dict) else {})}
+        form = {k: v for k, v in body.goal.to_wire().items() if v is not None} if body.goal else {}
+        goal, differences = combine(form, words)
+
+        def answer(issues: list[Issue], spec: StrategySpec | None = None) -> models.StrategyPreview:
+            try:
+                known = models.StrategyGoal.model_validate(goal)
+            except ValueError:  # the specification's own goal is malformed: an issue says so
+                known = None
+            return models.StrategyPreview(
+                valid=spec is not None and not issues, kind=spec.kind if spec else kind,
+                spec=spec.to_wire() if spec and not issues else None,
+                spec_hash=spec_hash(spec) if spec and not issues else None,
+                summary=summarise(spec) if spec and not issues else None,
+                issues=[models.StrategyIssue(path=i.path, message=i.message, code=i.code) for i in issues],
+                understood=drafted.understood, not_understood=drafted.not_understood, drafted_by=drafted_by,
+                goal=known, cautions=cautions(spec) if spec else [],
+            )  # fmt: skip
+
+        if raw is None:
+            return answer([Issue(path="natural_language", code="nothing_understood",
+                                 message="Nothing in the text says when to buy. Try, for example: "
+                                 "'Buy when the 20-day average crosses above the 50-day average, "
+                                 "sell when it crosses below, stop loss 5%'.")])  # fmt: skip
+        if goal:
+            # Only a goal with all four values can bound anything, so only that one is kept.
+            whole = len(goal) == len(models.StrategyGoal.model_fields)
+            raw = {**raw, "goal": goal} if whole or stated is not None else raw
         try:
             spec = parse_spec(raw, kind=kind if "kind" not in raw else None)
         except SpecError as error:
-            return models.StrategyPreview(
-                valid=False, kind=kind, understood=understood, not_understood=ignored, drafted_by=drafted_by,
-                issues=[models.StrategyIssue(path=i.path, message=i.message, code=i.code) for i in error.issues],
-            )  # fmt: skip
+            return answer([*differences, *error.issues])
         if kind is not None and spec.kind is not kind:
-            return models.StrategyPreview(
-                valid=False, kind=kind, understood=understood, not_understood=ignored, drafted_by=drafted_by,
-                issues=[models.StrategyIssue(path="kind", code="kind_mismatch",
-                                             message=f"The specification is {spec.kind.value}, not {kind.value}.")],
-            )  # fmt: skip
-        return models.StrategyPreview(
-            valid=True, kind=spec.kind, spec=spec.to_wire(), spec_hash=spec_hash(spec),
-            summary=summarise(spec), issues=[], understood=understood, not_understood=ignored,
-            drafted_by=drafted_by,
-        )  # fmt: skip
+            return answer([Issue(path="kind", code="kind_mismatch",
+                                 message=f"The specification is {spec.kind.value}, not {kind.value}.")])  # fmt: skip
+        return answer(differences, spec)
 
     # -- registry -----------------------------------------------------------------------
 
@@ -145,6 +156,8 @@ class StrategyService:
                     "Use the preview to see what was understood."
                 )
             raw = drafted.spec
+            if len(drafted.goal) == len(models.StrategyGoal.model_fields):
+                raw = {**raw, "goal": drafted.goal}
         if raw is None:
             raw = templates.default_spec(body.kind)
         if raw is None:

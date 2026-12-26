@@ -29,7 +29,13 @@ class BacktestFormScreen extends StatefulWidget {
 }
 
 class _BacktestFormScreenState extends State<BacktestFormScreen> {
-  final _money = TextEditingController(text: '100000');
+  /// The money the strategy is written for, when it says so.
+  late final _money = TextEditingController(
+    text: switch (readPath(widget.version.spec, 'goal.capital.amount')) {
+      final String amount => amount,
+      _ => '100000',
+    },
+  );
   final _steps = TextEditingController(text: '4');
   late final _submission = Submission(widget.session);
 

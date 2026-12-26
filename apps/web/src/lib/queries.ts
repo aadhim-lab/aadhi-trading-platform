@@ -917,12 +917,13 @@ export function useStrategy(strategyId: string) {
   });
 }
 
+/** The templates, with the markets and objectives a strategy's goal may name. */
 export function useStrategyTemplates() {
   const api = useApi();
   return useQuery({
     queryKey: ["strategy-templates"] as const,
     staleTime: 3_600_000,
-    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/strategy-templates", { signal })).items,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/strategy-templates", { signal })),
   });
 }
 

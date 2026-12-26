@@ -6,6 +6,7 @@ import '../api/backend.dart';
 import '../api/loader.dart';
 import '../orders/order_flow.dart';
 import '../session/session_controller.dart';
+import '../strategies/goal.dart';
 import '../strategies/spec.dart';
 import '../strings.dart';
 import '../widgets/brand_widgets.dart';
@@ -76,7 +77,11 @@ class _NewStrategyScreenState extends State<NewStrategyScreen> {
   Future<void> _use(api.StrategyTemplate? template) async {
     final created = await Navigator.of(context).push(
       MaterialPageRoute<String>(
-        builder: (_) => _NewStrategyForm(session: widget.session, template: template),
+        builder: (_) => _NewStrategyForm(
+          session: widget.session,
+          template: template,
+          options: _templates.value?.$1 ?? api.StrategyTemplateList(items: []),
+        ),
       ),
     );
     if (mounted && created != null) Navigator.of(context).pop(created);
@@ -95,7 +100,7 @@ class _NewStrategyScreenState extends State<NewStrategyScreen> {
           children: [
             if (_templates.failure != null) FailureView(failure: _templates.failure!, onRetry: _templates.load),
             if (_templates.loading) const LinearProgressIndicator(minHeight: 2),
-            for (final template in _templates.value?.$1 ?? const <api.StrategyTemplate>[])
+            for (final template in _templates.value?.$1.items ?? const <api.StrategyTemplate>[])
               _choice(
                 context,
                 title: template.title,
@@ -144,9 +149,10 @@ class _NewStrategyScreenState extends State<NewStrategyScreen> {
 }
 
 class _NewStrategyForm extends StatefulWidget {
-  const _NewStrategyForm({required this.session, required this.template});
+  const _NewStrategyForm({required this.session, required this.template, required this.options});
 
   final SessionController session;
+  final api.StrategyTemplateList options;
 
   /// Null for rules in the person's own words.
   final api.StrategyTemplate? template;
@@ -203,6 +209,7 @@ class _NewStrategyFormState extends State<_NewStrategyForm> {
         _RulesForm(
           session: widget.session,
           template: template,
+          options: widget.options,
           initial: template?.spec ?? const {},
           fresh: true,
           submission: _submission,
@@ -259,16 +266,17 @@ class _ChangeRulesScreenState extends State<ChangeRulesScreen> {
     children: [
       Text(widget.strategy.name, style: Theme.of(context).textTheme.titleLarge),
       const Text(Strings.changeRulesNote),
-      LoaderCard<List<api.StrategyTemplate>>(title: Strings.theRules, loader: _templates, builder: _form),
+      LoaderCard<api.StrategyTemplateList>(title: Strings.theRules, loader: _templates, builder: _form),
     ],
   );
 
-  Widget _form(BuildContext context, List<api.StrategyTemplate> templates) {
+  Widget _form(BuildContext context, api.StrategyTemplateList templates) {
     final spec = widget.strategy.draftSpec;
-    final template = templates.where((t) => t.kind == widget.strategy.kind).firstOrNull;
+    final template = templates.items.where((t) => t.kind == widget.strategy.kind).firstOrNull;
     if (template == null || spec == null) return const Text(Strings.cannotChangeRules);
     return _RulesForm(
       session: widget.session,
+      options: templates,
       template: api.StrategyTemplate(
         templateId: template.templateId,
         kind: template.kind,
@@ -297,6 +305,7 @@ class _RulesForm extends StatefulWidget {
   const _RulesForm({
     required this.session,
     required this.template,
+    required this.options,
     required this.initial,
     required this.fresh,
     required this.submission,
@@ -307,9 +316,11 @@ class _RulesForm extends StatefulWidget {
 
   final SessionController session;
   final api.StrategyTemplate? template;
+  final api.StrategyTemplateList options;
   final Spec initial;
 
-  /// The rules are a template's own, whose weights name instruments that do not exist.
+  /// The rules are a template's own, whose weights name instruments that do not exist. A new
+  /// strategy also says what it is for; one saved before goals existed may go without.
   final bool fresh;
   final Submission submission;
   final String saveLabel;
@@ -331,10 +342,16 @@ class _RulesFormState extends State<_RulesForm> {
   late final _texts = {
     for (final parameter in _parameters) parameter.path: TextEditingController(text: parameter.textIn(widget.initial)),
   };
+  late final _goal = widget.fresh
+      ? GoalForm(widget.options, objective: _usualObjective)
+      : GoalForm.of(widget.options, widget.initial);
   Map<String, TextEditingController>? _weights;
   api.StrategyPreview? _preview;
   ApiFailure? _failure;
   bool _checking = false;
+
+  api.StrategyObjective? get _usualObjective =>
+      widget.template == null ? null : usualObjective(widget.template!.kind, widget.options);
 
   @override
   void initState() {
@@ -352,6 +369,7 @@ class _RulesFormState extends State<_RulesForm> {
     for (final text in [_words, ..._texts.values, ...?_weights?.values]) {
       text.dispose();
     }
+    _goal.dispose();
     super.dispose();
   }
 
@@ -364,8 +382,11 @@ class _RulesFormState extends State<_RulesForm> {
   String? _problem(api.StrategyParameter parameter) =>
       parameter.problemWith(_texts[parameter.path]!.text, required: parameter.requiredIn(widget.initial));
 
+  bool get _goalSaid => !_goal.offered || _goal.complete || !widget.fresh && _goal.isEmpty;
+
   bool get _ready {
-    if (widget.template == null) return _words.text.trim().isNotEmpty;
+    if (widget.template == null) return _words.text.trim().isNotEmpty && _goal.sound;
+    if (!_goalSaid) return false;
     final weights = _weights;
     return _parameters.every((parameter) => _problem(parameter) == null) &&
         (weights == null ||
@@ -373,7 +394,8 @@ class _RulesFormState extends State<_RulesForm> {
   }
 
   Spec _spec() {
-    var spec = widget.initial;
+    // The form states the goal anew; without a form for it, the rules keep the one they have.
+    var spec = _goal.offered ? writePath(widget.initial, goalPath, null) : widget.initial;
     for (final parameter in _parameters) {
       spec = writePath(spec, parameter.path, parameter.valueOf(_texts[parameter.path]!.text));
     }
@@ -396,8 +418,8 @@ class _RulesFormState extends State<_RulesForm> {
     ApiFailure? failure;
     try {
       preview = await (template == null
-          ? backend.previewWords(_words.text.trim())
-          : backend.previewRules(template.kind, _spec()));
+          ? backend.previewWords(_words.text.trim(), goal: _goal.isEmpty ? null : _goal.goal)
+          : backend.previewRules(template.kind, _spec(), goal: _goal.complete ? _goal.goal : null));
     } on ApiFailure catch (error) {
       failure = error;
       widget.session.reportFailure(error);
@@ -405,6 +427,7 @@ class _RulesFormState extends State<_RulesForm> {
     if (!mounted) return;
     setState(() {
       _checking = false;
+      if (preview != null && preview.issues.every((issue) => issue.code != 'goal_differs')) _goal.read(preview.goal);
       _preview = preview;
       _failure = failure;
     });
@@ -425,7 +448,10 @@ class _RulesFormState extends State<_RulesForm> {
               minLines: 4,
               maxLines: 10,
               inputFormatters: [LengthLimitingTextInputFormatter(4000)],
-              onChanged: (_) => _edited(),
+              onChanged: (_) {
+                _goal.forget();
+                _edited();
+              },
               decoration: const InputDecoration(
                 labelText: Strings.theRules,
                 helperText: Strings.rulesHint,
@@ -434,6 +460,7 @@ class _RulesFormState extends State<_RulesForm> {
                 border: OutlineInputBorder(),
               ),
             ),
+          if (_goal.offered) ..._goalFields(context, locked: locked),
           if (_weights != null) ..._weightFields(context, _weights!, locked: locked),
           for (final parameter in _parameters) _field(parameter, locked: locked),
           if (_tuned() case final tuned when tuned.isNotEmpty)
@@ -443,6 +470,79 @@ class _RulesFormState extends State<_RulesForm> {
       );
     },
   );
+
+  List<Widget> _goalFields(BuildContext context, {required bool locked}) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    final objectives = widget.options.objectives;
+    final unit = _goal.currency == null ? '' : ' (${_goal.currency})';
+    Widget choice<T extends Object>(
+      String label,
+      T? value,
+      Map<T, String> items,
+      void Function(T?) set, {
+      String? help,
+    }) => Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: DropdownButtonFormField<T>(
+        key: ValueKey((label, value)),
+        initialValue: value,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: label,
+          helperText: help,
+          helperMaxLines: 3,
+          border: const OutlineInputBorder(),
+        ),
+        items: [
+          for (final MapEntry(:key, value: text) in items.entries)
+            DropdownMenuItem(
+              value: key,
+              child: Text(text, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: locked
+            ? null
+            : (picked) {
+                set(picked);
+                _edited();
+              },
+      ),
+    );
+    Widget amount(String label, TextEditingController text, String? problem) => Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: TextField(
+        controller: text,
+        enabled: !locked,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(labelText: '$label$unit', border: const OutlineInputBorder(), errorText: problem),
+        onChanged: (_) => _edited(),
+      ),
+    );
+    return [
+      const SizedBox(height: 8),
+      Text(Strings.goalTitle, style: Theme.of(context).textTheme.titleSmall),
+      if (widget.template == null) Text(Strings.goalFromWords, style: small),
+      const SizedBox(height: 12),
+      choice(
+        Strings.goalObjective,
+        _goal.objective,
+        {for (final option in objectives) option.objective: option.title},
+        (picked) => _goal.objective = picked,
+        help: objectives.where((option) => option.objective == _goal.objective).firstOrNull?.description,
+      ),
+      choice(Strings.goalMarket, _goal.market, {
+        for (final option in widget.options.markets) option.market: option.title,
+      }, (picked) => _goal.market = picked),
+      if (_goal.currencies.length > 1)
+        choice(Strings.goalCurrency, _goal.currency, {
+          for (final currency in _goal.currencies) currency: currency,
+        }, (picked) => _goal.currency = picked),
+      amount(Strings.goalCapital, _goal.capital, _goal.capitalProblem),
+      amount(Strings.goalLoss, _goal.loss, _goal.lossProblem),
+      Text(Strings.goalNote, style: small),
+      const SizedBox(height: 16),
+    ];
+  }
 
   List<String> _tuned() => [
     for (final MapEntry(:key, :value) in readTunable(widget.initial).entries)
@@ -545,6 +645,8 @@ class _RulesFormState extends State<_RulesForm> {
     final accepted = preview != null && preview.valid && preview.spec != null && preview.kind != null;
     final named = widget.name == null || widget.name!.text.trim().isNotEmpty;
     final failure = _failure ?? widget.submission.failure;
+    // In words, what counts is what the server read back: a field may have been left unsent.
+    final stated = widget.template != null || !_goal.offered || isWholeGoal(preview?.goal);
     return [
       const SizedBox(height: 8),
       if (preview != null)
@@ -560,6 +662,7 @@ class _RulesFormState extends State<_RulesForm> {
               if (preview.summary case final summary?) Text(Strings.readableSummary(summary)),
               for (final issue in preview.issues)
                 Text(issue.message, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              if (preview.cautions.isNotEmpty) WarningNote([Strings.lookAtThis, ...preview.cautions].join('\n')),
               if (preview.notUnderstood.isNotEmpty)
                 WarningNote([Strings.notUnderstood, ...preview.notUnderstood].join('\n')),
             ],
@@ -567,7 +670,8 @@ class _RulesFormState extends State<_RulesForm> {
         ),
       if (failure != null) FailureView(failure: failure, compact: true),
       const SizedBox(height: 8),
-      if (accepted) ...[
+      if (accepted && !stated) const Text(Strings.goalMissing),
+      if (accepted && stated) ...[
         FilledButton(onPressed: locked || !named ? null : () => widget.onSave(preview), child: Text(widget.saveLabel)),
         if (!named) const Text(Strings.nameToSave),
       ] else

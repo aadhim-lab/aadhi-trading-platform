@@ -56,7 +56,7 @@ def test_preview_reads_plain_language_back_and_saves_nothing(world: World) -> No
     response = world.client.post("/v1/strategies/preview", json={"natural_language": text}, headers=world.headers(key=None))  # fmt: skip
     body = response.json()
     assert response.status_code == 200 and body["valid"] is True
-    assert body["kind"] == "TREND_FOLLOWING" and body["drafted_by"] == "rules-drafter@1"
+    assert body["kind"] == "TREND_FOLLOWING" and body["drafted_by"] == "rules-drafter@2"
     assert "crosses above" in body["summary"] and body["not_understood"] == ["never lose"]
     assert len(body["spec_hash"]) == 64
     assert world.client.get("/v1/strategies", headers=world.headers(key=None)).json()["items"] == []

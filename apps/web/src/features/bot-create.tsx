@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/ui/page";
 import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { formatMoney, isPositiveDecimal, plainDecimal } from "@/lib/format";
+import { readGoal } from "@/lib/goal";
 import { useBacktests, useInstrument, useMe, useRiskPolicy, useSetUpBot, useStrategies } from "@/lib/queries";
 import { canTrade } from "@/lib/roles";
 import { parameterName, readPath, readWeights, readableSummary, tunableChoices, type Spec } from "@/lib/spec";
@@ -21,6 +22,7 @@ import { BackToBots } from "./bots";
 import { EvidenceCard } from "./evidence-card";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
+import { useGoalMarket } from "./strategy-goal";
 import { Notice } from "./trade";
 import { versionInForce } from "./version-approval";
 
@@ -107,6 +109,8 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
   const version = approved ?? newest;
   const spec = version.spec as Spec;
   const weights = readWeights(spec);
+  const goal = readGoal(spec);
+  const assetClasses = useGoalMarket(goal);
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<readonly string[]>([]);
   const [adding, setAdding] = useState(false);
@@ -114,8 +118,11 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
   const first = useInstrument(instrumentIds[0] ?? "");
   const currency = first.data?.quote_currency ?? account.base_currency;
   const policy = useRiskPolicy(account.account_id);
-  const [capital, setCapital] = useState("100000");
-  const [loss, setLoss] = useState("5000");
+  // Empty until typed: then the strategy's own goal, or the usual start, is what the form offers.
+  const [typedCapital, setCapital] = useState<string | null>(null);
+  const [typedLoss, setLoss] = useState<string | null>(null);
+  const capital = typedCapital ?? goal?.capital.amount ?? "100000";
+  const loss = typedLoss ?? goal?.max_loss.amount ?? "5000";
   const [until, setUntil] = useState(() => daysAhead(30));
   const [when, setWhen] = useState<When>("CONTINUOUS");
   const [minutes, setMinutes] = useState("15");
@@ -130,8 +137,11 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
   const choices = tunableChoices(spec);
   const capitalText = plainDecimal(capital);
   const lossText = plainDecimal(loss);
-  const capitalOk = isPositiveDecimal(capitalText);
-  const lossOk = isPositiveDecimal(lossText) && (!capitalOk || Decimal.from(lossText).compare(capitalText) <= 0);
+  const inside = (text: string, most: Schemas["Money"] | undefined) => !most || Decimal.from(text).compare(most.amount) <= 0;
+  const capitalInside = !isPositiveDecimal(capitalText) || inside(capitalText, goal?.capital);
+  const lossInside = !isPositiveDecimal(lossText) || inside(lossText, goal?.max_loss);
+  const capitalOk = isPositiveDecimal(capitalText) && capitalInside;
+  const lossOk = isPositiveDecimal(lossText) && lossInside && (!capitalOk || Decimal.from(lossText).compare(capitalText) <= 0);
   const minutesOk = when !== "INTERVAL" || (/^\d{1,4}$/.test(minutes) && Number.parseInt(minutes, 10) >= 1 && Number.parseInt(minutes, 10) <= 1440);
   const timeOk = when !== "DAILY" || /^\d{2}:\d{2}$/.test(time);
   const untilOk = until > daysAhead(0) && until <= daysAhead(365);
@@ -200,6 +210,8 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
             onChange={(event) => {
               setStrategyId(event.target.value);
               setTuned({});
+              setCapital(null);
+              setLoss(null);
             }}
           >
             {strategies.map((item) => (
@@ -261,6 +273,7 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
             ) : null}
             {needsMore || (adding && !maxed) ? (
               <InstrumentPicker
+                assetClasses={assetClasses}
                 onPick={(id) => {
                   if (!picked.includes(id)) setPicked([...picked, id]);
                   setAdding(false);
@@ -300,7 +313,7 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
             hint="It cannot spend more than this or sell what it did not buy."
             inputMode="decimal"
             value={capital}
-            error={capitalOk ? undefined : "Enter a number above zero."}
+            error={capitalOk ? undefined : capitalInside ? "Enter a number above zero." : `This strategy is written for at most ${goal!.capital.amount} ${goal!.capital.currency}.`}
             onChange={(event) => setCapital(event.target.value)}
           />
           <TextField
@@ -308,7 +321,7 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
             hint="Once its closed trades have lost this much, it can buy no more. What it still holds can lose further."
             inputMode="decimal"
             value={loss}
-            error={lossOk ? undefined : "Enter a number above zero and not more than the money it may use."}
+            error={lossOk ? undefined : !lossInside ? `This strategy may lose at most ${goal!.max_loss.amount} ${goal!.max_loss.currency}.` : "Enter a number above zero and not more than the money it may use."}
             onChange={(event) => setLoss(event.target.value)}
           />
           <TextField

@@ -39,6 +39,7 @@ from aadhi_research.backtest.runner import (
     planned_work,
 )
 from aadhi_research.strategy.access import page, request_hash, require_read, require_write
+from aadhi_research.strategy.goal import outside
 from aadhi_research.strategy.sdk import Bar, InstrumentRules
 from aadhi_research.strategy.service import StrategyService
 from aadhi_research.strategy.spec import StrategySpec
@@ -216,6 +217,10 @@ class BacktestService:
         for instrument_id in body.instrument_ids:
             instrument = await self._market.instrument(token, instrument_id)
             restricted.append(sharing.restricted_source(instrument.data_source.value, instrument.venue))  # fmt: skip
+            if (
+                reason := outside(spec.goal, instrument.asset_class, instrument.symbol)
+            ) is not None:
+                raise ApiError.validation(reason)
             if instrument.quote_currency != currency:
                 raise ApiError.validation(f"{instrument.symbol} is priced in {instrument.quote_currency}, not {currency}.")  # fmt: skip
             if not cost.accepts(instrument.asset_class, currency):

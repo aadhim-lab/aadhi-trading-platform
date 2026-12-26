@@ -13,10 +13,12 @@ import { Failure, FormError, Loading } from "@/components/ui/states";
 import { useApi, useIdempotencyKey } from "@/lib/api";
 import { copy } from "@/lib/copy";
 import { isPositiveDecimal, plainDecimal } from "@/lib/format";
+import { NO_GOAL, fillIn, goalBody, goalCurrency, goalErrors, goalText, isComplete, isEmpty, readGoal, usualObjective, type GoalText, type Options } from "@/lib/goal";
 import { useCreateStrategy, usePreviewStrategy, useStrategyTemplates } from "@/lib/queries";
 import { parameterError, parameterText, parameterValue, readTunable, readWeights, readableSummary, writePath, type Spec } from "@/lib/spec";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
+import { GoalFields } from "./strategy-goal";
 
 type Template = Schemas["StrategyTemplate"];
 type Preview = Schemas["StrategyPreview"];
@@ -44,7 +46,7 @@ export function NewStrategyScreen() {
           <Failure error={templates.error} onRetry={() => void templates.refetch()} what="the templates" />
         ) : (
           <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {templates.data.map((template) => (
+            {templates.data.items.map((template) => (
               <li key={template.template_id}>
                 <Card title={template.title} className="h-full">
                   <div className="space-y-3 text-sm">
@@ -70,7 +72,7 @@ export function NewStrategyScreen() {
       ) : (
         <div className="max-w-2xl">
           <Card title={chosen === "words" ? "In your own words" : chosen.title}>
-            <NewStrategyForm template={chosen === "words" ? null : chosen} onBack={() => setChosen(null)} />
+            <NewStrategyForm template={chosen === "words" ? null : chosen} options={templates.data ?? {}} onBack={() => setChosen(null)} />
           </Card>
         </div>
       )}
@@ -94,7 +96,7 @@ export function Risks({ risks }: { risks: readonly string[] }) {
   );
 }
 
-function NewStrategyForm({ template, onBack }: { template: Template | null; onBack: () => void }) {
+function NewStrategyForm({ template, options, onBack }: { template: Template | null; options: Options; onBack: () => void }) {
   const router = useRouter();
   const api = useApi();
   const [name, setName] = useState("");
@@ -125,7 +127,7 @@ function NewStrategyForm({ template, onBack }: { template: Template | null; onBa
   }
 
   const nameField = <TextField label="Name" required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />;
-  const shared = { saving: create.isPending || freezing, saveError: create.error, saveLabel: "Save strategy", canSave: name.trim() !== "", onSave: save, onBack };
+  const shared = { options, goalNeeded: true, saving: create.isPending || freezing, saveError: create.error, saveLabel: "Save strategy", canSave: name.trim() !== "", onSave: save, onBack };
   return template ? (
     <SpecForm template={template} initial={template.spec as Spec} {...shared}>
       <Risks risks={template.risks} />
@@ -138,6 +140,9 @@ function NewStrategyForm({ template, onBack }: { template: Template | null; onBa
 
 interface Saving {
   children?: ReactNode;
+  options: Options;
+  /** A new strategy says what it is for. One saved before goals existed may still go without. */
+  goalNeeded: boolean;
   saving: boolean;
   saveError: unknown;
   saveLabel: string;
@@ -146,34 +151,72 @@ interface Saving {
   onBack: () => void;
 }
 
-function WordsForm({ children, ...saving }: Saving) {
+function WordsForm({ children, options, goalNeeded, ...saving }: Saving) {
   const [words, setWords] = useState("");
+  // Only what was typed is sent. What the text says is shown in the fields left empty, and
+  // is forgotten when the text changes.
+  const [typed, setTyped] = useState<GoalText>(NO_GOAL);
+  const [read, setRead] = useState<Preview["goal"]>(null);
   const preview = usePreviewStrategy();
+  const goal = fillIn(typed, read);
+  const errors = goalErrors(goal);
   function check(event: FormEvent) {
     event.preventDefault();
-    preview.mutate({ natural_language: words.trim() });
+    preview.mutate(
+      { natural_language: words.trim(), goal: goalBody(typed, goalCurrency(goal, options)) },
+      { onSuccess: (answer) => setRead(answer.goal ?? null) },
+    );
+  }
+  function change(next: GoalText) {
+    setTyped({
+      market: next.market === goal.market ? typed.market : next.market,
+      objective: next.objective === goal.objective ? typed.objective : next.objective,
+      currency: next.currency === goal.currency ? typed.currency : next.currency,
+      capital: next.capital === goal.capital ? typed.capital : next.capital,
+      loss: next.loss === goal.loss ? typed.loss : next.loss,
+    });
+    preview.reset();
   }
   return (
     <form onSubmit={check} className="space-y-4" noValidate>
       {children}
       <TextAreaField
         label="The rules"
-        hint="For example: Buy when the 20-day average crosses above the 50-day average, sell when it crosses below, stop loss 5%."
+        hint="For example: Trade Indian shares with a budget of 1,00,000 rupees, lose at most 5,000. Buy when the 20-day average crosses above the 50-day average, sell when it crosses below, stop loss 5%."
         required
         maxLength={4000}
         value={words}
         onChange={(event) => {
           setWords(event.target.value);
+          setRead(null);
           preview.reset();
         }}
       />
-      <CheckAndSave preview={preview.data} error={preview.error} checking={preview.isPending} canCheck={words.trim() !== ""} {...saving} />
+      <GoalFields
+        value={goal}
+        options={options}
+        hint="Fill in what your text does not say. The rest is read from it."
+        onChange={change}
+      />
+      <CheckAndSave
+        preview={preview.data}
+        error={preview.error}
+        checking={preview.isPending}
+        canCheck={words.trim() !== "" && !errors.capital && !errors.loss}
+        // What is saved is what the service read back, so that is what has to be whole.
+        goalMissing={goalNeeded && !isComplete(goalText(preview.data?.goal))}
+        {...saving}
+      />
     </form>
   );
 }
 
 /** A form drawn from the template's list of editable values. It knows nothing about strategy kinds. */
-export function SpecForm({ template, initial, children, ...saving }: Saving & { template: Template; initial: Spec }) {
+export function SpecForm({ template, initial, children, options, goalNeeded, ...saving }: Saving & { template: Template; initial: Spec }) {
+  const [goal, setGoal] = useState<GoalText>(() => {
+    const held = readGoal(initial);
+    return held ? goalText(held) : goalNeeded ? { ...NO_GOAL, objective: usualObjective(template.kind, options) } : NO_GOAL;
+  });
   const parameters = template.parameters.filter((parameter) => parameter.path !== "params.weights");
   const [texts, setTexts] = useState(() => Object.fromEntries(parameters.map((parameter) => [parameter.path, parameterText(initial, parameter)])));
   const [weights, setWeights] = useState(() => {
@@ -186,24 +229,35 @@ export function SpecForm({ template, initial, children, ...saving }: Saving & { 
   const errorOf = (parameter: Schemas["StrategyParameter"]) =>
     parameterError(parameter, texts[parameter.path] ?? "", parameterText(initial, parameter) !== "" && !parameter.path.startsWith("risk."));
   const weightsOk = weights === null || (Object.keys(weights).length > 0 && Object.values(weights).every((share) => isPositiveDecimal(plainDecimal(share))));
-  const canCheck = weightsOk && parameters.every((parameter) => !errorOf(parameter));
+  const goalOk = isComplete(goal) || (!goalNeeded && isEmpty(goal));
+  const canCheck = goalOk && weightsOk && parameters.every((parameter) => !errorOf(parameter));
   const tunable = readTunable(initial);
+  const market = options.markets?.find((item) => item.market === goal.market);
 
   function check(event: FormEvent) {
     event.preventDefault();
     if (!canCheck) return;
-    let spec = initial;
+    let spec = writePath(initial, "goal", undefined); // the form below states it anew
     for (const parameter of parameters) spec = writePath(spec, parameter.path, parameterValue(parameter, texts[parameter.path] ?? ""));
     if (weights) spec = writePath(spec, "params.weights", Object.fromEntries(Object.entries(weights).map(([id, share]) => [id, plainDecimal(share)])));
-    preview.mutate({ kind: template.kind, spec });
+    preview.mutate({ kind: template.kind, spec, ...(isComplete(goal) ? { goal: goalBody(goal, goalCurrency(goal, options)) } : {}) });
   }
 
   return (
     <form onSubmit={check} className="space-y-4" noValidate>
       {children}
+      <GoalFields
+        value={goal}
+        options={options}
+        onChange={(next) => {
+          setGoal(next);
+          preview.reset();
+        }}
+      />
       {weights ? (
         <WeightsField
           weights={weights}
+          assetClasses={market?.asset_classes}
           onChange={(next) => {
             setWeights(next);
             preview.reset();
@@ -248,12 +302,20 @@ export function SpecForm({ template, initial, children, ...saving }: Saving & { 
           .
         </p>
       ) : null}
-      <CheckAndSave preview={preview.data} error={preview.error} checking={preview.isPending} canCheck={canCheck} {...saving} />
+      <CheckAndSave preview={preview.data} error={preview.error} checking={preview.isPending} canCheck={canCheck} goalMissing={false} {...saving} />
     </form>
   );
 }
 
-function WeightsField({ weights, onChange }: { weights: Record<string, string>; onChange: (weights: Record<string, string>) => void }) {
+function WeightsField({
+  weights,
+  assetClasses,
+  onChange,
+}: {
+  weights: Record<string, string>;
+  assetClasses: ReadonlyArray<Schemas["AssetClass"]> | undefined;
+  onChange: (weights: Record<string, string>) => void;
+}) {
   return (
     <fieldset className="space-y-3 rounded-lg border border-line p-3">
       <legend className="px-1 text-sm font-medium">Target share of each instrument</legend>
@@ -271,7 +333,7 @@ function WeightsField({ weights, onChange }: { weights: Record<string, string>; 
           </Button>
         </div>
       ))}
-      <InstrumentPicker onPick={(id) => (id in weights ? undefined : onChange({ ...weights, [id]: "" }))} />
+      <InstrumentPicker assetClasses={assetClasses} onPick={(id) => (id in weights ? undefined : onChange({ ...weights, [id]: "" }))} />
       <p className="text-xs text-fg-muted">Whatever is left stays in cash.</p>
     </fieldset>
   );
@@ -283,13 +345,21 @@ function CheckAndSave({
   error,
   checking,
   canCheck,
+  goalMissing,
   saving,
   saveError,
   saveLabel,
   canSave,
   onSave,
   onBack,
-}: Omit<Saving, "children"> & { preview: Preview | undefined; error: unknown; checking: boolean; canCheck: boolean }) {
+}: Omit<Saving, "children" | "options" | "goalNeeded"> & {
+  preview: Preview | undefined;
+  error: unknown;
+  checking: boolean;
+  canCheck: boolean;
+  /** The rules read well, but what they are for is not said in full yet. */
+  goalMissing: boolean;
+}) {
   return (
     <div className="space-y-4">
       <FormError error={error} />
@@ -303,6 +373,16 @@ function CheckAndSave({
                 <li key={`${issue.path}:${issue.code}`}>{issue.message}</li>
               ))}
             </ul>
+          ) : null}
+          {(preview.cautions ?? []).length > 0 ? (
+            <div className="rounded-lg bg-warning-soft px-3 py-2 text-warning">
+              <p className="font-medium">Look at this before you save</p>
+              <ul className="list-disc pl-5">
+                {(preview.cautions ?? []).map((caution) => (
+                  <li key={caution}>{caution}</li>
+                ))}
+              </ul>
+            </div>
           ) : null}
           {preview.not_understood.length > 0 ? (
             <div className="rounded-lg bg-warning-soft px-3 py-2 text-warning">
@@ -321,7 +401,7 @@ function CheckAndSave({
         <Button onClick={onBack} disabled={saving}>
           Back
         </Button>
-        {preview?.valid ? (
+        {preview?.valid && !goalMissing ? (
           <Button variant="primary" busy={saving} disabled={!canSave} onClick={() => onSave(preview)}>
             {saveLabel}
           </Button>
@@ -331,7 +411,10 @@ function CheckAndSave({
           </Button>
         )}
       </div>
-      {preview?.valid && !canSave ? <p className="text-right text-xs text-fg-muted">Give it a name to save it.</p> : null}
+      {preview?.valid && goalMissing ? (
+        <p className="text-right text-xs text-fg-muted">Fill in what it is for, then check the rules again to save them.</p>
+      ) : null}
+      {preview?.valid && !goalMissing && !canSave ? <p className="text-right text-xs text-fg-muted">Give it a name to save it.</p> : null}
     </div>
   );
 }
