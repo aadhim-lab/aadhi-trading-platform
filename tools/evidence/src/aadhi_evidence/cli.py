@@ -3,12 +3,14 @@
     python -m aadhi_evidence report  [--strict]   write the bundle and reports of this build
     python -m aadhi_evidence verify  FILE         check that a bundle was not altered
     python -m aadhi_evidence sync                 set the tracker export from the evidence
+    python -m aadhi_evidence release [GATE]       say what each release gate still lacks
 
 `report` reads the pytest records (`--records`, default `.evidence/pytest.json`)
 any JUnit results of the web runners (`--junit web=path/to/results.xml`) and the events of
 the phone app's tests (`--flutter mobile=path/to/events.json`).
 With `--strict` it fails when a linked test failed or did not run, when a record was altered,
-or when the tracker export says more than the tests prove.
+or when the tracker export says more than the tests prove. `release` takes the same results and
+fails while the named gate is not open.
 """
 
 from __future__ import annotations
@@ -17,9 +19,10 @@ import argparse
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
-from aadhi_evidence import junit, records, report, status, tracker
+from aadhi_evidence import junit, records, release, report, status, tracker
 
 DEFAULT_OUT = tracker.REPO / ".evidence"
 
@@ -46,7 +49,7 @@ def _evidence(args: argparse.Namespace) -> tuple[status.Evidence, records.Build]
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="evidence", description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("report", "sync"):
+    for name in ("report", "sync", "release"):
         sub = commands.add_parser(name)
         sub.add_argument("--records", action="append", default=None)
         sub.add_argument("--junit", action="append", default=[])
@@ -54,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("--promised", action="append", default=[])
         sub.add_argument("--out", default=str(DEFAULT_OUT))
         sub.add_argument("--strict", action="store_true")
+    commands.choices["release"].add_argument("gate", nargs="?", choices=release.GATES)
     commands.add_parser("verify").add_argument("file")
     args = parser.parse_args(argv)
 
@@ -67,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     args.records = args.records or [str(DEFAULT_OUT / "pytest.json")]
     try:
         evidence, build = _evidence(args)
+        register = release.load(evidence.known)
     except (junit.JUnitError, tracker.TrackerError) as error:
         sys.stderr.write(f"{error}\n")
         return 2
@@ -82,7 +87,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     body = report.bundle(evidence, build)
-    report.write(Path(args.out), body, evidence.known)
+    gates = release.summary(evidence, register, datetime.now(UTC).date(), body["hash"])
+    if args.command == "release":
+        for gate, lacks in gates.items():
+            if args.gate in (None, gate):
+                sys.stdout.write(f"{gate}: {'open' if not lacks else f'{len(lacks)} missing'}\n")
+                sys.stdout.writelines(f"  {reason}\n" for reason in lacks if args.gate)
+        return 1 if args.gate and gates[args.gate] else 0
+    report.write(Path(args.out), body, evidence.known, gates=gates)
     totals = body["totals"]
     sys.stdout.write(
         f"{totals['tests']} tests, {totals['linked_tests']} linked to the tracker\n"

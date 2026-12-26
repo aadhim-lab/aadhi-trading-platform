@@ -43,3 +43,18 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-06.17, V3-26.17, V3-26.18, V3-19.01]
+  - id: AT-32.09
+    proves: "Each requirement is SPECIFIED, IN_PROGRESS, BLOCKED, FAIL or PASS in the release register, an open issue has an owner, a remedy and a date, and one open item stops a gate whatever else passed"
+    evidence: automated
+    due: beta
+    closes: [V3-26.01]
+  - id: AT-32.10
+    proves: "An open legal, financial, security, tenant, market, safety, evidence or staffing issue stops live use and expansion, no vote or approval overrules it, and only a named person outside the build can resolve it"
+    evidence: automated
+    due: beta
+    closes: [V3-34.17]
+  - id: AT-32.11
+    proves: "Every unproven requirement of a stage blocks its release, an exception is only taken with its reason, person and end date, and no legal, market, store or performance approval is assumed"
+    evidence: automated
+    due: beta
+    closes: [V3-00.05]

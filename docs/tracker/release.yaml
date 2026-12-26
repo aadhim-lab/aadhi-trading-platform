@@ -1,0 +1,18 @@
+# What people have found, approved, accepted and decided about a release (ADR 0064).
+#
+# `python -m aadhi_evidence release` reads this with the test results and says what each gate
+# still lacks. What is not written here is missing: nothing is assumed. The build may add an
+# issue. Only a named person outside the build may resolve one, approve, accept or decide.
+#
+# issues      id, kind (legal, financial, security, safety, tenant, market, evidence, staffing),
+#             what, remediation, owner, found, review_by; requirements it blocks, if any;
+#             resolved: date, by, reference
+# approvals   kind, by, date, expires, reference
+# exceptions  requirement, preferred (where the specification calls it preferred, not required),
+#             reason, accepted_by, date, review_by
+# decisions   gate, outcome (go, narrow, stop), date, vote, dissent, evidence_hash, constraints,
+#             remediation, review_by, rollback_owner
+issues: []
+approvals: []
+exceptions: []
+decisions: []

@@ -32,6 +32,12 @@ NOT_REVIEWERS = ("claude", "ai", "assistant", "bot", "automated", "self")
 """A sign-off must come from a named person outside the build."""
 
 
+def is_a_person(name: str) -> bool:
+    """Not a program, and not the build itself. Who the person is, the register cannot know."""
+    words = name.lower().replace("-", " ").split()
+    return bool(words) and not any(word in NOT_REVIEWERS for word in words)
+
+
 @dataclass
 class Linked:
     passed: list[records.Record] = field(default_factory=list)
@@ -160,8 +166,7 @@ class Evidence:
             return "no independent reviewer's sign-off is recorded in docs/tracker/signoffs.csv"
         if not (signoff.reviewer and signoff.role and signoff.date and signoff.bundle_hash):
             return "its sign-off is incomplete (reviewer, role, date and evidence hash are needed)"
-        words = signoff.reviewer.lower().replace("-", " ").split()
-        if any(word in NOT_REVIEWERS for word in words):
+        if not is_a_person(signoff.reviewer):
             return f"its sign-off names {signoff.reviewer!r}, which is not an independent person"
         return None
 
