@@ -142,7 +142,9 @@ async def test_every_page_carries_its_protection_and_leads_nowhere_else(
             "/api/v1/%2e%2e/internal/v1/service-tokens",
         ):  # fmt: skip
             got = await http.post(path, json={}, headers={"origin": site.address})
-            assert got.status_code in {400, 404, 405}, (path, got.status_code)
+            # A path that climbs is refused by the firewall already, where it stands in front.
+            refused = {400, 403, 404, 405} if "%2e" in path else {400, 404, 405}
+            assert got.status_code in refused, (path, got.status_code)
 
     for n, target in enumerate(
         ("https://evil.example/", "//evil.example/", "/\\evil.example", "javascript:alert(1)")
