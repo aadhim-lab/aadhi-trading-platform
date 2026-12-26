@@ -14,10 +14,12 @@ import ipaddress
 import logging
 import os
 import socket
+from collections import Counter
 
 log = logging.getLogger("aadhi.control.relay")
 
 MAX_CONNECTIONS = 50
+MAX_PER_HOST = 10  # a provider that hangs must not use up the places of the others
 IDLE_SECONDS = 30.0
 _REFUSED = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 _FAILED = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -46,6 +48,7 @@ class Relay:
     def __init__(self, hosts: frozenset[str]) -> None:
         self._hosts = hosts
         self._open = 0
+        self._to: Counter[str] = Counter()
 
     def _wanted(self, request: bytes) -> str | None:
         """The host of ``CONNECT host:443``, if it is on the list."""
@@ -57,6 +60,7 @@ class Relay:
 
     async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self._open += 1
+        counted: str | None = None
         try:
             if self._open > MAX_CONNECTIONS:
                 writer.write(_FAILED)
@@ -68,6 +72,11 @@ class Relay:
                     log.warning("refused a connection that is not on the list")
                     writer.write(_REFUSED)
                     return
+                if self._to[host] >= MAX_PER_HOST:
+                    writer.write(_FAILED)
+                    return
+                counted = host
+                self._to[host] += 1
                 try:
                     far_reader, far_writer = await asyncio.open_connection(address, 443)
                 except OSError:
@@ -82,6 +91,8 @@ class Relay:
             pass
         finally:
             self._open -= 1
+            if counted:
+                self._to[counted] -= 1
             with contextlib.suppress(OSError):
                 await writer.drain()
             writer.close()

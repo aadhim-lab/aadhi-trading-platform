@@ -57,7 +57,8 @@ paths:
       description: >-
         For members of a workspace whose identity provider is connected (OpenID Connect). It takes
         the place of the password. Keep sign_in_token on this device and send the person to
-        authorization_url. The provider sends them back to the web app with a code and a state.
+        authorization_url. The provider sends them back to the web app with a code and a state, to
+        an address that is this provider's alone and ends in its ID.
       security: []
       x-idempotent: false
       x-phase: beta
@@ -68,7 +69,7 @@ paths:
   /v1/auth/organization/finish:
     post:
       operationId: finishOrganizationSignIn
-      summary: 'Second half: the code and the state the provider sent back. Returns an mfa_token as signIn does, never API tokens.'
+      summary: 'Second half: the code and the state the provider sent back. Returns an mfa_token as signIn does, never API tokens. Refused for a member who has no authenticator app yet.'
       security: []
       x-idempotent: false
       x-phase: beta
@@ -597,10 +598,11 @@ components:
         sign_in_token_expires_in: { type: integer, description: Seconds. }
     OrganizationSignInFinish:
       type: object
-      required: [sign_in_token, state, code]
+      required: [sign_in_token, provider_id, state, code]
       additionalProperties: false
       properties:
-        sign_in_token: { type: string, minLength: 20, maxLength: 200 }
+        provider_id: { type: string, minLength: 1, maxLength: 40, description: 'The last part of the address the person came back to. A code is given to no other provider than the one it came from.' }
+        sign_in_token: { type: string, minLength: 20, maxLength: 160 }
         state: { type: string, minLength: 1, maxLength: 100 }
         code: { type: string, minLength: 1, maxLength: 2400 }
     MfaMethod:

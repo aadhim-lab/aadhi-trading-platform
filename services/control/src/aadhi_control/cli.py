@@ -414,8 +414,9 @@ async def _main(args: argparse.Namespace) -> int:
             if code is None:
                 return 1
             web = (settings.web_url or "<address of the web app>").rstrip("/")
+            back = f"{web}{organization.RETURN_PAGE}/{code.rpartition('.')[2]}"
             sys.stdout.write(
-                f"Return address to register at the provider: {web}{organization.RETURN_PAGE}\n"
+                f"Return address to register at the provider, and no other: {back}\n"
                 f"Code for the members: {code}\n"
                 f"Or as a link: {web}/sign-in?organization={code}\n"
                 "The provider's hosts must be in AADHI_SIGN_IN_HOSTS.\n"

@@ -6,6 +6,7 @@ has been verified against the provider's own keys, for our client and for this o
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -25,6 +26,8 @@ log = logging.getLogger("aadhi.control.openid")
 ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "EdDSA"]
 """Signatures made with a private key. Never ``none``, and never a shared secret."""
 MAX_ANSWER_BYTES = 256 * 1024
+MAX_ANSWER_SECONDS = 10.0
+"""For a whole answer. The limits of the HTTP client count for each part of one."""
 CLOCK_DRIFT_SECONDS = 60
 
 
@@ -87,14 +90,17 @@ class OpenIdProvider:
     async def _json(self, method: str, url: str, **request: Any) -> dict[str, Any]:
         address = checked_address(url, local=self._local)
         try:
-            async with self._http.stream(method, address, **request) as answer:
+            async with (
+                asyncio.timeout(MAX_ANSWER_SECONDS),
+                self._http.stream(method, address, **request) as answer,
+            ):
                 body = b""
                 async for part in answer.aiter_bytes():
                     body += part
                     if len(body) > MAX_ANSWER_BYTES:
                         raise ProviderRefused("an answer is too large")
                 status = answer.status_code
-        except httpx.HTTPError as error:
+        except (httpx.HTTPError, TimeoutError) as error:
             log.warning("identity provider not reached: %s", type(error).__name__)
             raise ApiError.dependency_unavailable("Your organization's sign-in") from error
         if status >= 500:

@@ -67,7 +67,9 @@ async def test_a_member_signs_in_at_their_organization(
     # The provider knows the person already and sends them straight back.
     box = page.get_by_label("Six-digit code")
     await expect(box).to_be_visible()
-    assert page.url == f"{site.address}/sign-in/organization", "the code stays in no address"
+    assert page.url == f"{site.address}/sign-in/organization/{code.rpartition('.')[2]}", (
+        "the code stays in no address"
+    )
     assert (await page.request.get("/api/v1/me")).status == 401, "it is only the first step"
     await box.fill(platform.code(ws.manager.totp_secret))
     await page.get_by_role("button", name="Continue").click()
@@ -103,7 +105,11 @@ async def test_an_answer_that_is_not_for_this_sign_in_signs_nobody_in(
         )
         answer = httpx.get(started["authorization_url"], trust_env=False)
         brought = httpx.URL(answer.headers["Location"]).params
-        return started["sign_in_token"], {"code": brought["code"], "state": brought["state"]}
+        return started["sign_in_token"], {
+            "provider_id": code.rpartition(".")[2],
+            "code": brought["code"],
+            "state": brought["state"],
+        }
 
     async def finish(token: str, brought: dict[str, str]) -> int:
         answer = await platform.ask(
@@ -115,6 +121,10 @@ async def test_an_answer_that_is_not_for_this_sign_in_signs_nobody_in(
     mine, brought = await begin()
     another_browser, _ = await begin()
     assert await finish(another_browser, brought) == 401
+    from_another = await begin()
+    stranger = await platform.workspace()
+    theirs = (await _connect(platform, stranger, provider, "https://app.example.com")).split(".")
+    assert await finish(from_another[0], from_another[1] | {"provider_id": theirs[2]}) == 401
     assert await finish(mine, brought) == 200
     assert await finish(mine, brought) == 401, "it works once"
     provider.forge = lambda claims: provider.sign(claims | {"nonce": "of another sign-in"})

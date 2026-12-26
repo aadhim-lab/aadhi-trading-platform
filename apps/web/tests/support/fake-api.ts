@@ -666,7 +666,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/auth/organization/finish" && method === "POST") {
         const finish = body as S["OrganizationSignInFinish"];
-        if (!organizationTokens.delete(finish.sign_in_token) || finish.code !== CREDENTIALS.organizationAnswer) {
+        if (!organizationTokens.delete(finish.sign_in_token) || finish.provider_id !== CREDENTIALS.organization.split(".")[2] || finish.code !== CREDENTIALS.organizationAnswer) {
           return problem(401, "UNAUTHENTICATED", "Sign-in failed");
         }
         const mfaToken = `mfa-${id("tok")}`;

@@ -142,6 +142,7 @@ async def test_an_event_is_held_to_its_attributes(
         body = {"events": [{**fill, "event_id": new_id("event"), **changes}]}
         return int((await p.ask("applyLedgerEvents", who, json=body)).status_code)
 
+    other_account = await ws.another_account()
     before = p.everything_of(ws.tenant_id)
     again = await p.call("applyLedgerEvents", oms, json={"events": [fill]})
     assert (again["applied"], again["duplicates"]) == (0, 1), "it is taken, and was known"
@@ -150,7 +151,6 @@ async def test_an_event_is_held_to_its_attributes(
     assert await answer(await p.service("oms", stranger.tenant_id)) in {403, 422}
     assert await answer(oms, tenant_id=stranger.tenant_id) in {403, 422}
     assert await answer(oms, simulated=False) in {403, 422}, "nothing but simulated results"
-    assert await answer(oms, partition_key=await ws.another_account()) in {403, 422}
-    before = p.everything_of(ws.tenant_id)
+    assert await answer(oms, partition_key=other_account) in {403, 422}
     assert await answer(oms, producer="research") in {403, 422}
     assert p.everything_of(ws.tenant_id) == before

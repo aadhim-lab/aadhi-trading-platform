@@ -191,7 +191,7 @@ def test_the_live_connection_reaches_its_service_and_its_ticket_is_not_logged(
 
 
 def test_an_answer_of_an_organization_is_not_logged(edge: Edge) -> None:
-    page = "/sign-in/organization?code=from-the-provider&state=of-this-browser"
+    page = "/sign-in/organization/idp_1?code=from-the-provider&state=of-this-browser"
     assert edge.call(edge.web, "GET", page)[0] == 200
     deadline = time.monotonic() + 10
     while "code=hidden" not in (text := edge.log.read_text()) and time.monotonic() < deadline:

@@ -35,6 +35,10 @@ TOKEN_KIND = "osi1"  # noqa: S105 - the kind of token, not a secret
 CODE_KIND = "org1"
 LIFETIME = timedelta(minutes=10)
 UNKNOWN_CODE = "This organization code is not known. Ask your administrator for it."
+NO_AUTHENTICATOR = (
+    "You have no authenticator app here yet. Sign in once with your email and password to set it "
+    "up. After that you can use your organization's account."
+)
 NOT_FINISHED = "Your organization's sign-in was not finished. Start again."
 
 
@@ -43,10 +47,12 @@ def organization_code(tenant_id: str, provider_id: str) -> str:
     return f"{CODE_KIND}.{tenant_id}.{provider_id}"
 
 
-def return_address(control: Control) -> str:
+def return_address(control: Control, provider_id: str) -> str:
+    """Each provider has its own, so that an answer shows which one it came from. With one address
+    for all, a hostile provider could be handed the code of another (RFC 9700, section 4.4)."""
     if not control.settings.web_url:
         raise ApiError.dependency_unavailable("Your organization's sign-in")
-    return control.settings.web_url.rstrip("/") + RETURN_PAGE
+    return f"{control.settings.web_url.rstrip('/')}{RETURN_PAGE}/{provider_id}"
 
 
 def _provider(control: Control, row: dict[str, Any]) -> OpenIdProvider:
@@ -68,7 +74,7 @@ async def start_organization_sign_in(
     kind, tenant_id, provider_id = parts if len(parts) == 3 else ("", "", "")
     if kind != CODE_KIND or not ID_PATTERN.match(tenant_id) or not ID_PATTERN.match(provider_id):
         raise ApiError.validation(UNKNOWN_CODE)
-    redirect_uri = return_address(control)
+    redirect_uri = return_address(control, provider_id)
     async with control.db.tenant(tenant_id) as conn:
         row = await (
             await conn.execute(
@@ -135,7 +141,12 @@ async def finish_organization_sign_in(
                 [parsed.record_id, parsed.secret_hash],
             )
         ).fetchone()
-    if row is None or not row["in_time"] or row["state_hash"] != security.sha256_text(body.state):
+    if (
+        row is None
+        or not row["in_time"]
+        or row["provider_id"] != body.provider_id
+        or row["state_hash"] != security.sha256_text(body.state)
+    ):
         raise refused
     member: identity.Member | None = None
     try:
@@ -143,10 +154,13 @@ async def finish_organization_sign_in(
             code=body.code,
             nonce=row["nonce"],
             verifier=control.box.open(bytes(row["verifier_enc"]), owner=parsed.record_id).decode(),
-            redirect_uri=return_address(control),
+            redirect_uri=return_address(control, row["provider_id"]),
         )
         async with control.db.tenant(parsed.tenant_id) as conn:
             member = await _member(conn, row, person)
+            if not member.mfa_enrolled:
+                # Otherwise whoever holds the provider could enrol an authenticator of their own.
+                raise ApiError.conflict(NO_AUTHENTICATOR)
     except ProviderRefused as reason:
         log.warning("identity provider %s: %s", row["provider_id"], reason)
         async with control.db.tenant(parsed.tenant_id) as conn:

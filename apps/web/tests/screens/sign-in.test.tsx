@@ -163,8 +163,8 @@ describe("sign-in at the person's organization (V3-05.02)", () => {
     const user = await leave(go);
     expect(go).toHaveBeenLastCalledWith(expect.stringMatching(/^https:\/\/login\.example\.com\/authorize/));
 
-    window.history.replaceState(null, "", `/sign-in/organization?code=${CREDENTIALS.organizationAnswer}&state=s`);
-    render(<SignInScreen returned={{ code: CREDENTIALS.organizationAnswer, state: "s" }} go={go} />);
+    window.history.replaceState(null, "", `/sign-in/organization/one?code=${CREDENTIALS.organizationAnswer}&state=s`);
+    render(<SignInScreen returned={{ provider_id: "one", code: CREDENTIALS.organizationAnswer, state: "s" }} go={go} />);
     await user.type(await screen.findByLabelText("Six-digit code"), CREDENTIALS.code);
     expect(window.location.search).toBe(""); // the code does not stay in the address
     await user.click(screen.getByRole("button", { name: "Continue" }));
@@ -174,8 +174,8 @@ describe("sign-in at the person's organization (V3-05.02)", () => {
   });
 
   it.each([
-    ["the provider's answer is not accepted", { code: "wrong", state: "s" }],
-    ["the person stopped at their organization", { code: "", state: "s" }],
+    ["the provider's answer is not accepted", { provider_id: "one", code: "wrong", state: "s" }],
+    ["the person stopped at their organization", { provider_id: "one", code: "", state: "s" }],
   ])("says so when %s, and lets them try again", async (_, returned) => {
     wire(api);
     const go = vi.fn();
@@ -185,9 +185,17 @@ describe("sign-in at the person's organization (V3-05.02)", () => {
     expect(screen.getByLabelText("Organization code")).toBeInTheDocument();
   });
 
+  it("does not take the answer of another organization's provider", async () => {
+    wire(api);
+    const go = vi.fn();
+    await leave(go);
+    render(<SignInScreen returned={{ provider_id: "two", code: CREDENTIALS.organizationAnswer, state: "s" }} go={go} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your organization's sign-in was not finished.");
+  });
+
   it("refuses an answer in a browser that did not ask", async () => {
     wire(api);
-    render(<SignInScreen returned={{ code: CREDENTIALS.organizationAnswer, state: "s" }} go={vi.fn()} />);
+    render(<SignInScreen returned={{ provider_id: "one", code: CREDENTIALS.organizationAnswer, state: "s" }} go={vi.fn()} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("That took too long. Start again.");
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
   });

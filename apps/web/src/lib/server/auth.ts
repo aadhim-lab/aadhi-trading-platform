@@ -145,7 +145,7 @@ export async function handleSession(step: Step, request: Request, upstream: Upst
         if (!signInToken) return expired();
         const body = await readBody(request);
         const call = await api.POST("/v1/auth/organization/finish", {
-          body: { sign_in_token: signInToken, code: text(body.code), state: text(body.state) },
+          body: { sign_in_token: signInToken, provider_id: text(body.provider_id), code: text(body.code), state: text(body.state) },
         });
         // It works once, whatever comes of it.
         const used = cookie(ORGANIZATION_COOKIE, "", 0);

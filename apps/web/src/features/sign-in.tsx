@@ -46,8 +46,8 @@ interface SignInProps {
   next?: string | undefined;
   /** The code of the person's organization, from the link their administrator gave them. */
   organization?: string | undefined;
-  /** What the organization's identity provider sent back in the address. */
-  returned?: { code: string; state: string } | undefined;
+  /** What the organization's identity provider sent back in the address, and whose address it is. */
+  returned?: { provider_id: string; code: string; state: string } | undefined;
   go?: (path: string) => void;
 }
 

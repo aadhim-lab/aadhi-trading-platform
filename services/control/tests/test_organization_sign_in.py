@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import jwt
@@ -16,6 +17,7 @@ from aadhi_control import cli, openid, relay, security
 from aadhi_control.main import create_app
 from aadhi_control.settings import Settings
 from aadhi_sdk import testing
+from aadhi_sdk.errors import ApiError
 from aadhi_sdk.testing_openid import TestProvider, openid_provider
 from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
 from fastapi.testclient import TestClient
@@ -63,10 +65,17 @@ def start(world: World, code: str) -> dict[str, Any]:
 
 def at_provider(started: dict[str, Any]) -> dict[str, str]:
     """What a browser brings back from the provider."""
-    answer = httpx.get(started["authorization_url"], follow_redirects=False, trust_env=False)
+    return brought_back(started["authorization_url"])
+
+
+def brought_back(address: str) -> dict[str, str]:
+    answer = httpx.get(address, follow_redirects=False, trust_env=False)
     back = urlsplit(answer.headers["Location"])
-    assert f"{back.scheme}://{back.netloc}{back.path}" == RETURN
-    return {name: values[0] for name, values in parse_qs(back.query).items()}
+    page, _, provider_id = f"{back.scheme}://{back.netloc}{back.path}".rpartition("/")
+    assert page == RETURN
+    return {"provider_id": provider_id} | {
+        name: values[0] for name, values in parse_qs(back.query).items()
+    }
 
 
 def finish(world: World, started: dict[str, Any], brought: dict[str, str]) -> httpx.Response:
@@ -217,6 +226,71 @@ def test_the_answer_works_once_and_only_on_the_device_that_asked(
     assert finish(world, late | {"sign_in_token": "x" * 40}, brought).status_code == 401
 
 
+def test_a_hostile_provider_is_not_handed_the_answer_of_another(
+    world: World, provider: TestProvider
+) -> None:
+    """The mix-up attack (RFC 9700, section 4.4). The hostile provider sends a visitor's browser on
+    to the visitor's own provider, with the questions of a sign-in that the attacker began."""
+    with openid_provider() as hostile:
+        victim, attacker = world.new_workspace(), world.new_workspace()
+        good, bad = connect(world, victim, provider), connect(world, attacker, hostile)
+        provider.person = who(victim)
+        mine, theirs = start(world, good), start(world, bad)
+        asked, state = (
+            {name: values[0] for name, values in parse_qs(urlsplit(url).query).items()}
+            for url in (mine["authorization_url"], theirs["authorization_url"])
+        )
+        brought = brought_back(
+            f"{provider.issuer}/authorize?{urlencode(asked | {'state': state['state']})}"
+        )
+        assert finish(world, theirs, brought).status_code == 401
+        assert hostile.token_requests == [], "the code did not reach the hostile provider"
+        # And an answer of the hostile provider is not taken for one of the other.
+        hostile.person = who(victim)
+        assert finish(world, mine, at_provider(start(world, bad))).status_code == 401
+        assert provider.token_requests == []
+
+
+def test_a_provider_alone_never_enrols_the_first_authenticator(
+    world: World, provider: TestProvider
+) -> None:
+    admin = world.new_workspace()
+    code = connect(world, admin, provider)
+    provider.person = who(admin)
+    assert sign_in(world, code).status_code == 200
+    # Their phone was lost, and the operator reset the second factor.
+    assert world.run(lambda db: cli.reset_mfa(db, email=admin.email))
+    refused = sign_in(world, code)
+    assert (refused.status_code, "mfa_token" in refused.json()) == (409, False)
+    assert "email and password" in refused.json()["detail"]
+    assert world.password_step(admin.email).json()["status"] == "MFA_ENROLMENT_REQUIRED"
+
+
+def test_a_provider_that_never_ends_its_answer_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def drip(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with contextlib.suppress(OSError):
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 200000\r\n\r\n")
+            while True:
+                writer.write(b" ")
+                await writer.drain()
+                await asyncio.sleep(0.05)
+
+    async def go() -> None:
+        server = await asyncio.start_server(drip, "127.0.0.1", 0)
+        issuer = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        async with openid.client_for(None) as client:
+            slow = openid.OpenIdProvider(
+                client, issuer=issuer, client_id="c", client_secret="s", local=True
+            )
+            with pytest.raises(ApiError) as stopped:
+                await asyncio.wait_for(slow.discover(), 5)
+        assert stopped.value.status == 503
+        server.close()
+
+    monkeypatch.setattr(openid, "MAX_ANSWER_SECONDS", 0.5)
+    asyncio.run(go())
+
+
 def test_a_wrong_code_a_missing_provider_and_a_silent_one(
     world: World, provider: TestProvider
 ) -> None:
@@ -264,7 +338,6 @@ def test_only_an_organization_and_a_plain_https_issuer_are_connected(world: Worl
 
 def test_outside_development_there_is_no_way_out_but_the_relay(settings: Settings) -> None:
     from aadhi_control.context import Control
-    from aadhi_sdk.errors import ApiError
 
     server = dataclasses.replace(settings, environment="production", database_url=None)
     with pytest.raises(ApiError):
@@ -323,6 +396,22 @@ def test_the_relay_opens_only_what_is_on_its_list(monkeypatch: pytest.MonkeyPatc
         monkeypatch.setattr(relay, "public_address", address)
         monkeypatch.setattr(relay.asyncio, "open_connection", to_far)
         assert await ask(port, b"CONNECT login.example.com:443 HTTP/1.1") == b"HELLO"
+
+        # One provider cannot take the places of the others.
+        monkeypatch.setattr(relay, "MAX_PER_HOST", 1)
+        line = b"CONNECT login.example.com:443 HTTP/1.1"
+        _, held = first = await real_open("127.0.0.1", port)
+        held.write(line + b"\r\n\r\n")
+        assert b" 200 " in await first[0].readline()
+        assert b" 502 " in await ask(port, line)
+        held.write(b"\r\nbye")
+        await first[0].read()
+        held.close()
+        for _ in range(100):  # until the relay has seen the end of it
+            if (answer := await ask(port, line)) == b"HELLO":
+                break
+            await asyncio.sleep(0.02)
+        assert answer == b"HELLO", "the place is free again"
         near.close()
         far.close()
 
