@@ -273,12 +273,14 @@ def regime(series: Series, interval: str, now: datetime) -> dict[str, Any]:
         context.prec = 34
         mean, spread = _mean(returns), _spread(returns)
         half = _Z90 * spread / Decimal(len(returns)).sqrt()
-        low, high = mean - half, mean + half
+        low, high = _q(mean - half), _q(mean + half)
         answer |= {
-            "trend": "UP" if low > 0 else "DOWN" if high < 0 else "SIDEWAYS",
+            # Judged on the figures as published. A range that starts at 0 shows no rise, also
+            # when an unpublished digit is above it.
+            "trend": "UP" if Decimal(low) > 0 else "DOWN" if Decimal(high) < 0 else "SIDEWAYS",
             "mean_return": _q(mean),
-            "mean_return_low": _q(low),
-            "mean_return_high": _q(high),
+            "mean_return_low": low,
+            "mean_return_high": high,
             "volatility": _q(spread),
         }
         if spread == 0:

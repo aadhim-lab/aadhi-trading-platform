@@ -266,6 +266,21 @@ def test_a_regime_always_carries_a_range_around_its_mean(a: list[Decimal]) -> No
     assert answer["trend"] == ("UP" if low > 0 else "DOWN" if high < 0 else "SIDEWAYS")
 
 
+@pytest.mark.req("V3-09.03")
+def test_a_rise_too_small_to_publish_is_no_rise() -> None:
+    """Found by a run of the test above: the range started at 0.0000004, was published as
+    starting at 0, and was still called a rise."""
+    returns = wave(60)
+    mean = sum(returns) / 60
+    spread = (sum((r - mean) ** 2 for r in returns) / 59).sqrt()
+    to_zero = Decimal("1.645") * spread / Decimal(60).sqrt() - mean
+    trends = {}
+    for above in ("0.00004", "0.0004"):  # in percent
+        answer = context.regime(series([r + to_zero + Decimal(above) for r in returns]), "1h", NOW)
+        trends[answer["mean_return_low"]] = answer["trend"]
+    assert trends == {"0.000000": "SIDEWAYS", "0.000004": "UP"}
+
+
 # -- the operation -----------------------------------------------------------------------
 
 
