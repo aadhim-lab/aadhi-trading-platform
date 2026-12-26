@@ -16,7 +16,7 @@ import pytest
 import yaml
 from aadhi_evidence import records, release, report, status, tracker
 from aadhi_sdk import safety
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 MakeRecord = Callable[..., records.Record]
@@ -120,6 +120,7 @@ def test_an_issue_without_an_owner_a_remedy_or_a_date_is_refused(
 
 @pytest.mark.scenario("AT-32.09")
 @pytest.mark.req("V3-26.01", "V3-34.17")
+@settings(deadline=None)  # it asks what is missing, not how fast
 @given(requirement=st.sampled_from(sorted(PROVEN.known.requirements)))
 def test_one_open_item_among_all_the_others_stops_its_gate(requirement: str) -> None:
     """There is no average: 446 of 447 is not enough for the gate of the last one."""
