@@ -3,3 +3,5 @@
 /public/brand/
 /next-env.d.ts
 /.next/
+# Written by scripts/guide.mjs from docs/user-guide.md
+/src/content/

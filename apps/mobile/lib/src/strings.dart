@@ -13,6 +13,9 @@ abstract final class Strings {
   static const markets = 'Markets';
   static const portfolio = 'Portfolio';
   static const settings = 'Settings';
+  static const userGuide = 'User guide';
+  static const userGuideHint = 'New here? How to start, step by step.';
+  static const userGuideMissing = 'The guide could not be opened.';
   static const retry = 'Try again';
   static const unlock = 'Unlock';
   static const loadMore = 'Show more';

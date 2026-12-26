@@ -25,6 +25,7 @@ const SCREENS: ReadonlyArray<readonly [RegExp, Screen]> = [
   [/^\/people$/, "PEOPLE"],
   [/^\/audit$/, "AUDIT"],
   [/^\/settings$/, "SETTINGS"],
+  [/^\/guide$/, "GUIDE"],
 ];
 
 /** The name of the screen at an address. Only this name is ever sent, never the address itself. */

@@ -6,15 +6,15 @@
   "type": "module",
   "scripts": {
     "brand": "node scripts/brand.mjs",
-    "predev": "node scripts/brand.mjs",
+    "predev": "node scripts/brand.mjs && node scripts/guide.mjs",
     "dev": "next dev",
-    "prebuild": "node scripts/brand.mjs",
+    "prebuild": "node scripts/brand.mjs && node scripts/guide.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "pretypecheck": "node scripts/brand.mjs && next typegen",
+    "pretypecheck": "node scripts/brand.mjs && node scripts/guide.mjs && next typegen",
     "typecheck": "tsc --noEmit",
-    "pretest": "node scripts/brand.mjs",
+    "pretest": "node scripts/brand.mjs && node scripts/guide.mjs",
     "test": "vitest run"
   },
   "dependencies": {

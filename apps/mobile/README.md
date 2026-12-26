@@ -31,6 +31,7 @@ Flutter 3.50 or later. `make -C apps/mobile help` lists the other targets.
 | `lib/src/reports/` | Handing a finished report file to the phone's share panel |
 | `lib/src/strategies/` | The editable values of a strategy's rules, and the steps from a confirmed guided start to its running bot or its autopilot |
 | `lib/src/imports/` | Choosing a tradebook file and sending it to be read, then confirmed |
+| `lib/src/guide.dart` | Reads `docs/user-guide.md`, the one text for the web, the phones and GitHub. Change it there |
 | `lib/src/strings.dart` | Every word the app shows, shared with the web app's wording |
 | `tool/sync_brand.dart` | Copies the brand into the app and makes the launcher icons |
 | `test/` | Tests; names carry the requirement or rule they prove |

@@ -3,9 +3,10 @@
 An AI trading, automation, research and trade-assurance platform: one backend for the web
 app, the Android and iPhone apps and the enterprise API.
 
-**Status: foundation.** The repository layout, the API and event contracts, exact money
-types, generated clients, safety guards and the build pipeline exist. No product feature is
-built yet and nothing is deployed. **Live trading is disabled**: every order is simulated on
+**New here and want to use it?** Read the [user guide](docs/user-guide.md): what the platform
+does for you, how to start, and how to stop. The same guide is in the web and phone apps.
+
+**Status: closed beta, in simulation.** **Live trading is disabled**: every order is simulated on
 the paper venue until broker, exchange, regulatory, security and independent
 risk-validation approvals exist. Nothing here is investment advice or a promise of returns.
 
