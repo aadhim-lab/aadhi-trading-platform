@@ -257,6 +257,10 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
                   const SizedBox(height: 8),
                   const Text(Strings.sameFile),
                 ],
+                if (counts.rowsKept case final kept? when kept > 0) ...[
+                  const SizedBox(height: 8),
+                  Text(Strings.rowsKept(kept)),
+                ],
                 if (_flow.undated > 0 && !_flow.applied) ...[
                   const SizedBox(height: 8),
                   Text(Strings.undatedRows(_flow.undated)),

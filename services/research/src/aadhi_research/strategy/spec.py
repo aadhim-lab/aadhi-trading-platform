@@ -61,8 +61,9 @@ SUPPORTED_KINDS: Final = RULE_KINDS | {Kind.GRID, Kind.DCA, Kind.REBALANCING}
 MAX_TUNING_COMBINATIONS: Final = 60
 _MAX_CONDITION_NODES: Final = 40
 _MAX_CONDITION_DEPTH: Final = 5
-_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-_ID = re.compile(r"^[a-z]{2,5}_[0-9a-hjkmnp-tv-z]{26}$")
+_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_ID = re.compile(r"[a-z]{2,5}_[0-9a-hjkmnp-tv-z]{26}")
+_TUNED = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
 def _normalise(value: Decimal) -> Decimal:
@@ -231,7 +232,7 @@ class RulesParams(_Strict):
     @model_validator(mode="after")
     def _references(self) -> RulesParams:
         for name in self.indicators:
-            if not _NAME.match(name):
+            if not _NAME.fullmatch(name):
                 raise ValueError(f"indicator name {name!r} must be lower case letters, digits or _")
         nodes = 0
         for condition in filter(None, (self.entry, self.exit)):
@@ -286,7 +287,7 @@ class RebalanceParams(_Strict):
     @model_validator(mode="after")
     def _weights(self) -> RebalanceParams:
         for instrument_id in self.weights:
-            if not _ID.match(instrument_id):
+            if not _ID.fullmatch(instrument_id):
                 raise ValueError(f"{instrument_id!r} is not an instrument ID")
         if sum(self.weights.values()) > 100:
             raise ValueError("weights add up to more than 100")
@@ -343,6 +344,8 @@ class StrategySpec(_Strict):
                 raise ValueError(f"tunable path {path!r} must start with params. or risk.")
             if not 1 <= len(values) <= 20 or len(set(map(str, values))) != len(values):
                 raise ValueError(f"tunable {path!r} needs 1 to 20 different values")
+            if not all(_TUNED.fullmatch(str(value)) for value in values):
+                raise ValueError(f"tunable {path!r} takes plain numbers or names")
             count *= len(values)
         if count > MAX_TUNING_COMBINATIONS:
             raise ValueError(f"more than {MAX_TUNING_COMBINATIONS} parameter combinations to try")

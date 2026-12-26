@@ -26,7 +26,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
+from zoneinfo import ZoneInfo
 
 from aadhi_adapter_zerodha import FileRejected, Limits, TradebookFile, TradebookRow, read_tradebook
 from aadhi_contracts import models, topics
@@ -37,7 +38,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 
-from aadhi_ingress.anyfile import GENERIC, identity, read_columns, read_mapped
+from aadhi_ingress.anyfile import GENERIC, MappedFile, read_columns, read_mapped
 from aadhi_ingress.resolver import InstrumentResolver, RowIdentity
 from aadhi_ingress.store import ImportStore, StagedRow, Tx
 
@@ -45,6 +46,7 @@ __all__ = ["ImportService"]
 
 PRODUCER = "ingress"
 _MAX_ISSUES = 500
+_INDIA = ZoneInfo("Asia/Kolkata")
 _SAMPLE_ROWS = 5
 _MAX_SYMBOLS = 200
 Status = models.ImportStatus
@@ -81,18 +83,46 @@ def _counts(**values: int) -> models.ImportCounts:
     return models.ImportCounts(**(base | values))
 
 
+def _numbered(trade: StagedRow | models.ImportedTrade) -> tuple[str | None, ...]:
+    """An exchange gives a trade number once a day, so with the instrument it names one trade."""
+    day = trade.executed_at.astimezone(_INDIA).date().isoformat()
+    return trade.instrument_id, day, trade.broker_trade_id
+
+
+def _says_the_same(row: StagedRow, trade: models.ImportedTrade) -> bool:
+    if (row.side, row.quantity, row.price) != (trade.side, trade.quantity, trade.price.amount):
+        return False
+    # A file without the time of day has nothing to correct in a trade that has it.
+    undated = row.executed_at.astimezone(_INDIA).time() == time(0)
+    return undated or row.executed_at == trade.executed_at
+
+
 async def _classify(
     tx: Tx, account_id: str, rows: list[StagedRow]
 ) -> tuple[list[StagedRow], list[tuple[StagedRow, str]], int]:
     """Split mapped rows into new, corrections (with the trade each replaces) and repeats."""
     mapped = [r for r in rows if r.instrument_id is not None]
     current = await tx.current_trades(account_id, [r.business_key for r in mapped])
+    # A trade another file wrote differently, or in the other format, is known by its number.
+    unknown = [r for r in mapped if r.business_key not in current and r.broker_trade_id]
+    known: dict[tuple[str | None, ...], tuple[str, models.ImportedTrade]] = {}
+    if unknown:
+        numbers = sorted({str(r.broker_trade_id) for r in unknown})
+        for key, trade in await tx.trades_by_number(account_id, numbers):
+            known[_numbered(trade)] = (key, trade)
     new: list[StagedRow] = []
     amended: list[tuple[StagedRow, str]] = []
     duplicates = 0
     for row in mapped:
         recorded = current.get(row.business_key)
-        if recorded is None:
+        if recorded is None and row.broker_trade_id and (match := known.get(_numbered(row))):
+            key, trade = match
+            if _says_the_same(row, trade):
+                duplicates += 1
+            else:
+                # Kept under the key it has, so that a trade has one history.
+                amended.append((row.model_copy(update={"business_key": key}), trade.trade_id))
+        elif recorded is None:
             new.append(row)
         elif recorded[1] == row.row_sha256:
             duplicates += 1
@@ -232,17 +262,21 @@ class ImportService:
             earlier = await tx.earliest_import_with_hash(account_id, digest)
             added = await tx.applied_import_with_hash(account_id, digest)
             if added is not None and book is not None:
-                self._same_trades(added, mapping)
+                self._same_format(added, mapping)
             if book is None:
                 status = Status.REJECTED
                 counts = _counts()
                 issues = [_issue(0, "INVALID_VALUE", rejection or "The file could not be read.")]
             else:
                 new, amended, duplicates = await _classify(tx, account_id, staged)
+                kept = await self._kept(tx, account_id, book, staged)
+                # First, so that a long list of other problems does not push them out.
+                issues = sorted(kept, key=lambda i: i.row) + issues
                 unmapped = sum(1 for r in staged if r.instrument_id is None)
                 counts = _counts(
                     rows_total=book.rows_total, rows_new=len(new), rows_amended=len(amended),
                     rows_duplicate=duplicates, rows_unmapped=unmapped, rows_invalid=book.rows_invalid,
+                    rows_kept=len(kept),
                 )  # fmt: skip
                 status = Status.NEEDS_MAPPING if unmapped else Status.PARSED
             job = models.ImportJob(
@@ -269,20 +303,36 @@ class ImportService:
             return job
 
     @staticmethod
-    def _same_trades(added: models.ImportJob, mapping: models.ImportMapping | None) -> None:
-        """Refuses a second reading of a file already added that could not recognise its own
-        trades: it would add every one of them again instead of correcting it."""
-        if identity(mapping) == identity(added.mapping):
+    def _same_format(added: models.ImportJob, mapping: models.ImportMapping | None) -> None:
+        """Refuses a file already added as the other format: the keys of the two differ, and a
+        trade without a number would be added a second time."""
+        if (mapping is None) == (added.mapping is None):
             return
-        if added.mapping is None:
-            message = "This file was already added to this account as a Zerodha tradebook."
-        else:
-            message = (
-                f"This file was already added to this account as a file of {added.mapping.broker}. "
-                "Use the same broker name and the same column for the trade number, so that its "
-                "trades are corrected and not added twice."
+        was = (
+            "a Zerodha tradebook" if added.mapping is None else f"a file of {added.mapping.broker}"
+        )
+        raise ApiError.conflict(f"This file was already added to this account as {was}.")
+
+    @staticmethod
+    async def _kept(
+        tx: Tx, account_id: str, book: TradebookFile, staged: list[StagedRow]
+    ) -> list[models.ImportIssue]:
+        """Rows that were added before and that this reading leaves out. Their trades stay as
+        they are, and the person is told so."""
+        if not isinstance(book, MappedFile):
+            return []
+        left = dict(book.refused) | {
+            r.business_key: r.row for r in staged if r.instrument_id is None
+        }
+        recorded = await tx.current_trades(account_id, list(left))
+        return [
+            _issue(
+                left[key], "INVALID_VALUE",
+                "This row was added before. It is left out now, so its trade stays in the account "
+                "as it was added.",
             )
-        raise ApiError.conflict(message)
+            for key in recorded
+        ]  # fmt: skip
 
     @staticmethod
     async def _replay(tx: Tx, key: str, fingerprint: str) -> models.ImportJob | None:
@@ -321,6 +371,9 @@ class ImportService:
             if job.status is Status.REJECTED:
                 raise ApiError.conflict("This file was rejected and cannot be confirmed.")
             await tx.lock_account(job.account_id)
+            added = await tx.applied_import_with_hash(job.account_id, job.source_sha256)
+            if added is not None:
+                self._same_format(added, job.mapping)
             rows = await tx.staged_rows(import_id)
             # Decided again now, under the lock: another import may have been confirmed
             # since the preview was made.

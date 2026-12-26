@@ -129,6 +129,22 @@ class _PgTx:
             for row in await cur.fetchall()
         }
 
+    async def trades_by_number(
+        self, account_id: str, numbers: Sequence[str]
+    ) -> list[tuple[str, models.ImportedTrade]]:
+        if not numbers:
+            return []
+        cur = await self._c.execute(
+            "SELECT business_key, trade FROM (SELECT DISTINCT ON (business_key) business_key, trade "
+            "FROM trades WHERE account_id = %s ORDER BY business_key, seq DESC) AS newest "
+            "WHERE trade->>'broker_trade_id' = ANY(%s)",
+            (account_id, list(numbers)),
+        )
+        return [
+            (row["business_key"], models.ImportedTrade.model_validate(row["trade"]))
+            for row in await cur.fetchall()
+        ]
+
     async def insert_trades(self, trades: Sequence[tuple[str, models.ImportedTrade]]) -> None:
         if not trades:
             return

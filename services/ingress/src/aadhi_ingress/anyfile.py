@@ -8,10 +8,11 @@ until the person says which way, and prices are in rupees.
 
 The file is untrusted. It is opened by the same reader as a tradebook, with the same limits.
 
-The business key that recognises a trade again is made from the text of the file, not from how
-the text was read: the broker, the trade number and the date as written, or the whole row when
-there is no trade number. So importing a file again with a corrected mapping corrects the
-trades already recorded instead of adding them a second time.
+The business key that recognises a trade again is made from the whole row as the file holds
+it, and from nothing a person chose. So whatever was wrong in a mapping, importing the file
+again with a corrected one corrects the trades already recorded instead of adding them a
+second time. A trade that another file writes differently is found by its trade number
+(``service.py``).
 """
 
 from __future__ import annotations
@@ -19,7 +20,8 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, Final
@@ -37,7 +39,7 @@ from aadhi_contracts import models
 from aadhi_contracts.base import format_decimal
 from aadhi_sdk.canonical import sha256_hex
 
-__all__ = ["GENERIC", "identity", "read_columns", "read_mapped"]
+__all__ = ["GENERIC", "MappedFile", "read_columns", "read_mapped"]
 
 F = models.ImportField
 Order = models.ImportDateOrder
@@ -59,13 +61,16 @@ _HEADINGS: Final = {
         "tradetype", "buysell", "side", "transactiontype", "type", "action", "buyorsell", "bs",
         "ordertype", "ordersside", "orderside", "transaction",
     ),
+    # What was filled before what was ordered: an order book has both.
     F.QUANTITY: (
-        "quantity", "qty", "tradedquantity", "tradequantity", "tradedqty", "tradeqty", "filledqty",
-        "executedqty", "executedquantity", "filledquantity", "shares", "noofshares", "volume",
+        "filledqty", "filledquantity", "executedqty", "executedquantity", "tradedqty",
+        "tradedquantity", "tradeqty", "tradequantity", "quantity", "qty", "shares", "noofshares",
+        "volume",
     ),
     F.PRICE: (
-        "price", "tradeprice", "tradedprice", "executedprice", "executionprice", "avgprice",
-        "averageprice", "rate", "pricepershare", "pricepercoin", "marketrate", "grossrate",
+        "executedprice", "executionprice", "tradedprice", "tradeprice", "avgprice",
+        "averageprice", "avgtradedprice", "averagetradedprice", "price", "rate", "pricepershare",
+        "pricepercoin", "marketrate", "grossrate",
     ),
     F.EXECUTED_AT: (
         "orderexecutiontime", "executiontime", "executiondateandtime", "executiondatetime",
@@ -76,9 +81,14 @@ _HEADINGS: Final = {
     F.TRADE_TIME: ("tradetime", "time", "tradedtime", "ordertime"),
     F.TRADE_ID: ("tradeid", "tradeno", "tradenumber", "tradenum", "fillid", "executionid"),
     F.ORDER_ID: ("orderid", "orderno", "ordernumber", "exchangeorderid", "exchangeorderno"),
+    F.STATUS: ("status", "orderstatus", "tradestatus", "state"),
 }  # fmt: skip
 _BUY = {"buy", "b", "bought", "purchase", "purchased"}
 _SELL = {"sell", "s", "sold", "sale"}
+_DONE = {
+    "complete", "completed", "executed", "filled", "fullyfilled", "traded", "success",
+    "successful", "settled",
+}  # fmt: skip
 _MONTHS = {
     name: n + 1
     for n, name in enumerate(
@@ -95,7 +105,26 @@ _CLOCK = re.compile(
     r" ?(?P<zone>Z|[+-]\d{2}:?\d{2}|IST|UTC|GMT)?",
     re.ASCII,
 )
-_MONEY = re.compile(r"(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)(?:\s*inr)?", re.IGNORECASE | re.ASCII)  # fmt: skip
+# Commas in groups as they are written in India (12,34,567) or elsewhere (1,234,567). Any other
+# comma may be a decimal one, so 2331,50 is refused and not read as 233150.
+_MONEY = re.compile(
+    r"(?:₹|rs\.?|inr)?\s*((?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3}|\d+)(?:\.\d+)?|\.\d+)(?:\s*inr)?",
+    re.IGNORECASE | re.ASCII,
+)
+_FOREIGN = re.compile(r"USDT|USDC|BUSD|FDUSD|TUSD|USD|EUR|GBP|\$|€|£")
+_FOREIGN_PAIR = re.compile(
+    r".*[A-Z0-9][-/_: ]?(USDT|USDC|BUSD|FDUSD|TUSD|USD|EUR|GBP)|.*[-/_:](BTC|ETH|BNB)"
+)
+_OLDEST = date(1990, 1, 1)
+# A two-digit year that gives a date before this, where the year could stand first and give a
+# later one, is more likely read the wrong way round.
+_UNLIKELY = 2015
+
+
+@dataclass(frozen=True, slots=True)
+class MappedFile(TradebookFile):
+    refused: Mapping[str, int]
+    """The business keys of the rows that could not be read, with their row numbers."""
 
 
 def _plain(heading: str) -> str:
@@ -131,51 +160,84 @@ def _open(data: bytes, source: models.ImportSource, limits: Limits) -> list[list
 # -- dates ----------------------------------------------------------------------------
 
 
-def _date(text: str, order: models.ImportDateOrder | None) -> tuple[date, str] | None:
-    """The date and what follows it. None when it is no date, or could be two."""
+def _readings(text: str) -> tuple[dict[models.ImportDateOrder, date], str] | None:
+    """What a date is in each order it can be read in, and the text after it. A date that
+    starts with a four-digit year is the same in all of them. None when it is no date."""
     match = _WHEN.fullmatch(text)
     if match is None:
         return None
     first, middle, last = match["a"], match["b"], match["c"]
     named = _MONTHS.get(middle[:3].lower()) if middle[0].isalpha() else None
-    if middle[0].isalpha() and named is None:
+    if (middle[0].isalpha() and named is None) or len(first) == 3:
         return None
+    short = len(last) != 4
+    month = named or int(middle)
+    parts: dict[models.ImportDateOrder, tuple[int, int, int]] = {}
     if len(first) == 4:
-        year, month, day = int(first), named or int(middle), int(last)
-    elif len(first) == 3:
-        return None
+        parts = dict.fromkeys(Order, (int(first), month, int(last)))
     else:
-        year = int(last) if len(last) == 4 else 2000 + int(last)
-        if named:
-            month, day = named, int(first)
+        year = 2000 + int(last) if short else int(last)
+        parts[Order.DAY_FIRST] = (year, month, int(first))
+        if not named:
+            parts[Order.MONTH_FIRST] = (year, int(first), int(middle))
+        if short and len(first) == 2:
+            parts[Order.YEAR_FIRST] = (2000 + int(first), month, int(last))
+    found = {}
+    for order, ymd in parts.items():
+        try:
+            if (day := date(*ymd)) >= _OLDEST:
+                found[order] = day
+        except ValueError:
+            continue
+    return found, match["time"] or ""
+
+
+_TWO_WAYS = "the date can be read in more than one order; say which of day, month and year is first"
+
+
+def _date(text: str, order: models.ImportDateOrder | None) -> tuple[date, str] | str:
+    """The date and what follows it, or what is wrong with it. Nothing is guessed."""
+    read = _readings(text)
+    if read is None or not read[0]:
+        return "the date cannot be read"
+    found, rest = read
+    if order is None:
+        if _month_is_named(text) and Order.DAY_FIRST in found:
+            order = Order.DAY_FIRST  # 03-Nov-26 is written in this order everywhere
+        elif len(set(found.values())) > 1 or _short_year(text):
+            return _TWO_WAYS
         else:
-            order = order or _shows(text)
-            if order is None:
-                return None
-            pair = (int(first), int(middle))
-            day, month = pair if order is Order.DAY_FIRST else pair[::-1]
-    try:
-        return date(year, month, day), match["time"] or ""
-    except ValueError:
-        return None
+            order = next(iter(found))
+    elif _month_is_named(text) and order is Order.MONTH_FIRST:
+        order = Order.DAY_FIRST
+    if order not in found:
+        return "the date cannot be read in the order that was chosen"
+    day, turned = found[order], found.get(Order.YEAR_FIRST)
+    if day.year < _UNLIKELY and turned is not None and turned > day:
+        return f"the date would be in {day.year}; if the year comes first, choose that"
+    return day, rest
+
+
+def _month_is_named(text: str) -> bool:
+    match = _WHEN.fullmatch(text)
+    return match is not None and match["b"].isalpha()
+
+
+def _short_year(text: str) -> bool:
+    match = _WHEN.fullmatch(text)
+    return match is not None and len(match["a"]) < 3 and len(match["c"]) < 3
 
 
 def _shows(text: str) -> models.ImportDateOrder | None:
     """The order a date shows by itself: the 25th cannot be a month."""
-    match = _WHEN.fullmatch(text)
-    if match is None or len(match["a"]) > 2 or not match["b"].isdigit():
+    read = _readings(text)
+    if read is None or _month_is_named(text) or len(read[0]) != 1 or _short_year(text):
         return None
-    first, second = int(match["a"]), int(match["b"])
-    if first == second or (first <= 12) == (second <= 12):
-        return None
-    return Order.DAY_FIRST if first > 12 else Order.MONTH_FIRST
+    return next(iter(read[0]))
 
 
 def _readable_twice(text: str) -> bool:
-    match = _WHEN.fullmatch(text)
-    if match is None or len(match["a"]) > 2 or not match["b"].isdigit():
-        return False
-    return match["a"].lstrip("0") != match["b"].lstrip("0") and _shows(text) is None
+    return _date(text, None) == _TWO_WAYS
 
 
 def _clock(text: str) -> tuple[time, str] | None:
@@ -200,7 +262,18 @@ def _zone(name: str, default: ZoneInfo) -> Any:
         return ZoneInfo("Asia/Kolkata")
     if name in ("Z", "UTC", "GMT"):
         return UTC
-    return datetime.strptime(name.replace(":", ""), "%z").tzinfo
+    try:
+        return datetime.strptime(name.replace(":", ""), "%z").tzinfo
+    except ValueError:  # +05:75 is no zone
+        return None
+
+
+def _zone_of(heading: str) -> str | None:
+    """The time zone a heading names, such as "Date(UTC)"."""
+    words = re.findall(r"[A-Z]+", heading.upper())
+    if "UTC" in words or "GMT" in words:
+        return "UTC"
+    return "Asia/Kolkata" if "IST" in words else None
 
 
 # -- step one: the columns ------------------------------------------------------------
@@ -214,19 +287,17 @@ def read_columns(
     best: tuple[int, int, dict[models.ImportField, int]] | None = None
     for index, record in enumerate(table[:_HEADER_ROWS]):
         headings = [cell_text(cell) for cell in record]
+        if len(headings) > limits.max_columns or any(len(h) > limits.max_cell_chars for h in headings):  # fmt: skip
+            continue
         if sum(any(c.isalpha() for c in heading) for heading in headings) < 4:
             continue
         found = _suggest(headings)
         if best is None or len(found) > best[0]:
             best = (len(found), index, found)
     if best is None:
-        raise FileRejected("No row of column headings was found in this file.")
+        raise FileRejected("No row of column headings was found in this file, or it is too long.")
     _, at, found = best
     headings = [cell_text(cell) for cell in table[at]]
-    if len(headings) > limits.max_columns:
-        raise FileRejected("The file has too many columns.")
-    if any(len(heading) > limits.max_cell_chars for heading in headings):
-        raise FileRejected("A column heading is too long.")
     rows = _filled(table, at + 1)
     if len(rows) > limits.max_rows:
         raise FileRejected(f"The file has more than {limits.max_rows} rows.")
@@ -234,6 +305,10 @@ def read_columns(
     def values(column: int) -> list[str]:
         return [cells[column] for _, cells in rows if column < len(cells) and cells[column]]
 
+    if not {F.EXECUTED_AT, F.TRADE_DATE} & set(found) and F.TRADE_TIME in found:
+        times = values(found[F.TRADE_TIME])
+        if times and _readings(times[0]):  # headed "Time", with the date in the same cell
+            found[F.EXECUTED_AT] = found.pop(F.TRADE_TIME)
     dated = found.get(F.EXECUTED_AT, found.get(F.TRADE_DATE))
     dates = [] if dated is None else values(dated)
     shown = {order for text in dates if (order := _shows(text)) is not None}
@@ -256,23 +331,18 @@ def read_columns(
         ],
         date_order=order,
         date_order_unclear=order is None and any(_readable_twice(text) for text in dates),
+        time_zone=next(
+            (
+                zone
+                for f in (F.TRADE_TIME, F.EXECUTED_AT, F.TRADE_DATE)
+                if f in found and (zone := _zone_of(headings[found[f]]))
+            ),
+            None,
+        ),
     )
 
 
 # -- step two: the trades -------------------------------------------------------------
-
-
-def identity(mapping: models.ImportMapping | None) -> str:
-    """What a file's trades are recognised by. Two readings of one file must agree on it, or
-    the second would add every trade again."""
-    if mapping is None:
-        return "ZERODHA"
-    number = next((c.column for c in mapping.columns if c.field is F.TRADE_ID), None)
-    return f"{_broker(mapping)}|{number or '-'}"
-
-
-def _broker(mapping: models.ImportMapping) -> str:
-    return " ".join(mapping.broker.upper().replace("|", " ").split())
 
 
 def _checked(mapping: models.ImportMapping) -> tuple[dict[models.ImportField, int], ZoneInfo]:
@@ -295,7 +365,7 @@ def _checked(mapping: models.ImportMapping) -> tuple[dict[models.ImportField, in
         missing.append("the exchange")
     if missing:
         raise FileRejected("Choose the column for " + ", ".join(missing) + ".")
-    if not _broker(mapping):
+    if not mapping.broker.strip(" |"):
         raise FileRejected("Say whose file this is.")
     try:
         return columns, ZoneInfo(mapping.time_zone)
@@ -331,7 +401,7 @@ def read_mapped(
     limits: Limits | None = None,
     *,
     now: datetime | None = None,
-) -> TradebookFile:
+) -> MappedFile:
     """The trades of a file, read by its mapping. Raises ``FileRejected`` for a whole file."""
     limits = limits or Limits()
     now = now or datetime.now(UTC)
@@ -350,7 +420,18 @@ def read_mapped(
     if len(records) > limits.max_rows:
         raise FileRejected(f"The file has more than {limits.max_rows} rows.")
 
-    broker, isins = _broker(mapping), {k.upper(): v.root for k, v in (mapping.isins or {}).items()}
+    for field in (F.PRICE, F.QUANTITY):
+        at = columns[field]
+        if named := _FOREIGN.search(headings[at].upper()):
+            raise FileRejected(
+                f'Prices are read in rupees only, and "{headings[at]}" names {named[0]}.'
+            )
+    for field in (F.TRADE_DATE, F.EXECUTED_AT, F.TRADE_TIME):
+        if field in columns and (named_zone := _zone_of(headings[columns[field]])):
+            zone = ZoneInfo(named_zone)  # what the file says of itself comes first
+
+    isins = {k.upper(): v.root for k, v in (mapping.isins or {}).items()}
+    refused: dict[str, int] = {}
     rows: list[TradebookRow] = []
     issues: list[models.ImportIssue] = []
     seen: Counter[str] = Counter()
@@ -368,15 +449,16 @@ def read_mapped(
             at = columns.get(field)
             return cells[at] if at is not None and at < len(cells) else ""
 
+        # From the row as it stands, before it is judged: it is the same under every mapping.
+        raw = sha256_hex(cells)
+        seen[raw] += 1
+        key = f"FILE|{raw}|{seen[raw]}"
         if any(len(value) > limits.max_cell_chars for value in cells):
             invalid += 1
+            refused[key] = number
             note(number, "INVALID_VALUE", "A cell is too long.")
             continue
         when = cell(F.EXECUTED_AT) or cell(F.TRADE_DATE)
-        # Counted before the row is judged, so that a row keeps its key when an earlier one
-        # becomes readable or unreadable by a corrected mapping.
-        raw = sha256_hex(cells)
-        seen[raw] += 1
         required = {
             "the symbol": cell(F.SYMBOL), "buy or sell": cell(F.SIDE),
             "the quantity": cell(F.QUANTITY), "the price": cell(F.PRICE), "the date": when,
@@ -384,10 +466,14 @@ def read_mapped(
         }  # fmt: skip
         if missing := [name for name, value in required.items() if not value]:
             invalid += 1
+            refused[key] = number
             note(number, "MISSING_FIELD", "Missing: " + ", ".join(missing) + ".")
             continue
 
         problems = []
+        status = cell(F.STATUS)
+        if status and re.sub(r"[^a-z]", "", status.lower()) not in _DONE:
+            problems.append(f'the status is "{status[:40]}", so this is not a finished trade')
         word = cell(F.SIDE).lower()
         side = models.Side.BUY if word in _BUY else models.Side.SELL if word in _SELL else None
         if side is None:
@@ -407,6 +493,7 @@ def read_mapped(
             problems.append("the date is in the future")
         if problems or side is None or quantity is None or price is None or executed is None:
             invalid += 1
+            refused[key] = number
             text = "; ".join(problems)
             note(number, "INVALID_VALUE", text[:1].upper() + text[1:] + ".")
             continue
@@ -415,19 +502,26 @@ def read_mapped(
         symbol = _symbol(cell(F.SYMBOL), exchange)
         isin = cell(F.ISIN).upper() or isins.get(symbol)
         trade_id, order_id = cell(F.TRADE_ID) or None, cell(F.ORDER_ID) or None
+        if (exchange not in ("NSE", "BSE")) and (priced := _FOREIGN_PAIR.fullmatch(symbol)):
+            invalid += 1
+            refused[key] = number
+            note(
+                number, "INVALID_VALUE",
+                f"Prices are read in rupees only, and {symbol} is priced in {priced[1] or priced[2]}.",
+            )  # fmt: skip
+            continue
         if trade_id:
-            key = f"FILE|{broker}|{when}|{trade_id}"
-            if seen[key]:
+            once = f"{exchange}|{executed.astimezone(zone).date()}|{trade_id}"
+            if seen[once]:
                 invalid += 1
+                refused[key] = number
                 note(
                     number, "INVALID_VALUE",
                     f"Trade number {trade_id} appears more than once on one date. If the column "
                     "holds order numbers, choose it as the order number.",
                 )  # fmt: skip
                 continue
-            seen[key] += 1
-        else:
-            key = f"FILE|{broker}|~{raw}|{seen[raw]}"
+            seen[once] += 1
         if not exact:
             note(
                 number, "AMBIGUOUS_TIMESTAMP",
@@ -447,18 +541,18 @@ def read_mapped(
                 business_key=key,
             )
         )  # fmt: skip
-    return TradebookFile(hashlib.sha256(data).hexdigest(), rows, issues, len(records), invalid)
+    return MappedFile(
+        hashlib.sha256(data).hexdigest(), rows, issues, len(records), invalid, refused
+    )
 
 
 def _executed(
     when: str, clock: str, order: models.ImportDateOrder | None, zone: ZoneInfo
 ) -> tuple[datetime | None, bool, str | None]:
     """The moment of a trade, whether its time of day is known, and what is wrong with it."""
-    if order is None and _readable_twice(when):
-        return None, False, "the date can be read with the day or the month first; say which"
     dated = _date(when, order)
-    if dated is None:
-        return None, False, "the date cannot be read"
+    if isinstance(dated, str):
+        return None, False, dated
     day, rest = dated
     text = clock or rest
     if not text or (not clock and text == "00:00:00"):  # a spreadsheet writes a bare date so
@@ -466,4 +560,7 @@ def _executed(
     read = _clock(text)
     if read is None:
         return None, False, "the time cannot be read"
-    return datetime.combine(day, read[0], tzinfo=_zone(read[1], zone)).astimezone(UTC), True, None
+    where = _zone(read[1], zone)
+    if where is None:
+        return None, False, "the time zone cannot be read"
+    return datetime.combine(day, read[0], tzinfo=where).astimezone(UTC), True, None

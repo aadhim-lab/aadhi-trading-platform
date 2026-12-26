@@ -80,12 +80,12 @@ components:
       description: "GENERIC_CSV is a trade file of any other broker, a CSV or an XLSX workbook, read with an ImportMapping. The content shows which of the two it is."
     ImportField:
       type: string
-      enum: [SYMBOL, ISIN, EXCHANGE, SIDE, QUANTITY, PRICE, EXECUTED_AT, TRADE_DATE, TRADE_TIME, TRADE_ID, ORDER_ID]
-      description: "What a column of a trade file holds. EXECUTED_AT is a date with a time in one cell; TRADE_DATE and TRADE_TIME are the two apart."
+      enum: [SYMBOL, ISIN, EXCHANGE, SIDE, QUANTITY, PRICE, EXECUTED_AT, TRADE_DATE, TRADE_TIME, TRADE_ID, ORDER_ID, STATUS]
+      description: "What a column of a trade file holds. EXECUTED_AT is a date with a time in one cell; TRADE_DATE and TRADE_TIME are the two apart. With a STATUS, only rows that say they are complete are trades."
     ImportDateOrder:
       type: string
-      enum: [DAY_FIRST, MONTH_FIRST]
-      description: How to read a date such as 03/11/2026. A date that starts with a four-digit year or names its month needs no choice.
+      enum: [DAY_FIRST, MONTH_FIRST, YEAR_FIRST]
+      description: How to read a date such as 03/11/2026 or 26-11-03. A date that starts with a four-digit year or names its month needs no choice.
     ImportColumnChoice:
       type: object
       required: [field, column, name]
@@ -100,12 +100,12 @@ components:
       required: [broker, header_row, columns]
       additionalProperties: false
       properties:
-        broker: { type: string, minLength: 1, maxLength: 40, description: Whose file this is. Trades are recognised again only in files of the same broker. }
+        broker: { type: string, minLength: 1, maxLength: 40, description: Whose file this is. Shown to people; trades are recognised without it. }
         header_row: { type: integer, minimum: 1, maximum: 40, description: Row of the file that holds the headings. }
-        columns: { type: array, minItems: 1, maxItems: 11, items: { $ref: '#/components/schemas/ImportColumnChoice' } }
+        columns: { type: array, minItems: 1, maxItems: 12, items: { $ref: '#/components/schemas/ImportColumnChoice' } }
         exchange: { type: string, nullable: true, minLength: 1, maxLength: 16, description: "The exchange of every row, when no column names it. For example NSE." }
         date_order: { allOf: [{ $ref: '#/components/schemas/ImportDateOrder' }], nullable: true, description: Needed only when the dates of the file can be read both ways. }
-        time_zone: { type: string, maxLength: 64, default: Asia/Kolkata, description: "Time zone of the times in the file, as an IANA name." }
+        time_zone: { type: string, maxLength: 64, default: Asia/Kolkata, description: "Time zone of the times in the file, as an IANA name. A heading that names UTC, GMT or IST comes first." }
         isins:
           type: object
           maxProperties: 500
@@ -127,7 +127,8 @@ components:
         columns: { type: array, items: { $ref: '#/components/schemas/ImportFileColumn' } }
         suggested: { type: array, items: { $ref: '#/components/schemas/ImportColumnChoice' }, description: Read from the headings by fixed rules. To be checked by the person. }
         date_order: { allOf: [{ $ref: '#/components/schemas/ImportDateOrder' }], nullable: true, description: "What the dates show, when at least one of them can be read only one way." }
-        date_order_unclear: { type: boolean, description: The dates under the suggested heading can be read both ways. }
+        date_order_unclear: { type: boolean, description: The dates under the suggested heading can be read in more than one order. }
+        time_zone: { type: string, nullable: true, description: "Named by the heading of the date or the time." }
     ImportSampleRow:
       type: object
       description: One row as it was understood, so that a person can compare it with the file.
@@ -153,6 +154,7 @@ components:
         rows_amended: { type: integer }
         rows_unmapped: { type: integer }
         rows_invalid: { type: integer }
+        rows_kept: { type: integer, description: "Rows added before that this reading leaves out. Their trades stay as they were added." }
     ImportJob:
       type: object
       required: [import_id, account_id, source, status, source_sha256, source_confidence, counts, created_at]

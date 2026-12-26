@@ -88,11 +88,10 @@ async def test_a_corrected_mapping_corrects_the_books_and_counts_nothing_twice(
     again = await add(chosen(read, isins={"AVENUE SUPER": "INE192R01011"}))
     assert counts(again) == (0, 0, 3, 0)
     assert await holdings(p, who, ws.imported) == after
-    renamed = await p.ask(
-        "createImport", who, file=data,
-        data={"account_id": ws.imported, "source": "GENERIC_CSV", "mapping": chosen(read, broker="Other")},
-    )  # fmt: skip
-    assert renamed.status_code == 409, "it would add every trade again"
+    other = json.loads(chosen(read, broker="Other", isins={"AVENUE SUPER": "INE192R01011"}))
+    other["columns"] = [c for c in other["columns"] if c["field"] != "TRADE_ID"]
+    assert counts(await add(json.dumps(other)))[0] == 0, "no choice adds a trade again"
+    assert await holdings(p, who, ws.imported) == after
     assert (await p.call("listOrders", who))["items"] == []
 
 

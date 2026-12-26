@@ -621,8 +621,10 @@ abstract final class Strings {
       'The headings were found in row $row, with $rows rows below. What could be told from them is filled in. '
       'Check it and choose the rest.';
   static const brokerName = 'Name of the broker';
-  static const brokerNameHint =
-      'Use the same name for every file of this broker. It keeps a trade from being added twice.';
+  static const brokerNameHint = 'Shown with the import.';
+  static String rowsKept(int rows) =>
+      '${rows == 1 ? '1 row was' : '$rows rows were'} added before and cannot be read this way. '
+      '${rows == 1 ? 'Its trade stays' : 'Their trades stay'} in the account as added.';
   static String importField(api.ImportField field) => switch (field) {
     api.ImportField.SYMBOL => 'Symbol or name',
     api.ImportField.SIDE => 'Buy or sell',
@@ -635,6 +637,7 @@ abstract final class Strings {
     api.ImportField.ISIN => 'ISIN',
     api.ImportField.TRADE_ID => 'Trade number',
     api.ImportField.ORDER_ID => 'Order number',
+    api.ImportField.STATUS => 'Status of an order',
   };
   static const notInFile = 'Not in the file';
   static String inFile(String samples) => 'In the file: $samples';
@@ -645,6 +648,7 @@ abstract final class Strings {
   static const choose = 'Choose';
   static const dayFirst = 'Day first, 31/12/2026';
   static const monthFirst = 'Month first, 12/31/2026';
+  static const yearFirst = 'Year first, 26-12-31';
   static const timesAreIn = 'Times are in';
   static const indianTime = 'Indian time';
   static String stillNeeded(List<String> missing) => 'Still needed: ${missing.join(', ')}.';

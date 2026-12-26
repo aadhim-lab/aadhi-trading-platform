@@ -43,6 +43,7 @@ class _ImportColumnsFormState extends State<ImportColumnsForm> {
     api.ImportField.ISIN,
     api.ImportField.TRADE_ID,
     api.ImportField.ORDER_ID,
+    api.ImportField.STATUS,
   ];
 
   late final _broker = TextEditingController(text: widget.initial?.broker);
@@ -51,7 +52,7 @@ class _ImportColumnsFormState extends State<ImportColumnsForm> {
     for (final choice in widget.initial?.columns ?? widget.read.suggested) choice.field: choice.column,
   };
   late api.ImportDateOrder? _order = widget.initial?.dateOrder ?? widget.read.dateOrder;
-  late String _zone = widget.initial?.timeZone ?? 'Asia/Kolkata';
+  late String _zone = widget.initial?.timeZone ?? widget.read.timeZone ?? 'Asia/Kolkata';
 
   @override
   void dispose() {
@@ -170,6 +171,7 @@ class _ImportColumnsFormState extends State<ImportColumnsForm> {
               null: read.dateOrderUnclear ? Strings.choose : Strings.clearFromFile,
               api.ImportDateOrder.DAY_FIRST: Strings.dayFirst,
               api.ImportDateOrder.MONTH_FIRST: Strings.monthFirst,
+              api.ImportDateOrder.YEAR_FIRST: Strings.yearFirst,
             },
             (order) => _order = order,
             hint: dated == null || dated.samples.isEmpty ? null : Strings.inFile(dated.samples.first),

@@ -15,13 +15,19 @@ finished.
   and suggests a meaning for each column, by a fixed list of headings. It stores nothing. The
   person checks the suggestion and sends it back as an `ImportMapping` with the file. The mapping
   is kept with the import, so it is on record how every row was read.
-- **What can be read two ways is asked.** 03/11/2026 is refused until the person says whether the
-  day or the month comes first. The preview shows the first rows as they were understood.
-- **A trade is recognised by what the file says, not by how it was read.** The key is the broker's
-  name, the trade number and the date as written, or the whole row where there is no number. So
-  the same file with a corrected mapping corrects the trades already recorded, and the ledger
-  reverses and books them again. Another broker name or another column of trade numbers would
-  break that, so a file already added is then refused.
+- **What can be read two ways is asked or refused.** 03/11/2026 waits until the person says which
+  of day, month and year comes first, and so does any date with a two-digit year. A comma is read
+  only where it groups digits, so 2331,50 is refused. The preview shows the first rows as they were
+  understood.
+- **A row is recognised by its own text.** The key is the whole row as the file holds it, and
+  nothing a person chose is in it. So the same file with a corrected mapping corrects the trades
+  already recorded, whatever was wrong, and the ledger reverses and books them again. A row that
+  the new reading leaves out keeps the trade it has, and the preview says so.
+- **A trade is found in another file by its number.** The same trade number, instrument and day is
+  the same trade, also when a running balance next to it differs or one file is a Zerodha
+  tradebook. It keeps its key, so it has one history.
+- **An order that was not filled is no trade.** Where the file has a status, only rows that say
+  they are complete are read, and the filled quantity is suggested before the ordered one.
 - **A share is found by its ISIN.** A file without one is matched by symbol against the instrument
   list, and for what is left the person may give the ISIN. A name alone is never guessed at.
 - **The same safety as before.** One reader opens every file, under the same limits, and an import
@@ -29,10 +35,15 @@ finished.
 
 ## Consequences
 
-- Prices are in rupees only, and the form says so. A file in another currency is refused where the
-  cells name it and cannot be told apart where they do not.
+- Prices are in rupees only, and the form says so. A file is refused where a heading or a cell
+  names another currency, and so is a pair such as BTCUSDT. Where nothing names it, it cannot be
+  told.
 - Charges in a file are not read; the platform goes on estimating them.
-- The same trades sent once as a Zerodha tradebook and once in a different file of the same broker
-  are two sets of trades. Only the very same file is recognised across the two ways.
+- A file without trade numbers, but with a running number or balance, has different rows in every
+  export. Two such files over the same days add the trades of those days twice. The user guide
+  says to choose the trade number, or files whose dates do not overlap.
+- Two rows that are the same to the letter in files of two brokers count as one trade when both go
+  to one account. An account is meant for one broker.
+- A partly filled and then cancelled order is left out, and listed.
 - A release from before this cannot read an import that carries a mapping. The trades themselves
   are not affected.

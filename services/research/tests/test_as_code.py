@@ -15,7 +15,7 @@ from aadhi_research.strategy import templates
 from aadhi_research.strategy.as_code import as_code
 from aadhi_research.strategy.builtin import build_strategy
 from aadhi_research.strategy.sdk import Bar, Context, Decision, Fill
-from aadhi_research.strategy.spec import StrategySpec, parse_spec, spec_hash
+from aadhi_research.strategy.spec import SpecError, StrategySpec, parse_spec, spec_hash
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -186,3 +186,16 @@ def test_a_preview_and_a_saved_version_show_their_code(world: World) -> None:
     saved = world.client.get(f"/v1/strategy-versions/{first['strategy_version_id']}", headers=world.headers(key=None)).json()  # fmt: skip
     assert saved["code"] == seen["code"] and first["spec_hash"] in saved["code"]
     assert "IN_CODE" not in saved["code"], "nothing typed freely is put into the text"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"kind": "CUSTOM_RULES", "params": {"indicators": {"fast\n": {"type": "SMA", "period": 5}}, "entry": {"left": {"indicator": "fast\n"}, "op": "GT", "right": {"value": "1"}}}},
+        {"kind": "REBALANCING", "params": {"weights": {A + "\n": "50"}}},
+        {**TREND_SPEC, "kind": "TREND_FOLLOWING", "tunable": {"params.indicators.fast.period": ["\n7", 9]}},
+    ],
+)  # fmt: skip
+def test_no_line_break_gets_into_a_name_or_a_value(raw: Any) -> None:
+    with pytest.raises(SpecError):
+        parse_spec(raw)

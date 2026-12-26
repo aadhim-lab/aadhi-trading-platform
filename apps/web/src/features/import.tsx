@@ -345,6 +345,12 @@ function Preview({
             This exact file was sent for this account before. Trades already imported are not added again.
           </p>
         ) : null}
+        {counts.rows_kept ? (
+          <p role="note" className="mt-4 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
+            {counts.rows_kept === 1 ? "1 row was" : `${counts.rows_kept} rows were`} added before and cannot be read this way.{" "}
+            {counts.rows_kept === 1 ? "Its trade stays" : "Their trades stay"} in the account as added.
+          </p>
+        ) : null}
         {undated > 0 && !applied ? (
           <p role="note" className="mt-4 text-sm text-fg-muted">
             {undated === 1 ? "1 row has" : `${undated} rows have`} no time of day and {undated === 1 ? "is" : "are"} dated at the start of the day.

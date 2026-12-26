@@ -29,7 +29,8 @@ Built (WP-05): `readImportColumns`, `createImport`, `getImport`, `confirmImport`
   the file (decision record 0016). A row without an ISIN maps only by exact symbol.
 - **Any broker** (`anyfile.py`, [ADR 0058](../../docs/adr/0058-a-trade-file-of-any-broker.md)): the
   columns of a CSV or XLSX are read and suggested, a person's `ImportMapping` is applied as it
-  stands and kept with the import, and a corrected mapping corrects the trades.
+  stands and kept with the import, and a corrected mapping corrects the trades. A row is
+  recognised by its own text, and in another file by its trade number.
 - **Confirm**: records trades and writes `import.trade/v1` and `import.applied/v1` to the
   outbox in one transaction. The same file twice changes nothing. A changed row is appended
   as a correction that `supersedes` the earlier trade.

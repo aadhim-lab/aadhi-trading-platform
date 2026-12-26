@@ -21,8 +21,9 @@ const FIELDS: ReadonlyArray<{ field: Field; label: string; hint?: string }> = [
   { field: "TRADE_TIME", label: "Time" },
   { field: "EXCHANGE", label: "Exchange" },
   { field: "ISIN", label: "ISIN", hint: "The 12-character number of a share, such as INE002A01018. It finds the share even if the name differs." },
-  { field: "TRADE_ID", label: "Trade number", hint: "Different for every trade. It keeps a trade from being added twice." },
+  { field: "TRADE_ID", label: "Trade number", hint: "Different for every trade. It finds a trade again in another file." },
   { field: "ORDER_ID", label: "Order number" },
+  { field: "STATUS", label: "Status", hint: "In a list of orders. Cancelled and rejected ones are then left out." },
 ];
 
 const ISIN = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/;
@@ -49,7 +50,7 @@ export function ColumnsForm({
   );
   const [exchange, setExchange] = useState(initial?.exchange ?? "");
   const [order, setOrder] = useState<Schemas["ImportDateOrder"] | "">(initial?.date_order ?? read.date_order ?? "");
-  const [zone, setZone] = useState(initial?.time_zone ?? "Asia/Kolkata");
+  const [zone, setZone] = useState(initial?.time_zone ?? read.time_zone ?? "Asia/Kolkata");
 
   const columnOf = (field: Field) => read.columns.find((column) => column.column === chosen[field]);
   const used = Object.values(chosen).filter((column) => column !== undefined);
@@ -91,7 +92,7 @@ export function ColumnsForm({
         </p>
         <TextField
           label="Name of the broker"
-          hint="Use the same name for every file of this broker. It keeps a trade from being added twice."
+          hint="Shown with the import."
           required
           maxLength={40}
           autoComplete="off"
@@ -134,6 +135,7 @@ export function ColumnsForm({
             <option value="">{read.date_order_unclear ? "Choose" : "Clear from the file"}</option>
             <option value="DAY_FIRST">Day first, 31/12/2026</option>
             <option value="MONTH_FIRST">Month first, 12/31/2026</option>
+            <option value="YEAR_FIRST">Year first, 26-12-31</option>
           </SelectField>
           <SelectField label="Times are in" value={zone} onChange={(event) => setZone(event.target.value)}>
             <option value="Asia/Kolkata">Indian time</option>

@@ -64,6 +64,12 @@ class Tx(Protocol):
     ) -> dict[str, tuple[str, str]]:
         """For each business key already recorded: the newest (trade_id, row_sha256)."""
 
+    async def trades_by_number(
+        self, account_id: str, numbers: Sequence[str]
+    ) -> list[tuple[str, models.ImportedTrade]]:
+        """The trades as they stand now, with their business keys, that carry one of the
+        broker's trade numbers."""
+
     async def insert_trades(self, trades: Sequence[tuple[str, models.ImportedTrade]]) -> None: ...
     async def list_trades(self, account_id: str) -> list[models.ImportedTrade]: ...
     async def reserve_sequences(self, partition_key: str, count: int) -> int:
@@ -142,6 +148,13 @@ class _MemoryTx:
             if trade.account_id == account_id and key in wanted:
                 found[key] = (trade.trade_id, trade.row_sha256)
         return found
+
+    async def trades_by_number(
+        self, account_id: str, numbers: Sequence[str]
+    ) -> list[tuple[str, models.ImportedTrade]]:
+        newest = {key: trade for key, trade in self._d.trades if trade.account_id == account_id}
+        wanted = set(numbers)
+        return [(key, trade) for key, trade in newest.items() if trade.broker_trade_id in wanted]
 
     async def insert_trades(self, trades: Sequence[tuple[str, models.ImportedTrade]]) -> None:
         self._d.trades.extend(trades)

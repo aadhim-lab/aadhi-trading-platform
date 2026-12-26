@@ -129,7 +129,7 @@ On a computer the sections are at the side. On a phone, the first ones are at th
 - **Portfolio**: what you hold and what it is worth.
 - **Strategies**: write rules, test them and approve them.
 - **Bots**: start, watch and stop bots.
-- **Accounts**: make an account, or import your past trades from a file of your broker. For a broker other than Zerodha you say which column is which. Imported trades are for looking back only.
+- **Accounts**: make an account, or import your past trades from a file of your broker. For a broker other than Zerodha you say which column is which. If the file has a trade number, choose it: it keeps a trade from being added twice when two files overlap. Imported trades are for looking back only.
 - **Costs**: what trading cost and why.
 - **Reports**: files to keep or to give to an accountant.
 - **Assistant**: ask about your own records. Each sentence comes with its source. It cannot trade.
