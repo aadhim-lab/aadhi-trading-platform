@@ -88,3 +88,8 @@ scenarios:
     proves: "After the end date of its permission a bot buys nothing more, places its stop loss and sells by its own rules, while a withdrawn permission still ends every order"
     evidence: automated
     due: beta
+  - id: AT-17.21
+    proves: "An open page whose live connection was lost and came back is told to fetch again, does so at once, and shows what changed meanwhile"
+    evidence: automated
+    due: beta
+    closes: [V3-13.01]

@@ -74,12 +74,14 @@ async def answered(platform: Any, busy: Any) -> list[tuple[Any, Any, Any]]:
 
 @pytest.mark.scenario("AT-01.17")
 async def test_every_answer_gives_exact_figures_and_times_in_utc(platform: Any, busy: Any) -> None:
-    """No answer holds a floating-point number, and every time in one is in UTC and says so."""
+    """No answer holds a floating-point number, and every time in one is in UTC and says so.
+    Every address names the version of the API."""
     seen, moments = set(), 0
     for sent, _, answer in await answered(platform, busy):
         if "json" not in answer.headers.get("content-type", ""):
             continue
         name = sent.operation.operation_id
+        assert sent.path.startswith(("/v1/", "/internal/v1/")), f"{name} says no version"
         seen.add(name)
         for at, value in values(json.loads(answer.text)):
             assert not isinstance(value, float), f"{name}: {at} is a floating-point number"

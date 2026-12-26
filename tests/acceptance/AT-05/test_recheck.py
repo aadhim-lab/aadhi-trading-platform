@@ -165,7 +165,8 @@ async def test_an_order_of_a_bot_does_not_go_once_its_mandate_has_ended(
     await p.deliver()
     assert [d.outcome.value for d in wire.decisions[:1]] == ["APPROVED"]
     orders = (await p.call("listOrders", ws.manager, params={"account_id": ws.account}))["items"]
-    first = orders[-1]
+    # The bot may try again at once, so the order is found by the approval it was given.
+    [first] = [o for o in orders if o["risk_decision_id"] == wire.decisions[0].risk_decision_id]
     why = "INELIGIBLE" if ends == "withdrawn" else "EXPIRED"
     assert (first["state"], first["reason_codes"]) == ("REJECTED", [why])
     assert wire.sent == [] and held(p, ws) == 0

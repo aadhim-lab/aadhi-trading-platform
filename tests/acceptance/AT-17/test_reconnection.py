@@ -5,11 +5,17 @@ answer, and sending again what was already sent makes no second order."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
+import json
+import re
+import time
 from typing import Any
 
 import pytest
 from aadhi_contracts import models
+
+from .._browser import expect
 
 pytestmark = [pytest.mark.at("AT-17"), pytest.mark.req("V3-25.12")]
 
@@ -150,3 +156,66 @@ async def test_an_unknown_order_is_unknown_to_every_client_and_is_never_sent_aga
     seen = [await orders(platform, ws, client) for client in (browser, phone)]
     assert seen[0] == seen[1] and seen[0][order["order_id"]]["state"] == "FILLED"
     assert sent == [order["order_id"]]
+
+
+@pytest.mark.req("V3-13.01", "V3-04.10")
+@pytest.mark.scenario("AT-17.21")
+async def test_an_open_page_catches_up_after_its_live_connection_was_lost(
+    site: Any, organisation: Any
+) -> None:
+    """The live connection of an open page breaks and cannot come back for a while. The order on
+    the page is cancelled meanwhile, and nothing tells the page. When the connection is back,
+    the server says to fetch again, and the page does so before its own timer would."""
+    ws, p = organisation, organisation.platform
+    resting = await ws.resting_order()
+    page = await site.signed_in(ws.manager, "/")
+    connected: list[Any] = []
+    allowed = True
+    heard: list[str] = []
+
+    async def through(line: Any) -> None:
+        if not allowed:
+            await line.close()
+            return
+        server = line.connect_to_server()
+
+        def pass_on(message: Any) -> None:
+            heard.append(json.loads(message)["kind"])
+            line.send(message)
+
+        server.on_message(pass_on)
+        connected.append(line)
+
+    await page.route_web_socket(re.compile(r"/v1/stream"), through)
+    await page.goto("/trade")
+    row = page.get_by_role("table", name="Orders").locator("tbody").get_by_role("row")
+    await expect(row.get_by_text("Working", exact=True)).to_be_visible()
+    for _ in range(100):
+        if "READY" in heard:
+            break
+        await asyncio.sleep(0.1)
+    assert heard.count("READY") == 1
+
+    allowed = False
+    for line in connected:
+        await line.close()
+    heard.clear()
+    await p.call("cancelOrder", ws.manager, order_id=resting["order_id"])
+    await p.work()
+    assert (await p.call("getOrder", ws.manager, order_id=resting["order_id"]))["state"] == "CANCELED"  # fmt: skip
+    await asyncio.sleep(1)
+    assert heard == [], "nothing reaches the page"
+
+    fetched: list[float] = []
+    page.on("request", lambda r: fetched.append(time.monotonic()) if "/v1/orders" in r.url else None)  # fmt: skip
+    allowed = True
+    for _ in range(300):
+        if "READY" in heard:
+            break
+        await asyncio.sleep(0.1)
+    back = time.monotonic()
+    assert heard[0] == "READY"
+    await expect(row.get_by_text("Cancelled", exact=True)).to_be_visible(timeout=3000)
+    await asyncio.sleep(1.5)
+    assert any(at >= back - 0.2 for at in fetched), "fetched at once, because it was told to"
+    assert site.complaints == []
