@@ -1744,3 +1744,47 @@ def test_a_raised_trailing_stop_goes_in_after_a_long_wait(
     last = world.orders(bot_id)[-1]
     assert (last["state"], Decimal(last["intent"]["stop_price"])) == ("WORKING", Decimal("103.5"))
     assert world.get(bot_id)["open_orders"] == 1
+
+
+# -- the goal the strategy was written for -------------------------------------------------
+
+
+@pytest.mark.req("V3-08.01")
+@pytest.mark.parametrize(
+    ("goal", "answer"),
+    [
+        ({}, None),
+        ({"market": "CRYPTO"}, "is not in the market this strategy is written for"),
+        ({"capital": {"amount": "99999", "currency": "INR"}}, "at most 99999 INR"),
+        ({"max_loss": {"amount": "19999.99", "currency": "INR"}}, "may lose at most 19999.99 INR"),
+        ({"capital": {"amount": "100000", "currency": "USDT"}, "max_loss": {"amount": "20000", "currency": "USDT"}},
+         "written for money in USDT"),
+    ],
+)  # fmt: skip
+def test_a_bot_stays_inside_the_goal_of_its_strategy(
+    world: BotWorld, goal: dict[str, Any], answer: str | None
+) -> None:
+    """The harness gives a bot 100,000 and its permission a largest loss of 20,000."""
+    whole = {
+        "market": "SHARES", "objective": "BUY_REGULARLY",
+        "capital": {"amount": "100000", "currency": "INR"},
+        "max_loss": {"amount": "20000", "currency": "INR"},
+    } | goal  # fmt: skip
+    made = world.create({**DCA, "goal": whole}, expect=201 if answer is None else 422)
+    assert answer is None or answer in made["detail"]
+
+
+@pytest.mark.req("V3-08.01")
+def test_a_bot_with_a_goal_is_not_made_when_its_permission_cannot_be_read(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def gone(*args: Any) -> Any:
+        raise Unavailable("risk")
+
+    monkeypatch.setattr(world.bots.mandates, "mandate", gone)
+    goal = {
+        "market": "SHARES", "objective": "BUY_REGULARLY",
+        "capital": {"amount": "100000", "currency": "INR"},
+        "max_loss": {"amount": "20000", "currency": "INR"},
+    }  # fmt: skip
+    world.create({**DCA, "goal": goal}, expect=503)

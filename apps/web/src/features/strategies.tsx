@@ -30,11 +30,13 @@ import {
   useSuspendStrategy,
 } from "@/lib/queries";
 import { canBuildStrategies, canSetLimits, canTrade } from "@/lib/roles";
+import { readGoal } from "@/lib/goal";
 import { readWeights, readableSummary, type Spec } from "@/lib/spec";
 import { EvaluationsCard } from "./evaluations";
 import { EvidenceCard } from "./evidence-card";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
+import { useGoalMarket } from "./strategy-goal";
 import { BackToStrategies, SpecForm } from "./strategy-builder";
 import { ApprovalCard, versionInForce } from "./version-approval";
 
@@ -241,7 +243,7 @@ function ChangeRules({ strategy, onDone }: { strategy: Strategy; onDone: () => v
   const { keyFor } = useIdempotencyKey();
   if (templates.isPending) return <Loading label="Loading the form" />;
   if (templates.isError) return <Failure error={templates.error} onRetry={() => void templates.refetch()} what="the form" />;
-  const template = templates.data.find((item) => item.kind === strategy.kind);
+  const template = templates.data.items.find((item) => item.kind === strategy.kind);
   const spec = strategy.draft_spec as Spec | null | undefined;
   if (!template || !spec) return <p className="text-sm">These rules cannot be changed here. Create a new strategy instead.</p>;
   // Offer only the values these rules have: rules written in words can differ from the template.
@@ -250,6 +252,8 @@ function ChangeRules({ strategy, onDone }: { strategy: Strategy; onDone: () => v
     <SpecForm
       template={own}
       initial={spec}
+      options={templates.data}
+      goalNeeded={false}
       saving={save.isPending}
       saveError={save.error}
       saveLabel="Save as a new version"
@@ -363,13 +367,15 @@ function BacktestForm({ version, heldOut }: { version: Schemas["StrategyVersion"
   const router = useRouter();
   // A rebalancing strategy names its instruments in its rules; any other is tested on one.
   const weights = readWeights(version.spec as Spec);
+  const goal = readGoal(version.spec as Spec);
+  const assetClasses = useGoalMarket(goal);
   const [picked, setPicked] = useState<string | null>(null);
   const instrumentIds = weights ? Object.keys(weights) : picked ? [picked] : [];
   const instrument = useInstrument(instrumentIds[0] ?? "");
   const models = useCostModels();
   const [from, setFrom] = useState(() => daysAgo(730));
   const [to, setTo] = useState(() => daysAgo(0));
-  const [capital, setCapital] = useState("100000");
+  const [capital, setCapital] = useState(goal?.capital.amount ?? "100000");
   const [mode, setMode] = useState<"WALK_FORWARD" | "SINGLE">("WALK_FORWARD");
   const [folds, setFolds] = useState("4");
   const [holdout, setHoldout] = useState("");
@@ -433,7 +439,7 @@ function BacktestForm({ version, heldOut }: { version: Schemas["StrategyVersion"
           </Button>
         </div>
       ) : (
-        <InstrumentPicker onPick={setPicked} />
+        <InstrumentPicker assetClasses={assetClasses} onPick={setPicked} />
       )}
       <div className="grid grid-cols-2 gap-3">
         <TextField label="From" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />

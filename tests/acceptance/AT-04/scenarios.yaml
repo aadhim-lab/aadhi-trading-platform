@@ -31,3 +31,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-08.08]
+  - id: AT-04.07
+    proves: "A user states the market, the objective, the money and the largest loss of a strategy, in plain words or in a form next to visual rules. They are read back, set against the rules, hashed and approved with them, and a backtest or a bot that goes past them is refused"
+    evidence: automated
+    due: beta
+    closes: [V3-08.01]

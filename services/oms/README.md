@@ -66,6 +66,9 @@ candle, whether or not any app is open.
   nothing and cancels its resting orders. A cancel that fails is asked for again each time
   the scheduler visits the halted or stopped bot, until no order is left. A bot can be
   created on an unapproved version; it does not start by itself.
+- **Inside the strategy's goal.** If the specification says what it is for, a bot is not created
+  in another market or currency, with more capital, or under a mandate that allows a larger loss
+  (ADR 0057).
 - **Selling out.** When the rules say to sell everything, the bot cancels what rests in that
   instrument, sells once the cancel is confirmed and risk knows it, and asks again on each candle
   until nothing is held (`Book.leaving`). With a stop loss and a take-profit only the stop rests

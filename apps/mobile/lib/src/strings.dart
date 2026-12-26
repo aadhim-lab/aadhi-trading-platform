@@ -1088,8 +1088,22 @@ abstract final class Strings {
       'Write when to buy and when to sell. You see how it was understood before anything is saved.';
   static const describeRules = 'Describe the rules';
   static const rulesHint =
-      'For example: Buy when the 20-day average crosses above the 50-day average, '
+      'For example: Trade Indian shares with a budget of 1,00,000 rupees, lose at most 5,000. '
+      'Buy when the 20-day average crosses above the 50-day average, '
       'sell when it crosses below, stop loss 5%.';
+  static const goalTitle = 'What it is for';
+  static const goalFromWords = 'Fill in what your text does not say. The rest is read from it.';
+  static const goalNote =
+      'This is saved and approved with the rules. A bot of this strategy cannot be given more money, a larger loss '
+      'or another market.';
+  static const goalObjective = 'What it should do';
+  static const goalMarket = 'Market';
+  static const goalCurrency = 'Currency';
+  static const goalCapital = 'Most money to use';
+  static const goalLoss = 'Largest loss to allow';
+  static const goalMissing = 'Fill in what it is for, then check the rules again to save them.';
+  static const lossAboveMoney = 'Not more than the money it may use.';
+  static const lookAtThis = 'Look at this before you save';
   static const checkRules = 'Check the rules';
   static const saveStrategy = 'Save strategy';
   static const saveNewVersion = 'Save as a new version';

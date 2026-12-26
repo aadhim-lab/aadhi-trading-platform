@@ -18,6 +18,14 @@ export const IDS = {
   crypto: "ins_01jg2m4t6y8a0c2e4g6j8m0p3s",
 } as const;
 
+const MARKETS: NonNullable<Schemas["StrategyTemplateList"]["markets"]> = [
+  { market: "SHARES", title: "Indian shares and exchange traded funds", asset_classes: ["EQUITY", "ETF"], currencies: ["INR"] },
+  { market: "CRYPTO", title: "Crypto coins", asset_classes: ["CRYPTO_SPOT"], currencies: ["INR", "USDT"] },
+];
+const OBJECTIVES: NonNullable<Schemas["StrategyTemplateList"]["objectives"]> = [
+  { objective: "FOLLOW_RISES", title: "Follow a rise", description: "Buy once a price is already rising.", kinds: ["TREND_FOLLOWING"] },
+  { objective: "KEEP_A_MIX", title: "Keep a fixed mix", description: "Hold fixed shares.", kinds: ["REBALANCING"] },
+];
 export const CREDENTIALS = { email: "asha@example.com", password: "correct horse battery staple", code: "123456" };
 
 let counter = 0;
@@ -1244,14 +1252,15 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const snapshot = state.snapshots[found[1]!];
         return snapshot ? json(snapshot) : problem(404, "NOT_FOUND", "A frozen copy for this opportunity not found");
       }
-      if (path === "/v1/strategy-templates" && method === "GET") return json({ items: state.templates } satisfies S["StrategyTemplateList"]);
+      if (path === "/v1/strategy-templates" && method === "GET") return json({ items: state.templates, markets: MARKETS, objectives: OBJECTIVES } satisfies S["StrategyTemplateList"]);
       if (path === "/v1/cost-models" && method === "GET") return json({ items: state.costModels } satisfies S["CostModelList"]);
       if (path === "/v1/strategies/preview" && method === "POST") {
         const input = body as S["StrategyPreviewRequest"];
         return json({
           valid: true,
           kind: input.kind ?? "TREND_FOLLOWING",
-          spec: input.spec ?? { params: {} },
+          spec: { ...(input.spec ?? { params: {} }), ...(input.goal ? { goal: input.goal } : {}) },
+          goal: input.goal ?? null,
           summary: "Buy when the fast average crosses above the slow one.",
           issues: [],
           understood: [],
