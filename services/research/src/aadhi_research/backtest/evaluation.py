@@ -209,6 +209,7 @@ class EvaluationService:
     async def _run(self, principal: Principal, token: str, evaluation: models.ExperimentResult) -> None:  # fmt: skip
         protocol = evaluation.protocol
         _, version, spec = await self._strategies.version(principal, protocol.strategy_version_id)
+        await self._strategies.require_signed(principal.tenant_id, version)
         assert evaluation.initial_capital is not None and evaluation.instrument_ids is not None
         cost = get_cost_model(evaluation.cost_model_version or "")
         if cost is None or version.spec_hash != evaluation.spec_hash:

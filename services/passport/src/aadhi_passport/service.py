@@ -37,6 +37,7 @@ __all__ = ["PRODUCER", "PassportService"]
 PRODUCER: Final = "passport"
 TOPIC: Final = "passport.event/v1"
 MODEL_CHANGE_TOPIC: Final = "passport.model_change/v1"
+STRATEGY_VERSION_TOPIC: Final = "passport.strategy_version/v1"
 EXPORT_TTL: Final = timedelta(hours=24)
 _OVERSIGHT: Final = frozenset(
     {models.Role.RISK_OFFICER, models.Role.COMPLIANCE_OFFICER, models.Role.TENANT_ADMIN}
@@ -88,8 +89,8 @@ class PassportService:
         if not events:
             # Also the answer for another tenant's decision: its existence is not revealed.
             raise ApiError.not_found("Decision")
-        if rules.is_model_change(events):
-            # The record of a model change is not a decision: it is read with its own
+        if rules.is_other_record(events):
+            # The record of a model change or a strategy version is not a decision: it is read with its own
             # operation, and here it does not exist.
             raise ApiError.not_found("Decision")
         account = projection.account_of(events)
@@ -157,9 +158,9 @@ class PassportService:
 
         def build(existing: Sequence[Event]) -> tuple[Event, dict[str, Any]]:
             now = self._clock()
-            if rules.is_model_change(existing):
+            if rules.is_other_record(existing):
                 raise ApiError.conflict(
-                    "A model change and a trading decision are never recorded in one chain."
+                    "A trading decision never shares a chain with the record of something else."
                 )
             access.check_writer(
                 principal, body.event_type, payload, body.supersedes_sequence, existing
@@ -268,6 +269,75 @@ class PassportService:
             return events[0]
         except IdempotencyMismatch:
             raise ApiError.idempotency_conflict() from None
+        except StoreUnavailable:
+            raise ApiError.dependency_unavailable("The Passport store") from None
+
+    # -- strategy versions -----------------------------------------------------------
+
+    async def sign_strategy_version(
+        self, principal: Principal, body: models.StrategyVersionStatement
+    ) -> Event:
+        """The signed record of a strategy version, made now if it has none.
+
+        A version has one record for ever. Whoever asks with other content than what was
+        signed is told so, and the record stays as it is."""
+        if "research" not in access.services_of(principal):
+            raise ApiError.forbidden("Only the research service has strategy versions signed.")
+        if body.simulated is not True:
+            raise ApiError.live_trading_disabled("A strategy version must be marked simulated.")
+        signer = self._require_signer()
+        payload = body.model_dump(mode="json")
+        version_id = body.strategy_version_id
+
+        def build(existing: Sequence[Event]) -> tuple[Event, dict[str, Any]]:
+            if existing:
+                raise ApiError.conflict("This ID belongs to another signed record.")
+            now = self._clock()
+            event = signer.sign_event(
+                {
+                    "decision_id": version_id,
+                    "tenant_id": principal.tenant_id,
+                    "sequence": 0,
+                    "event_type": rules.STRATEGY_VERSION,
+                    "event_time": chain.wire_time(now),
+                    "knowledge_time": chain.wire_time(now),
+                    "payload": payload,
+                    "payload_hash": chain.payload_hash(payload),
+                    "previous_hash": None,
+                    "supersedes_sequence": None,
+                    "schema_version": chain.EVENT_SCHEMA_VERSION,
+                    "simulated": True,
+                }
+            )
+            model = models.StrategyVersionRecord.model_validate(event)
+            if model.to_wire() != event:
+                raise RuntimeError("the signed record does not survive a round trip")
+            envelope = new_event(
+                STRATEGY_VERSION_TOPIC,
+                model,
+                producer=PRODUCER,
+                correlation_id=version_id,
+                sequence=0,
+                tenant_id=principal.tenant_id,
+                event_time=now,
+                simulated=True,
+            )
+            return event, envelope.to_wire()
+
+        try:
+            events = await self._store.append_all(
+                principal.tenant_id,
+                version_id,
+                # Not the caller's key: one version is one request, however often it is asked.
+                idempotency_key=f"strategy-version:{version_id}",
+                request_hash=sha256_hex(payload),
+                builds=[build],
+            )
+            return events[0]
+        except IdempotencyMismatch:
+            raise ApiError.conflict(
+                "This strategy version was signed with other content."
+            ) from None
         except StoreUnavailable:
             raise ApiError.dependency_unavailable("The Passport store") from None
 

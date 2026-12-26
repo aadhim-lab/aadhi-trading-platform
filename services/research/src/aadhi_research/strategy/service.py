@@ -25,6 +25,7 @@ from aadhi_research.strategy.compare import compare
 from aadhi_research.strategy.describe import summarise
 from aadhi_research.strategy.drafter import DRAFTER, Draft, DraftRefused, draft
 from aadhi_research.strategy.goal import cautions, combine
+from aadhi_research.strategy.signing import VersionSigner, require_signed
 from aadhi_research.strategy.spec import (
     SUPPORTED_KINDS,
     Issue,
@@ -68,9 +69,13 @@ def _utc_now() -> datetime:
 
 
 class StrategyService:
-    def __init__(self, store: ResearchStore, *, clock: Callable[[], datetime] = _utc_now) -> None:
+    def __init__(
+        self, store: ResearchStore, *, clock: Callable[[], datetime] = _utc_now,
+        signer: VersionSigner | None = None,
+    ) -> None:  # fmt: skip
         self._store = store
         self._clock = clock
+        self._signer = signer
 
     # -- builder ------------------------------------------------------------------------
 
@@ -237,23 +242,29 @@ class StrategyService:
         except SpecError as error:
             raise _invalid(error) from None
         digest = spec_hash(spec)
-        created: list[models.StrategyVersion] = []
+        version = models.StrategyVersion(
+            strategy_version_id=new_id("strategy_version"),
+            strategy_id=strategy_id,
+            version=len(strategy.versions) + 1,
+            spec=spec.to_wire(),
+            spec_hash=digest,
+            sdk_version=SDK_VERSION,
+            change_note=body.change_note,
+            created_by=principal.subject,
+            created_at=self._clock(),
+        )
 
-        def add(current: models.Strategy) -> models.Strategy:
+        def changed(current: models.Strategy) -> None:
             if current.versions and current.versions[-1].spec_hash == digest:
                 raise ApiError.conflict("Nothing changed since the latest version.")
-            version = models.StrategyVersion(
-                strategy_version_id=new_id("strategy_version"),
-                strategy_id=strategy_id,
-                version=len(current.versions) + 1,
-                spec=spec.to_wire(),
-                spec_hash=digest,
-                sdk_version=SDK_VERSION,
-                change_note=body.change_note,
-                created_by=principal.subject,
-                created_at=self._clock(),
-            )
-            created.append(version)
+
+        changed(strategy)
+        # Signed before it is kept: there is never a version here without its record.
+        await self.require_signed(principal.tenant_id, version)
+
+        def add(current: models.Strategy) -> models.Strategy:
+            changed(current)  # another one may have been saved meanwhile
+            version.version = len(current.versions) + 1
             current.versions = [*current.versions, version]
             current.draft_spec = spec.to_wire()
             current.summary = summarise(spec)
@@ -264,10 +275,13 @@ class StrategyService:
 
         if await self._store.change_strategy(principal.tenant_id, strategy_id, add) is None:
             raise ApiError.not_found("Strategy")
-        await self._store.remember(
-            principal.tenant_id, key, request, created[0].strategy_version_id
-        )
-        return created[0]
+        await self._store.remember(principal.tenant_id, key, request, version.strategy_version_id)
+        return version
+
+    async def require_signed(self, tenant_id: str, version: models.StrategyVersion) -> None:
+        """Raise ``ApiError`` unless ``version`` is what was signed when it was saved. A version
+        from before versions were signed is signed the first time it is asked about."""
+        await require_signed(self._signer, tenant_id, version)
 
     async def suspend(self, principal: Principal, strategy_id: str) -> models.Strategy:
         strategy = await self.get(principal, strategy_id)

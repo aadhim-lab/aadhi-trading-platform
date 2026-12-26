@@ -1025,3 +1025,65 @@ def test_a_model_change_and_a_trading_decision_never_share_a_chain(world: Any) -
     two = world.client.post("/internal/v1/passport/model-changes", json=body, headers=key)
     assert one.status_code == two.status_code == 201 and one.json() == two.json()
     assert len(get(world, f"/v1/model-change-records/{other}", "compliance").json()["events"]) == 1
+
+
+# -- strategy versions -----------------------------------------------------------------------
+
+
+def _version(world: Any, **more: Any) -> dict[str, Any]:
+    return {
+        "strategy_version_id": new_id("strategy_version"), "strategy_id": new_id("strategy"),
+        "spec_hash": "a" * 64, "sdk_version": "1.0.0", "created_by": new_id("user"),
+        "created_at": _wire(world.clock.now), "simulated": True, **more,
+    }  # fmt: skip
+
+
+def _sign(world: Any, said: dict[str, Any], token: str = "research") -> Any:
+    return world.client.post(
+        "/internal/v1/passport/strategy-versions", json=said,
+        headers=world.headers(token, idempotent=True),
+    )  # fmt: skip
+
+
+@pytest.mark.req("V3-08.03")
+def test_a_strategy_version_is_signed_once_and_never_with_other_rules(world: Any) -> None:
+    said = _version(world)
+    signed = _sign(world, said)
+    assert signed.status_code == 201, signed.text
+    record = signed.json()
+    assert record["event_type"] == "STRATEGY_VERSION" and record["payload"] == said
+    assert record["decision_id"] == said["strategy_version_id"] and record["sequence"] == 0
+    # Asked again, with another key each time, the same record comes back.
+    assert [_sign(world, said).json() for _ in range(2)] == [record, record]
+    for changed in ({"spec_hash": "b" * 64}, {"strategy_id": new_id("strategy")}, {"created_by": new_id("user")}):  # fmt: skip
+        assert _sign(world, said | changed).status_code == 409, changed
+    assert _sign(world, said).json() == record, "a refused change leaves the record as it is"
+
+    # The published keys alone prove it.
+    manifest = Signer(world.signing_key).sign_manifest(record["decision_id"], [record], world.clock.now)  # fmt: skip
+    assert verify_manifest(manifest, world.keys)["valid"]
+    forged = copy.deepcopy(manifest)
+    forged["events"][0]["payload"]["spec_hash"] = "b" * 64
+    assert not verify_manifest(forged, world.keys)["valid"]
+
+
+@pytest.mark.req("V3-08.03")
+def test_only_the_research_service_has_a_version_signed_and_it_is_no_decision(world: Any) -> None:
+    said = _version(world)
+    for token in ("risk", "oms", "ledger", "compliance", "trader"):
+        assert _sign(world, said, token).status_code == 403, token
+    assert _sign(world, said | {"simulated": False}).status_code == 403
+    assert _sign(world, said | {"tenant_id": world.other_tenant}).status_code == 422
+    assert _sign(world, said).status_code == 201
+
+    record = said["strategy_version_id"]
+    for view in ("passport", "timeline"):
+        assert get(world, f"/v1/decisions/{record}/{view}", "compliance").status_code == 404
+    assert get(world, f"/v1/model-change-records/{record}", "compliance").status_code == 404
+    assert world.append(record, "CANDIDATE_ADMITTED", world.candidate(record)).status_code == 409
+    step = _step("PROPOSED", new_id("model_change"), new_id("user"))
+    assert _record(world, record, step).status_code == 409
+
+    decision = world.candidate()["decision_id"]
+    assert world.append(decision, "CANDIDATE_ADMITTED", world.candidate(decision)).status_code == 201  # fmt: skip
+    assert _sign(world, said | {"strategy_version_id": decision}).status_code == 409

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from aadhi_research.backtest import runner
+from aadhi_research.backtest import runner, service
 
 from .test_backtest_reproducibility import SPEC, Platform
 
@@ -58,6 +58,9 @@ def test_the_code_a_reviewer_reads_gives_the_result_that_was_published(
 
         return build
 
+    # A test of a strategy runs in a process that takes no code from here. So the code is run
+    # with the same engine in this process, against what that process published.
+    monkeypatch.setattr(service, "run_backtest", runner.execute)
     monkeypatch.setattr(runner, "build_strategy", read_from(code))
     assert published() == ours and ran
     number = {"TREND_FOLLOWING": "period=10", "GRID": '"5000"', "DCA": '"5000"'}[kind]

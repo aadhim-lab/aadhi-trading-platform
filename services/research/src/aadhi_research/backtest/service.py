@@ -379,6 +379,7 @@ class BacktestService:
     ) -> tuple[Outcome, str, str, models.DataSource, list[str]]:  # fmt: skip
         request = backtest.request
         _, version, spec = await self._strategies.version_of(tenant_id, request.strategy_version_id)  # fmt: skip
+        await self._strategies.require_signed(tenant_id, version)
         cost = get_cost_model(request.cost_model_version)
         assert cost is not None and backtest.interval is not None and backtest.effective_to is not None  # fmt: skip
         start, end = request.from_.astimezone(UTC), backtest.effective_to.astimezone(UTC)

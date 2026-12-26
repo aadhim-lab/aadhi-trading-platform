@@ -31,6 +31,14 @@ async def walk(ws: Workspace) -> None:
     version = await p.call(
         "createStrategyVersion", who, strategy_id=strategies[0], json={"spec": spec}
     )
+    # The research service had the version signed when it was saved. Asked by hand once more, so
+    # that the isolation tests have the request to replay.
+    names = ("strategy_version_id", "strategy_id", "spec_hash", "sdk_version", "created_by", "created_at")  # fmt: skip
+    signed = await p.call(
+        "signStrategyVersion", await p.service("research", ws.tenant_id),
+        json={**{name: version[name] for name in names}, "simulated": True},
+    )  # fmt: skip
+    assert signed["decision_id"] == version["strategy_version_id"] and signed["sequence"] == 0
     queued = await p.call(
         "createBacktest", who,
         json={"strategy_version_id": version["strategy_version_id"],
@@ -99,6 +107,8 @@ async def walk(ws: Workspace) -> None:
 WALK = Walk(
     order=50,
     run=walk,
+    # A record of a version of another workspace would be one in the caller's own.
+    keeps_own_copy={"signStrategyVersion"},
     # Strategies and backtests belong to the whole workspace, not to an account.
     everyone={
         "listStrategyTemplates",

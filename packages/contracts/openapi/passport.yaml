@@ -112,6 +112,22 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ModelChangeRecordAppend' } } } }
       responses:
         '201': { description: Signed and stored., content: { application/json: { schema: { $ref: '#/components/schemas/ModelChangeRecordEvent' } } } }
+  /internal/v1/passport/strategy-versions:
+    post:
+      operationId: signStrategyVersion
+      summary: The signed record of one strategy version, signed now when it has none. The research service only; the tenant comes from the token.
+      description: >-
+        A version is signed once, when it is saved, and its record is one event of its own, apart from
+        every trading decision. Asked again with the same content, the answer is the record as it was
+        signed. Asked with any other content for the same version, the answer is a conflict: what was
+        signed and what is asked about are not the same rules. The research service asks before
+        every test and runs nothing without the record.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-08.03]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersionStatement' } } } }
+      responses:
+        '201': { description: Signed and stored., content: { application/json: { schema: { $ref: '#/components/schemas/StrategyVersionRecord' } } } }
   /v1/model-change-records/{record_id}:
     get:
       operationId: getModelChangeRecord
@@ -131,6 +147,40 @@ components:
         record_id: { $ref: '#/components/schemas/Id' }
         event_time: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: When the person took the step. May not be later than the time the Passport service receives it. }
         payload: { $ref: '#/components/schemas/PassportModelChangePayload' }
+    StrategyVersionStatement:
+      type: object
+      description: 'What is signed about a strategy version: whose it is and the hash of its rules.'
+      required: [strategy_version_id, strategy_id, spec_hash, sdk_version, created_by, created_at, simulated]
+      additionalProperties: false
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        strategy_id: { $ref: '#/components/schemas/Id' }
+        spec_hash: { $ref: '#/components/schemas/Sha256' }
+        sdk_version: { type: string }
+        created_by: { $ref: '#/components/schemas/Id' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
+    StrategyVersionRecord:
+      type: object
+      description: 'What a strategy version is, signed once. Hashed and signed exactly as a Passport event is, so the same public keys verify it. `decision_id` holds the ID of the version.'
+      required: [decision_id, tenant_id, sequence, event_type, event_time, knowledge_time, payload, payload_hash, previous_hash, event_hash, schema_version, signing_key_id, signature, simulated]
+      additionalProperties: false
+      properties:
+        decision_id: { $ref: '#/components/schemas/Id' }
+        tenant_id: { $ref: '#/components/schemas/Id' }
+        sequence: { type: integer, minimum: 0 }
+        event_type: { type: string, enum: [STRATEGY_VERSION] }
+        event_time: { $ref: '#/components/schemas/Timestamp' }
+        knowledge_time: { $ref: '#/components/schemas/Timestamp' }
+        payload: { $ref: '#/components/schemas/StrategyVersionStatement' }
+        payload_hash: { $ref: '#/components/schemas/Sha256' }
+        previous_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: Always null. The record has one event. }
+        event_hash: { $ref: '#/components/schemas/Sha256' }
+        supersedes_sequence: { type: integer, nullable: true, description: Always null. The record is never corrected. }
+        schema_version: { type: integer, minimum: 1 }
+        signing_key_id: { type: string }
+        signature: { type: string, description: Base64url Ed25519 signature. }
+        simulated: { type: boolean }
     ModelChangeRecordEvent:
       type: object
       description: 'One immutable, hash-chained, signed step of a model change. Hashed and signed exactly as a Passport event is, so the same public keys verify it. `decision_id` holds the record''s ID.'
@@ -425,6 +475,12 @@ x-events:
   passport.model_change/v1:
     description: A signed step of a governed model change was appended. Written before the step takes effect.
     payload: ModelChangeRecordEvent
+    partition_key: decision_id
+    classification: RESTRICTED
+    tenant_scoped: true
+  passport.strategy_version/v1:
+    description: The record of a strategy version was signed. Written before the version is kept or tested.
+    payload: StrategyVersionRecord
     partition_key: decision_id
     classification: RESTRICTED
     tenant_scoped: true

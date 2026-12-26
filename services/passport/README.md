@@ -153,3 +153,10 @@ Passport event is, so the published keys verify it. The steps must follow in ord
 person who proposed a change cannot promote it, and no step is ever corrected. Such a
 record never holds a trading event and a decision's chain never holds a step; to the
 decision operations (Passport, timeline, export) the record does not exist.
+
+## Strategy versions
+
+The research service has each strategy version signed when it is saved, with
+`POST /internal/v1/passport/strategy-versions`, and asks for the record again before every test
+([ADR 0062](../../docs/adr/0062-only-signed-rules-are-tested.md)). One version has one record, for
+ever: asked with other content the answer is a conflict.

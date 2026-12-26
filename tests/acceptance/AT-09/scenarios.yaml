@@ -58,3 +58,9 @@ scenarios:
     proves: "A strategy is tested in a process of its own that holds no password, file or connection and can only calculate; a test that needs too much is stopped and says so, and the service goes on"
     evidence: automated
     due: beta
+    closes: [V3-08.03]
+  - id: AT-09.14
+    proves: "A strategy version is signed when it is saved, and only the rules that were signed are tested: rules changed in the database afterwards, with a matching hash, are found out and not run"
+    evidence: automated
+    due: beta
+    closes: [V3-08.03]

@@ -37,6 +37,7 @@ from aadhi_research.guided.worker import attach_checker
 from aadhi_research.strategy import api as strategy_api
 from aadhi_research.strategy.pgstore import PostgresResearchStore
 from aadhi_research.strategy.service import StrategyService
+from aadhi_research.strategy.signing import HttpVersionSigner, NoVersionSigner, VersionSigner
 from aadhi_research.strategy.store import (
     InMemoryResearchStore,
     ResearchStore,
@@ -102,6 +103,19 @@ def passport_from_env() -> tuple[HttpPassportPort | UnconfiguredPassport, httpx.
         return UnconfiguredPassport(), None
     client = httpx.AsyncClient(base_url=url, timeout=3.0)
     return HttpPassportPort(client, tokens.token_for), client
+
+
+def version_signer_from_env() -> tuple[VersionSigner | None, httpx.AsyncClient | None]:
+    """Who signs strategy versions: the Passport service, called with this service's own token.
+    In development and tests of this service alone there may be none, and then nothing is
+    signed. A deployed service without one saves no version and tests none."""
+    url = os.environ.get(PASSPORT_URL_ENV, "").strip()
+    tokens = ServiceTokenClient.from_env(SERVICE)
+    if not url or tokens is None:
+        local = os.environ.get("AADHI_ENV", "development") in _LOCAL_ENVIRONMENTS
+        return (None if local else NoVersionSigner()), None
+    client = httpx.AsyncClient(base_url=url, timeout=3.0)
+    return HttpVersionSigner(client, tokens.token_for), client
 
 
 def market_from_env() -> tuple[MarketPort | None, httpx.AsyncClient | None]:
@@ -174,6 +188,7 @@ def create_app(
     guided_instruments: InstrumentFinder | None = None,
     guided_monitor: Monitor | None = None,
     service_token: Callable[[str], Awaitable[str]] | None = None,
+    version_signer: VersionSigner | None = None,
 ) -> FastAPI:
     """Build the app. Routers for the operations in ``packages/contracts/openapi/research.yaml``
     are added here by WP-10, WP-14.
@@ -192,6 +207,9 @@ def create_app(
     Governed model changes (``voro/releases.py``) are kept beside them and signed by the
     same Passport service. VORO asks them which cost schedule version prices a candidate.
     A ``voro`` given from outside is given its ``releases`` by the caller.
+
+    Strategy versions are signed by ``version_signer``, or by the Passport service that
+    ``version_signer_from_env`` finds.
 
     Without a ``store`` strategies and backtests are kept where ``research_store_from_env``
     says. Without a ``market`` prices are read from the data service named by
@@ -271,7 +289,10 @@ def create_app(
         if events is None and isinstance(market, HttpMarketData):
             events = HttpEventFeed(os.environ.get(DATA_URL_ENV, "").strip() or DEFAULT_DATA_URL)
     options: dict[str, Any] = {"clock": clock} if clock is not None else {}
-    strategies = StrategyService(research_store, **options)
+    signer_client: httpx.AsyncClient | None = None
+    if version_signer is None:
+        version_signer, signer_client = version_signer_from_env()
+    strategies = StrategyService(research_store, signer=version_signer, **options)
     if service_token is None:
         # This service's own identity, when it has one. Only monitoring runs use it.
         own = ServiceTokenClient.from_env(SERVICE)
@@ -320,7 +341,7 @@ def create_app(
     if store is None and isinstance(guided_plans, PostgresGuidedStore):
         # Runs whether or not anybody is signed in. A test that gives a store runs its own rounds.
         attach_checker(app, autopilot)
-    for opened in (client, market_client):
+    for opened in (client, market_client, signer_client):
         if opened is not None:
             app.router.on_shutdown.append(opened.aclose)
     if isinstance(candidate_store, PostgresCandidateStore):
