@@ -167,8 +167,12 @@ async def _serving(app: Any, port: int) -> AsyncIterator[None]:
 class Site:
     """The running web app, and a browser to open it with."""
 
-    def __init__(self, platform: Platform, address: str, api: str, browser: Browser) -> None:
+    def __init__(
+        self, platform: Platform, address: str, unguarded: str, api: str, browser: Browser
+    ) -> None:
         self.platform, self.address, self._browser = platform, address, browser
+        self.unguarded = unguarded
+        """The web app without the edge proxy in front, to see what it withstands by itself."""
         self.api = api
         """Where the phone app and other clients reach the same services."""
         self.contexts: list[BrowserContext] = []
@@ -177,8 +181,11 @@ class Site:
 
     async def open(self, path: str = "/sign-in", **options: Any) -> Page:
         """A browser nobody has signed in with, at ``path``."""
-        options = {"viewport": {"width": 1280, "height": 900}, "locale": "en-IN", **options}
-        context = await self._browser.new_context(base_url=self.address, **options)
+        options = {
+            "base_url": self.address, "viewport": {"width": 1280, "height": 900},
+            "locale": "en-IN", **options,
+        }  # fmt: skip
+        context = await self._browser.new_context(**options)
         context.set_default_timeout(PATIENCE_MS)
         self.contexts.append(context)
         page = await context.new_page()
@@ -271,8 +278,8 @@ async def site(
                     with guard(behind) if guard else contextlib.nullcontext() as edge:
                         public = edge.web if edge else front
                         opened = Site(
-                            platform, f"http://localhost:{public}", environment["AADHI_API_URL"],
-                            browser,
+                            platform, f"http://localhost:{public}", f"http://localhost:{front}",
+                            environment["AADHI_API_URL"], browser,
                         )  # fmt: skip
                         try:
                             yield opened
