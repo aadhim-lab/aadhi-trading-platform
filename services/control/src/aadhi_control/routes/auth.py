@@ -59,6 +59,9 @@ def _mfa_token(control: Control, member: identity.Member, device_name: str | Non
             "jti": new_id("event"),
             "tenant_id": member.tenant_id,
             "device_name": device_name,
+            # Only for a member who had no authenticator at the first step. A token that was
+            # made earlier must not enrol one when the operator resets the second factor.
+            "may_enrol": not member.mfa_enrolled,
         }
     )
 
@@ -74,6 +77,13 @@ async def _read_mfa_token(control: Control, token: str) -> dict[str, Any]:
         raise ApiError.unauthenticated("Sign in again.")
     if not isinstance(user_id, str) or not ID_PATTERN.match(user_id):
         raise ApiError.unauthenticated("Sign in again.")
+    return claims
+
+
+async def _read_enrolment_token(control: Control, token: str) -> dict[str, Any]:
+    claims = await _read_mfa_token(control, token)
+    if claims.get("may_enrol") is not True:
+        raise ApiError.conflict("This sign-in cannot set up an authenticator app. Sign in again.")
     return claims
 
 
@@ -228,7 +238,7 @@ def sign_in_result(
 async def start_totp_enrolment(
     body: models.TotpEnrolmentStart, control: ControlDep
 ) -> models.TotpEnrolment:
-    claims = await _read_mfa_token(control, body.mfa_token)
+    claims = await _read_enrolment_token(control, body.mfa_token)
     async with control.db.tenant(claims["tenant_id"]) as conn:
         member = await identity.load_member(conn, claims["sub"])
         if member is None:
@@ -278,7 +288,7 @@ async def _check_totp(conn: Any, control: Control, user_id: str, code: str, *, s
 async def confirm_totp_enrolment(
     body: models.TotpEnrolmentConfirm, control: ControlDep
 ) -> models.TotpEnrolmentResult:
-    claims = await _read_mfa_token(control, body.mfa_token)
+    claims = await _read_enrolment_token(control, body.mfa_token)
     key = throttle_key("mfa", claims["sub"])
     result: models.TotpEnrolmentResult | None = None
     async with control.db.tenant(claims["tenant_id"]) as conn:

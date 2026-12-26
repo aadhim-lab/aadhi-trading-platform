@@ -257,9 +257,14 @@ def test_a_provider_alone_never_enrols_the_first_authenticator(
     admin = world.new_workspace()
     code = connect(world, admin, provider)
     provider.person = who(admin)
-    assert sign_in(world, code).status_code == 200
+    earlier = sign_in(world, code)
+    assert earlier.status_code == 200
     # Their phone was lost, and the operator reset the second factor.
     assert world.run(lambda db: cli.reset_mfa(db, email=admin.email))
+    token = {"mfa_token": earlier.json()["mfa_token"]}
+    assert world.client.post("/v1/auth/mfa/totp", json=token).status_code == 409
+    confirm = world.client.post("/v1/auth/mfa/totp/confirm", json=token | {"code": "123456"})
+    assert confirm.status_code == 409, "a step taken before the reset enrols nothing after it"
     refused = sign_in(world, code)
     assert (refused.status_code, "mfa_token" in refused.json()) == (409, False)
     assert "email and password" in refused.json()["detail"]
