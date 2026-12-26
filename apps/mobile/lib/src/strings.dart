@@ -706,7 +706,7 @@ abstract final class Strings {
   static const cancel = 'Cancel';
   static const importAnother = 'Import another file';
   static const seePortfolio = 'See the portfolio';
-  static const rowsLeftOut = 'Rows left out';
+  static const rowsToCheck = 'Rows to check';
   static const signedInAs = 'Signed in as';
   static const server = 'Server';
   static const about = 'About';

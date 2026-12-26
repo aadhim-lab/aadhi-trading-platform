@@ -402,8 +402,8 @@ function Preview({
         </Card>
       ) : null}
       {issues.length > 0 && !rejected ? (
-        <Card title={`Rows left out (${issues.length}${issues.length >= 500 ? " or more" : ""})`} flush>
-          <DataList caption="Rows left out" columns={columns} rows={issues} rowKey={(issue) => `${issue.row}:${issue.kind}:${issue.message}`} />
+        <Card title={`Rows to check (${issues.length}${issues.length >= 500 ? " or more" : ""})`} flush>
+          <DataList caption="Rows to check" columns={columns} rows={issues} rowKey={(issue) => `${issue.row}:${issue.kind}:${issue.message}`} />
         </Card>
       ) : null}
     </div>

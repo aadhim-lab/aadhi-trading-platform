@@ -316,7 +316,7 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
         if (issues.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
-            child: Text('${Strings.rowsLeftOut} (${issues.length})', style: theme.textTheme.titleSmall),
+            child: Text('${Strings.rowsToCheck} (${issues.length})', style: theme.textTheme.titleSmall),
           ),
       ],
     );

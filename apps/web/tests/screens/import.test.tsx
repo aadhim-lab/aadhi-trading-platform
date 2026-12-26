@@ -20,7 +20,7 @@ describe("import screen (V3-13.15)", () => {
     expect(screen.getByText("Rows in the file").nextElementSibling).toHaveTextContent("12");
     expect(screen.getByText("New trades").nextElementSibling).toHaveTextContent("8");
     expect(screen.getByText("Already imported").nextElementSibling).toHaveTextContent("2");
-    const left = screen.getByRole("table", { name: "Rows left out" });
+    const left = screen.getByRole("table", { name: "Rows to check" });
     expect(within(left).getByText("NSE:NEWCO is not in the instrument list yet.")).toBeInTheDocument();
 
     const sent = api.requests.find((item) => item.method === "POST" && item.path === "/v1/imports")!;
@@ -134,7 +134,7 @@ describe("import screen (V3-13.15)", () => {
 
     expect(await screen.findByRole("table", { name: "First rows" })).toHaveTextContent("NSE:RELIANCE");
     expect(screen.getByText("1 row has no time of day and is dated at the start of the day.")).toBeInTheDocument();
-    expect(within(screen.getByRole("table", { name: "Rows left out" })).getAllByRole("row")).toHaveLength(2);
+    expect(within(screen.getByRole("table", { name: "Rows to check" })).getAllByRole("row")).toHaveLength(2);
     const uploads = () => api.requests.filter((item) => item.method === "POST" && item.path === "/v1/imports").map((item) => item.body as FormData);
     expect(uploads()[0]!.get("source")).toBe("GENERIC_CSV");
     const mapping = JSON.parse(uploads()[0]!.get("mapping") as string) as Record<string, unknown>;
