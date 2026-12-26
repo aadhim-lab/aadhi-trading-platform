@@ -24,6 +24,8 @@ CUES: Final = {
     "STOP_REMOVED": "The later version has no stop-loss where the earlier one had one.",
     "STOP_WIDENED": "The later version lets a position lose more before the stop closes it.",
     "TRAILING_STOP_REMOVED": "The later version has no trailing stop where the earlier one had one.",
+    "LARGEST_LOSS_RAISED": "The later version may be allowed a larger loss than the earlier one.",
+    "MARKET_CHANGED": "The later version is written for another market.",
     "INTERVAL_CHANGED": "The candle size changed, so the two versions do not trade on the same bars.",
     "MORE_TUNING": "The later version lets a walk-forward test choose between more parameter combinations, which makes a good-looking result easier to find by chance.",
     "LATER_VERSION_UNTESTED": "The later version has no successful backtest.",
@@ -128,6 +130,11 @@ def compare(
         cues.append("STOP_WIDENED")
     if was.risk.trailing_stop_pct is not None and now.risk.trailing_stop_pct is None:
         cues.append("TRAILING_STOP_REMOVED")
+    if was.goal is not None and now.goal is not None:
+        if now.goal.market is not was.goal.market:
+            cues.append("MARKET_CHANGED")
+        elif now.goal.max_loss.currency == was.goal.max_loss.currency and now.goal.max_loss.amount > was.goal.max_loss.amount:  # fmt: skip
+            cues.append("LARGEST_LOSS_RAISED")
     if was.interval != now.interval:
         cues.append("INTERVAL_CHANGED")
     if len(tuning_combinations(now)) > len(tuning_combinations(was)):

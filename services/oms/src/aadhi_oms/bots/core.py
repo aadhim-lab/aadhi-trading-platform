@@ -30,8 +30,10 @@ from typing import Any, Final
 
 from aadhi_adapter_paper.venue import VENUE
 from aadhi_contracts import models
+from aadhi_contracts.base import format_decimal
 from aadhi_research.strategy import indicators
 from aadhi_research.strategy.builtin import build_strategy
+from aadhi_research.strategy.goal import outside
 from aadhi_research.strategy.sdk import (
     Bar,
     Context,
@@ -44,6 +46,7 @@ from aadhi_research.strategy.sdk import (
 )
 from aadhi_research.strategy.spec import (
     SUPPORTED_KINDS,
+    Goal,
     SpecError,
     StrategySpec,
     parse_spec,
@@ -459,8 +462,14 @@ class Bots:
                 raise ApiError.dependency_unavailable("The market data service") from exc
             if instrument is None:
                 raise ApiError.not_found("Instrument")
+            if (
+                reason := outside(spec.goal, instrument.asset_class, instrument.symbol)
+            ) is not None:
+                raise ApiError.validation(reason)
             if instrument.quote_currency != capital.currency:
                 raise ApiError.validation(f"{instrument.symbol} is priced in {instrument.quote_currency}, not {capital.currency}.")  # fmt: skip
+        if spec.goal is not None:
+            await self._check_goal(tenant, body, spec.goal, capital)
 
         if body.guided_start_id is not None:
             await self._check_guided(principal, body, body.guided_start_id)
@@ -509,6 +518,26 @@ class Bots:
             await self._note(conn, row, "CONTROL", "The bot was created. It does nothing until it is started.")  # fmt: skip
             await self._publish(conn, row)
         return bot_model(row), True
+
+    async def _check_goal(self, tenant: str, body: models.BotCreate, goal: Goal, capital: models.Money) -> None:  # fmt: skip
+        """A bot stays inside what the author of the strategy set out to risk with it, which
+        was approved with the rules. More needs a new version, and so a new approval."""
+        most = goal.capital
+        if capital.currency != most.currency:
+            raise ApiError.validation(f"This strategy is written for money in {most.currency}, not {capital.currency}.")  # fmt: skip
+        if capital.amount > most.amount:
+            raise ApiError.validation(f"This strategy is written for at most {format_decimal(most.amount)} {most.currency}. Give the bot no more than that, or save a new version of the strategy.")  # fmt: skip
+        if self.mandates is None:
+            raise ApiError.dependency_unavailable("The risk service")
+        try:
+            mandate = await self.mandates.mandate(tenant, body.account_id, body.mandate_id)
+        except (Unavailable, Refused) as exc:
+            raise ApiError.dependency_unavailable("The risk service") from exc
+        if mandate is None:
+            raise ApiError.not_found("Mandate")
+        allowed, limit = mandate.terms.max_loss, goal.max_loss
+        if allowed.currency != limit.currency or allowed.amount > limit.amount:
+            raise ApiError.validation(f"This strategy may lose at most {format_decimal(limit.amount)} {limit.currency}, and the permission allows {format_decimal(allowed.amount)} {allowed.currency}. Give a permission with a smaller largest loss, or save a new version of the strategy.")  # fmt: skip
 
     async def _check_guided(self, principal: Principal, body: models.BotCreate, plan_id: str) -> None:  # fmt: skip
         """A bot joins only an autopilot that is on, its own maker's, with a strategy of it."""

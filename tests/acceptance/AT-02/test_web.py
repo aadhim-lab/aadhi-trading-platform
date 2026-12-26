@@ -171,6 +171,14 @@ async def test_a_paper_order_is_reviewed_confirmed_placed_once_and_marked_simula
     assert site.complaints == []
 
 
+async def state_the_goal(page: Any) -> None:
+    """What the strategy is for. What it should do is filled in from the template."""
+    await page.get_by_label("Market", exact=True).select_option(label="Crypto coins")
+    await page.get_by_label("Currency", exact=True).select_option(label="INR")
+    await page.get_by_label("Most money to use (INR)").fill("1,00,000")
+    await page.get_by_label("Largest loss to allow (INR)").fill("5000")
+
+
 @pytest.mark.scenario("AT-02.04")
 @pytest.mark.req("V3-01.04", "V3-04.04", "V3-01.03")
 async def test_a_strategy_is_made_and_backtested_and_the_result_is_the_services(
@@ -184,6 +192,7 @@ async def test_a_strategy_is_made_and_backtested_and_the_result_is_the_services(
     title = next(t["title"] for t in templates if t["kind"] == "TREND_FOLLOWING")
     await page.get_by_role("button", name=f"Use this: {title}").click()
     await page.get_by_label("Name").fill("Trend from the browser")
+    await state_the_goal(page)
     await page.get_by_role("button", name="Check the rules").click()
     await page.get_by_role("button", name="Save strategy").click()
     await expect(page.get_by_role("heading", name="Trend from the browser", level=1)).to_be_visible()  # fmt: skip
@@ -419,6 +428,7 @@ async def test_one_person_goes_the_whole_way_on_the_web(
     await page.goto("/strategies/new")
     await page.get_by_role("button", name=re.compile("^Use this:")).first.click()
     await page.get_by_label("Name").fill("My first idea")
+    await state_the_goal(page)
     await page.get_by_role("button", name="Check the rules").click()
     await page.get_by_role("button", name="Save strategy").click()
     await expect(page.get_by_role("heading", name="My first idea", level=1)).to_be_visible()

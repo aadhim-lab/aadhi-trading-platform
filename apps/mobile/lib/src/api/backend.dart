@@ -615,15 +615,15 @@ class Backend {
   Future<api.Strategy> suspendStrategy(String strategyId, {required String key}) =>
       _signedIn(() => _research.suspendStrategy(strategyId, key));
 
-  Future<List<api.StrategyTemplate>> strategyTemplates() async =>
-      (await _signedIn(_research.listStrategyTemplates)).items;
+  /// The templates, with the markets and objectives a strategy's goal may name.
+  Future<api.StrategyTemplateList> strategyTemplates() => _signedIn(_research.listStrategyTemplates);
 
   /// Reads the rules back as the server understands them. Saves nothing.
-  Future<api.StrategyPreview> previewRules(api.StrategyKind kind, Map<String, Object> spec) =>
-      _signedIn(() => _research.previewStrategy(api.StrategyPreviewRequest(kind: kind, spec: spec)));
+  Future<api.StrategyPreview> previewRules(api.StrategyKind kind, Map<String, Object> spec, {api.StrategyGoal? goal}) =>
+      _signedIn(() => _research.previewStrategy(api.StrategyPreviewRequest(kind: kind, spec: spec, goal: goal)));
 
-  Future<api.StrategyPreview> previewWords(String words) =>
-      _signedIn(() => _research.previewStrategy(_WordsPreview(words)));
+  Future<api.StrategyPreview> previewWords(String words, {api.StrategyGoal? goal}) =>
+      _signedIn(() => _research.previewStrategy(_WordsPreview(words, goal)));
 
   Future<api.Strategy> createStrategy(api.StrategyCreate strategy, {required String key}) =>
       _signedIn(() => _research.createStrategy(key, strategy));
@@ -927,10 +927,10 @@ class Backend {
 /// A description on its own. The generated request always sends a specification as well, and an
 /// empty one would be read in place of the words.
 class _WordsPreview extends api.StrategyPreviewRequest {
-  _WordsPreview(this.words);
+  _WordsPreview(this.words, api.StrategyGoal? goal) : super(goal: goal);
 
   final String words;
 
   @override
-  Map<String, dynamic> toJson() => {'natural_language': words};
+  Map<String, dynamic> toJson() => {'natural_language': words, if (goal != null) 'goal': goal};
 }

@@ -104,6 +104,10 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
 - **Builder** (`strategy/templates.py`, `drafter.py`, `describe.py`): templates with their
   editable parameters and their risks, plain language to a draft by fixed patterns, and every
   specification read back in plain language. `POST /v1/strategies/preview` saves nothing.
+- **Goal** (`strategy/goal.py`, [ADR 0057](../../docs/adr/0057-a-strategy-carries-what-it-is-for.md)):
+  the market, the objective, the money and the largest loss are part of the specification, stated
+  in a form or read from the words. Where the two differ neither wins. A backtest or a bot that
+  goes past them is refused.
 - **Registry** (`strategy/service.py`): drafts, immutable hashed versions, suspension.
 - **Engine** (`backtest/engine.py`): decisions at the close fill on the next bar; spread,
   slippage, volume limits, tick and lot sizes, minimum orders; everything sold at the end.

@@ -29,12 +29,14 @@ from pydantic import (
 )
 
 __all__ = [
+    "MARKETS",
     "MAX_TUNING_COMBINATIONS",
     "RULE_KINDS",
     "SUPPORTED_KINDS",
     "Comparison",
     "Condition",
     "DcaParams",
+    "Goal",
     "GridParams",
     "IndicatorSpec",
     "Issue",
@@ -112,6 +114,37 @@ class Risk(_Strict):
             raise ValueError("trailing_stop_pct must be below 100")
         if self.take_profit_pct is not None and self.take_profit_pct > 1000:
             raise ValueError("take_profit_pct must be at most 1000")
+        return self
+
+
+MARKETS: Final[dict[models.StrategyMarket, frozenset[models.AssetClass]]] = {
+    models.StrategyMarket.SHARES: frozenset({models.AssetClass.EQUITY, models.AssetClass.ETF}),
+    models.StrategyMarket.CRYPTO: frozenset({models.AssetClass.CRYPTO_SPOT}),
+}
+"""What a strategy written for a market may trade."""
+
+
+class Amount(_Strict):
+    amount: Positive
+    currency: str = Field(pattern=r"^[A-Z0-9]{3,10}$")
+
+
+class Goal(_Strict):
+    """What the author set out to do, before the rules: the market, the objective, the money
+    and the largest loss. It is part of the specification, so it is hashed, versioned and
+    approved with the rules, and a test or a bot that goes past it is refused."""
+
+    market: models.StrategyMarket
+    objective: models.StrategyObjective
+    capital: Amount
+    max_loss: Amount
+
+    @model_validator(mode="after")
+    def _bounds(self) -> Goal:
+        if self.max_loss.currency != self.capital.currency:
+            raise ValueError("the money and the largest loss must be in one currency")
+        if self.max_loss.amount > self.capital.amount:
+            raise ValueError("the largest loss cannot be more than the money set aside")
         return self
 
 
@@ -277,6 +310,7 @@ class StrategySpec(_Strict):
     """Candle size the rules are written for."""
     params: RulesParams | GridParams | DcaParams | RebalanceParams
     risk: Risk = Risk()
+    goal: Goal | None = None
     tunable: dict[str, list[Scalar]] = Field(default_factory=dict, max_length=4)
     """Values a walk-forward test may choose between, by path, for example
     ``{"params.indicators.fast.period": [10, 20]}``. Chosen on training data only."""
@@ -315,8 +349,12 @@ class StrategySpec(_Strict):
         return self
 
     def to_wire(self) -> dict[str, Any]:
-        """The specification with every default filled in, as stored and hashed."""
-        return self.model_dump(mode="json", by_alias=True)
+        """The specification with every default filled in, as stored and hashed. One without a
+        goal is written as it was before goals existed, so its hash is still the same."""
+        wire = self.model_dump(mode="json", by_alias=True)
+        if self.goal is None:
+            del wire["goal"]
+        return wire
 
 
 class Issue(BaseModel):
@@ -373,6 +411,24 @@ def tuning_combinations(spec: StrategySpec) -> list[dict[str, Scalar]]:
     ]
 
 
+def _beyond_the_goal(spec: StrategySpec) -> list[Issue]:
+    """Rules that by themselves need more money than the goal sets aside."""
+    if spec.goal is None:
+        return []
+    capital, params = spec.goal.capital, spec.params
+    if isinstance(params, GridParams):
+        # The highest level only sells, so at most every other level holds a lot at once.
+        needed, what = params.order_amount * (params.levels - 1), "Buying at every level"
+    elif isinstance(params, DcaParams):
+        needed, what = params.amount, "One buy"
+    else:
+        return []
+    if needed <= capital.amount:
+        return []
+    message = f"{what} takes {format_decimal(needed)} {capital.currency}, more than the {format_decimal(capital.amount)} set aside."  # fmt: skip
+    return [Issue(path="goal.capital", message=message, code="more_than_capital")]
+
+
 def parse_spec(raw: Any, *, kind: Kind | None = None) -> StrategySpec:
     """Parse and check a specification. Raises ``SpecError`` listing every problem."""
     if not isinstance(raw, Mapping):
@@ -400,9 +456,12 @@ def parse_spec(raw: Any, *, kind: Kind | None = None) -> StrategySpec:
         spec = StrategySpec.model_validate(data)
     except ValidationError as error:
         raise SpecError(_issues(error)) from None
+    if issues := _beyond_the_goal(spec):
+        raise SpecError(issues)
+    # A backtest or a bot may use any of these, so each has to stay inside the goal.
     for combination in tuning_combinations(spec):
         try:
-            with_parameters(spec, combination)
+            tuned = with_parameters(spec, combination)
         except KeyError as error:
             raise SpecError(
                 [Issue(path="tunable", message=f"{error.args[0]} is not in the specification",
@@ -413,6 +472,8 @@ def parse_spec(raw: Any, *, kind: Kind | None = None) -> StrategySpec:
             for issue in issues:
                 issue.path = f"tunable {combination}: {issue.path}"
             raise SpecError(issues) from None
+        if issues := _beyond_the_goal(tuned):
+            raise SpecError(issues)
     return spec
 
 

@@ -125,6 +125,22 @@ describe("creating a bot (V3-01.05, V3-13.07)", () => {
     expect(api.state.mandates[0]!.status).toBe("REVOKED");
   });
 
+  it("offers the money and the loss the strategy is written for, and no more (V3-08.01)", async () => {
+    const user = userEvent.setup();
+    const api = withStrategy();
+    const inr = (amount: string) => ({ amount, currency: "INR" });
+    api.state.strategies[0]!.versions[0]!.spec = { ...version.spec, goal: { market: "SHARES", objective: "FOLLOW_RISES", capital: inr("40000"), max_loss: inr("2000") } };
+    renderScreen(<NewBotScreen strategyId="stg_1" />, api);
+    const capital = await screen.findByLabelText(/^Money it may use/);
+    const loss = screen.getByLabelText(/^Largest loss/);
+    expect(capital).toHaveValue("40000");
+    expect(loss).toHaveValue("2000");
+    await user.type(capital, "0");
+    expect(screen.getByText("This strategy is written for at most 40000 INR.")).toBeInTheDocument();
+    await user.type(loss, "0");
+    expect(screen.getByText("This strategy may lose at most 2000 INR.")).toBeInTheDocument();
+  });
+
   it("refuses a largest loss above the money it may use", async () => {
     const user = userEvent.setup();
     renderScreen(<NewBotScreen strategyId="" />, withStrategy());

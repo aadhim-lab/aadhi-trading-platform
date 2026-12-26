@@ -12,15 +12,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Final
 
 from aadhi_contracts import models
 
 from aadhi_research.strategy.spec import RULE_KINDS
+from aadhi_research.strategy.sums import CRYPTO_WORDS, FILLER, SHARE_WORDS, Sums, read_sums
 
 __all__ = ["DRAFTER", "Draft", "DraftRefused", "draft"]
 
-DRAFTER: Final = "rules-drafter@1"
+DRAFTER: Final = "rules-drafter@2"
 K = models.StrategyKind
 
 # Version 3.0 section 2: binary options and manipulative strategies are excluded.
@@ -63,11 +65,27 @@ _TRAIL = re.compile(r"trailing[- ]stop(?:[- ]loss)?" + _PCT)
 _STOP = re.compile(r"(?<!trailing )(?<!trailing-)stop[- ]?loss" + _PCT)
 _TAKE = re.compile(r"(?:take[- ]?profit|profit target|target)" + _PCT)
 _ALLOC = re.compile(r"(?:use|allocate|with)\s+" + _NUM + r"\s*(?:%|percent)\s+of")
+_MARKETS: Final = {
+    models.StrategyMarket.SHARES: re.compile(SHARE_WORDS),
+    models.StrategyMarket.CRYPTO: re.compile(CRYPTO_WORDS),
+}
+_FILLER = re.compile(FILLER)
+_OBJECTIVES: Final = {
+    K.DCA: models.StrategyObjective.BUY_REGULARLY,
+    K.TREND_FOLLOWING: models.StrategyObjective.FOLLOW_RISES,
+    K.MOMENTUM: models.StrategyObjective.FOLLOW_RISES,
+    K.BREAKOUT: models.StrategyObjective.FOLLOW_RISES,
+    K.MEAN_REVERSION: models.StrategyObjective.BUY_DIPS,
+    K.GRID: models.StrategyObjective.TRADE_A_RANGE,
+}
 _INTERVAL = re.compile(
     r"\b(1[- ]?min(?:ute)?|5[- ]?min(?:ute)?|15[- ]?min(?:ute)?|hourly|1[- ]?hour|1h|daily|1[- ]?day|1d)\b"
 )
 _INTERVALS: Final = {"1m": "1m", "5m": "5m", "15": "15m", "ho": "1h", "1h": "1h", "1-": "1h", "1 ": "1h", "da": "1d", "1d": "1d"}  # fmt: skip
-_SPLIT = re.compile(r"[.;\n]|,|\bthen\b|\band\b(?=\s+(?:sell|exit|close|buy|enter|go long))")
+# A full stop inside a number does not end a sentence.
+_SPLIT = re.compile(
+    r"\.(?!\d)|[;\n]|,|\bthen\b|\band\b(?=\s+(?:sell|exit|close|buy|enter|go long))"
+)
 _EXIT_WORDS = re.compile(r"\b(sell|exit|close|get out)\b")
 _ENTRY_WORDS = re.compile(r"\b(buy|enter|go long|purchase|invest)\b")
 
@@ -80,6 +98,9 @@ class DraftRefused(Exception):
 class Draft:
     kind: models.StrategyKind | None = None
     spec: dict[str, Any] | None = None
+    goal: dict[str, Any] = field(default_factory=dict)
+    """What the text says about the market, the money and the largest loss."""
+    sums: Sums = field(default_factory=Sums)
     understood: list[str] = field(default_factory=list)
     not_understood: list[str] = field(default_factory=list)
 
@@ -102,7 +123,9 @@ def _up(word: str) -> bool:
 
 def draft(text: str, kind: models.StrategyKind | None = None) -> Draft:
     """Read ``text`` into a draft. Raises ``DraftRefused`` for excluded strategies."""
-    lowered = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", " ".join(text.lower().split()))
+    # Digit groups: 100,000 and, as written in India, 1,00,000.
+    lowered = re.sub(r"(?<=\d),(?=(?:\d{2},)*\d{3}(?!\d))", "", " ".join(text.lower().split()))
+    lowered = re.sub(r"\brs\.\s*(?=\d)", "rs ", lowered)
     for pattern, message in _EXCLUDED.items():
         if re.search(pattern, lowered):
             raise DraftRefused(message)
@@ -122,16 +145,25 @@ def draft(text: str, kind: models.StrategyKind | None = None) -> Draft:
         indicators[name] = {"type": kind_, "period": period, "source": source}
         return {"indicator": name}
 
+    markets = [market for market, words in _MARKETS.items() if words.search(lowered)]
+    market = markets[0] if len(markets) == 1 else None
+    if market is not None:
+        result.goal["market"] = market.value
+
+    clauses = [c for part in _SPLIT.split(lowered) if (c := part.strip())]
+    result.sums = read_sums(clauses)
+    result.goal |= result.sums.goal
+
     side = "entry"
     last_cross: tuple[dict[str, Any], dict[str, Any]] | None = None
-    for clause in (c.strip() for c in _SPLIT.split(lowered)):
-        if not clause:
-            continue
+    for clause in clauses:
         if _EXIT_WORDS.search(clause) and not _ENTRY_WORDS.search(clause):
             side = "exit"
         elif _ENTRY_WORDS.search(clause):
             side = "entry"
-        used = False
+        # A clause that says nothing but the market has been read in full.
+        used = market is not None and not _FILLER.sub("", _MARKETS[market].sub("", clause)).strip()
+        used = used or clause in result.sums.read
         if match := _INTERVAL.search(clause):
             extra["interval"] = _INTERVALS[match.group(1)[:2]]
             used = True
@@ -185,7 +217,8 @@ def draft(text: str, kind: models.StrategyKind | None = None) -> Draft:
             rules[side].append(_cmp({"price": "close"}, "GT" if _up(match.group(1)) else "LT", average))  # fmt: skip
             families.append(K.TREND_FOLLOWING)
             used = True
-        if match := _RSI.search(clause):
+        # The index runs from 0 to 100. "Below 30,50,100" is a list, not one large number.
+        if (match := _RSI.search(clause)) and Decimal(match.group(3)) <= 100:
             rsi = indicator("RSI", int(match.group(1) or 14))
             up = _up(match.group(2))
             rules[side].append(_cmp(rsi, "GT" if up else "LT", {"value": match.group(3)}))
@@ -199,7 +232,8 @@ def draft(text: str, kind: models.StrategyKind | None = None) -> Draft:
             used = True
         if used:
             result.understood.append(clause)
-        elif len(clause.split()) >= 2:
+        # A sum that could not be read is said even when the rest of its clause was used.
+        if clause in result.sums.unread or (not used and len(clause.split()) >= 2):
             result.not_understood.append(clause)
 
     spec: dict[str, Any] = {"risk": risk}
@@ -228,6 +262,8 @@ def draft(text: str, kind: models.StrategyKind | None = None) -> Draft:
         spec["params"] = params
     else:
         return result  # nothing that says when to buy
+    if result.kind in _OBJECTIVES:
+        result.goal["objective"] = _OBJECTIVES[result.kind].value
     spec["kind"] = result.kind.value
     result.spec = spec
     return result

@@ -136,6 +136,13 @@ function api(change: (state: FakeApi["state"]) => void = () => undefined): FakeA
 }
 const posts = (fake: FakeApi, path: string) => fake.requests.filter((item) => item.method === "POST" && item.path === path);
 
+async function sayWhatItIsFor(user: ReturnType<typeof userEvent.setup>) {
+  await user.selectOptions(screen.getByLabelText("Market"), "SHARES");
+  await user.type(screen.getByLabelText("Most money to use (INR)"), "1,00,000");
+  await user.type(screen.getByLabelText("Largest loss to allow (INR)"), "5000");
+}
+const GOAL = { market: "SHARES", objective: "FOLLOW_RISES", capital: { amount: "100000", currency: "INR" }, max_loss: { amount: "5000", currency: "INR" } } as const;
+
 describe("changing the rules of a strategy (V3-08.01)", () => {
   const rsi = (extra: object) => ({ kind: "MEAN_REVERSION", interval: "1d", params: { indicators: { rsi: { type: "RSI", period: 14 }, ...extra } } });
   const period = (name: string, label: string) => ({ path: `params.indicators.${name}.period`, label, value_type: "INTEGER" as const, minimum: "2", maximum: "500" });
@@ -175,6 +182,7 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
     const { api: fake } = renderScreen(<NewStrategyScreen />, api());
     await user.click(await screen.findByRole("button", { name: "Use this: Trend following" }));
     await user.type(screen.getByLabelText("Name"), "My trend");
+    await sayWhatItIsFor(user);
     const fast = screen.getByLabelText("Fast average, bars");
     await user.clear(fast);
     await user.type(fast, "1");
@@ -187,7 +195,8 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
     expect(await screen.findByText("This is how the rules read")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save strategy" }));
     await waitFor(() => expect(fake.requests.some((item) => item.method === "POST" && item.path.endsWith("/versions"))).toBe(true));
-    const sent = posts(fake, "/v1/strategies")[0]!.body as { name: string; spec: typeof spec };
+    const sent = posts(fake, "/v1/strategies")[0]!.body as { name: string; spec: typeof spec & { goal: unknown } };
+    expect(sent.spec.goal).toEqual(GOAL);
     expect(sent.name).toBe("My trend");
     // A count is a JSON integer, a percentage stays decimal text, an emptied optional value is left out.
     expect(sent.spec.params).toEqual({ indicators: { fast: { type: "EMA", period: 15 } }, allocation_pct: "100" });
@@ -198,6 +207,7 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
     const user = userEvent.setup();
     renderScreen(<NewStrategyScreen />, api());
     await user.click(await screen.findByRole("button", { name: "Use this: Trend following" }));
+    await sayWhatItIsFor(user);
     await user.click(screen.getByRole("button", { name: "Check the rules" }));
     await screen.findByRole("button", { name: "Save strategy" });
     await user.type(screen.getByLabelText("Fast average, bars"), "1");
@@ -226,10 +236,103 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
     expect(posts(fake, "/v1/strategies")).toHaveLength(0);
   });
 
+  it("does not check a template before it is said what the strategy is for", async () => {
+    const user = userEvent.setup();
+    renderScreen(<NewStrategyScreen />, api());
+    await user.click(await screen.findByRole("button", { name: "Use this: Trend following" }));
+    // The objective starts at the one this kind of rules serves; the rest is the person's to say.
+    expect(screen.getByLabelText("What it should do")).toHaveValue("FOLLOW_RISES");
+    expect(screen.getByRole("button", { name: "Check the rules" })).toBeDisabled();
+    await sayWhatItIsFor(user);
+    expect(screen.getByRole("button", { name: "Check the rules" })).toBeEnabled();
+    await user.type(screen.getByLabelText("Largest loss to allow (INR)"), "00");
+    expect(screen.getByText("Not more than the money it may use.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check the rules" })).toBeDisabled();
+  });
+
+  it("does not save before the service has seen money typed ahead of the market", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(
+      <NewStrategyScreen />,
+      api((state) => {
+        state.preview = { goal: { market: "SHARES", objective: "FOLLOW_RISES" } };
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Describe the rules" }));
+    await user.type(screen.getByLabelText("Name"), "Shares");
+    await user.type(screen.getByLabelText("The rules"), "buy indian shares");
+    await user.type(screen.getByLabelText("Most money to use"), "9000");
+    await user.type(screen.getByLabelText("Largest loss to allow"), "500");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    // The money had no currency yet, so it was not sent and would be lost by saving now.
+    expect(await screen.findByText(/Fill in what it is for/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save strategy" })).not.toBeInTheDocument();
+    fake.state.preview = { goal: { market: "SHARES", objective: "FOLLOW_RISES", capital: { amount: "9000", currency: "INR" }, max_loss: { amount: "500", currency: "INR" } } };
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    expect(await screen.findByRole("button", { name: "Save strategy" })).toBeEnabled();
+    const sent = posts(fake, "/v1/strategies/preview")[1]!.body as { goal: unknown };
+    expect(sent.goal).toEqual({ capital: { amount: "9000", currency: "INR" }, max_loss: { amount: "500", currency: "INR" } });
+  });
+
+  it("sends the money anew when another currency is chosen for it", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(
+      <NewStrategyScreen />,
+      api((state) => {
+        state.preview = { goal: { market: "CRYPTO", objective: "FOLLOW_RISES", capital: { amount: "500", currency: "INR" }, max_loss: { amount: "50", currency: "INR" } } };
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Describe the rules" }));
+    await user.type(screen.getByLabelText("The rules"), "crypto, budget 500, lose at most 50");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    await user.selectOptions(await screen.findByLabelText("Currency"), "USDT");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    const sent = posts(fake, "/v1/strategies/preview")[1]!.body as { goal: unknown };
+    expect(sent.goal).toEqual({ capital: { amount: "500", currency: "USDT" }, max_loss: { amount: "50", currency: "USDT" } });
+  });
+
+  it("reads the goal from the text, asks for what is missing and shows what to look at", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(
+      <NewStrategyScreen />,
+      api((state) => {
+        state.preview = { goal: { market: "CRYPTO", objective: "FOLLOW_RISES", capital: { amount: "500", currency: "USDT" } }, cautions: ["Nothing in these rules sells a holding."] };
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Describe the rules" }));
+    await user.type(screen.getByLabelText("Name"), "Coins");
+    await user.type(screen.getByLabelText("The rules"), "buy bitcoin when it rises with a budget of 500 usdt");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    expect(await screen.findByText("Nothing in these rules sells a holding.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Market")).toHaveValue("CRYPTO");
+    expect(screen.getByLabelText("Most money to use (USDT)")).toHaveValue("500");
+    expect(screen.queryByRole("button", { name: "Save strategy" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Fill in what it is for/)).toBeInTheDocument();
+    fake.state.preview = { goal: { market: "CRYPTO", objective: "FOLLOW_RISES", capital: { amount: "500", currency: "USDT" }, max_loss: { amount: "50", currency: "USDT" } } };
+    await user.type(screen.getByLabelText("Largest loss to allow (USDT)"), "50");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    expect(await screen.findByRole("button", { name: "Save strategy" })).toBeEnabled();
+    // Only what was typed is sent: the text still speaks for the rest.
+    const sent = posts(fake, "/v1/strategies/preview")[1]!.body as { goal: unknown };
+    expect(sent.goal).toEqual({ max_loss: { amount: "50", currency: "USDT" } });
+  });
+
+  it("starts a test with the money and the market the strategy is written for", async () => {
+    renderScreen(
+      <StrategyScreen strategyId="stg_1" />,
+      api((state) => {
+        state.strategies[0]!.versions[0]!.spec = { ...spec, goal: { ...GOAL, market: "CRYPTO", capital: { amount: "7000", currency: "INR" } } };
+      }),
+    );
+    expect(await screen.findByLabelText(/Starting money/)).toHaveValue("7000");
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Matching instruments" })).queryByText("RELIANCE")).not.toBeInTheDocument());
+  });
+
   it("never sends a template's placeholder instruments", async () => {
     const user = userEvent.setup();
     const { api: fake } = renderScreen(<NewStrategyScreen />, api());
     await user.click(await screen.findByRole("button", { name: "Use this: Portfolio rebalancing" }));
+    await sayWhatItIsFor(user);
     expect(screen.getByRole("button", { name: "Check the rules" })).toBeDisabled();
     const list = screen.getByRole("list", { name: "Matching instruments" });
     await user.click((await within(list).findAllByRole("button"))[0]!);

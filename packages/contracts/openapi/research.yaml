@@ -447,6 +447,39 @@ components:
       type: string
       description: Strategy catalogue (Version 3.0 section 2). The beta implements GRID, DCA, MOMENTUM, TREND_FOLLOWING and REBALANCING.
       enum: [GRID, DCA, MOMENTUM, TREND_FOLLOWING, REBALANCING, MEAN_REVERSION, BREAKOUT, INTRADAY, SWING, POSITIONAL, ARBITRAGE, STATISTICAL_ARBITRAGE, MARKET_MAKING, OPTIONS, NEWS_EVENT, FUNDING_RATE, MULTI_STRATEGY, AI_AUTONOMOUS, CUSTOM_RULES]
+    StrategyMarket:
+      type: string
+      description: 'The market a strategy is written for. SHARES: shares and exchange traded funds. CRYPTO: coins bought outright.'
+      enum: [SHARES, CRYPTO]
+    StrategyObjective:
+      type: string
+      description: 'What the author wants the rules to do. It says nothing about what they will earn.'
+      enum: [BUY_REGULARLY, FOLLOW_RISES, BUY_DIPS, TRADE_A_RANGE, KEEP_A_MIX, OWN_RULES]
+    StrategyGoal:
+      type: object
+      description: 'What the author set out to do, before the rules. A complete goal is kept in the specification under `goal`, so it is hashed, versioned and approved with the rules; a backtest or a bot outside it is refused. Every value is optional here, because a description may name only some of them.'
+      additionalProperties: false
+      properties:
+        market: { allOf: [{ $ref: '#/components/schemas/StrategyMarket' }], nullable: true }
+        objective: { allOf: [{ $ref: '#/components/schemas/StrategyObjective' }], nullable: true }
+        capital: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: The money a bot of this strategy may use. }
+        max_loss: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'The largest loss a bot of this strategy may be allowed.' }
+    StrategyObjectiveOption:
+      type: object
+      required: [objective, title, description, kinds]
+      properties:
+        objective: { $ref: '#/components/schemas/StrategyObjective' }
+        title: { type: string }
+        description: { type: string }
+        kinds: { type: array, items: { $ref: '#/components/schemas/StrategyKind' }, description: The kinds of strategy that work towards it. }
+    StrategyMarketOption:
+      type: object
+      required: [market, title, asset_classes, currencies]
+      properties:
+        market: { $ref: '#/components/schemas/StrategyMarket' }
+        title: { type: string }
+        asset_classes: { type: array, items: { $ref: '#/components/schemas/AssetClass' } }
+        currencies: { type: array, items: { type: string }, description: 'Currencies its prices are in here, the usual one first.' }
     StrategyStatus:
       type: string
       enum: [DRAFT, VALIDATED, PAPER, SHADOW, APPROVED, SUSPENDED, RETIRED]
@@ -800,6 +833,8 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/StrategyTemplate' } }
+        markets: { type: array, items: { $ref: '#/components/schemas/StrategyMarketOption' }, description: What a goal may name as its market. }
+        objectives: { type: array, items: { $ref: '#/components/schemas/StrategyObjectiveOption' }, description: What a goal may name as its objective. }
     StrategyPreviewRequest:
       type: object
       additionalProperties: false
@@ -807,6 +842,7 @@ components:
         kind: { allOf: [{ $ref: '#/components/schemas/StrategyKind' }], nullable: true }
         natural_language: { type: string, maxLength: 4000 }
         spec: { type: object, additionalProperties: true }
+        goal: { allOf: [{ $ref: '#/components/schemas/StrategyGoal' }], nullable: true, description: 'What the author chose in a form. It is put together with what the description says; where the two differ, the check fails and says so.' }
     StrategyIssue:
       type: object
       required: [path, message, code]
@@ -826,7 +862,9 @@ components:
         issues: { type: array, items: { $ref: '#/components/schemas/StrategyIssue' } }
         understood: { type: array, items: { type: string }, description: Parts of the plain-language text that became rules. }
         not_understood: { type: array, items: { type: string }, description: Parts that were ignored. Never silently dropped. }
-        drafted_by: { type: string, description: 'What turned the text into a specification, for example `rules-drafter@1`.' }
+        goal: { allOf: [{ $ref: '#/components/schemas/StrategyGoal' }], nullable: true, description: 'The goal as far as it is known, from the form, the description and the specification. It is part of the specification once all four values are there.' }
+        cautions: { type: array, items: { type: string }, description: 'What the author should look at before saving, worked out by fixed rules from the rules and the goal. They do not stop a strategy from being saved. Not advice and not a forecast.' }
+        drafted_by: { type: string, description: 'What turned the text into a specification, for example `rules-drafter@2`.' }
     Backtest:
       type: object
       x-carries-results: true

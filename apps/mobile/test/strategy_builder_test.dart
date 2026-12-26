@@ -77,6 +77,33 @@ final templates = {
   ],
 };
 
+/// What the service offers for a goal, next to the templates.
+final withGoals = {
+  ...templates,
+  'markets': [
+    {
+      'market': 'SHARES',
+      'title': 'Indian shares',
+      'asset_classes': ['EQUITY', 'ETF'],
+      'currencies': ['INR'],
+    },
+    {
+      'market': 'CRYPTO',
+      'title': 'Crypto coins',
+      'asset_classes': ['CRYPTO_SPOT'],
+      'currencies': ['INR', 'USDT'],
+    },
+  ],
+  'objectives': [
+    {
+      'objective': 'FOLLOW_RISES',
+      'title': 'Follow a rise',
+      'description': 'Buy once a price is already rising.',
+      'kinds': ['TREND_FOLLOWING'],
+    },
+  ],
+};
+
 Map<String, dynamic> strategyJson({Map<String, Object>? spec, bool saved = true, String? heldFrom}) => {
   'strategy_id': strategyId,
   'tenant_id': 'ten_01jg2m4t6y8a0c2e4g6j8m0p2r',
@@ -310,6 +337,91 @@ void main() {
     expect(sent(server, '/preview', of: 1), {'natural_language': 'Buy on a cross on a full moon'});
     expect(find.textContaining('on a full moon'), findsNWidgets(2));
     expect(find.textContaining(Strings.notUnderstood), findsOneWidget);
+    expect(find.text(Strings.saveStrategy), findsOneWidget);
+  });
+
+  testWidgets('a new strategy says what it is for before its rules are checked (V3-08.01)', (tester) async {
+    final server = await start(tester, prepare: (s) => s.answers['/v1/strategy-templates'] = (_) => withGoals);
+    await useTemplate(tester, 0);
+    // The objective starts at the one these rules serve; the market and the money are asked.
+    expect(find.text('Follow a rise'), findsOneWidget);
+    await press(tester, Strings.checkRules);
+    expect(server.calls('/preview'), isEmpty);
+    await press(tester, Strings.goalMarket);
+    await press(tester, 'Indian shares');
+    await type(tester, '${Strings.goalCapital} (INR)', '1,00,000');
+    await type(tester, '${Strings.goalLoss} (INR)', '100001');
+    expect(find.text(Strings.lossAboveMoney), findsOneWidget);
+    await press(tester, Strings.checkRules);
+    expect(server.calls('/preview'), isEmpty);
+    await type(tester, '${Strings.goalLoss} (INR)', '5000');
+    await press(tester, Strings.checkRules);
+    expect(sent(server, '/preview', of: 1)['goal'], {
+      'market': 'SHARES',
+      'objective': 'FOLLOW_RISES',
+      'capital': {'amount': '100000', 'currency': 'INR'},
+      'max_loss': {'amount': '5000', 'currency': 'INR'},
+    });
+  });
+
+  testWidgets('the goal is read from the words, and what is missing is asked for (V3-08.01)', (tester) async {
+    await start(
+      tester,
+      prepare: (s) => s.answers.addAll({
+        '/v1/strategy-templates': (_) => withGoals,
+        '/v1/strategies/preview': (_) => {
+          ...previewJson(),
+          'cautions': ['Nothing in these rules sells a holding.'],
+          'goal': {
+            'market': 'CRYPTO',
+            'objective': 'FOLLOW_RISES',
+            'capital': {'amount': '500', 'currency': 'USDT'},
+          },
+        },
+      }),
+    );
+    await press(tester, Strings.newStrategy);
+    await press(tester, Strings.describeRules);
+    await type(tester, Strings.theRules, 'Buy bitcoin with a budget of 500 usdt');
+    await press(tester, Strings.checkRules);
+    expect(find.text('Crypto coins'), findsOneWidget);
+    expect(tester.widget<TextField>(field('${Strings.goalCapital} (USDT)')).controller!.text, '500');
+    expect(find.textContaining('Nothing in these rules sells a holding.'), findsOneWidget);
+    expect(find.text(Strings.goalMissing), findsOneWidget);
+    expect(find.text(Strings.saveStrategy), findsNothing);
+    // Other words are read anew: what the old ones said does not stay behind.
+    await type(tester, Strings.theRules, 'Buy reliance');
+    expect(find.text('Crypto coins'), findsNothing);
+    expect(tester.widget<TextField>(field(Strings.goalCapital)).controller!.text, isEmpty);
+  });
+
+  testWidgets('money typed before the market is known is sent before saving (V3-08.01)', (tester) async {
+    Map<String, dynamic> answer({bool whole = false}) => {
+      ...previewJson(),
+      'goal': {
+        'market': 'SHARES',
+        'objective': 'FOLLOW_RISES',
+        if (whole) 'capital': {'amount': '9000', 'currency': 'INR'},
+        if (whole) 'max_loss': {'amount': '500', 'currency': 'INR'},
+      },
+    };
+    final server = await start(
+      tester,
+      prepare: (s) =>
+          s.answers.addAll({'/v1/strategy-templates': (_) => withGoals, '/v1/strategies/preview': (_) => answer()}),
+    );
+    await press(tester, Strings.newStrategy);
+    await press(tester, Strings.describeRules);
+    await type(tester, Strings.theRules, 'Buy indian shares');
+    await type(tester, Strings.goalCapital, '9000');
+    await type(tester, Strings.goalLoss, '500');
+    await press(tester, Strings.checkRules);
+    // The money had no currency yet, so the server has not seen it.
+    expect(find.text(Strings.goalMissing), findsOneWidget);
+    expect(find.text(Strings.saveStrategy), findsNothing);
+    server.answers['/v1/strategies/preview'] = (_) => answer(whole: true);
+    await press(tester, Strings.checkRules);
+    expect((sent(server, '/preview', of: 2)['goal'] as Map)['capital'], {'amount': '9000', 'currency': 'INR'});
     expect(find.text(Strings.saveStrategy), findsOneWidget);
   });
 

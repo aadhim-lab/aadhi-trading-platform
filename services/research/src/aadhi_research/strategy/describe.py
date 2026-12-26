@@ -10,6 +10,7 @@ from decimal import Decimal
 
 from aadhi_contracts.base import format_decimal
 
+from aadhi_research.strategy.goal import describe_goal
 from aadhi_research.strategy.spec import (
     All,
     AnyOf,
@@ -128,5 +129,7 @@ def summarise(spec: StrategySpec) -> str:
         parts.append(
             f"A walk-forward test may choose between values for: {', '.join(sorted(spec.tunable))}."
         )
+    if spec.goal is not None:
+        parts.append(describe_goal(spec.goal))
     parts.append("Long only. Orders are simulated.")
     return " ".join(parts)

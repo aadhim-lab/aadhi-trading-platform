@@ -12,6 +12,7 @@ from typing import Any, Final
 
 from aadhi_contracts import models
 
+from aadhi_research.strategy.goal import MARKET_OPTIONS, OBJECTIVES
 from aadhi_research.strategy.spec import parse_spec
 
 __all__ = ["TEMPLATES", "default_spec", "list_templates"]
@@ -215,7 +216,9 @@ _BY_KIND: Final = {template.kind: template for template in reversed(TEMPLATES)}
 
 
 def list_templates() -> models.StrategyTemplateList:
-    return models.StrategyTemplateList(items=list(TEMPLATES))
+    return models.StrategyTemplateList(
+        items=list(TEMPLATES), markets=list(MARKET_OPTIONS), objectives=list(OBJECTIVES)
+    )
 
 
 def default_spec(kind: models.StrategyKind) -> dict[str, Any] | None:

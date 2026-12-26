@@ -277,11 +277,11 @@ export function OrderTicket({
   );
 }
 
-export function InstrumentPicker({ onPick }: { onPick: (instrumentId: string) => void }) {
+export function InstrumentPicker({ onPick, assetClasses }: { onPick: (instrumentId: string) => void; assetClasses?: ReadonlyArray<Schemas["AssetClass"]> | undefined }) {
   const [text, setText] = useState("");
   const q = useDeferredValue(text.trim());
   const found = useInstruments({ q, assetClass: "", venue: q ? "" : PRICED_VENUE });
-  const active = (found.data?.pages[0]?.items ?? []).filter((row) => row.status === "ACTIVE");
+  const active = (found.data?.pages[0]?.items ?? []).filter((row) => row.status === "ACTIVE" && (!assetClasses || assetClasses.includes(row.asset_class)));
   // Those that have prices come first: the others cannot be traded or tested yet.
   const rows = [...active.filter((row) => row.venue === PRICED_VENUE), ...active.filter((row) => row.venue !== PRICED_VENUE)].slice(0, 6);
   return (
