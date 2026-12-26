@@ -28,7 +28,7 @@ money and needs an account. It also stays possible later.
 - **What it reads is small.** The rules need about 15 ms of a processor for each kB, so a request
   of 10 MB without an account could have kept the server busy for more than a minute. It reads
   bodies up to 32 kB (8 kB for signing in), 500 values and an address of 4 kB, and refuses more.
-  One address may send 240 changing requests a minute, and the proxy gets two processors at most.
+  One address may send 100 changing requests a minute, about a third of what the proxy can read, and the proxy gets two processors at most.
 - **Four documents written by programs are not read**, because they may be large: a trade file, a
   broker's statement, an exported record sent for checking and a list of instruments. Their services read every field
   strictly.

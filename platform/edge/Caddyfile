@@ -106,7 +106,7 @@ import waf.caddy
 				method POST PUT PATCH DELETE
 			}
 			key {remote_host}
-			events {$AADHI_RATE_CHANGES_PER_MINUTE:240}
+			events {$AADHI_RATE_CHANGES_PER_MINUTE:100}
 			window 1m
 		}
 	}

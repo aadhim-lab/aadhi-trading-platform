@@ -227,7 +227,7 @@ def test_the_hash_of_a_decision_survives_writing_it_down(tmp_path: Path) -> None
         done = subprocess.run(["git", *who, *args], cwd=tmp_path, capture_output=True, text=True, check=True)  # fmt: skip
         return done.stdout.strip()
 
-    def basis(dirty: bool = False, **states: str) -> str:
+    def basis(dirty: bool = False, known: tracker.Tracker = PROVEN.known, register: release.Register = READY, **states: str) -> str:  # fmt: skip
         git("add", "-A")
         git("commit", "-qm", "x", "--allow-empty")
         items = {
@@ -235,7 +235,9 @@ def test_the_hash_of_a_decision_survives_writing_it_down(tmp_path: Path) -> None
             **{k: {"status": v} for k, v in states.items()},
         }
         build = {"commit": git("rev-parse", "HEAD"), "dirty": dirty}
-        return release.basis({"build": build, "requirements": items, "groups": {}}, tmp_path)
+        return release.basis(
+            {"build": build, "requirements": items, "groups": {}}, known, register, tmp_path
+        )
 
     git("init", "-q")
     (tmp_path / "docs/tracker").mkdir(parents=True)
@@ -245,6 +247,11 @@ def test_the_hash_of_a_decision_survives_writing_it_down(tmp_path: Path) -> None
     assert basis() == decided and len(decided) == 64
     assert basis(V3="FAILING") != decided
     assert basis(dirty=True) == ""
+    one = PROVEN.known.requirements["V3-26.01"]
+    moved = {**PROVEN.known.requirements, one.id: replace(one, phase="5 · More markets")}
+    assert basis(known=replace(PROVEN.known, requirements=moved)) != decided, "asked for later"
+    excused = replace(READY, exceptions=[{"requirement": one.id, "date": BEFORE}])
+    assert basis(register=excused) != decided
     (tmp_path / "code.py").write_text("a = 2\n")
     assert basis() != decided
     unknown = [{**d, "evidence_hash": ""} for d in DECISIONS]
