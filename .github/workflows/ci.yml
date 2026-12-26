@@ -161,11 +161,23 @@ jobs:
           retention-days: 90
 
   acceptance-tests:
-    name: Acceptance tests
-    # Every Python and web test, with one record per test. The report on them and on the phone
-    # tests is the next job, so that the two run side by side.
+    name: Acceptance tests (${{ matrix.part }})
+    # Every Python and web test, with one record per test, in three parts side by side: in one
+    # run they came too close to the time limit. The last part is everything the others leave
+    # out, so no test can fall between them. The report on them and on the phone tests is the
+    # job "Acceptance evidence".
     runs-on: ubuntu-24.04
-    timeout-minutes: 45 # 23 minutes on most machines, over 30 on a slow one
+    timeout-minutes: 45 # about 15 minutes on most machines
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: first
+            tests: tests/acceptance/AT-0*
+          - part: second
+            tests: tests/acceptance/AT-1*
+          - part: rest
+            tests: --ignore-glob=tests/acceptance/AT-0* --ignore-glob=tests/acceptance/AT-1*
     steps:
       - uses: actions/checkout@v4
         with:
@@ -196,13 +208,14 @@ jobs:
       - name: Type check the evidence tool
         run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py tools/evidence/src
       - name: Run every Python test and record one result per test
-        run: uv run pytest -q --evidence-out .evidence/pytest.json
+        run: uv run pytest -q ${{ matrix.tests }} --evidence-out .evidence/pytest-${{ matrix.part }}.json
       - name: Run every web test and record one result per test
+        if: matrix.part == 'rest'
         run: pnpm --filter @aadhi/web run test --reporter=default --reporter=junit --outputFile.junit=../../.evidence/web.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-records-${{ github.sha }}
+          name: test-records-${{ matrix.part }}-${{ github.sha }}
           overwrite: true # a repeated job replaces what its first try recorded
           path: .evidence/
           include-hidden-files: true
@@ -349,7 +362,8 @@ jobs:
       - run: uv run python packages/contracts/scripts/generate.py python
       - uses: actions/download-artifact@v4
         with:
-          name: test-records-${{ github.sha }}
+          pattern: test-records-*-${{ github.sha }}
+          merge-multiple: true
           path: .evidence
       - uses: actions/download-artifact@v4
         with:
@@ -364,7 +378,7 @@ jobs:
           name: phone-journeys-${{ github.sha }}
           path: .evidence
       - name: Report what this build proves and refuse false claims
-        run: uv run python -m aadhi_evidence report --strict --records .evidence/pytest.json --records .evidence/emulator.json --junit web=.evidence/web.xml --junit stack=.evidence/stack.xml --flutter mobile=.evidence/mobile.json
+        run: uv run python -m aadhi_evidence report --strict --records .evidence/pytest-first.json --records .evidence/pytest-second.json --records .evidence/pytest-rest.json --records .evidence/emulator.json --junit web=.evidence/web.xml --junit stack=.evidence/stack.xml --flutter mobile=.evidence/mobile.json
       - name: Show the report on the run page
         if: always()
         run: test -f .evidence/evidence.md && cat .evidence/evidence.md >> "$GITHUB_STEP_SUMMARY"
