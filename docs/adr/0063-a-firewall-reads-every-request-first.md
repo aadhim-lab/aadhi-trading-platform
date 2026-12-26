@@ -24,8 +24,16 @@ money and needs an account. It also stays possible later.
 - **Text that people write** (names, notes, descriptions, reasons, questions) is not checked by
   the SQL and command rules. "Select the top 5 from the list; update weekly" is a sentence
   here. The services pass text to the database only as a parameter. Passwords are not checked
-  at all: any text is a good password. Uploaded trade files are not searched; their
-  form fields and names are.
+  at all: any text is a good password.
+- **What it reads is small.** The rules need about 15 ms of a processor for each kB, so a request
+  of 10 MB without an account could have kept the server busy for more than a minute. It reads
+  bodies up to 32 kB (8 kB for signing in), 500 values and an address of 4 kB, and refuses more.
+  One address may send 240 changing requests a minute, and the proxy gets two processors at most.
+- **Four documents written by programs are not read**, because they may be large: a trade file, a
+  broker's statement, an exported record sent for checking and a list of instruments. Their services read every field
+  strictly.
+- **Rules for PHP and Java are left out**, since nothing here runs either, and so are cookies: the
+  only ones are the web app's own, which it seals and checks.
 - **Answers are not read.** That would hold back every page, and AT-09.01 already checks that
   the services say too little to an attacker.
 - **It logs a rule number, not the text.** The Core Rule Set would log what it matched, which can
@@ -44,8 +52,7 @@ so a new operation is covered when it gets its walk. The browser tests run behin
 - A person can be refused wrongly. They see "Refused by the firewall"; the log has the rule. The
   fix is a line in `platform/edge/waf.caddy` and the sentence in the test.
 - The proxy needs about 100 MB of memory instead of 30; its limit is now 384 MB.
-- It reads a whole body before a service sees any of it. Bodies over 256 kB wait in the
-  container's 64 MB of temporary space, so many large uploads at once are refused with an error;
-  other requests are not affected.
+- An operation whose contract allows more than 32 kB or 500 values is refused by a test until it
+  gets a smaller limit or a rule of its own.
 - It does not replace the independent penetration test, and it does not stop a flood that fills
   the server's line.

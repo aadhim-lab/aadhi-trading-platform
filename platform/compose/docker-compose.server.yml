@@ -73,6 +73,7 @@ services:
       AADHI_API_ADDRESS: api.${AADHI_DOMAIN:?}
       AADHI_ACME_EMAIL: ${AADHI_ACME_EMAIL:?}
       AADHI_RATE_PER_MINUTE: ${AADHI_RATE_PER_MINUTE:-1200}
+      AADHI_RATE_CHANGES_PER_MINUTE: ${AADHI_RATE_CHANGES_PER_MINUTE:-240}
       AADHI_RATE_SIGN_IN_PER_MINUTE: ${AADHI_RATE_SIGN_IN_PER_MINUTE:-30}
     ports:
       - "80:80"
@@ -85,6 +86,7 @@ services:
       public: {}
       backend: { aliases: [gateway] }
     mem_limit: 384m
+    cpus: 2 # reading requests must not take the processors from the services
     depends_on:
       web: { condition: service_started }
 

@@ -20,11 +20,16 @@ than the tests prove. Nothing said what a stage still lacks, or held what only p
 - **Every requirement of a phase counts as MUST** for the gate of that phase: TESTED for the
   simulated beta, PASS (signed off by an independent person) from the pilot on. An exception
   needs the place where the specification calls the item preferred, a reason, a person and an
-  end date, after which the item blocks again.
+  end date, after which the item blocks again. Exceptions hold for the beta and the pilot only,
+  never for a failing item and never for orders, risk or security (sections 10, 11 and 15).
 - **Vetoes**: an open legal, financial, security, safety, tenant, market, evidence or staffing
-  issue stops LIVE and EXPANSION whatever was voted. Open security, tenant and evidence issues
-  stop the simulated beta and the pilot too.
-- **A decision is for one build**: it names the hash of its evidence and ends on its review date.
+  issue stops LIVE and EXPANSION whatever was voted. Open security, tenant, safety and evidence
+  issues, and any issue that names a requirement of the stage, stop the beta and the pilot too.
+- **A decision is for one build**: it names the hash of the source files and of the state of
+  every item, which the command prints, and ends on its review date. `docs/tracker` is not in
+  the hash, since the decision is written there. A later gate needs the earlier decisions to
+  hold too. Of two decisions on one day the more careful one counts, and nothing counts before
+  its date.
 - The build may write an issue down. It cannot resolve one, approve, accept or decide: a
   program's name is refused. The file cannot tell whether a name is true; the review of its
   change must.

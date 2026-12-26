@@ -87,8 +87,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     body = report.bundle(evidence, build)
-    gates = release.summary(evidence, register, datetime.now(UTC).date(), body["hash"])
+    basis = release.basis(body)
+    gates = release.summary(evidence, register, datetime.now(UTC).date(), basis)
     if args.command == "release":
+        sys.stdout.write(f"evidence hash for a decision: {basis or 'none, uncommitted changes'}\n")
         for gate, lacks in gates.items():
             if args.gate in (None, gate):
                 sys.stdout.write(f"{gate}: {'open' if not lacks else f'{len(lacks)} missing'}\n")

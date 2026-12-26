@@ -18,6 +18,7 @@ tracker and then checked against what the build proves.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -28,14 +29,19 @@ RANK = {FAILING: 0, SPECIFIED: 0, IN_TEST: 1, TESTED: 2, PASS: 3}
 
 PROVEN, NO_TEST, NOT_RUN, EXTERNAL = "PROVEN", "NO TEST", "NOT RUN", "EXTERNAL"
 
-NOT_REVIEWERS = ("claude", "ai", "assistant", "bot", "automated", "self")
+NOT_REVIEWERS = {
+    "claude", "anthropic", "ai", "gpt", "chatgpt", "gemini", "copilot", "assistant", "agent", "model",
+    "bot", "github", "automated", "automation", "pipeline", "self",
+}  # fmt: skip
 """A sign-off must come from a named person outside the build."""
 
 
 def is_a_person(name: str) -> bool:
     """Not a program, and not the build itself. Who the person is, the register cannot know."""
-    words = name.lower().replace("-", " ").split()
-    return bool(words) and not any(word in NOT_REVIEWERS for word in words)
+    words = re.findall(r"[^\W\d_]+", name.lower())
+    return bool(words) and not any(
+        word in NOT_REVIEWERS or word.startswith(("claude", "chatgpt")) for word in words
+    )
 
 
 @dataclass

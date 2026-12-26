@@ -99,6 +99,17 @@ import waf.caddy
 			window 1m
 		}
 	}
+	# The firewall reads the body of every request that changes something, which takes time.
+	rate_limit {
+		zone {args[1]}_changes {
+			match {
+				method POST PUT PATCH DELETE
+			}
+			key {remote_host}
+			events {$AADHI_RATE_CHANGES_PER_MINUTE:240}
+			window 1m
+		}
+	}
 	rate_limit {args[0]} {
 		zone {args[1]}_sign_in {
 			key {remote_host}

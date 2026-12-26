@@ -7,6 +7,7 @@ otherwise, so what a test sees missing is what it left out.
 from __future__ import annotations
 
 import datetime
+import subprocess
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +22,7 @@ from hypothesis import strategies as st
 
 MakeRecord = Callable[..., records.Record]
 TODAY = datetime.date(2027, 3, 1)
+SOON = datetime.date(2027, 5, 1)
 LATER, BEFORE = datetime.date(2027, 6, 1), datetime.date(2027, 2, 1)
 HASH = "a" * 64
 REAL = ("LIVE", "EXPANSION")
@@ -92,7 +94,7 @@ def test_every_item_has_one_of_the_five_states(make_record: MakeRecord) -> None:
 
     def state(*found: records.Record, register: release.Register | None = None) -> str:
         evidence = status.Evidence(known, list(found))
-        return release.register_status(one, evidence, register or release.Register())
+        return release.register_status(one, evidence, register or release.Register(), TODAY)
 
     passing = make_record(requirements=(one,), scenarios=("AT-32.09",), acceptance=True)
     failing = make_record("t2", requirements=(one,), actual=records.FAILED)
@@ -103,7 +105,7 @@ def test_every_item_has_one_of_the_five_states(make_record: MakeRecord) -> None:
     assert state(passing, failing) == state(passing, failing, register=blocked) == "FAIL"
     solved = release.Register(issues=[{**ISSUE, "requirements": [one], "resolved": RESOLVED}])
     assert state(passing, register=solved) == "IN_PROGRESS"
-    assert release.register_status(one, PROVEN, release.Register()) == "PASS"
+    assert release.register_status(one, PROVEN, release.Register(), TODAY) == "PASS"
 
 
 @pytest.mark.scenario("AT-32.09")
@@ -153,7 +155,7 @@ def test_an_open_issue_stops_real_use_whatever_the_board_decided(gate: str, kind
 @pytest.mark.req("V3-34.17")
 def test_the_build_cannot_resolve_approve_or_decide(tmp_path: Path) -> None:
     """A program's name is refused wherever a person must stand."""
-    for name in ("Claude", "AI assistant", "automated"):
+    for name in ("Claude", "AI assistant", "automated", "Claude,", "claude_code", "Claude.ai", "ClaudeCode", "github-actions[bot]", "GPT-5"):  # fmt: skip
         for parts in (
             {"issues": [{**ISSUE, "resolved": {**RESOLVED, "by": name}}]},
             {"approvals": [{**APPROVALS[0], "by": name}]},
@@ -180,9 +182,73 @@ def test_a_decision_holds_for_its_evidence_and_its_time_only() -> None:
     """No decision, a decision to stop, one that is over, and one on another build are no go."""
     assert lacks("LIVE") == []
     for change in ({"outcome": "stop"}, {"outcome": "narrow"}, {"review_by": BEFORE}, {"evidence_hash": "b" * 64}):  # fmt: skip
-        decisions = [{**d, **change} for d in DECISIONS]
+        decisions = [{**d, **change} if d["gate"] == "LIVE" else d for d in DECISIONS]
         assert len(lacks("LIVE", replace(READY, decisions=decisions))) == 1, change
-    assert lacks("LIVE", replace(READY, decisions=[])) == ["The release board has not decided"]
+    assert lacks("LIVE", replace(READY, decisions=[])) == [
+        "The release board has not decided on PILOT", "The release board has not decided on LIVE",
+    ]  # fmt: skip
+
+
+@pytest.mark.scenario("AT-32.10")
+@pytest.mark.req("V3-34.17")
+def test_nothing_counts_before_its_date_and_the_careful_decision_wins() -> None:
+    """A go or a solution dated ahead does not hold yet, of two decisions on one day the stop does, and a stopped pilot stops live use."""
+    [pilot, live, expansion] = DECISIONS
+    stop, ahead = {**live, "outcome": "stop"}, {**live, "date": SOON}
+    for decisions in ([stop, ahead], [ahead], [live, stop], [stop, live], [{**pilot, "outcome": "stop"}, live]):  # fmt: skip
+        assert lacks("LIVE", replace(READY, decisions=[pilot, *decisions])), decisions
+    assert lacks("EXPANSION", replace(READY, decisions=[pilot, expansion]))
+    solved = {**ISSUE, "resolved": {**RESOLVED, "date": SOON}}
+    assert lacks("LIVE", replace(READY, issues=[solved]))
+
+
+@pytest.mark.scenario("AT-32.10")
+@pytest.mark.req("V3-34.17", "V3-26.01")
+def test_an_issue_stops_the_stage_whose_requirement_it_names() -> None:
+    """An open issue of any kind stops the simulated beta when it names something the beta needs, and a safety issue does without naming it."""
+    beta, later = (
+        next(r.id for r in PROVEN.known.requirements.values() if r.phase[0] == phase)
+        for phase in "15"
+    )
+    for kind in release.VETOES:
+        issue = {**ISSUE, "kind": kind}
+        assert lacks("BETA", replace(READY, issues=[{**issue, "requirements": [beta]}]))
+        elsewhere = lacks("BETA", replace(READY, issues=[{**issue, "requirements": [later]}]))
+        assert bool(elsewhere) == (kind in ("security", "tenant", "evidence", "safety"))
+
+
+@pytest.mark.scenario("AT-32.10")
+@pytest.mark.req("V3-34.17")
+def test_the_hash_of_a_decision_survives_writing_it_down(tmp_path: Path) -> None:
+    """The decision is kept in the repository it is about: writing it down does not change its hash, while a change to the source or to the state of one item does."""
+
+    def git(*args: str) -> str:
+        who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        done = subprocess.run(["git", *who, *args], cwd=tmp_path, capture_output=True, text=True, check=True)  # fmt: skip
+        return done.stdout.strip()
+
+    def basis(dirty: bool = False, **states: str) -> str:
+        git("add", "-A")
+        git("commit", "-qm", "x", "--allow-empty")
+        items = {
+            "V3-00.01": {"status": status.PASS},
+            **{k: {"status": v} for k, v in states.items()},
+        }
+        build = {"commit": git("rev-parse", "HEAD"), "dirty": dirty}
+        return release.basis({"build": build, "requirements": items, "groups": {}}, tmp_path)
+
+    git("init", "-q")
+    (tmp_path / "docs/tracker").mkdir(parents=True)
+    (tmp_path / "code.py").write_text("a = 1\n")
+    decided = basis()
+    (tmp_path / "docs/tracker/release.yaml").write_text("decisions: [go]\n")
+    assert basis() == decided and len(decided) == 64
+    assert basis(V3="FAILING") != decided
+    assert basis(dirty=True) == ""
+    (tmp_path / "code.py").write_text("a = 2\n")
+    assert basis() != decided
+    unknown = [{**d, "evidence_hash": ""} for d in DECISIONS]
+    assert release.missing("LIVE", PROVEN, replace(READY, decisions=unknown), TODAY, "")
 
 
 # --- AT-32.11: nothing is assumed --------------------------------------------------------
@@ -231,6 +297,32 @@ def test_an_exception_is_recorded_in_full_and_ends(tmp_path: Path) -> None:
 
 
 @pytest.mark.scenario("AT-32.11")
+@pytest.mark.req("V3-00.05")
+def test_exceptions_open_no_real_use_and_excuse_no_failure(tmp_path: Path) -> None:
+    """With an exception for every requirement real use still lacks them all, a failing item is never excused, and orders, risk and security take no exception."""
+    nothing = replace(
+        PROVEN.known,
+        requirements={r.id: replace(r, status=status.SPECIFIED) for r in PROVEN.known.requirements.values()},
+    )  # fmt: skip
+    exceptions = [
+        {"requirement": r, "preferred": "x", "reason": "x", "accepted_by": "R. Owner",
+         "date": BEFORE, "review_by": LATER}
+        for r in nothing.requirements
+    ]  # fmt: skip
+    all_of_them = replace(READY, exceptions=exceptions)
+    for gate in REAL:
+        due = [r for r in nothing.requirements.values() if int(r.phase[0]) <= release.GATES[gate]]
+        found = lacks(gate, all_of_them, status.Evidence(nothing, []))
+        assert sum("must be PASS" in reason for reason in found) == len(due)
+    failing = replace(PROVEN.records[0], actual=records.FAILED).sealed()
+    found = lacks("BETA", all_of_them, status.Evidence(nothing, [failing]))
+    assert "V3-26.01 is FAILING, and must be TESTED" in found
+    for item in ("V3-10.05", "V3-11.01", "V3-15.01"):
+        with pytest.raises(tracker.TrackerError, match="nothing there can be left out"):
+            written(tmp_path, exceptions=[{**exceptions[0], "requirement": item}])
+
+
+@pytest.mark.scenario("AT-32.11")
 @pytest.mark.req("V3-00.05", "V3-34.17")
 def test_the_committed_register_opens_nothing_real() -> None:
     """Today no approval, exception or decision is recorded, so real use lacks every one of them. An open gate would still switch nothing on."""
@@ -255,6 +347,10 @@ def test_the_committed_register_opens_nothing_real() -> None:
 def test_without_the_register_nothing_is_released(tmp_path: Path) -> None:
     """A missing register, or one with a part left out, is an error and not an empty list."""
     with pytest.raises(tracker.TrackerError, match="missing"):
+        release.load(PROVEN.known, tmp_path)
+    twice = "issues: []\napprovals: []\nexceptions: []\ndecisions: []\nissues: []\n"
+    (tmp_path / release.FILE).write_text(twice, encoding="utf-8")
+    with pytest.raises(tracker.TrackerError, match="issues is written twice"):
         release.load(PROVEN.known, tmp_path)
     (tmp_path / release.FILE).write_text("issues: []\n", encoding="utf-8")
     with pytest.raises(tracker.TrackerError, match="needs exactly"):

@@ -11,7 +11,7 @@
 # exceptions  requirement, preferred (where the specification calls it preferred, not required),
 #             reason, accepted_by, date, review_by
 # decisions   gate, outcome (go, narrow, stop), date, vote, dissent, evidence_hash, constraints,
-#             remediation, review_by, rollback_owner
+#             remediation, review_by, rollback_owner; the hash is the one the command prints
 issues: []
 approvals: []
 exceptions: []

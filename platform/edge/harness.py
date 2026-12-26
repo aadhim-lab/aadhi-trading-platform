@@ -94,6 +94,7 @@ def running(
         "XDG_CONFIG_HOME": str(work / "config"),
         "AADHI_ACME_EMAIL": "ops@example.com",
         "AADHI_RATE_PER_MINUTE": "100000",
+        "AADHI_RATE_CHANGES_PER_MINUTE": "100000",
         "AADHI_RATE_SIGN_IN_PER_MINUTE": str(sign_in_per_minute),
         # Any name, not only 127.0.0.1: a browser that is sent to "localhost" says so.
         "AADHI_SITE_ADDRESS": f"http://:{web}",
