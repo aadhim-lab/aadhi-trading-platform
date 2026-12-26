@@ -94,6 +94,8 @@ async def test_the_server_goes_on_when_every_client_is_closed(site: Any, organis
     [alert] = (await p.call("listPriceAlerts", ws.manager))["items"]
     assert alert["status"] == "TRIGGERED"
     assert sorted(o["intent"]["source"] for o in await orders(ws)) == ["BOT", "MANUAL"]
+    # The next tests share the scheduler with this bot.
+    await p.call("controlBot", ws.manager, bot_id=bot, action="stop")
     assert site.complaints == []
 
 
