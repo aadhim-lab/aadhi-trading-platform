@@ -54,6 +54,8 @@ __all__ = [
     "TradebookFile",
     "TradebookRow",
     "ZerodhaTradebookParser",
+    "cell_text",
+    "read_table",
     "read_tradebook",
 ]
 
@@ -128,7 +130,7 @@ def _name(cell: Any) -> str:
     return str(cell or "").strip().lower().replace(" ", "_").replace("-", "_")
 
 
-def _text(cell: Any) -> str:
+def cell_text(cell: Any) -> str:
     if cell is None:
         return ""
     if isinstance(cell, datetime):
@@ -171,6 +173,12 @@ def _day(text: str) -> date | None:
 # -- reading the raw table ------------------------------------------------------------
 
 
+def _delimiter(text: str) -> str:
+    """The separator the first lines agree on most. A comma unless another one clearly wins."""
+    lines = [line for line in text[:20_000].splitlines() if line.strip()][:_HEADER_SEARCH_ROWS]
+    return max(",;\t|", key=lambda mark: (sum(line.count(mark) > 2 for line in lines), mark == ","))
+
+
 def _csv_rows(data: bytes, limits: Limits) -> list[list[Any]]:
     try:
         text = data.decode("utf-8-sig")
@@ -180,7 +188,7 @@ def _csv_rows(data: bytes, limits: Limits) -> list[list[Any]]:
         raise FileRejected("The file is not a CSV.")
     rows: list[list[Any]] = []
     try:
-        for record in csv.reader(io.StringIO(text, newline="")):
+        for record in csv.reader(io.StringIO(text, newline=""), delimiter=_delimiter(text)):
             rows.append(list(record))
             if len(rows) > limits.max_rows + _HEADER_SEARCH_ROWS:
                 raise FileRejected(f"The file has more than {limits.max_rows} rows.")
@@ -219,6 +227,19 @@ def _xlsx_rows(data: bytes, limits: Limits) -> list[list[Any]]:
         workbook.close()
 
 
+def read_table(data: bytes, *, workbook: bool, limits: Limits) -> list[list[Any]]:
+    """The cells of an untrusted CSV or XLSX file, under every limit. Raises ``FileRejected``."""
+    if not data:
+        raise FileRejected("The file is empty.")
+    if len(data) > limits.max_bytes:
+        raise FileRejected(f"The file is larger than {limits.max_bytes // (1024 * 1024)} MB.")
+    if workbook:
+        return _xlsx_rows(data, limits)
+    if data[:4] == b"PK\x03\x04":
+        raise FileRejected("This is a workbook, not a CSV. Choose the XLSX source.")
+    return _csv_rows(data, limits)
+
+
 def _find_header(rows: list[list[Any]]) -> tuple[int, dict[str, int]]:
     for index, record in enumerate(rows[:_HEADER_SEARCH_ROWS]):
         names = [_name(cell) for cell in record]
@@ -239,18 +260,12 @@ def read_tradebook(
 ) -> TradebookFile:
     """Parse a tradebook file. Raises ``FileRejected`` when the file as a whole is unusable."""
     limits = limits or Limits()
-    if not data:
-        raise FileRejected("The file is empty.")
-    if len(data) > limits.max_bytes:
-        raise FileRejected(f"The file is larger than {limits.max_bytes // (1024 * 1024)} MB.")
-    if source is models.ImportSource.ZERODHA_TRADEBOOK_XLSX:
-        table = _xlsx_rows(data, limits)
-    elif source is models.ImportSource.ZERODHA_TRADEBOOK_CSV:
-        if data[:4] == b"PK\x03\x04":
-            raise FileRejected("This is a workbook, not a CSV. Choose the XLSX source.")
-        table = _csv_rows(data, limits)
-    else:
+    if source not in (
+        models.ImportSource.ZERODHA_TRADEBOOK_CSV, models.ImportSource.ZERODHA_TRADEBOOK_XLSX,
+    ):  # fmt: skip
         raise FileRejected(f"{source.value} is not a Zerodha tradebook format.")
+    workbook = source is models.ImportSource.ZERODHA_TRADEBOOK_XLSX
+    table = read_table(data, workbook=workbook, limits=limits)
     header_index, columns = _find_header(table)
     if len(table[header_index]) > limits.max_columns:
         raise FileRejected("The file has too many columns.")
@@ -266,7 +281,9 @@ def read_tradebook(
 
     for offset, record in enumerate(table[header_index + 1 :]):
         number = header_index + 2 + offset
-        cells = {name: _text(record[i]) if i < len(record) else "" for name, i in columns.items()}
+        cells = {
+            name: cell_text(record[i]) if i < len(record) else "" for name, i in columns.items()
+        }
         if not any(cells.values()):
             continue  # blank line
         total += 1

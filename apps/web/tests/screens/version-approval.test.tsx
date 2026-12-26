@@ -53,6 +53,8 @@ describe("approving a strategy version (V3-08.07)", () => {
     expect(dialog.getByText(/recorded as your own review, not an independent one/)).toBeInTheDocument();
     expect(await dialog.findByText(/^Version 1 buys when the fast average/)).toBeInTheDocument();
     expect(await dialog.findByText("No finished test found")).toBeInTheDocument();
+    await user.click(dialog.getByText("Show the rules as code"));
+    expect(dialog.getByRole("region", { name: "The rules as code" })).toHaveTextContent("# code of version 1");
     await user.type(dialog.getByLabelText("Note (optional)"), "Read it twice.");
     await user.click(dialog.getByRole("button", { name: "Approve version 1" }));
     const versions = await list();

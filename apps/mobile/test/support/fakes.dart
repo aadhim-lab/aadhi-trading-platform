@@ -178,6 +178,34 @@ class FakeServer {
   /// Paths whose next answer is lost after the server has done the work.
   final loseAnswerOnce = <String>{};
 
+  /// The columns of a trade file of a broker other than Zerodha.
+  Map<String, dynamic> importColumns = {
+    'header_row': 3,
+    'rows_total': 12,
+    'columns': [
+      for (final (at, (name, sample)) in [
+        ('Date', '03/11/2026'),
+        ('Scrip', 'RELIANCE'),
+        ('Buy/Sell', 'B'),
+        ('Qty', '10'),
+        ('Net rate', '2331.50'),
+      ].indexed)
+        {
+          'column': at + 1,
+          'name': name,
+          'samples': [sample],
+        },
+    ],
+    'suggested': [
+      {'field': 'TRADE_DATE', 'column': 1, 'name': 'Date'},
+      {'field': 'SYMBOL', 'column': 2, 'name': 'Scrip'},
+      {'field': 'SIDE', 'column': 3, 'name': 'Buy/Sell'},
+      {'field': 'QUANTITY', 'column': 4, 'name': 'Qty'},
+    ],
+    'date_order': null,
+    'date_order_unclear': true,
+  };
+
   /// Accounts opened and imports read, by idempotency key: a repeated key changes nothing.
   final opened = <String, Map<String, dynamic>>{};
   final uploads = <String>{};
@@ -330,6 +358,9 @@ class FakeServer {
           'items': accounts.sublist(start, end),
           'next_cursor': end < accounts.length ? '$end' : null,
         });
+      case '/v1/imports/columns':
+        if (!authorised) return _problem(401);
+        return _json(200, importColumns);
       case '/v1/imports':
         if (!authorised) return _problem(401);
         if (tokensWithoutAccount.contains(validAccess)) return _problem(403, code: 'FORBIDDEN');

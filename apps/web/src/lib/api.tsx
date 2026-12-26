@@ -33,7 +33,9 @@ export function makeQueryClient(onSignedOut?: () => void): QueryClient {
     defaultOptions: {
       queries: { staleTime: 5_000, retry: shouldRetry, refetchOnWindowFocus: true },
       // A change is never repeated automatically. The person repeats it, with the same key.
-      mutations: { retry: false },
+      // Without a connection it fails at once: left to its default, the library would keep it
+      // and send it by itself when the connection returns, and no order may wait like that.
+      mutations: { retry: false, networkMode: "always" },
     },
   });
 }

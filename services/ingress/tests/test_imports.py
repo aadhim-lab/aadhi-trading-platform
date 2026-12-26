@@ -80,7 +80,12 @@ def test_contract_conformance_and_closed_by_default() -> None:
     assert conformance.unexpected_routes(app, SERVICE) == set()
     assert conformance.missing_operations(app, SERVICE) == ()  # every beta operation is built
     served = {op.operation_id for op in conformance.implemented_operations(app, SERVICE)}
-    assert served == {"createImport", "getImport", "confirmImport"}  # signals are Phase 2
+    assert served == {
+        "createImport",
+        "readImportColumns",
+        "getImport",
+        "confirmImport",
+    }  # signals are Phase 2
     assert {op.operation_id for op in operations.owned_by(SERVICE)} - served == {
         "ingestSignal",
         "getSignal",
@@ -405,7 +410,15 @@ def test_the_database_itself_enforces_the_tenant(
         return  # the in-memory store keeps tenants in separate objects; nothing more to prove
     confirm(world, upload(world, csv(*ROWS)).json()["import_id"])
     url = request.getfixturevalue("service_database_url")
-    tables = ["imports", "import_rows", "trades", "idempotency_keys", "event_sequences", "outbox"]
+    tables = [
+        "imports",
+        "import_rows",
+        "trades",
+        "row_trades",
+        "idempotency_keys",
+        "event_sequences",
+        "outbox",
+    ]
     with psycopg.connect(url) as conn:
         for table in tables:
             # No tenant set: nothing is visible, not even to the table's owner.

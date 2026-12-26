@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from aadhi_contracts import models
 from aadhi_contracts.base import DecimalStr
@@ -39,6 +39,23 @@ class StagedRow(BaseModel):
     broker_order_id: str | None
 
 
+class TradeName(NamedTuple):
+    """What names a trade in any file: the instrument, the day in India and the broker's number."""
+
+    instrument_id: str
+    day: str
+    number: str | None
+
+
+class Claim(NamedTuple):
+    """The trade a row of a file stands for."""
+
+    business_key: str
+    name: TradeName
+    """As the row named it when it was last added. When the trade has another name since, a row
+    of another file made another trade of it."""
+
+
 class Tx(Protocol):
     """One transaction for one tenant. Everything in it commits or nothing does."""
 
@@ -50,14 +67,34 @@ class Tx(Protocol):
     async def get_import(self, import_id: str) -> models.ImportJob | None: ...
     async def update_import(self, job: models.ImportJob) -> None: ...
     async def earliest_import_with_hash(self, account_id: str, sha256: str) -> str | None: ...
+    async def applied_import_with_hash(
+        self, account_id: str, sha256: str
+    ) -> models.ImportJob | None:
+        """The newest import of exactly this file that was added to the account."""
+
     async def staged_rows(self, import_id: str) -> list[StagedRow]: ...
     async def lock_account(self, account_id: str) -> None:
         """Serialise changes to one account's trades until the transaction ends."""
 
     async def current_trades(
         self, account_id: str, keys: Sequence[str]
-    ) -> dict[str, tuple[str, str]]:
-        """For each business key already recorded: the newest (trade_id, row_sha256)."""
+    ) -> dict[str, models.ImportedTrade]:
+        """The trade of each business key as it stands now, where there is one."""
+
+    async def claims(self, account_id: str, row_keys: Sequence[str]) -> dict[str, Claim]:
+        """The trade that each row of a file stands for, by the key of the row."""
+
+    async def claims_on(
+        self, account_id: str, business_keys: Sequence[str]
+    ) -> list[tuple[str, Claim]]:
+        """The rows that stand for one of these trades."""
+
+    async def put_claims(self, account_id: str, claims: Mapping[str, Claim]) -> None: ...
+    async def trades_by_number(
+        self, account_id: str, numbers: Sequence[str]
+    ) -> list[tuple[str, models.ImportedTrade]]:
+        """The trades as they stand now, with their business keys, that carry one of the
+        broker's trade numbers."""
 
     async def insert_trades(self, trades: Sequence[tuple[str, models.ImportedTrade]]) -> None: ...
     async def list_trades(self, account_id: str) -> list[models.ImportedTrade]: ...
@@ -81,6 +118,7 @@ class _Tenant:
     imports: dict[str, models.ImportJob] = field(default_factory=dict)
     rows: dict[str, list[StagedRow]] = field(default_factory=dict)
     trades: list[tuple[str, models.ImportedTrade]] = field(default_factory=list)
+    claims: dict[tuple[str, str], Claim] = field(default_factory=dict)
     idempotency: dict[str, tuple[str, str]] = field(default_factory=dict)
     sequences: dict[str, int] = field(default_factory=dict)
     events: list[models.EventEnvelope] = field(default_factory=list)
@@ -114,6 +152,14 @@ class _MemoryTx:
                 return job.import_id
         return None
 
+    async def applied_import_with_hash(
+        self, account_id: str, sha256: str
+    ) -> models.ImportJob | None:
+        for job in reversed(self._d.imports.values()):
+            if (job.account_id, job.source_sha256) == (account_id, sha256) and job.applied_at:
+                return job
+        return None
+
     async def staged_rows(self, import_id: str) -> list[StagedRow]:
         return list(self._d.rows.get(import_id, []))
 
@@ -122,13 +168,37 @@ class _MemoryTx:
 
     async def current_trades(
         self, account_id: str, keys: Sequence[str]
-    ) -> dict[str, tuple[str, str]]:
+    ) -> dict[str, models.ImportedTrade]:
         wanted = set(keys)
-        found: dict[str, tuple[str, str]] = {}
+        found: dict[str, models.ImportedTrade] = {}
         for key, trade in self._d.trades:
             if trade.account_id == account_id and key in wanted:
-                found[key] = (trade.trade_id, trade.row_sha256)
+                found[key] = trade
         return found
+
+    async def claims(self, account_id: str, row_keys: Sequence[str]) -> dict[str, Claim]:
+        held = self._d.claims
+        return {key: held[account_id, key] for key in row_keys if (account_id, key) in held}
+
+    async def claims_on(
+        self, account_id: str, business_keys: Sequence[str]
+    ) -> list[tuple[str, Claim]]:
+        wanted = set(business_keys)
+        return [
+            (row_key, claim)
+            for (account, row_key), claim in self._d.claims.items()
+            if account == account_id and claim.business_key in wanted
+        ]
+
+    async def put_claims(self, account_id: str, claims: Mapping[str, Claim]) -> None:
+        self._d.claims |= {(account_id, row_key): claim for row_key, claim in claims.items()}
+
+    async def trades_by_number(
+        self, account_id: str, numbers: Sequence[str]
+    ) -> list[tuple[str, models.ImportedTrade]]:
+        newest = {key: trade for key, trade in self._d.trades if trade.account_id == account_id}
+        wanted = set(numbers)
+        return [(key, trade) for key, trade in newest.items() if trade.broker_trade_id in wanted]
 
     async def insert_trades(self, trades: Sequence[tuple[str, models.ImportedTrade]]) -> None:
         self._d.trades.extend(trades)

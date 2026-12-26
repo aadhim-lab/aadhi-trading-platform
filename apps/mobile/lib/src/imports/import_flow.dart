@@ -5,7 +5,14 @@ import '../api/backend.dart';
 import '../session/session_controller.dart';
 import 'tradebook_picker.dart';
 
-/// Importing a tradebook: choose an account and a file, see what the server read, confirm.
+/// The short form an account keeps of a broker's name, or null when the name gives none.
+String? brokerCode(String name) {
+  final code = name.toLowerCase().replaceAll(RegExp('[^a-z0-9]+'), '_').replaceFirst(RegExp('^[0-9_]+'), '');
+  final cut = code.substring(0, code.length.clamp(0, 32)).replaceFirst(RegExp(r'_+$'), '');
+  return cut.length > 1 ? cut : null;
+}
+
+/// Importing a trade file: choose an account and a file, see what the server read, confirm.
 ///
 /// The server parses, matches and counts. The phone only sends the file and shows the answer.
 class ImportFlow extends ChangeNotifier {
@@ -18,6 +25,9 @@ class ImportFlow extends ChangeNotifier {
   String? _accountId;
   PickedTradebook? _file;
   FileProblem? _fileProblem;
+  bool _anyBroker = false;
+  api.ImportFileColumns? _columns;
+  bool _choosing = false;
   api.ImportJob? _job;
   ApiFailure? _failure;
   bool _loading = true;
@@ -35,7 +45,19 @@ class ImportFlow extends ChangeNotifier {
   String? get accountId => _accountId;
   PickedTradebook? get file => _file;
   FileProblem? get fileProblem => _fileProblem;
+
+  /// The file is of a broker other than Zerodha, so a person says which column is which.
+  bool get anyBroker => _anyBroker;
+
+  /// The columns of the file, once it was read for them.
+  api.ImportFileColumns? get columns => _columns;
+
+  /// The choice of columns is on the screen.
+  bool get choosing => _choosing;
   api.ImportJob? get job => _job;
+
+  /// Trades that count although their time of day is not in the file.
+  int get undated => _job?.issues.where((i) => i.kind == api.ImportIssueKindEnum.AMBIGUOUS_TIMESTAMP).length ?? 0;
   ApiFailure? get failure => _failure;
   bool get loading => _loading;
   bool get busy => _busy;
@@ -64,6 +86,28 @@ class ImportFlow extends ChangeNotifier {
     _notify();
   }
 
+  void chooseBroker({required bool any}) {
+    _anyBroker = any;
+    _failure = null;
+    _notify();
+  }
+
+  /// Reads the headings of the file, so that a person can say what each column holds.
+  Future<void> readColumns() => _run(() async {
+    final file = _file;
+    final source = file?.anyBrokerSource;
+    if (file == null || source == null || _fileProblem != null) return;
+    _columns = await _backend.readImportColumns(source: source, fileName: file.name, bytes: file.bytes);
+    _choosing = true;
+  });
+
+  /// Back from the answer to the choice of columns, which keeps what was chosen.
+  void chooseColumns() {
+    _choosing = true;
+    _failure = null;
+    _notify();
+  }
+
   Future<void> chooseFile() async {
     try {
       final picked = await picker.pick();
@@ -79,14 +123,19 @@ class ImportFlow extends ChangeNotifier {
   }
 
   /// Sends the file to be read. Opens the new account first when one was asked for.
-  Future<void> upload({required String newAccountName}) => _run(() async {
+  Future<void> upload({required String newAccountName, api.ImportMapping? mapping}) => _run(() async {
     final file = _file;
-    final source = file?.source;
+    final source = mapping == null ? file?.source : file?.anyBrokerSource;
     if (file == null || source == null || _fileProblem != null) return;
     var target = _accountId;
     if (target == null) {
       final name = newAccountName.trim();
-      final account = await _backend.createImportedAccount(name: name, key: _keyFor(('account', name)));
+      final broker = mapping == null ? 'zerodha' : brokerCode(mapping.broker);
+      final account = await _backend.createImportedAccount(
+        name: name,
+        broker: broker,
+        key: _keyFor(('account', name, broker)),
+      );
       // Remember it at once: if the upload fails, trying again must not open another.
       _accounts = [account, ..._accounts];
       _accountId = target = account.accountId;
@@ -100,9 +149,11 @@ class ImportFlow extends ChangeNotifier {
         source: source,
         fileName: file.name,
         bytes: file.bytes,
-        key: _keyFor((accountId, file)),
+        key: _keyFor((accountId, file, mapping)),
+        mapping: mapping,
       ),
     );
+    _choosing = false;
   });
 
   Future<void> confirm() => _run(() async {
@@ -115,6 +166,8 @@ class ImportFlow extends ChangeNotifier {
 
   void startAgain() {
     _job = null;
+    _columns = null;
+    _choosing = false;
     _file = null;
     _fileProblem = null;
     _failure = null;

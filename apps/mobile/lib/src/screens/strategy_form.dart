@@ -14,6 +14,7 @@ import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
 import '../widgets/order_parts.dart';
+import '../widgets/strategy_code.dart';
 import 'emergency_stop.dart';
 import 'order_ticket.dart';
 
@@ -660,6 +661,7 @@ class _RulesFormState extends State<_RulesForm> {
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
               if (preview.summary case final summary?) Text(Strings.readableSummary(summary)),
+              StrategyCode(preview.code),
               for (final issue in preview.issues)
                 Text(issue.message, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               if (preview.cautions.isNotEmpty) WarningNote([Strings.lookAtThis, ...preview.cautions].join('\n')),

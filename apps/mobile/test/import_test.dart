@@ -1,6 +1,8 @@
 // WP-18, importing trade history: nothing is added before it is confirmed, a lost answer never
 // opens a second account or a second import, and opened screens are covered by the app lock.
+import 'package:aadhi_contracts/api.dart' as api;
 import 'package:aadhi_mobile/src/app.dart';
+import 'package:aadhi_mobile/src/imports/import_flow.dart';
 import 'package:aadhi_mobile/src/imports/tradebook_picker.dart';
 import 'package:aadhi_mobile/src/screens/import_trades.dart';
 import 'package:aadhi_mobile/src/screens/markets.dart';
@@ -93,6 +95,112 @@ void main() {
     }
   });
 
+  testWidgets('a file of another broker is read once the person says which column is which (V3-28.01)', (tester) async {
+    final t = await open(
+      tester,
+      arrange: (s) => s.importJob = {
+        ...importJobJson(
+          issues: [
+            {'row': 4, 'kind': 'AMBIGUOUS_TIMESTAMP', 'message': 'No time of day.'},
+          ],
+        ),
+        'source': 'GENERIC_CSV',
+        'mapping': {
+          'broker': 'Example Securities',
+          'header_row': 3,
+          'columns': [
+            {'field': 'TRADE_DATE', 'column': 1, 'name': 'Date'},
+            {'field': 'SYMBOL', 'column': 2, 'name': 'Scrip'},
+            {'field': 'SIDE', 'column': 3, 'name': 'Buy/Sell'},
+            {'field': 'QUANTITY', 'column': 4, 'name': 'Qty'},
+            {'field': 'PRICE', 'column': 5, 'name': 'Net rate'},
+          ],
+          'exchange': 'NSE',
+          'date_order': 'DAY_FIRST',
+          'time_zone': 'Asia/Kolkata',
+        },
+        'unmapped_symbols': ['NEWCO'],
+        'sample': [
+          {
+            'row': 4,
+            'symbol': 'RELIANCE',
+            'exchange': 'NSE',
+            'side': 'BUY',
+            'quantity': '10',
+            'price': {'amount': '2331.50', 'currency': 'INR'},
+            'executed_at': '2026-11-02T18:30:00Z',
+          },
+        ],
+      },
+    );
+    Future<void> pick(String label, String option) async {
+      final field = find.ancestor(of: find.text(label), matching: find.byType(InputDecorator)).first;
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option).last);
+      await settle(tester);
+    }
+
+    Future<void> type(String label, String text) async {
+      final field = find.widgetWithText(TextField, label);
+      if (field.evaluate().isEmpty) {
+        final list = find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first;
+        await tester.scrollUntilVisible(field, 100, scrollable: list);
+      }
+      await tester.enterText(field, text);
+      await tester.pumpAndSettle();
+    }
+
+    await openImport(tester);
+    await pick(Strings.broker, Strings.anotherBroker);
+    expect(find.text(Strings.defaultHistoryName), findsOneWidget);
+    await tap(tester, Strings.chooseFile);
+    await tap(tester, Strings.readTheFile);
+    expect(find.text(Strings.whichColumn), findsOneWidget);
+    expect(t.server.opened, isEmpty, reason: 'nothing is opened before the columns are known');
+    bool ready() =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, Strings.readTheTrades)).onPressed != null;
+    expect(
+      find.text('Still needed: the broker, price of one, in rupees, the exchange, how the dates are written.'),
+      findsOneWidget,
+    );
+    await type(Strings.brokerName, 'Example Securities');
+    await type(Strings.everyExchange, 'nse');
+    await pick(Strings.importField(api.ImportField.PRICE), 'Qty');
+    expect(find.text(Strings.columnTwice), findsOneWidget);
+    await pick(Strings.importField(api.ImportField.PRICE), 'Net rate');
+    expect(ready(), isFalse, reason: 'the dates can be read two ways');
+    await pick(Strings.dateOrder, Strings.dayFirst);
+    expect(ready(), isTrue);
+    await tap(tester, Strings.readTheTrades);
+
+    expect(find.text(Strings.importCheck), findsOneWidget);
+    expect(find.text(Strings.undatedRows(1)), findsOneWidget);
+    var upload = t.server.calls('/v1/imports').last.body;
+    expect(upload, contains('GENERIC_CSV'));
+    expect(upload, contains('"broker":"Example Securities"'));
+    expect(upload, contains('"exchange":"NSE"'));
+    expect(upload, contains('"date_order":"DAY_FIRST"'));
+    expect(upload, contains('{"field":"PRICE","column":5,"name":"Net rate"}'));
+
+    // A share the list does not know by this name is found by its ISIN.
+    await type(Strings.isinOf('NEWCO'), 'INE000A01018');
+    await tap(tester, Strings.readAgain);
+    upload = t.server.calls('/v1/imports').last.body;
+    expect(upload, contains('"isins":{"NEWCO":"INE000A01018"}'));
+    expect(upload, contains('{"field":"PRICE","column":5,"name":"Net rate"}'));
+    expect(t.server.opened, hasLength(1));
+    await tester.drag(find.byType(ListView).last, const Offset(0, 3000));
+    await tester.pumpAndSettle();
+    await tap(tester, Strings.changeColumns);
+    expect(find.text('Example Securities'), findsOneWidget);
+    await tap(tester, Strings.readTheTrades);
+    await tap(tester, 'Add 3 trades');
+    expect(find.text(Strings.importFinished), findsOneWidget);
+  });
+
   testWidgets('an unsuitable file is refused on the phone and never sent', (tester) async {
     final t = await open(tester);
     await openImport(tester);
@@ -110,6 +218,13 @@ void main() {
     }
     expect(t.server.calls('/v1/imports'), isEmpty);
     expect(t.server.opened, isEmpty);
+  });
+
+  test('an account keeps the name of a broker in short form', () {
+    expect(brokerCode('Example Securities (India) Ltd.'), 'example_securities_india_ltd');
+    expect(brokerCode('5paisa'), 'paisa');
+    expect(brokerCode('A very long name of a broker in Mumbai'), 'a_very_long_name_of_a_broker_in');
+    expect(brokerCode('एक दलाल'), isNull);
   });
 
   test('the size limit is exactly the 10 MB the import service allows', () {

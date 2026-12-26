@@ -29,7 +29,7 @@ BUY_EVERY_CANDLE = {
 class Wire:
     """Watches what leaves for the venue, and does one thing after the next approval."""
 
-    def __init__(self, platform: Platform, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, platform: Platform, account: str, monkeypatch: pytest.MonkeyPatch) -> None:
         self.sent: list[models.Order] = []
         self.stored: list[tuple[Any, ...]] = []
         self.decisions: list[models.RiskDecision] = []
@@ -39,6 +39,8 @@ class Wire:
 
         async def approved(intent: models.OrderIntent, key: str) -> models.RiskDecision:
             decision: models.RiskDecision = await reserve(intent, key)
+            if decision.account_id != account:
+                return decision  # a bot of another workspace, on the same scheduler
             self.decisions.append(decision)
             if self.between is not None:
                 act, self.between = self.between, None
@@ -46,6 +48,9 @@ class Wire:
             return decision
 
         async def leaving(order: models.Order) -> models.Order:
+            if order.intent.account_id != account:
+                elsewhere: models.Order = await submit(order)
+                return elsewhere
             # What is on record at the moment the order leaves, seen from outside.
             self.stored += platform.sql(
                 "SELECT o.state, (SELECT count(*) FROM oms.outbox b "
@@ -62,8 +67,8 @@ class Wire:
 
 
 @pytest.fixture
-def wire(platform: Platform, monkeypatch: pytest.MonkeyPatch) -> Wire:
-    return Wire(platform, monkeypatch)
+def wire(platform: Platform, organisation: Workspace, monkeypatch: pytest.MonkeyPatch) -> Wire:
+    return Wire(platform, organisation.account, monkeypatch)
 
 
 def held(p: Platform, ws: Workspace) -> int:

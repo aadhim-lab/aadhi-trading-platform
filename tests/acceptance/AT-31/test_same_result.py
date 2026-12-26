@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 import pytest
+from aadhi_oms.bots import worker
 
 from .._browser import expect
 from .._platform import tradebook
@@ -23,6 +24,12 @@ from .._platform import tradebook
 pytestmark = pytest.mark.at("AT-31")
 D = Decimal
 CENT = D("0.01")
+EVERY_CANDLE = {
+    "spec_version": 1, "kind": "DCA", "interval": "15m",
+    "params": {"amount": "5000", "every_bars": 1, "max_buys": None, "take_profit_pct": None},
+    "risk": {"stop_loss_pct": None, "take_profit_pct": None, "trailing_stop_pct": None},
+    "tunable": {},
+}  # fmt: skip
 
 
 def plain(text: str) -> Decimal:
@@ -492,3 +499,79 @@ async def trend(p: Any, ws: Any) -> tuple[Any, str]:
     found = (await p.call("listStrategyTemplates", ws.manager))["items"]
     one = next(t for t in found if t["kind"] == "TREND_FOLLOWING")
     return one["spec"], one["kind"]
+
+
+@pytest.mark.scenario("AT-31.12")
+@pytest.mark.req("V3-04.16")
+async def test_no_trade_and_paused_are_states_of_their_own_on_every_client(
+    site: Any, phone: Any, organisation: Any
+) -> None:
+    """A bot paused on the phone is Paused on the web and in the API, decides nothing while the
+    market goes on, and runs again only when its owner resumes it on the web. An idea that was
+    not traded is called No trade with its recorded reason, is found by that name, and neither
+    client says that anything was lost or missed by it."""
+    ws, p = organisation, organisation.platform
+    version = await ws.strategy_version(EVERY_CANDLE, "DCA", "Regular buying")
+    bot = await ws.bot(
+        version, await ws.mandate(version),
+        parameters={"capital": {"amount": "50000", "currency": "INR"}},
+    )  # fmt: skip
+    await p.call("controlBot", ws.manager, bot_id=bot, action="start")
+    name = (await p.call("getBot", ws.manager, bot_id=bot))["name"]
+
+    async def decided() -> int:
+        """How many orders there are after two more candles."""
+        for _ in range(2):
+            p.advance(minutes=15)
+            await worker.pump(p.apps["oms"].state.bots)
+            await p.deliver()
+        found = await p.call("listOrders", ws.manager, params={"account_id": ws.account})
+        return len(found["items"])
+
+    before = await decided()
+    assert before > 0
+    await phone.sign_in(ws.manager)
+    await phone.section("Bots")
+    assert "Running" in await phone.tap(name)
+    await phone.tap("Pause")
+    await phone.wait("Paused")
+    assert (await p.call("getBot", ws.manager, bot_id=bot))["state"] == "PAUSED"
+    page = await site.signed_in(ws.manager, "/bots")
+    main = page.get_by_role("main")
+    row = main.get_by_role("table", name="Bots").get_by_role("row", name=re.compile(name))
+    await expect(row.get_by_text("Paused", exact=True)).to_be_visible()
+    assert await decided() == before
+
+    await row.get_by_role("link").click()
+    await main.get_by_role("button", name="Resume").click()
+    await page.get_by_role("dialog").get_by_role("button", name="Resume").click()
+    await expect(main.get_by_text("Running", exact=True)).to_be_visible()
+    assert await decided() > before
+
+    research = await p.service("research", ws.tenant_id)
+    for confidence in ("0.90", "0.10"):
+        idea = await ws.opportunity(confidence=confidence)
+        sent = await p.call("submitOpportunity", research, json=idea)
+    declined = sent["candidate"]
+    assert (declined["decision_code"], declined["reason_codes"]) == ("NO_TRADE", ["LOW_CONFIDENCE"])
+    await page.goto(f"{site.address}/strategies/opportunities")
+    await main.get_by_label("Decision").select_option(label="No trade")
+    rows = main.get_by_role("table", name="Opportunities").locator("tbody").get_by_role("row")
+    await expect(rows).to_have_count(1)
+    await expect(rows.get_by_text("No trade", exact=True)).to_be_visible()
+    await expect(rows.get_by_text("Confidence is too low")).to_be_visible()
+    await rows.get_by_role("link").click()
+    await expect(main.get_by_text("No trade", exact=True).first).to_be_visible()
+    on_the_web = await main.inner_text()
+
+    await phone.back()
+    await phone.section("Opportunities")
+    await phone.tap("Decision")
+    listed = await phone.tap("No trade")
+    assert listed.count("BTCINR") + listed.count("Buy BTCINR") == 1, listed
+    assert "No trade" in listed and "Confidence is too low" in listed, listed
+    on_the_phone = await phone.tap("BTCINR")
+    assert "No trade" in on_the_phone
+    for text in (on_the_web, " ".join(on_the_phone)):
+        assert not re.search(r"\b(missed|lost|losing|too late|act now|hurry)\b", text, re.I), text
+    assert site.complaints == []

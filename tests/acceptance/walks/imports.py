@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from .._platform import Workspace, tradebook
 from . import Walk
 
@@ -35,6 +37,18 @@ async def walk(ws: Workspace) -> None:
         jobs.append(job["import_id"])
     ws.twins[jobs[0]] = jobs[1]
     ws.own(*jobs)
+    other = tradebook(5)
+    read = await p.call("readImportColumns", who, file=other, data={"source": "GENERIC_CSV"})
+    mapping = {
+        "broker": "Example Securities",
+        "header_row": read["header_row"],
+        "columns": read["suggested"],
+    }
+    job = await p.call(
+        "createImport", who, file=other,
+        data={"account_id": ws.imported, "source": "GENERIC_CSV", "mapping": json.dumps(mapping)},
+    )  # fmt: skip
+    ws.own(job["import_id"])
     await p.call("getImport", who, import_id=jobs[0])
     await p.call("confirmImport", who, import_id=jobs[0])
     await p.deliver()
@@ -108,7 +122,9 @@ WALK = Walk(
     order=40,
     run=walk,
     # Corporate actions recorded from a statement belong to the workspace.
+    stateless={"readImportColumns"},
     everyone={
+        "readImportColumns",
         "registerInstruments",
         "listReports",
         "listCorporateActions",

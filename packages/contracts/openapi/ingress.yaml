@@ -18,8 +18,28 @@ paths:
                 account_id: { $ref: '#/components/schemas/Id' }
                 source: { $ref: '#/components/schemas/ImportSource' }
                 file: { type: string, format: binary }
+                mapping: { type: string, maxLength: 40000, description: "For GENERIC_CSV, and required there: an ImportMapping as JSON text." }
       responses:
         '201': { description: Import created and parsed for preview., content: { application/json: { schema: { $ref: '#/components/schemas/ImportJob' } } } }
+  /v1/imports/columns:
+    post:
+      operationId: readImportColumns
+      summary: Read the columns of a trade file of any broker and suggest what each one means. Nothing is stored.
+      x-phase: beta
+      x-req: [V3-28.01, V3-28.06]
+      x-idempotent: false
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [source, file]
+              properties:
+                source: { $ref: '#/components/schemas/ImportSource' }
+                file: { type: string, format: binary }
+      responses:
+        '200': { description: The columns., content: { application/json: { schema: { $ref: '#/components/schemas/ImportFileColumns' } } } }
   /v1/imports/{import_id}:
     get:
       operationId: getImport
@@ -57,6 +77,70 @@ components:
     ImportSource:
       type: string
       enum: [ZERODHA_TRADEBOOK_CSV, ZERODHA_TRADEBOOK_XLSX, GENERIC_CSV]
+      description: "GENERIC_CSV is a trade file of any other broker, a CSV or an XLSX workbook, read with an ImportMapping. The content shows which of the two it is."
+    ImportField:
+      type: string
+      enum: [SYMBOL, ISIN, EXCHANGE, SIDE, QUANTITY, PRICE, EXECUTED_AT, TRADE_DATE, TRADE_TIME, TRADE_ID, ORDER_ID, STATUS]
+      description: "What a column of a trade file holds. EXECUTED_AT is a date with a time in one cell; TRADE_DATE and TRADE_TIME are the two apart. With a STATUS, only rows that say they are complete are trades."
+    ImportDateOrder:
+      type: string
+      enum: [DAY_FIRST, MONTH_FIRST, YEAR_FIRST]
+      description: How to read a date such as 03/11/2026 or 26-11-03. A date that starts with a four-digit year or names its month needs no choice.
+    ImportColumnChoice:
+      type: object
+      required: [field, column, name]
+      additionalProperties: false
+      properties:
+        field: { $ref: '#/components/schemas/ImportField' }
+        column: { type: integer, minimum: 1, maximum: 64, description: Position of the column in the file. The first is 1. }
+        name: { type: string, maxLength: 256, description: The heading of the column. A file with another heading there is refused. }
+    ImportMapping:
+      type: object
+      description: How to read a trade file of any broker. Prices are in rupees.
+      required: [broker, header_row, columns]
+      additionalProperties: false
+      properties:
+        broker: { type: string, minLength: 1, maxLength: 40, description: Whose file this is. Shown to people; trades are recognised without it. }
+        header_row: { type: integer, minimum: 1, maximum: 40, description: Row of the file that holds the headings. }
+        columns: { type: array, minItems: 1, maxItems: 12, items: { $ref: '#/components/schemas/ImportColumnChoice' } }
+        exchange: { type: string, nullable: true, minLength: 1, maxLength: 16, description: "The exchange of every row, when no column names it. For example NSE." }
+        date_order: { allOf: [{ $ref: '#/components/schemas/ImportDateOrder' }], nullable: true, description: Needed only when the dates of the file can be read both ways. }
+        time_zone: { type: string, maxLength: 64, default: Asia/Kolkata, description: "Time zone of the times in the file, as an IANA name. A heading that names UTC, GMT or IST comes first." }
+        isins:
+          type: object
+          maxProperties: 500
+          additionalProperties: { type: string, pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$' }
+          description: "ISIN of a symbol, for a file that does not carry it. Used only for rows without an ISIN of their own."
+    ImportFileColumn:
+      type: object
+      required: [column, name, samples]
+      properties:
+        column: { type: integer, description: The first is 1. }
+        name: { type: string }
+        samples: { type: array, items: { type: string }, description: The first values under the heading. }
+    ImportFileColumns:
+      type: object
+      required: [header_row, rows_total, columns, suggested, date_order_unclear]
+      properties:
+        header_row: { type: integer }
+        rows_total: { type: integer }
+        columns: { type: array, items: { $ref: '#/components/schemas/ImportFileColumn' } }
+        suggested: { type: array, items: { $ref: '#/components/schemas/ImportColumnChoice' }, description: Read from the headings by fixed rules. To be checked by the person. }
+        date_order: { allOf: [{ $ref: '#/components/schemas/ImportDateOrder' }], nullable: true, description: "What the dates show, when at least one of them can be read only one way." }
+        date_order_unclear: { type: boolean, description: The dates under the suggested heading can be read in more than one order. }
+        time_zone: { type: string, nullable: true, description: "Named by the heading of the date or the time." }
+    ImportSampleRow:
+      type: object
+      description: One row as it was understood, so that a person can compare it with the file.
+      required: [row, symbol, exchange, side, quantity, price, executed_at]
+      properties:
+        row: { type: integer }
+        symbol: { type: string }
+        exchange: { type: string }
+        side: { $ref: '#/components/schemas/Side' }
+        quantity: { $ref: '#/components/schemas/DecimalString' }
+        price: { $ref: '#/components/schemas/Money' }
+        executed_at: { $ref: '#/components/schemas/Timestamp' }
     ImportStatus:
       type: string
       enum: [RECEIVED, PARSED, NEEDS_MAPPING, CONFIRMED, APPLIED, REJECTED]
@@ -70,6 +154,7 @@ components:
         rows_amended: { type: integer }
         rows_unmapped: { type: integer }
         rows_invalid: { type: integer }
+        rows_kept: { type: integer, description: "Rows added before that this reading leaves out. Their trades stay as they were added." }
     ImportJob:
       type: object
       required: [import_id, account_id, source, status, source_sha256, source_confidence, counts, created_at]
@@ -85,6 +170,9 @@ components:
         issues: { type: array, items: { $ref: '#/components/schemas/ImportIssue' } }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         applied_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        mapping: { allOf: [{ $ref: '#/components/schemas/ImportMapping' }], nullable: true, description: How a GENERIC_CSV file was read. Kept with the import. }
+        sample: { type: array, items: { $ref: '#/components/schemas/ImportSampleRow' }, description: The first rows as they were understood. }
+        unmapped_symbols: { type: array, items: { type: string }, description: "Symbols that match no instrument, at most 200." }
     ImportIssue:
       type: object
       required: [row, kind, message]

@@ -13,6 +13,7 @@ Anything else goes to mapping review.
 
 from __future__ import annotations
 
+import re
 from typing import Protocol
 
 import httpx
@@ -24,6 +25,13 @@ __all__ = ["DataServiceResolver", "InstrumentResolver", "RowIdentity"]
 
 RowIdentity = tuple[str, str, str | None]  # (venue, symbol, isin)
 _BATCH = 500
+
+
+def _ticker(name: str, isin: str | None) -> str:
+    """The symbol to register a security under. Many files carry a company's name, which is no
+    symbol: "TATA MOTORS LTD." becomes TATA-MOTORS-LTD. The ISIN is what identifies it."""
+    cleaned = re.sub(r"[^A-Z0-9&_.]+", "-", name.upper()).strip("-&_.")[:32].rstrip("-&_.")
+    return name if name == cleaned else cleaned or str(isin)
 
 
 class InstrumentResolver(Protocol):
@@ -55,7 +63,7 @@ class DataServiceResolver:
     async def _register(
         self, batch: list[RowIdentity], authorization: str
     ) -> list[models.InstrumentRegistrationOutcome]:
-        body = {"items": [{"venue": v, "symbol": s, "isin": i} for v, s, i in batch]}
+        body = {"items": [{"venue": v, "symbol": _ticker(s, i), "isin": i} for v, s, i in batch]}
         try:
             response = await self._client.post(
                 "/v1/markets/instruments",
@@ -79,7 +87,7 @@ class DataServiceResolver:
     ) -> dict[RowIdentity, str]:
         found: dict[RowIdentity, str] = {}
         ordered = sorted(rows, key=lambda r: (r[0], r[1], r[2] or ""))
-        with_isin = [row for row in ordered if row[2] and len(row[2]) == 12 and len(row[1]) <= 32]
+        with_isin = [row for row in ordered if row[2] and len(row[2]) == 12]
         for start in range(0, len(with_isin), _BATCH):
             batch = with_isin[start : start + _BATCH]
             outcomes = await self._register(batch, authorization)

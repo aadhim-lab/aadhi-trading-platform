@@ -618,6 +618,7 @@ components:
         status: { $ref: '#/components/schemas/StrategyStatus' }
         version: { $ref: '#/components/schemas/StrategyVersion' }
         summary: { type: string, description: 'This version read back in plain language, for the person who reviews it. Made from the version itself, never from the draft.' }
+        code: { type: string, description: 'The same specification written out as code on the platform''s strategy interface, for a person to review. Made from the specification alone and never run: the platform runs its own built-in strategies.' }
     BacktestRequest:
       type: object
       required: [strategy_version_id, instrument_ids, from, to, initial_capital, cost_model_version, mode]
@@ -859,6 +860,7 @@ components:
         spec: { type: object, additionalProperties: true, nullable: true, description: The checked specification with every default filled in. }
         spec_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
         summary: { type: string, description: The specification read back in plain language. }
+        code: { type: string, description: 'The same specification written out as code on the platform''s strategy interface, for a person to review. Made from the specification alone and never run: the platform runs its own built-in strategies.' }
         issues: { type: array, items: { $ref: '#/components/schemas/StrategyIssue' } }
         understood: { type: array, items: { type: string }, description: Parts of the plain-language text that became rules. }
         not_understood: { type: array, items: { type: string }, description: Parts that were ignored. Never silently dropped. }
@@ -1058,6 +1060,7 @@ components:
         attestation: { allOf: [{ $ref: '#/components/schemas/ValidationAttestation' }], nullable: true }
         risk_decision: { allOf: [{ $ref: '#/components/schemas/RiskDecision' }], nullable: true, description: 'What risk decided about an order from this candidate, as signed in the decision''s record. Null while risk has not been asked, and always for a candidate that was not proposed.' }
         plain_reason: { type: string }
+        empty_fields: { type: array, items: { $ref: '#/components/schemas/Absence' }, description: 'Why each field of the candidate that has no value has none. The ones in its own absences, which the decision needed, are not repeated.' }
         sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         duplicate: { type: boolean, nullable: true, description: 'True when the submission repeated a signal that was already submitted (same account, strategy version, instrument, side and source_signal_id). The evidence is that of the first submission; no second candidate, decision or Passport event exists.' }
         cost_basis: { type: string, nullable: true, description: 'Where the fee rates behind the cost estimate come from. They are published or assumed rates, not confirmed by the account owner; the estimate is not the charge.' }

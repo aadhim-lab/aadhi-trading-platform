@@ -20,6 +20,7 @@ from aadhi_sdk.ids import new_id
 
 from aadhi_research.strategy import SDK_VERSION, templates
 from aadhi_research.strategy.access import page, request_hash, require_read, require_write
+from aadhi_research.strategy.as_code import as_code
 from aadhi_research.strategy.compare import compare
 from aadhi_research.strategy.describe import summarise
 from aadhi_research.strategy.drafter import DRAFTER, Draft, DraftRefused, draft
@@ -113,6 +114,7 @@ class StrategyService:
                 spec=spec.to_wire() if spec and not issues else None,
                 spec_hash=spec_hash(spec) if spec and not issues else None,
                 summary=summarise(spec) if spec and not issues else None,
+                code=as_code(spec) if spec and not issues else None,
                 issues=[models.StrategyIssue(path=i.path, message=i.message, code=i.code) for i in issues],
                 understood=drafted.understood, not_understood=drafted.not_understood, drafted_by=drafted_by,
                 goal=known, cautions=cautions(spec) if spec else [],
@@ -211,6 +213,7 @@ class StrategyService:
             status=strategy.status,
             version=version,
             summary=summarise(spec),
+            code=as_code(spec),
         )
 
     async def list(self, principal: Principal, cursor: str | None, limit: int) -> models.StrategyPage:  # fmt: skip

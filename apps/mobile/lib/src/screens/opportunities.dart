@@ -280,7 +280,7 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
         WarningNote(
           [
             Strings.missingThen,
-            for (final a in c.absences) '${Strings.humanise(a.field)}: ${Strings.absence(a.reason)}',
+            for (final a in c.absences) '${Strings.ideaField(a.field)}: ${Strings.absence(a.reason)}',
           ].join('\n'),
         ),
       Align(
@@ -317,6 +317,15 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
       ValueRow(Strings.seenAt, Strings.moment(c.observationTime)),
       ValueRow(Strings.validUntil, Strings.moment(c.expiryTime)),
       ValueRow(Strings.strategyVersion, c.strategyVersion),
+      if (evidence.emptyFields.isNotEmpty)
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text(Strings.emptyFields),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final a in evidence.emptyFields) Text('${Strings.ideaField(a.field)}: ${Strings.absence(a.reason)}'),
+          ],
+        ),
       title(Strings.secondCheck),
       if (check == null)
         const Text(Strings.noSecondCheck)

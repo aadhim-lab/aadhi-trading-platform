@@ -75,6 +75,7 @@ void main() {
         'status': status,
         'version': (strategy()['versions'] as List).single,
         'summary': 'Buy on a cross, sell on the way back.',
+        'code': 'class TrendFollowing:',
       },
       'POST $decisionPath': (_) {
         final sent = jsonDecode(server.calls(decisionPath).last.body) as Map<String, dynamic>;
@@ -118,6 +119,9 @@ void main() {
     expect(find.text(Strings.reviewingOwn), findsOneWidget);
     await tap(tester, find.text(Strings.savedRules));
     expect(find.text('risk.stop_loss_pct'), findsOneWidget);
+    expect(find.text('class TrendFollowing:'), findsNothing);
+    await tap(tester, find.text(Strings.rulesAsCode));
+    expect(find.text('class TrendFollowing:'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, Strings.reviewNote), ' Looks right. ');
     await tap(tester, find.text(Strings.approveVersion(2)));
 

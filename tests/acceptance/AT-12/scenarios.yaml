@@ -23,6 +23,7 @@ scenarios:
     proves: "The app keeps working through loss of connection and an upgrade, on emulator builds"
     evidence: automated
     due: later
+    closes: [V3-04.12]
   - id: AT-12.05
     proves: "Support and incident drills"
     evidence: external

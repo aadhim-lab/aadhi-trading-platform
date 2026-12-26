@@ -5,11 +5,17 @@ answer, and sending again what was already sent makes no second order."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
+import json
+import re
+import time
 from typing import Any
 
 import pytest
 from aadhi_contracts import models
+
+from .._browser import expect
 
 pytestmark = [pytest.mark.at("AT-17"), pytest.mark.req("V3-25.12")]
 
@@ -150,3 +156,58 @@ async def test_an_unknown_order_is_unknown_to_every_client_and_is_never_sent_aga
     seen = [await orders(platform, ws, client) for client in (browser, phone)]
     assert seen[0] == seen[1] and seen[0][order["order_id"]]["state"] == "FILLED"
     assert sent == [order["order_id"]]
+
+
+@pytest.mark.req("V3-13.01", "V3-04.10")
+@pytest.mark.scenario("AT-17.21")
+async def test_an_open_page_catches_up_after_its_live_connection_was_lost(
+    site: Any, organisation: Any
+) -> None:
+    """The live connection of an open page breaks and comes back. The word that it is back is
+    held until the page's own timer has just fetched, and the order is cancelled right then.
+    Only that word can make the page fetch again before its timer, and it shows the change."""
+    ws, p = organisation, organisation.platform
+    resting = await ws.resting_order()
+    page = await site.signed_in(ws.manager, "/")
+    lines: list[Any] = []
+    held: list[tuple[Any, Any]] = []
+    ready = asyncio.Event()
+    hold = False
+
+    async def through(line: Any) -> None:
+        server = line.connect_to_server()
+
+        def pass_on(message: Any) -> None:
+            if hold:
+                held.append((line, message))
+            else:
+                line.send(message)
+            if json.loads(message)["kind"] == "READY":
+                ready.set()
+
+        server.on_message(pass_on)
+        lines.append(line)
+
+    await page.route_web_socket(re.compile(r"/v1/stream"), through)
+    # Home reads its orders every ten seconds. The Trade page reads an open order every two.
+    await page.goto("/")
+    row = page.get_by_role("table", name="Open orders").locator("tbody").get_by_role("row")
+    await expect(row.get_by_text("Working", exact=True)).to_be_visible()
+    await asyncio.wait_for(ready.wait(), 10)
+
+    hold = True
+    ready.clear()
+    await lines[-1].close()
+    await asyncio.wait_for(ready.wait(), 30)
+    async with page.expect_response(lambda r: "/v1/orders" in r.url, timeout=15_000):
+        pass  # the page's own timer; the next one is ten seconds away
+    fetched = time.monotonic()
+    await p.call("cancelOrder", ws.manager, order_id=resting["order_id"])
+    await p.work()
+    assert (await p.call("getOrder", ws.manager, order_id=resting["order_id"]))["state"] == "CANCELED"  # fmt: skip
+    await expect(row.get_by_text("Working", exact=True)).to_be_visible()
+    [(line, word)] = [(at, m) for at, m in held if json.loads(m)["kind"] == "READY"]
+    line.send(word)
+    await expect(page.get_by_text("No open orders")).to_be_visible(timeout=3000)
+    assert time.monotonic() - fetched < 9, "before its own timer"
+    assert site.complaints == []

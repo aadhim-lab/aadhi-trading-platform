@@ -139,7 +139,8 @@ export interface FakeState {
   /** What the next check of rules answers; the rules sent are echoed when it says they are valid. */
   preview: Partial<S["StrategyPreview"]>;
   /** What the next uploaded file is said to contain. */
-  nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues">;
+  nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues"> & Partial<S["ImportJob"]>;
+  importColumns: S["ImportFileColumns"];
   mfaEnrolled: boolean;
   members: S["Member"][];
   invitations: S["Invitation"][];
@@ -386,6 +387,25 @@ export function seed(): FakeState {
       status: "NEEDS_MAPPING",
       counts: { rows_total: 12, rows_new: 8, rows_amended: 1, rows_duplicate: 2, rows_unmapped: 1, rows_invalid: 0 },
       issues: [{ row: 7, kind: "UNMAPPED_INSTRUMENT", message: "NSE:NEWCO is not in the instrument list yet." }],
+    },
+    importColumns: {
+      header_row: 3,
+      rows_total: 12,
+      columns: [
+        { column: 1, name: "Date", samples: ["03/11/2026", "04/11/2026"] },
+        { column: 2, name: "Scrip", samples: ["RELIANCE", "NEWCO"] },
+        { column: 3, name: "Buy/Sell", samples: ["B", "S"] },
+        { column: 4, name: "Qty", samples: ["10", "2"] },
+        { column: 5, name: "Net rate", samples: ["2331.50", "90"] },
+      ],
+      suggested: [
+        { field: "TRADE_DATE", column: 1, name: "Date" },
+        { field: "SYMBOL", column: 2, name: "Scrip" },
+        { field: "SIDE", column: 3, name: "Buy/Sell" },
+        { field: "QUANTITY", column: 4, name: "Qty" },
+      ],
+      date_order: null,
+      date_order_unclear: true,
     },
     orders: [order("WORKING", "BUY", "25", "0"), order("PARTIALLY_FILLED", "SELL", "10", "4"), order("FILLED", "BUY", "5", "5"), order("UNKNOWN", "BUY", "1", "0")],
     bots: [
@@ -709,7 +729,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
 
       // Every change needs an idempotency key; a repeat returns the first answer.
       const key = request.headers.get("idempotency-key");
-      if (method !== "GET" && !["/v1/auth/step-up", "/v1/orders/preview", "/v1/passport/verify", "/v1/strategies/preview"].includes(path)) {
+      if (method !== "GET" && !["/v1/auth/step-up", "/v1/orders/preview", "/v1/passport/verify", "/v1/strategies/preview", "/v1/imports/columns"].includes(path)) {
         if (!key || key.length < 16) return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency key required");
         const seen = idempotent.get(key);
         if (seen) {
@@ -914,7 +934,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/strategy-versions\/([^/]+)$/)) && method === "GET") {
         for (const item of state.strategies) {
           const version = item.versions.find((v) => v.strategy_version_id === found![1]);
-          if (version) return json({ strategy_id: item.strategy_id, name: item.name, kind: item.kind, status: item.status, version, summary: `Version ${version.version} buys when the fast average crosses above the slow one.` } satisfies S["StrategyVersionDetail"]);
+          if (version) return json({ strategy_id: item.strategy_id, name: item.name, kind: item.kind, status: item.status, version, summary: `Version ${version.version} buys when the fast average crosses above the slow one.`, code: `# code of version ${version.version}` } satisfies S["StrategyVersionDetail"]);
         }
         return problem(404, "NOT_FOUND", "Strategy version not found");
       }
@@ -1561,6 +1581,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/accounts\/([^/]+)\/ledger$/)) && method === "GET") {
         return json({ items: state.ledger[found[1]!] ?? [] } satisfies S["LedgerEntryPage"]);
       }
+      if (path === "/v1/imports/columns" && method === "POST") return json(state.importColumns);
       if (path === "/v1/imports" && method === "POST") {
         const file = form?.get("file");
         const account = state.accounts.find((item) => item.account_id === form?.get("account_id"));
@@ -1576,6 +1597,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           source_confidence: "USER_IMPORTED",
           created_at: new Date().toISOString(),
           applied_at: null,
+          ...(form!.get("mapping") ? { mapping: JSON.parse(form!.get("mapping") as string) as S["ImportMapping"] } : {}),
           ...state.nextImport,
         };
         state.imports.push(job);

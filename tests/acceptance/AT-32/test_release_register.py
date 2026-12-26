@@ -213,13 +213,13 @@ def test_naming_a_requirement_on_a_test_does_not_close_it(make_record: MakeRecor
     assert closing == {"AT-32.03", "AT-08.01"}, (
         "this test relies on a requirement closed by two scenarios"
     )
-    assert "V3-13.01" not in KNOWN.closing, "this test relies on a requirement nothing closes yet"
+    not_closed = next(r for r in sorted(KNOWN.requirements) if r not in KNOWN.closing)
 
     def level(requirement: str, *recs: records.Record) -> str:
         return status.Evidence(KNOWN, list(recs)).requirement_level(requirement)
 
-    names_it = make_record(requirements=("V3-13.01",), scenarios=("AT-07.01",), acceptance=True)
-    assert level("V3-13.01", names_it) == status.IN_TEST
+    names_it = make_record(requirements=(not_closed,), scenarios=("AT-07.01",), acceptance=True)
+    assert level(not_closed, names_it) == status.IN_TEST
 
     first = make_record(
         "a::one", requirements=("V3-34.18",), scenarios=("AT-32.03",), acceptance=True

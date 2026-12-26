@@ -8,19 +8,25 @@ tenant for inserts, and the database enforces it for everything.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from aadhi_contracts import models
 from aadhi_sdk.db import Connection, Database
 from psycopg.types.json import Jsonb
 
-from aadhi_ingress.store import StagedRow, Tx
+from aadhi_ingress.store import Claim, StagedRow, TradeName, Tx
 
 __all__ = ["MIGRATIONS", "PostgresStore"]
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
+
+
+def _claim(row: Mapping[str, Any]) -> Claim:
+    name = TradeName(row["instrument_id"], row["trade_day"], row["trade_number"])
+    return Claim(row["business_key"], name)
 
 
 class _PgTx:
@@ -92,6 +98,17 @@ class _PgTx:
         row = await cur.fetchone()
         return str(row["import_id"]) if row else None
 
+    async def applied_import_with_hash(
+        self, account_id: str, sha256: str
+    ) -> models.ImportJob | None:
+        cur = await self._c.execute(
+            "SELECT job FROM imports WHERE account_id = %s AND source_sha256 = %s "
+            "AND status = 'APPLIED' ORDER BY created_at DESC, import_id DESC LIMIT 1",
+            (account_id, sha256),
+        )
+        row = await cur.fetchone()
+        return models.ImportJob.model_validate(row["job"]) if row else None
+
     async def staged_rows(self, import_id: str) -> list[StagedRow]:
         cur = await self._c.execute(
             "SELECT payload FROM import_rows WHERE import_id = %s ORDER BY source_row", (import_id,)
@@ -105,18 +122,69 @@ class _PgTx:
 
     async def current_trades(
         self, account_id: str, keys: Sequence[str]
-    ) -> dict[str, tuple[str, str]]:
+    ) -> dict[str, models.ImportedTrade]:
         if not keys:
             return {}
         cur = await self._c.execute(
-            "SELECT DISTINCT ON (business_key) business_key, trade_id, row_sha256 FROM trades "
+            "SELECT DISTINCT ON (business_key) business_key, trade FROM trades "
             "WHERE account_id = %s AND business_key = ANY(%s) ORDER BY business_key, seq DESC",
             (account_id, list(keys)),
         )
         return {
-            row["business_key"]: (row["trade_id"], row["row_sha256"])
+            row["business_key"]: models.ImportedTrade.model_validate(row["trade"])
             for row in await cur.fetchall()
         }
+
+    async def claims(self, account_id: str, row_keys: Sequence[str]) -> dict[str, Claim]:
+        if not row_keys:
+            return {}
+        cur = await self._c.execute(
+            "SELECT row_key, business_key, instrument_id, trade_day, trade_number "
+            "FROM row_trades WHERE account_id = %s AND row_key = ANY(%s)",
+            (account_id, list(row_keys)),
+        )
+        return {row["row_key"]: _claim(row) for row in await cur.fetchall()}
+
+    async def claims_on(
+        self, account_id: str, business_keys: Sequence[str]
+    ) -> list[tuple[str, Claim]]:
+        if not business_keys:
+            return []
+        cur = await self._c.execute(
+            "SELECT row_key, business_key, instrument_id, trade_day, trade_number "
+            "FROM row_trades WHERE account_id = %s AND business_key = ANY(%s)",
+            (account_id, list(business_keys)),
+        )
+        return [(row["row_key"], _claim(row)) for row in await cur.fetchall()]
+
+    async def put_claims(self, account_id: str, claims: Mapping[str, Claim]) -> None:
+        if not claims:
+            return
+        async with self._c.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO row_trades (tenant_id, account_id, row_key, business_key, "
+                "instrument_id, trade_day, trade_number) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (tenant_id, account_id, row_key) DO UPDATE SET "
+                "business_key = excluded.business_key, instrument_id = excluded.instrument_id, "
+                "trade_day = excluded.trade_day, trade_number = excluded.trade_number",
+                [(self._t, account_id, row, c.business_key, *c.name) for row, c in claims.items()],
+            )
+
+    async def trades_by_number(
+        self, account_id: str, numbers: Sequence[str]
+    ) -> list[tuple[str, models.ImportedTrade]]:
+        if not numbers:
+            return []
+        cur = await self._c.execute(
+            "SELECT business_key, trade FROM (SELECT DISTINCT ON (business_key) business_key, trade "
+            "FROM trades WHERE account_id = %s ORDER BY business_key, seq DESC) AS newest "
+            "WHERE trade->>'broker_trade_id' = ANY(%s)",
+            (account_id, list(numbers)),
+        )
+        return [
+            (row["business_key"], models.ImportedTrade.model_validate(row["trade"]))
+            for row in await cur.fetchall()
+        ]
 
     async def insert_trades(self, trades: Sequence[tuple[str, models.ImportedTrade]]) -> None:
         if not trades:

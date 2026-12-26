@@ -104,6 +104,9 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
 - **Builder** (`strategy/templates.py`, `drafter.py`, `describe.py`): templates with their
   editable parameters and their risks, plain language to a draft by fixed patterns, and every
   specification read back in plain language. `POST /v1/strategies/preview` saves nothing.
+- **Code view** (`strategy/as_code.py`, [ADR 0059](../../docs/adr/0059-a-strategy-can-be-read-as-code.md)):
+  a checked specification written out as code to review. It is never run. The tests run it next to
+  the built-in strategy and every order must be the same.
 - **Goal** (`strategy/goal.py`, [ADR 0057](../../docs/adr/0057-a-strategy-carries-what-it-is-for.md)):
   the market, the objective, the money and the largest loss are part of the specification, stated
   in a form or read from the words. Where the two differ neither wins. A backtest or a bot that

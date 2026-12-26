@@ -26,6 +26,9 @@ class PickedTradebook {
     return null;
   }
 
+  /// The same file as one of another broker, which is read with a choice of columns.
+  api.ImportSource? get anyBrokerSource => source == null ? null : api.ImportSource.GENERIC_CSV;
+
   static FileProblem? problemWith({required String name, required int size}) {
     if (sourceOf(name) == null) return FileProblem.wrongType;
     if (size == 0) return FileProblem.empty;

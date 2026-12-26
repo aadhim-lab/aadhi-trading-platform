@@ -130,6 +130,9 @@ void main() {
       s.answers['/v1/opportunities/$candidateId/evidence'] = (_) => {
         'candidate': items.first,
         'attestation': null,
+        'empty_fields': [
+          {'field': 'benchmark_ref', 'reason': 'NOT_PROVIDED'},
+        ],
         'plain_reason': 'Proposed to risk.',
         'simulated': true,
       };
@@ -159,6 +162,11 @@ void main() {
       expect(find.text('402.96 INR'), findsOneWidget);
       expect(find.textContaining(Strings.estimatesNote), findsOneWidget);
       expect(find.text(Strings.noSecondCheck), findsOneWidget);
+      await tap(tester, find.text(Strings.emptyFields));
+      expect(
+        find.text('What it is measured against: ${Strings.absence(api.AbsenceReason.NOT_PROVIDED)}'),
+        findsOneWidget,
+      );
       await tap(tester, find.text(Strings.openDecision));
       expect(find.widgetWithText(AppBar, Strings.decision), findsOneWidget);
     });

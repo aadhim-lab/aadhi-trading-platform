@@ -32,3 +32,8 @@ scenarios:
     proves: "One read-only journey: an imported broker file leads to holdings, costs, a tested strategy, a decision record and its replay, and no order is placed"
     evidence: automated
     due: beta
+  - id: AT-21.08
+    proves: "A trade file of any broker is imported once a person has said which column is which: the suggestion, the preview, the corrected mapping and the names that match no instrument work alike on the web, on the phone and through the API, a trade is never counted twice, and the mapping is kept with the import"
+    evidence: automated
+    due: beta
+    closes: [V3-28.01]

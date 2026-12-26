@@ -359,6 +359,17 @@ export const ABSENCE: Record<Schemas["AbsenceReason"], string> = {
   UNVERIFIABLE: "Cannot be checked",
 };
 
+/** Fields of an idea whose own name says little. */
+const IDEA_FIELD: Record<string, string> = {
+  benchmark_ref: "What it is measured against",
+  calibration_ref: "Test behind the confidence",
+  feature_pipeline_hash: "Program that prepared the data",
+  model_version: "Version of the model",
+  original_model_output_ref: "The model's own answer",
+  source_signal_id: "Number of the signal",
+};
+export const ideaField = (name: string): string => IDEA_FIELD[name] ?? humanize(name);
+
 export const STRATEGY_KIND: Partial<Record<Schemas["StrategyKind"], string>> = {
   GRID: "Grid",
   DCA: "Regular buying",

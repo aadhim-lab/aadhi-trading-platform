@@ -141,6 +141,18 @@ describe("opportunities (V3-13.16)", () => {
     expect(screen.getAllByText("Not worked out").length).toBeGreaterThan(3);
   });
 
+  it("says why each empty field of the record is empty (V3-09.24)", async () => {
+    const user = userEvent.setup();
+    const fake = api();
+    fake.state.opportunities = [
+      { ...proposed, empty_fields: [{ field: "benchmark_ref", reason: "NOT_PROVIDED" }, { field: "funding_rate", reason: "NOT_APPLICABLE" }] },
+    ];
+    renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
+    await user.click(await screen.findByText("What this record does not have, and why"));
+    expect(screen.getByText("What it is measured against: Not in the source")).toBeVisible();
+    expect(screen.getByText("Funding rate: Does not apply")).toBeVisible();
+  });
+
   it("says what was kept when it was decided, and that it is unchanged (V3-06.18)", async () => {
     const fake = api();
     fake.state.snapshots = { cnd_1: frozen(true) };

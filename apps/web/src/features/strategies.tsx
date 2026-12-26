@@ -36,8 +36,9 @@ import { EvaluationsCard } from "./evaluations";
 import { EvidenceCard } from "./evidence-card";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
-import { useGoalMarket } from "./strategy-goal";
 import { BackToStrategies, SpecForm } from "./strategy-builder";
+import { VersionCode } from "./strategy-code";
+import { useGoalMarket } from "./strategy-goal";
 import { ApprovalCard, versionInForce } from "./version-approval";
 
 type Strategy = Schemas["Strategy"];
@@ -191,6 +192,11 @@ export function StrategyScreen({ strategyId }: { strategyId: string }) {
               {latest ? <span className="num">{formatDateTime(latest.created_at)}</span> : null}
               {latest ? ". A version never changes; new rules make a new version." : null}
             </p>
+            {latest ? (
+              <div className="mt-3">
+                <VersionCode key={latest.strategy_version_id} versionId={latest.strategy_version_id} />
+              </div>
+            ) : null}
             {data.holdout_from ? (
               <p className="mt-2 text-xs text-fg-muted">
                 Prices from <span className="num">{formatDateTime(data.holdout_from)}</span> on are held back. No test of this strategy reads them.

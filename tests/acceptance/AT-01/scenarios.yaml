@@ -16,6 +16,7 @@ scenarios:
     proves: "A role without the permission is denied on every protected operation, with a structured error"
     evidence: automated
     due: beta
+    closes: [V3-13.01]
   - id: AT-01.04
     proves: "A user of one tenant cannot read or change another tenant's data through any API"
     evidence: automated
@@ -74,3 +75,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-03.05]
+  - id: AT-01.17
+    proves: "Every operation keeps the rules of the API: exact figures as text and times in UTC in every answer, the same entries page by page as all at once, and no change without a key of its own"
+    evidence: automated
+    due: beta
+    closes: [V3-13.01]

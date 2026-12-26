@@ -13,6 +13,7 @@ from typing import Any
 
 from aadhi_sdk.money import Rounding, quantize_to_step
 
+from aadhi_research.strategy import rules
 from aadhi_research.strategy.indicators import CONTEXT
 from aadhi_research.strategy.sdk import (
     Context,
@@ -39,12 +40,15 @@ from aadhi_research.strategy.spec import (
     StrategySpec,
 )
 
-__all__ = ["BuyAndHold", "build_strategy", "evaluate"]
+__all__ = ["BuyAndHold", "build_strategy", "evaluate", "fraction"]
 
 _HUNDRED = Decimal(100)
+_COMPARE = {
+    "GT": rules.above, "GTE": rules.at_or_above, "LT": rules.below, "LTE": rules.at_or_below,
+}  # fmt: skip
 
 
-def _fraction(percent: Decimal) -> Decimal:
+def fraction(percent: Decimal) -> Decimal:
     return CONTEXT.divide(percent, _HUNDRED)
 
 
@@ -71,22 +75,12 @@ def evaluate(condition: Condition, view: View) -> bool:
         return not evaluate(condition.not_, view)
     assert isinstance(condition, Comparison)
     left, right = _read(condition.left, view), _read(condition.right, view)
-    if left is None or right is None:
-        return False
-    if condition.op == "GT":
-        return left > right
-    if condition.op == "GTE":
-        return left >= right
-    if condition.op == "LT":
-        return left < right
-    if condition.op == "LTE":
-        return left <= right
-    before_left, before_right = _read(condition.left, view, 1), _read(condition.right, view, 1)
-    if before_left is None or before_right is None:
-        return False
+    if condition.op in _COMPARE:
+        return _COMPARE[condition.op](left, right)
+    before = _read(condition.left, view, 1), _read(condition.right, view, 1)
     if condition.op == "CROSSES_ABOVE":
-        return left > right and before_left <= before_right
-    return left < right and before_left >= before_right
+        return rules.crosses_above(left, right, before=before)
+    return rules.crosses_below(left, right, before=before)
 
 
 def _protective(risk: Risk, instrument_id: str, position: Position) -> list[OrderRequest]:
@@ -94,16 +88,16 @@ def _protective(risk: Risk, instrument_id: str, position: Position) -> list[Orde
     orders = []
     stops = []
     if risk.stop_loss_pct is not None:
-        stops.append(position.average_cost * (1 - _fraction(risk.stop_loss_pct)))
+        stops.append(position.average_cost * (1 - fraction(risk.stop_loss_pct)))
     if risk.trailing_stop_pct is not None:
-        stops.append(position.highest_close * (1 - _fraction(risk.trailing_stop_pct)))
+        stops.append(position.highest_close * (1 - fraction(risk.trailing_stop_pct)))
     if stops:
         orders.append(
             OrderRequest(instrument_id, "SELL", "STOP", sell_all=True, price=max(stops),
                          tag=f"stop:{instrument_id}", reason="stop loss")
         )  # fmt: skip
     if risk.take_profit_pct is not None:
-        target = position.average_cost * (1 + _fraction(risk.take_profit_pct))
+        target = position.average_cost * (1 + fraction(risk.take_profit_pct))
         orders.append(
             OrderRequest(instrument_id, "SELL", "LIMIT", sell_all=True, price=target,
                          tag=f"take:{instrument_id}", reason="take profit")
@@ -119,7 +113,7 @@ class RuleStrategy:
     def __init__(self, params: RulesParams, risk: Risk, instrument_ids: Sequence[str]) -> None:
         self._params = params
         self._risk = risk
-        self._share = CONTEXT.divide(_fraction(params.allocation_pct), Decimal(len(instrument_ids)))
+        self._share = CONTEXT.divide(fraction(params.allocation_pct), Decimal(len(instrument_ids)))
 
     @property
     def indicators(self) -> Mapping[str, IndicatorSpec]:
@@ -195,7 +189,7 @@ class GridStrategy:
         close = view.close
         resting = {order.tag for order in context.open_orders}
         if self._risk.stop_loss_pct is not None and close < self._params.lower * (
-            1 - _fraction(self._risk.stop_loss_pct)
+            1 - fraction(self._risk.stop_loss_pct)
         ):
             # The price has left the range downwards: stop buying and get out.
             self._stopped = True
@@ -261,7 +255,7 @@ class DcaStrategy:
             if (
                 position is not None
                 and target is not None
-                and view.close >= position.average_cost * (1 + _fraction(target))
+                and view.close >= position.average_cost * (1 + fraction(target))
             ):
                 cancel.extend(_protective_tags(instrument_id))
                 orders.append(

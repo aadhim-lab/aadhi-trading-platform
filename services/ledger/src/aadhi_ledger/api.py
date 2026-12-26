@@ -45,7 +45,7 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
         request: Request,
         principal: CurrentPrincipal,
         account_id: IdStr,
-        cursor: Cursor = None,
+        cursor: Annotated[IdStr | None, Query()] = None,
         limit: Limit = 50,
         include_closed: bool = False,
     ) -> models.PositionPage:
@@ -188,7 +188,9 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
 
     @router.get("/v1/reports", response_model=models.ReportPage, operation_id="listReports")
     async def list_reports(
-        principal: CurrentPrincipal, cursor: Cursor = None, limit: Limit = 50
+        principal: CurrentPrincipal,
+        cursor: Annotated[IdStr | None, Query()] = None,
+        limit: Limit = 50,
     ) -> models.ReportPage:
         return await service.list_reports(principal, cursor=cursor, limit=limit)
 

@@ -9,7 +9,7 @@ Read-only file imports with preview, duplicate detection and mapping review. Sig
 | Lane | Data |
 | Contract | [`packages/contracts/openapi/ingress.yaml`](../../packages/contracts/openapi/ingress.yaml) |
 | Database schema | `ingress` (own role `svc_ingress`; no other service reads or writes it) |
-| Tables | imports, import_rows, trades, idempotency_keys, event_sequences, outbox |
+| Tables | imports, import_rows, trades, row_trades, idempotency_keys, event_sequences, outbox |
 | Events it produces | import.applied/v1, import.trade/v1, signal.ingested/v1, signal.rejected/v1 |
 | Events it consumes | (none) |
 
@@ -19,7 +19,7 @@ Imports are untrusted input and never create orders. A failed parse changes noth
 
 ## Status
 
-Built (WP-05): `createImport`, `getImport`, `confirmImport`. Signal ingress is Phase 2.
+Built (WP-05): `readImportColumns`, `createImport`, `getImport`, `confirmImport`. Signal ingress is Phase 2.
 
 - **Upload and preview** (`service.py`): parses the file, matches instruments through the
   data service, and stores a preview with counts of new, duplicate, amended, unrecognised
@@ -27,6 +27,10 @@ Built (WP-05): `createImport`, `getImport`, `confirmImport`. Signal ingress is P
 - **Mapping** (`resolver.py`): a row with an ISIN maps to the instrument for that exchange
   and ISIN. If the data service does not hold it yet, it is registered for this tenant from
   the file (decision record 0016). A row without an ISIN maps only by exact symbol.
+- **Any broker** (`anyfile.py`, [ADR 0058](../../docs/adr/0058-a-trade-file-of-any-broker.md)): the
+  columns of a CSV or XLSX are read and suggested, a person's `ImportMapping` is applied as it
+  stands and kept with the import, and a corrected mapping corrects the trades. A row is
+  recognised by its own text, and in another file by its trade number.
 - **Confirm**: records trades and writes `import.trade/v1` and `import.applied/v1` to the
   outbox in one transaction. The same file twice changes nothing. A changed row is appended
   as a correction that `supersedes` the earlier trade.
@@ -36,9 +40,7 @@ Built (WP-05): `createImport`, `getImport`, `confirmImport`. Signal ingress is P
   decompression bombs are refused. The uploaded file itself is not kept, only its SHA-256,
   the normalised rows and their row numbers.
 
-Not built yet: publishing the outbox to the message bus, a mapping screen for rows that
-carry no ISIN and an unrecognised symbol, F&O symbols, and
-`GENERIC_CSV`.
+Not built yet: F&O symbols, prices in a currency other than rupees, and the charges in a file.
 
 ## Configuration
 

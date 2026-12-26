@@ -51,3 +51,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-04.06]
+  - id: AT-31.12
+    proves: "No trade and Paused are states of their own on the web, on the phone and in the API: the same names, found by them, with the recorded reason, and no word of anything missed"
+    evidence: automated
+    due: beta
+    closes: [V3-04.16]

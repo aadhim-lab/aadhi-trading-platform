@@ -267,12 +267,13 @@ class Backend {
   // Changes. Each takes an idempotency key the caller keeps for as long as it is trying to
   // do the same thing, so a repeat after a lost answer returns the first result.
 
-  Future<api.Account> createImportedAccount({required String name, required String key}) => _signedIn(
-    () => _control.createAccount(
-      key,
-      api.AccountCreate(name: name, kind: api.AccountKind.IMPORTED, broker: 'zerodha', baseCurrency: 'INR'),
-    ),
-  );
+  Future<api.Account> createImportedAccount({required String name, required String? broker, required String key}) =>
+      _signedIn(
+        () => _control.createAccount(
+          key,
+          api.AccountCreate(name: name, kind: api.AccountKind.IMPORTED, broker: broker, baseCurrency: 'INR'),
+        ),
+      );
 
   /// Opens an account on the simulated venue, with simulated money.
   Future<api.Account> createPaperAccount({
@@ -291,17 +292,33 @@ class Backend {
     ),
   );
 
-  /// Uploads a tradebook to be read. Nothing is added to the account until [confirmImport].
+  /// Reads the columns of a trade file of any broker. Nothing is stored.
+  Future<api.ImportFileColumns> readImportColumns({
+    required api.ImportSource source,
+    required String fileName,
+    required Uint8List bytes,
+  }) => _signedIn(
+    () => _ingress.readImportColumns(source, http.MultipartFile.fromBytes('file', bytes, filename: fileName)),
+    limit: uploadTimeout,
+  );
+
+  /// Uploads a trade file to be read. Any other than a Zerodha tradebook comes with a [mapping]. Nothing is added to the account until [confirmImport].
   Future<api.ImportJob> createImport({
     required String accountId,
     required api.ImportSource source,
     required String fileName,
     required Uint8List bytes,
     required String key,
+    api.ImportMapping? mapping,
   }) => _signedIn(
     // The file part is built inside the call: a multipart body can be sent only once.
-    () =>
-        _ingress.createImport(key, accountId, source, http.MultipartFile.fromBytes('file', bytes, filename: fileName)),
+    () => _ingress.createImport(
+      key,
+      accountId,
+      source,
+      http.MultipartFile.fromBytes('file', bytes, filename: fileName),
+      mapping: mapping == null ? null : jsonEncode(mapping),
+    ),
     limit: uploadTimeout,
   );
 

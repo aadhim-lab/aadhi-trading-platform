@@ -2,21 +2,44 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Final
 
 from aadhi_contracts import models
 from aadhi_contracts.base import IdStr
 from aadhi_sdk.auth import CurrentPrincipal
 from aadhi_sdk.errors import ApiError
 from fastapi import APIRouter, File, Form, Header, Request, UploadFile
+from pydantic import ValidationError
 
 from aadhi_ingress.service import ImportService
 
-__all__ = ["build_router"]
+__all__ = ["IDEMPOTENCY_EXEMPT", "build_router"]
+
+COLUMNS_PATH: Final = "/v1/imports/columns"
+IDEMPOTENCY_EXEMPT: Final = frozenset({COLUMNS_PATH})
 
 
 def build_router(service: ImportService) -> APIRouter:
     router = APIRouter(prefix="/v1/imports", tags=["imports"])
+
+    async def content(file: UploadFile) -> bytes:
+        # One byte more than allowed is enough to know the file is too large.
+        data = await file.read(service.max_bytes + 1)
+        if len(data) > service.max_bytes:
+            raise ApiError.validation(
+                f"The file is larger than {service.max_bytes // (1024 * 1024)} MB."
+            )
+        return data
+
+    @router.post(
+        "/columns", response_model=models.ImportFileColumns, operation_id="readImportColumns"
+    )
+    async def read_import_columns(
+        principal: CurrentPrincipal,
+        source: Annotated[models.ImportSource, Form()],
+        file: Annotated[UploadFile, File()],
+    ) -> models.ImportFileColumns:
+        return await service.columns(source=source, data=await content(file))
 
     @router.post("", response_model=models.ImportJob, status_code=201, operation_id="createImport")
     async def create_import(
@@ -26,16 +49,17 @@ def build_router(service: ImportService) -> APIRouter:
         source: Annotated[models.ImportSource, Form()],
         file: Annotated[UploadFile, File()],
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+        mapping: Annotated[str | None, Form(max_length=40_000)] = None,
     ) -> models.ImportJob:
-        # One byte more than allowed is enough to know the file is too large.
-        data = await file.read(service.max_bytes + 1)
-        if len(data) > service.max_bytes:
-            raise ApiError.validation(
-                f"The file is larger than {service.max_bytes // (1024 * 1024)} MB."
-            )
+        columns = None
+        if mapping:
+            try:
+                columns = models.ImportMapping.model_validate_json(mapping)
+            except ValidationError:
+                raise ApiError.validation("The choice of columns is not readable.") from None
         return await service.create(
-            principal, account_id=account_id, source=source, data=data,
-            idempotency_key=idempotency_key,
+            principal, account_id=account_id, source=source, data=await content(file),
+            mapping=columns, idempotency_key=idempotency_key,
             authorization=request.headers.get("authorization", ""),
         )  # fmt: skip
 
