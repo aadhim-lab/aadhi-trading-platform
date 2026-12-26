@@ -94,3 +94,13 @@ scenarios:
     proves: "On the web one person goes the whole way without leaving the site: import, inspect, test a strategy, trade in simulation, verify and replay the Passport, halt, and see books that agree"
     evidence: automated
     due: beta
+  - id: AT-02.22
+    proves: "With every page and app closed and nobody signed in, the server fills a waiting order, runs a bot and watches a price alert, and the person finds all three when they return"
+    evidence: automated
+    due: beta
+    closes: [V3-04.12]
+  - id: AT-02.23
+    proves: "An order confirmed on a web page without a connection is not kept for later: it is shown as not answered, and only a person sends it again, once"
+    evidence: automated
+    due: beta
+    closes: [V3-04.12]

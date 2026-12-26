@@ -1,4 +1,4 @@
-"""AT-12, what goes on while no page and no app is open, and what a page without a connection
+"""AT-02, what goes on while no page and no app is open, and what a page without a connection
 does with an order. The whole platform takes part, with the real web app in a real browser."""
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from aadhi_oms.bots import worker
 
 from .._browser import expect
 
-pytestmark = [pytest.mark.at("AT-12"), pytest.mark.req("V3-04.12")]
+pytestmark = [pytest.mark.at("AT-02"), pytest.mark.req("V3-04.12")]
 
 EVERY_CANDLE = {
     "spec_version": 1, "kind": "DCA", "interval": "15m",
@@ -28,7 +28,7 @@ async def orders(ws: Any) -> list[dict[str, Any]]:
     return list(found["items"])
 
 
-@pytest.mark.scenario("AT-12.06")
+@pytest.mark.scenario("AT-02.22")
 async def test_the_server_goes_on_when_every_client_is_closed(site: Any, organisation: Any) -> None:
     """A person sets a price alert, leaves an order waiting and starts a bot on the web. Then
     the browser is closed and their session ended, so nobody is there. The price falls and
@@ -97,7 +97,7 @@ async def test_the_server_goes_on_when_every_client_is_closed(site: Any, organis
     assert site.complaints == []
 
 
-@pytest.mark.scenario("AT-12.07")
+@pytest.mark.scenario("AT-02.23")
 async def test_a_page_without_a_connection_keeps_no_order_for_later(
     site: Any, organisation: Any
 ) -> None:
