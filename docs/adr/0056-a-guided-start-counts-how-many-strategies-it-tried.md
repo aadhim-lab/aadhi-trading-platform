@@ -1,4 +1,4 @@
-# 0057. A guided start tries more strategies and counts how many it tried
+# 0056. A guided start tries more strategies and counts how many it tried
 
 Status: Accepted
 
