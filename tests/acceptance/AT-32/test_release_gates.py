@@ -258,3 +258,28 @@ def test_without_the_register_nothing_is_released(tmp_path: Path) -> None:
     (tmp_path / release.FILE).write_text("issues: []\n", encoding="utf-8")
     with pytest.raises(tracker.TrackerError, match="needs exactly"):
         release.load(PROVEN.known, tmp_path)
+
+
+# --- AT-32.12: what comes before live execution -------------------------------------------
+
+
+@pytest.mark.scenario("AT-32.12")
+@pytest.mark.req("V3-33.12")
+def test_what_makes_the_product_different_comes_before_live_execution(platform: Any) -> None:
+    """Epics E2 and E3 run now, on their own services; of E4 only the simulated part does, and live use waits for every requirement of the phases before it."""
+    built = platform.implemented(public=True)
+    for operation in (
+        "createStrategyVersion", "createBacktest",  # research
+        "submitOpportunity", "getDecisionPassport", "verifyPassportManifest",  # VORO, Passport
+        "createImport", "createReplay", "listOrderTca",
+    ):  # fmt: skip
+        assert operation in built, operation
+    assert safety.LIVE_TRADING_ENABLED is False
+
+    # A build that has proven all of the live phase and nothing that comes before it.
+    known = PROVEN.known.requirements.values()
+    only_live = tuple(r.id for r in known if r.phase.startswith("3"))
+    earlier = {r.id for r in known if int(r.phase[0]) < 3}
+    record = replace(PROVEN.records[0], requirements=only_live).sealed()
+    open_ = "\n".join(lacks("LIVE", evidence=status.Evidence(PROVEN.known, [record])))
+    assert earlier and all(f"{requirement} is " in open_ for requirement in earlier)

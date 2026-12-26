@@ -58,3 +58,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-00.05]
+  - id: AT-32.12
+    proves: "Research, VORO, the Passport, imports, replay and trade cost analysis are built before live execution: each serves its operations today, live execution has none, and the gate for live use needs their requirements proven first"
+    evidence: automated
+    due: beta
+    closes: [V3-33.12]
