@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from typing import Final
 
 from aadhi_contracts import models
@@ -34,7 +33,7 @@ __all__ = ["STALE_AFTER", "GuidedStartService", "judged"]
 
 log = logging.getLogger("aadhi.research.guided")
 
-# The tests of a plan take seconds. A plan still testing after this long was cut off, for
+# The tests of a plan take a minute or two. A plan still testing after this long was cut off, for
 # example by a restart, and is shown as failed.
 STALE_AFTER: Final = timedelta(minutes=30)
 _CUT_OFF: Final = "The tests were cut off before they finished. Start the guided start again."
@@ -44,7 +43,8 @@ _NONE: Final = (
 )
 _SUGGESTED: Final = (
     "{tried} strategies were tested with your amount on past prices, after costs. '{title}' on "
-    "{symbol} passed the research check and fell least in its test, within the loss you accept. "
+    "{symbol} passed the research check, also when it is counted how many were tried, and of those that did it "
+    "fell least in its test, within the loss you accept. "
     "It is suggested for a run with simulated money. That is not a forecast of profit."
 )
 _NOTHING_TESTED: Final = "No strategy could be tested, so none is suggested."
@@ -68,13 +68,13 @@ def _with(plan: models.GuidedStartPlan, **changes: object) -> models.GuidedStart
 
 
 def judged(
-    candidate: models.GuidedStartCandidate, max_loss_pct: Decimal, **changes: object
+    plan: models.GuidedStartPlan, candidate: models.GuidedStartCandidate, **changes: object
 ) -> models.GuidedStartCandidate:
-    """The candidate with new figures, and every check made again on them."""
+    """The candidate of ``plan`` with new figures, and every check made again on them."""
     updated = models.GuidedStartCandidate.model_validate(
         {**candidate.model_dump(by_alias=True), **changes}
     )
-    updated.checks = rules.checks(updated, max_loss_pct)
+    updated.checks = rules.checks(updated, plan.request.max_loss_pct, rules.tried_together(plan))
     updated.suitable = all(check.passed for check in updated.checks)
     return updated
 
@@ -166,7 +166,7 @@ class GuidedStartService:
     async def _offered(
         self, token: str, body: models.GuidedStartRequest
     ) -> list[tuple[rules.MarketRule, models.Instrument]]:
-        """The markets this person can start in, each with the instrument it trades."""
+        """The instruments this person can start in, each with its market."""
         offered: list[tuple[rules.MarketRule, models.Instrument]] = []
         for market in rules.MARKETS:
             if body.market is not None and body.market is not market.market:
@@ -177,9 +177,9 @@ class GuidedStartService:
                     offered.append((market, instrument))
                     break
         # A strategy tested on real prices is never held against one tested on generated
-        # prices. Whoever names the market gets it, whatever its prices.
+        # prices. Whoever names the market gets it, whatever its prices, but never both kinds.
         real = [o for o in offered if o[1].data_source is not models.DataSource.SYNTHETIC]
-        return real if real and body.market is None else offered
+        return real or offered
 
     async def _candidate(
         self,
@@ -203,7 +203,7 @@ class GuidedStartService:
         source = sharing.restricted_source(instrument.data_source.value, instrument.venue)
         where = f"{instrument.symbol}, {_provider(source)}" if source else instrument.symbol
         name = f"Guided start: {template.title.split(':')[0]} on {where}"[:80]
-        candidate_id = f"{market.market.value}:{template_id}"
+        candidate_id = f"{market.market.value}:{instrument.symbol}:{template_id}"
         mine = [
             s for s in await self._all_strategies(principal)
             if s.name == name and s.created_by == principal.subject and s.kind is template.kind
@@ -299,7 +299,6 @@ class GuidedStartService:
                 "seed": 0,
             }
         )
-        pct = plan.request.max_loss_pct
         try:
             backtest, queued = await self._backtests.create(
                 principal, token, request, _sub_key(key, candidate.candidate_id, "backtest")
@@ -309,17 +308,17 @@ class GuidedStartService:
             backtest = await self._backtests.get(principal, backtest.backtest_id)
         except ApiError as error:
             reason = "Other tests of this workspace are running. Try again when they have finished." if error.status == 429 else (error.detail or error.title)  # fmt: skip
-            return judged(candidate, pct, status="NOT_TESTED", not_tested_reason=reason)
+            return judged(plan, candidate, status="NOT_TESTED", not_tested_reason=reason)
         tested = backtest.out_of_sample
         if backtest.status.value != "SUCCEEDED" or tested is None or backtest.assessment is None:
             return judged(
-                candidate, pct, status="NOT_TESTED", backtest_id=backtest.backtest_id,
+                plan, candidate, status="NOT_TESTED", backtest_id=backtest.backtest_id,
                 not_tested_reason=backtest.failure_reason or "The test did not finish.",
             )  # fmt: skip
         amount = plan.request.amount
         fall = tested.max_drawdown_pct
         return judged(
-            candidate, pct, status="TESTED", backtest_id=backtest.backtest_id,
+            plan, candidate, status="TESTED", backtest_id=backtest.backtest_id,
             verdict=backtest.assessment.verdict, gate_reason=backtest.assessment.plain_reason,
             tested_from=tested.from_, tested_to=tested.to, result_after_costs=tested.net_pnl,
             costs=tested.total_costs, return_pct=tested.return_pct, return_low_pct=tested.return_low_pct,

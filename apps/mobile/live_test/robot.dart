@@ -36,7 +36,8 @@ class _Sharer implements FileSharer {
 class _Robot {
   _Robot(this.tester, this.beforeDrawing);
 
-  static const _patience = Duration(seconds: 20);
+  /// A guided start says itself that its tests take a minute or two.
+  static const _patience = Duration(minutes: 2);
 
   final WidgetTester tester;
   final void Function()? beforeDrawing;

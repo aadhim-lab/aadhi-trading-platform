@@ -476,6 +476,34 @@ void main() {
     expect(find.text(Strings.testsSoFar), findsOneWidget);
   });
 
+  testWidgets('of several templates of one kind, the one the rules came from is offered', (tester) async {
+    final own = jsonDecode(jsonEncode(trendSpec())) as Map<String, dynamic>;
+    ((own['params'] as Map)['indicators'] as Map)['average'] = {'type': 'SMA', 'period': 50};
+    final spec = own.cast<String, Object>();
+    final first = templates['items']!.first;
+    await start(
+      tester,
+      strategy: strategyJson(spec: spec),
+      prepare: (s) => s.answers['/v1/strategy-templates'] = (_) => {
+        'items': [
+          first,
+          {
+            ...first,
+            'template_id': 'second',
+            'spec': spec,
+            'parameters': [
+              parameter('params.indicators.average.period', 'Average, bars', 'INTEGER', low: '2', high: '500'),
+            ],
+          },
+        ],
+      },
+    );
+    await press(tester, 'Slow trend');
+    await press(tester, Strings.changeTheRules);
+    expect(field('Average, bars'), findsOneWidget);
+    expect(field('Fast average, bars'), findsNothing);
+  });
+
   testWidgets('a reader sees strategies but is not offered to write or test', (tester) async {
     await start(
       tester,

@@ -38,7 +38,7 @@ async def newcomer(platform: Any) -> tuple[Any, str]:
 
 
 async def finished(platform: Any, person: Any, plan: dict[str, Any]) -> dict[str, Any]:
-    for _ in range(400):
+    for _ in range(1200):
         plan = await platform.call("getGuidedStartPlan", person, guided_start_id=plan["guided_start_id"])  # fmt: skip
         if plan["status"] != "TESTING":
             break
@@ -66,7 +66,8 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     assert accepted["limits"]["bot_capital"] == {"amount": "19047.61", "currency": "INR"}
     plan = await finished(p, person, accepted)
     assert plan["status"] == "DONE" and plan["simulated"] is True, plan
-    assert plan["candidates_tried"] == 6 and len(plan["candidates"]) == 6
+    assert plan["candidates_tried"] == 25 and len(plan["candidates"]) == 25
+    assert {c["symbol"] for c in plan["candidates"]} == {"BTCINR", "ETHINR", "SOLINR", "XRPINR", "SIMINDEXETF"}  # fmt: skip
 
     # Every candidate is reported, and the one named, if any, passed every check.
     for item in plan["candidates"]:
@@ -79,7 +80,9 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     by_id = {item["candidate_id"]: item for item in plan["candidates"]}
     if plan["outcome"] == "SUGGESTED":
         chosen = by_id[plan["suggested_candidate_id"]]
-        assert chosen["suitable"] is True and chosen["verdict"] == "PASSES_RESEARCH_GATE"
+        assert chosen["suitable"] is True
+        assert "25 strategies were tried" in chosen["checks"][1]["plain"]
+        assert chosen["verdict"] == "PASSES_RESEARCH_GATE"
         assert Decimal(chosen["worst_fall_pct"]) <= 10
     else:
         assert plan["outcome"] == "NONE_SUITABLE" and plan["suggested_candidate_id"] is None

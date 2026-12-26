@@ -51,6 +51,7 @@ class Repeats:
         """Strategy version -> its largest fall. A version not listed fails the gate."""
         self.down: set[str] = set()
         self.other_rules = False
+        self.result, self.low = "80", "45"
         self.meanwhile: Any = None
 
     async def monitor(self, tenant_id: str, backtest_id: str) -> Run:
@@ -68,7 +69,7 @@ class Repeats:
             spec_hash="f" * 64 if self.other_rules else str(first.spec_hash),
             tested_to=self.guided.now,
             assessment=models.BacktestAssessment.model_validate({**first.assessment.model_dump(by_alias=True), "verdict": verdict}),
-            out_of_sample=models.BacktestMetrics.model_validate({**first.out_of_sample.model_dump(by_alias=True), "max_drawdown_pct": self.passes.get(version, "40"), "trades": 30}),
+            out_of_sample=models.BacktestMetrics.model_validate({**first.out_of_sample.model_dump(by_alias=True), "max_drawdown_pct": self.passes.get(version, "40"), "trades": 30, "return_pct": self.result, "return_low_pct": self.low}),
         )  # fmt: skip
 
 
@@ -125,7 +126,7 @@ def test_with_nothing_passing_it_waits_in_cash_and_names_a_strategy_the_day_one_
     assert piloted.day() == ["CHECKED"]
     waiting = piloted.state()
     assert waiting["selected_candidate_id"] is None and waiting["checks_made"] == 1
-    assert [r["suitable"] for r in waiting["results"]] == [False, False, False]
+    assert [r["suitable"] for r in waiting["results"]] == [False] * 5
     assert len(waiting["changes"]) == 1, "a day without a change is no change"
 
     piloted.repeats.passes = {piloted.version(1): "4"}
@@ -194,6 +195,28 @@ def test_a_repeat_of_other_rules_than_the_bot_runs_counts_for_nothing(piloted: P
     assert piloted.state()["selected_candidate_id"] is None
 
 
+@pytest.mark.parametrize(
+    ("version", "named"), [("guided-start@2", True), ("guided-start@3", False)]
+)
+def test_a_plan_is_checked_by_the_rules_it_was_made_with(piloted: Piloted, version: str, named: bool) -> None:  # fmt: skip
+    """An autopilot from before the number of strategies was counted goes on as the person
+    approved it. A newer one names nothing that only just passed."""
+
+    def made_with(plan: models.GuidedStartPlan) -> models.GuidedStartPlan:
+        return models.GuidedStartPlan.model_validate({**plan.model_dump(by_alias=True), "rules_version": version})  # fmt: skip
+
+    plans = piloted.guided.app.state.guided_plans
+    asyncio.run(plans.change(piloted.guided.tenant, piloted.id, made_with))
+    piloted.on()
+    piloted.repeats.passes = {piloted.version(1): "4"}
+    piloted.repeats.result, piloted.repeats.low = "40", "5"
+    assert piloted.day() == ["CHECKED"]
+    state = piloted.state()
+    assert (state["selected_candidate_id"] is not None) is named
+    assert state["results"][1]["suitable"] is named
+    assert named or "5 strategies were tried" in state["results"][1]["plain"]
+
+
 def test_turning_it_off_is_final_and_wins_over_a_check_under_way(piloted: Piloted) -> None:
     piloted.on()
     piloted.repeats.passes = {piloted.version(1): "4"}
@@ -231,7 +254,7 @@ def test_only_the_author_turns_it_on_and_only_the_order_manager_reads_the_choice
     path = f"/internal/v1/guided-start/plans/{piloted.id}/selection"
     assert piloted.guided.client.get(path, headers=piloted.guided.headers()).status_code == 403
     found = piloted.selection().json()
-    assert found["created_by"] == piloted.guided.user and len(found["strategy_version_ids"]) == 3
+    assert found["created_by"] == piloted.guided.user and len(found["strategy_version_ids"]) == 5
     # An overseer may always stop it.
     assert piloted.ask("/off", subject=new_id("user"), role=R.TENANT_ADMIN).status_code == 200
 

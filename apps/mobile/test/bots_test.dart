@@ -133,6 +133,30 @@ void main() {
     expect(find.text(line), findsOneWidget);
   });
 
+  testWidgets('V3-25.12: every bot is reachable, however many the account has', (tester) async {
+    Map<String, dynamic> named(int at) => {...botJson(), 'bot_id': 'bot_$at', 'name': 'Bot number $at'};
+    final server = await open(
+      tester,
+      arrange: (s) => s.answers['GET /v1/bots'] = (query) {
+        final from = int.parse(query['cursor'] ?? '0');
+        final to = from + 100;
+        return {
+          'items': [for (var at = from; at < to && at < 230; at++) named(at)],
+          'next_cursor': to < 230 ? '$to' : null,
+        };
+      },
+    );
+    expect(find.text('Bot number 0'), findsOneWidget);
+    expect(find.text('Bot number 229', skipOffstage: false), findsNothing);
+    for (var press = 0; press < 4; press++) {
+      await tester.ensureVisible(find.text(Strings.loadMore, skipOffstage: false));
+      await tap(tester, find.text(Strings.loadMore));
+    }
+    expect(find.text('Bot number 229', skipOffstage: false), findsOneWidget);
+    expect(find.text(Strings.loadMore, skipOffstage: false), findsNothing);
+    expect(server.calls('/v1/bots'), hasLength(3));
+  });
+
   testWidgets('V3-25.12: a bot shows its state, its own money after costs, and what it did and why', (tester) async {
     await open(
       tester,

@@ -120,7 +120,7 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
     _policy.load();
   }
 
-  /// The tests take under a minute. The autopilot decides once a day; it is asked often enough
+  /// The tests take a minute or two. The autopilot decides once a day; it is asked often enough
   /// to show that soon.
   static Duration? _paceOf(api.GuidedStartPlan plan) => _testing(plan)
       ? const Duration(milliseconds: 1500)
@@ -415,7 +415,12 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
         simulated: true,
         children: [
           SharingNotice(plan.sharingNotice),
-          for (final candidate in plan.candidates) _CandidateTile(candidate, suggested: candidate == suggested),
+          for (final candidate in plan.candidates)
+            _CandidateTile(
+              candidate,
+              suggested: candidate == suggested,
+              folded: plan.candidates.length > _openRows && candidate != suggested,
+            ),
         ],
       ),
       if (offered) ...[
@@ -508,12 +513,16 @@ class _LimitsCard extends StatelessWidget {
   );
 }
 
+/// A longer list shows each strategy with its outcome only; the checks open on request too.
+const _openRows = 6;
+
 /// One tested strategy, whether it passed or not: every check first, the figures on request.
 class _CandidateTile extends StatelessWidget {
-  const _CandidateTile(this.candidate, {required this.suggested});
+  const _CandidateTile(this.candidate, {required this.suggested, required this.folded});
 
   final api.GuidedStartCandidate candidate;
   final bool suggested;
+  final bool folded;
 
   @override
   Widget build(BuildContext context) {
@@ -551,32 +560,36 @@ class _CandidateTile extends StatelessWidget {
           ],
         ),
         if (candidate.notTestedReason != null) Text(candidate.notTestedReason!),
-        for (final check in candidate.checks)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  check.passed ? Icons.check : Icons.close,
-                  size: 20,
-                  color: check.passed ? colors.positive : colors.negative,
-                  semanticLabel: check.passed ? Strings.guidedPassed : Strings.guidedNotPassed,
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: Text(check.plain)),
-              ],
-            ),
-          ),
+        if (!folded) ..._checks(colors),
         if (tested)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
-            title: const Text(Strings.guidedFigures),
-            children: _figures(candidate),
+            title: Text(folded ? Strings.guidedChecksAndFigures : Strings.guidedFigures),
+            children: [if (folded) ..._checks(colors), ..._figures(candidate)],
           ),
       ],
     );
   }
+
+  List<Widget> _checks(SemanticColors colors) => [
+    for (final check in candidate.checks)
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              check.passed ? Icons.check : Icons.close,
+              size: 20,
+              color: check.passed ? colors.positive : colors.negative,
+              semanticLabel: check.passed ? Strings.guidedPassed : Strings.guidedNotPassed,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(check.plain)),
+          ],
+        ),
+      ),
+  ];
 
   static List<Widget> _figures(api.GuidedStartCandidate c) => [
     if (c.testedFrom != null && c.testedTo != null)

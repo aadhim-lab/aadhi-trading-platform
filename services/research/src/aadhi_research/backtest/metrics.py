@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from functools import lru_cache
 
 from aadhi_contracts import models
 from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
@@ -202,10 +203,14 @@ def round_trips(run: RunResult, *, fold: int | None, sample: str) -> list[models
     return trades
 
 
-def _draw(seed: int, counter: int, modulus: int) -> int:
+@lru_cache(maxsize=16)
+def _draws(seed: int, count: int) -> tuple[int, ...]:
     # A hash, not a library generator, so the draw is the same on every platform and version.
-    digest = hashlib.sha256(f"{seed}:{counter}".encode()).digest()
-    return int.from_bytes(digest[:8], "big") % modulus
+    # Kept, because every window of a run and every run with the same seed draws the same.
+    return tuple(
+        int.from_bytes(hashlib.sha256(f"{seed}:{n}".encode()).digest()[:8], "big")
+        for n in range(count)
+    )
 
 
 def _return_range(returns: Sequence[Decimal], seed: int) -> tuple[Decimal, Decimal] | None:
@@ -214,19 +219,23 @@ def _return_range(returns: Sequence[Decimal], seed: int) -> tuple[Decimal, Decim
     if n < MIN_DAYS_FOR_STATISTICS:
         return None
     factors = [_ONE + r for r in returns]
+
+    def grown(length: int) -> list[Decimal]:
+        """The growth over ``length`` days from each day on, running on from the last to the first."""
+        out = factors
+        for offset in range(1, length):
+            out = [CONTEXT.multiply(g, factors[(at + offset) % n]) for at, g in enumerate(out)]
+        return out
+
     resamples = max(100, min(_RESAMPLES, _MAX_RESAMPLE_WORK // n))
     blocks = -(-n // _BLOCK)
+    whole, last = grown(_BLOCK), grown(n - (blocks - 1) * _BLOCK)
+    draws = _draws(seed, resamples * blocks)
     totals = []
-    counter = 0
-    for _ in range(resamples):
-        total = _ONE
-        taken = 0
-        for _ in range(blocks):
-            start = _draw(seed, counter, n)
-            counter += 1
-            for offset in range(min(_BLOCK, n - taken)):
-                total = CONTEXT.multiply(total, factors[(start + offset) % n])
-            taken += _BLOCK
+    for first in range(0, len(draws), blocks):
+        total = last[draws[first + blocks - 1] % n]
+        for draw in draws[first : first + blocks - 1]:
+            total = CONTEXT.multiply(total, whole[draw % n])
         totals.append(total)
     totals.sort()
     low = totals[resamples * 5 // 100]

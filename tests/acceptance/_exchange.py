@@ -18,7 +18,9 @@ from aadhi_adapter_coindcx import VENUE, CoinDCXFeed
 from aadhi_contracts import models
 
 _FACTOR = Decimal("1.25")
-_PAIRS = {"BTCINR": "I-BTC_INR", "ETHINR": "I-ETH_INR"}
+_PAIRS = {
+    "BTCINR": "I-BTC_INR", "ETHINR": "I-ETH_INR", "SOLINR": "I-SOL_INR", "XRPINR": "I-XRP_INR",
+}  # fmt: skip
 
 
 class Exchange:

@@ -66,6 +66,9 @@ void main() {
   late Map<String, dynamic> plan;
   late List<Map<String, dynamic>> bots;
 
+  /// Bots of others that the server lists first, on a page of their own.
+  late List<Map<String, dynamic>> newer;
+
   Map<String, dynamic> planWith(String outcome, {String market = 'SHARES'}) {
     final json = planJson(outcome: outcome, market: market);
     Map<String, dynamic> tested(Map<String, dynamic> c) => {
@@ -85,6 +88,7 @@ void main() {
   setUp(() {
     plan = planWith('SUGGESTED');
     bots = [];
+    newer = [];
   });
 
   Map<String, dynamic> made(Map<String, dynamic> asked) => {
@@ -112,7 +116,9 @@ void main() {
       'POST $onPath': (_) =>
           plan = {...plan, 'autopilot': pilotJson(allowPractice: lastBody(onPath)['allow_practice'] as bool)},
       'POST $offPath': (_) => plan = {...plan, 'autopilot': pilotJson(status: 'OFF', plain: 'You turned it off.')},
-      'GET /v1/bots': (_) => {'items': bots},
+      // The plan's own bots are on the second page, behind newer ones.
+      'GET /v1/bots': (query) =>
+          newer.isNotEmpty && query['cursor'] == null ? {'items': newer, 'next_cursor': 'bot_older'} : {'items': bots},
       'POST /v1/bots': (_) {
         final bot = made(lastBody('/v1/bots'));
         bots = [...bots, bot];
@@ -368,6 +374,7 @@ void main() {
   });
 
   testWidgets('a setup that was cut off is finished later with the permission its first bot has', (tester) async {
+    newer = [botJson()];
     bots = [
       {
         ...botJson(state: 'STOPPED', reason: 'You stopped it.'),

@@ -108,6 +108,10 @@ def test_every_template_is_valid_and_reads_back_in_plain_language() -> None:
         assert spec.to_wire() == template.spec
         assert summarise(spec).endswith("Orders are simulated.")
         assert template.risks and template.parameters
+    # Where a kind has several templates, the first one is what the builder starts from.
+    first = next(t for t in templates.TEMPLATES if t.kind is K.TREND_FOLLOWING)
+    assert first.template_id == "trend-moving-average-cross"
+    assert templates.default_spec(K.TREND_FOLLOWING) == first.spec
 
 
 @pytest.mark.req("V3-08.01")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from datetime import timedelta
 from decimal import Decimal
 
@@ -10,7 +11,7 @@ import pytest
 from aadhi_contracts import models
 from aadhi_research.backtest import metrics
 from aadhi_research.backtest.engine import RunResult
-from aadhi_research.backtest.metrics import Segment, round_trips
+from aadhi_research.backtest.metrics import Segment, _return_range, round_trips
 from aadhi_research.backtest.runner import execute
 from aadhi_research.strategy.sdk import OrderRequest
 
@@ -167,3 +168,23 @@ def test_evidence_comes_only_from_a_walk_forward_run_that_passed_the_gate(world:
     assert found is not None and found.backtest_id == walked["backtest_id"]
     assert found.trades and {t.sample for t in found.trades} == {"OUT"}
     assert asyncio.run(service.trade_evidence(world.other_tenant, version_id)) is None
+
+
+@pytest.mark.parametrize(("days", "seed"), [(20, 0), (63, 7), (365, 0)])
+def test_the_range_of_likely_results_is_blocks_of_days_drawn_one_after_another(days: int, seed: int) -> None:  # fmt: skip
+    """The figures are made from products of whole blocks. They are those of the plain way:
+    draw a day, run on for five days, until the period is full."""
+    returns = [D((n * 7919) % 101 - 49) / 2000 for n in range(days)]
+    totals, counter = [], 0
+    for _ in range(400):
+        total, taken = D(1), 0
+        while taken < days:
+            draw = int.from_bytes(hashlib.sha256(f"{seed}:{counter}".encode()).digest()[:8], "big")
+            counter += 1
+            for offset in range(min(5, days - taken)):
+                total *= 1 + returns[(draw % days + offset) % days]
+            taken += 5
+        totals.append(total)
+    totals.sort()
+    plain = tuple(((totals[at] - 1) * 100).quantize(D("0.0001")) for at in (20, 380))
+    assert _return_range(returns, seed) == plain

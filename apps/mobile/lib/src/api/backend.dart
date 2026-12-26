@@ -572,8 +572,17 @@ class Backend {
 
   // Bots. They run on the server; the app makes, watches and steers them.
 
-  Future<api.BotPage> bots(String accountId, {int limit = 50}) =>
-      _signedIn(() => _oms.listBots(accountId: accountId, limit: limit));
+  /// Every bot of the account, newest first, across pages: an old bot may still hold something.
+  Future<List<api.Bot>> allBots(String accountId) async {
+    final all = <api.Bot>[];
+    String? cursor;
+    do {
+      final page = await _signedIn(() => _oms.listBots(accountId: accountId, cursor: cursor, limit: 200));
+      all.addAll(page.items);
+      cursor = page.items.isEmpty ? null : page.nextCursor;
+    } while (cursor != null);
+    return all;
+  }
 
   Future<api.Bot> bot(String botId) => _signedIn(() => _oms.getBot(botId));
 

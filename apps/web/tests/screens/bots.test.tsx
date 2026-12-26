@@ -223,6 +223,16 @@ describe("the list of bots", () => {
     expect(screen.getByRole("link", { name: "New bot" })).toHaveAttribute("href", "/bots/new");
   });
 
+  it("shows an old bot too when there are more than one answer of the server holds", async () => {
+    const api = running();
+    const old = api.state.bots[0]!;
+    api.state.bots = [...Array.from({ length: 230 }, (_, at) => ({ ...old, bot_id: `bot_new_${at}`, name: `Newer ${at}` })), old];
+    renderScreen(<BotsScreen />, api);
+    const table = within(await screen.findByRole("table", { name: "Bots" }));
+    expect(table.getByText("Minute trend")).toBeInTheDocument();
+    expect(table.getByText("Newer 0")).toBeInTheDocument();
+  });
+
   it("says the schedule in words", () => {
     expect(scheduleText({ kind: "INTERVAL", interval_seconds: 900, timezone: "Asia/Kolkata" })).toBe("Every 15 minutes");
     expect(scheduleText({ kind: "CRON", cron: "5 9 * * *", timezone: "Asia/Kolkata" })).toBe("Once a day at 09:05 (Asia/Kolkata)");

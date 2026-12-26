@@ -198,7 +198,7 @@ class AutopilotStatus extends StatefulWidget {
 class _AutopilotStatusState extends State<AutopilotStatus> {
   late final _bots = Loader(
     widget.session,
-    () => widget.session.forAccount(() => widget.session.backend.bots(widget.account.accountId, limit: 100)),
+    () => widget.session.forAccount(() => widget.session.backend.allBots(widget.account.accountId)),
   );
   late final _off = Submission(widget.session);
   late final VoidCallback _stopListening;
@@ -266,7 +266,7 @@ class _AutopilotStatusState extends State<AutopilotStatus> {
             simulated: true,
             children: _now(context, pilot, on: on),
           ),
-          LoaderCard<api.BotPage>(
+          LoaderCard<List<api.Bot>>(
             title: Strings.autopilotBots,
             simulated: true,
             loader: _bots,
@@ -321,8 +321,7 @@ class _AutopilotStatusState extends State<AutopilotStatus> {
   );
 
   /// The bots of this plan, or null before they are known.
-  List<api.Bot>? get _mine =>
-      _bots.value?.$1.items.where((bot) => bot.guidedStartId == widget.plan.guidedStartId).toList();
+  List<api.Bot>? get _mine => _bots.value?.$1.where((bot) => bot.guidedStartId == widget.plan.guidedStartId).toList();
 
   /// Whether a strategy still lacks its bot, or a bot its first start.
   bool get _unfinished {

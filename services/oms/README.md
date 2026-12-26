@@ -81,7 +81,7 @@ candle, whether or not any app is open.
   that runs by itself (ADR 0051). It buys only while the research service names its version,
   that name has not lapsed, and no other bot of the plan holds anything. Otherwise, and when
   nobody answers, it stands by: resting buys are cancelled, `stand_by_reason` says why, and
-  it still sells by its own rules (while research is away no bot decides). All bots of a plan share one account and one mandate.
+  it still sells by its own rules (while research is away no bot decides). All bots of a plan share one account and one mandate, and count as one towards the 50 bots an account can have.
 - **Splits and bonus issues.** A bot reads its history restated in the shares that trade
   today (`adjustment=SPLITS`), so a split is not read as a fall, and sizes and prices its
   orders on the newest close of that history. As a guard it holds that close against the
