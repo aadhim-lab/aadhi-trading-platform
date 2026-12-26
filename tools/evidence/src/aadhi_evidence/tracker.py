@@ -10,7 +10,7 @@ from __future__ import annotations
 import csv
 import re
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, cached_property
 from pathlib import Path
 
 import yaml
@@ -180,11 +180,11 @@ class Tracker:
     groups: dict[str, Group]
     signoffs: dict[str, Signoff]
 
-    @property
+    @cached_property
     def scenarios(self) -> dict[str, Scenario]:
         return {s.id: s for g in self.groups.values() for s in g.scenarios}
 
-    @property
+    @cached_property
     def closing(self) -> dict[str, tuple[Scenario, ...]]:
         """For each requirement, the scenarios that must all be proven to close it."""
         out: dict[str, list[Scenario]] = {}

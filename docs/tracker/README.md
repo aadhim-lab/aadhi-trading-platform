@@ -8,7 +8,7 @@ and acceptance IDs without leaving the repository.
 |---|---|
 | `requirements.csv` | All 447 Version 3.0 requirements across the 34 sections, with scope in the beta, completing phase, milestone, who acts, acceptance tests and spec line |
 | `acceptance-tests.csv` | The 32 acceptance-test groups AT-01 to AT-32 |
-
+| `release.yaml` | Open issues, approvals, exceptions and board decisions: what only people decide about a release (ADR 0064) |
 | `signoffs.csv` | Independent reviewers' sign-offs (`ID,Reviewer,Role,Date,Evidence bundle hash,Reference`). Absent until the first review |
 
 The Status and Evidence columns are set from the test results by `make tracker-sync`

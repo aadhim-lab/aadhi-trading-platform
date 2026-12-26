@@ -53,6 +53,7 @@ ignore = ["S101", "E501"]
 "tests/**" = ["S", "T20"]
 "platform/platform_tests/**" = ["S", "T20"]
 "packages/contracts/scripts/**" = ["T20", "S603", "S607"]
+"platform/edge/harness.py" = ["S603"]
 "tools/licences.py" = ["S603", "S607"]
 "tools/vulnerabilities.py" = ["S603", "T20"]
 

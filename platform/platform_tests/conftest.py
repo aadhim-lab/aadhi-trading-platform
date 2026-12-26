@@ -7,15 +7,30 @@ into a failure, so these tests can never be skipped quietly where it counts.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
-import subprocess
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 PLATFORM = REPO / "platform"
+
+
+def _harness() -> ModuleType:
+    """``platform/edge/harness.py``. The folder is no package: Python has a ``platform``."""
+    spec = importlib.util.spec_from_file_location("edge_harness", PLATFORM / "edge/harness.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclass looks itself up there
+    spec.loader.exec_module(module)
+    return module
+
+
+harness = _harness()
 
 
 def missing(what: str) -> None:
@@ -34,14 +49,11 @@ def tool(name: str) -> str:
 
 @pytest.fixture(scope="session")
 def caddy() -> str:
-    """The edge proxy binary with the rate-limit module (``AADHI_CADDY`` or ``caddy``)."""
+    """The edge proxy binary with the rate limiter and the firewall (``AADHI_CADDY`` or ``caddy``)."""
     binary = os.environ.get("AADHI_CADDY") or shutil.which("caddy")
     if not binary or not Path(binary).exists():
         missing("caddy")
     assert binary
-    modules = subprocess.run(
-        [binary, "list-modules"], capture_output=True, text=True, check=True
-    ).stdout
-    if "http.handlers.rate_limit" not in modules.split():
-        missing("caddy with the rate-limit module")
+    if lacking := harness.lacks(binary):
+        missing(f"caddy with {', '.join(sorted(lacking))}")
     return binary

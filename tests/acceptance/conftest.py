@@ -7,14 +7,17 @@ evidence) are enforced by the `aadhi_evidence` pytest plugin in `tools/evidence`
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib
 import importlib.util
 import os
 import shutil
 import sys
 from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from aadhi_contracts import operations
@@ -27,12 +30,13 @@ from . import _browser, _phone
 from ._books import Books
 from ._platform import Platform, Workspace, migrated, running
 
+Edge = Callable[..., AbstractContextManager[Any]]
 SERVICES = sorted({operation.owner for operation in operations.OPERATIONS})
 
 
-def _tool(name: str) -> ModuleType:
+def _tool(name: str, folder: str = "tools") -> ModuleType:
     """A script of ``tools/``, which is a folder of scripts and not a package."""
-    spec = importlib.util.spec_from_file_location(name, tracker.REPO / f"tools/{name}.py")
+    spec = importlib.util.spec_from_file_location(name, tracker.REPO / folder / f"{name}.py")
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # its dataclass looks itself up there
@@ -156,10 +160,26 @@ def web_app() -> Path:
     return _browser.web_build()
 
 
+@pytest.fixture(scope="session")
+def edge() -> Edge | None:
+    """Starts the edge proxy with its firewall in front of what a test runs. None where it is
+    not installed, which the pipeline does not allow (``AADHI_PLATFORM_TOOLS``)."""
+    harness = _tool("harness", "platform/edge")
+    binary = os.environ.get("AADHI_CADDY") or shutil.which("caddy")
+    if binary and not harness.lacks(binary):
+        return functools.partial(harness.running, binary)
+    assert os.environ.get("AADHI_PLATFORM_TOOLS") != "required", "the edge proxy is needed here"
+    return None
+
+
 @pytest.fixture
-async def site(platform: Platform, web_app: Path) -> AsyncIterator[_browser.Site]:
-    """The web app in a real browser, against the services of ``platform``."""
-    async with _browser.site(platform, web_app) as opened:
+async def site(
+    platform: Platform, web_app: Path, edge: Edge | None, tmp_path_factory: pytest.TempPathFactory
+) -> AsyncIterator[_browser.Site]:
+    """The web app in a real browser, against the services of ``platform``, behind the edge
+    proxy: a click its firewall would refuse on the server is refused here too."""
+    guard = functools.partial(edge, tmp_path_factory.mktemp("edge")) if edge else None
+    async with _browser.site(platform, web_app, guard) as opened:
         yield opened
 
 

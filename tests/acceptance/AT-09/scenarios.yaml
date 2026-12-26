@@ -54,3 +54,17 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-05.12]
+  - id: AT-09.13
+    proves: "A strategy is tested in a process of its own that holds no password, file or connection and can only calculate; a test that needs too much is stopped and says so, and the service goes on"
+    evidence: automated
+    due: beta
+    closes: [V3-08.03]
+  - id: AT-09.14
+    proves: "A strategy version is signed when it is saved, and only the rules that were signed are tested: rules changed in the database afterwards, with a matching hash, are found out and not run"
+    evidence: automated
+    due: beta
+    closes: [V3-08.03]
+  - id: AT-09.15
+    proves: "A firewall in front of the website and the API refuses requests that look like a known attack before a service sees them, refuses nothing that the platform's own web app and API clients send, and adds nothing that was typed to the log"
+    evidence: automated
+    due: beta

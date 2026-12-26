@@ -12,6 +12,7 @@ from aadhi_research.backtest.data import HttpMarketData
 from aadhi_research.guided.ports import HttpInstrumentFinder
 from aadhi_research.main import create_app
 from aadhi_research.strategy.pgstore import PostgresResearchStore
+from aadhi_research.strategy.signing import HttpVersionSigner
 from aadhi_research.voro.arbitrage import ArbitrageService, HttpQuoteFeed
 from aadhi_research.voro.calibration import CalibrationService, PostgresCalibrationStore
 from aadhi_research.voro.context_api import HttpEventFeed
@@ -177,6 +178,7 @@ async def start(kit: Kit) -> None:
         guided_instruments=HttpInstrumentFinder("http://data", transport=kit.route("data")),
         token_verifier=kit.verifier(), clock=p.market_clock, service_token=token,
         guided_monitor=newer,
+        version_signer=HttpVersionSigner(kit.client("passport"), token),
     )  # fmt: skip
     newer.real = p.apps["research"].state.backtests
     p.apps["research"].state.newer_tests = newer

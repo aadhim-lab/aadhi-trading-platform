@@ -66,6 +66,16 @@ def build_router(service: PassportService) -> APIRouter:
         )
         return JSONResponse(event, status_code=201)
 
+    @router.post(
+        "/internal/v1/passport/strategy-versions",
+        status_code=201,
+        responses={201: {"model": models.StrategyVersionRecord}},
+    )
+    async def sign_strategy_version(
+        body: models.StrategyVersionStatement, principal: CurrentPrincipal
+    ) -> JSONResponse:
+        return JSONResponse(await service.sign_strategy_version(principal, body), status_code=201)
+
     @router.get(
         "/v1/model-change-records/{record_id}",
         responses=_problem_free(models.ModelChangeRecord),

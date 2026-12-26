@@ -142,19 +142,24 @@ async def test_every_page_carries_its_protection_and_leads_nowhere_else(
             "/api/v1/%2e%2e/internal/v1/service-tokens",
         ):  # fmt: skip
             got = await http.post(path, json={}, headers={"origin": site.address})
-            assert got.status_code in {400, 404, 405}, (path, got.status_code)
+            # A path that climbs is refused by the firewall already, where it stands in front.
+            refused = {400, 403, 404, 405} if "%2e" in path else {400, 404, 405}
+            assert got.status_code in refused, (path, got.status_code)
 
     for n, target in enumerate(
         ("https://evil.example/", "//evil.example/", "/\\evil.example", "javascript:alert(1)")
     ):
-        page = await site.open(f"/sign-in?next={target.replace('//', '%2F%2F')}")
+        # The firewall refuses some of these already. The web app must not need it.
+        page = await site.open(
+            f"/sign-in?next={target.replace('//', '%2F%2F')}", base_url=site.unguarded
+        )
         await page.get_by_label("Email").fill(ws.manager.email)
         await page.get_by_label("Password").fill(PASSWORD)
         await page.get_by_role("button", name="Sign in").click()
         await page.get_by_label("Six-digit code").fill(site.platform.code(ws.manager.totp_secret))
         await page.get_by_role("button", name="Continue").click()
         await expect(page.get_by_role("heading", name="Home", level=1)).to_be_visible()
-        assert page.url == f"{site.address}/", (n, target)
+        assert page.url == f"{site.unguarded}/", (n, target)
     assert site.complaints == []
 
 

@@ -1,8 +1,8 @@
 """Backtests as jobs: accept, queue, run, keep.
 
 A request is checked and stored at once and answered with ``QUEUED``. The run happens
-afterwards on a small pool of worker threads, so a long backtest never blocks the service
-and a tenant cannot crowd out others (Version 3.0 section 6: backtests cannot starve
+afterwards in a process of its own that can only calculate (``confined.py``), a few at a time
+and behind everything else, so a long backtest never blocks the service and a tenant cannot crowd out others (Version 3.0 section 6: backtests cannot starve
 trading). Every attempt is kept, including the failed ones, and each one records how many
 came before it for the same strategy: tuning until it looks good stays visible.
 """
@@ -27,6 +27,7 @@ from aadhi_sdk.ids import new_id
 
 from aadhi_research import marks
 from aadhi_research.backtest import ENGINE_VERSION
+from aadhi_research.backtest.confined import run_backtest
 from aadhi_research.backtest.costs import COST_MODELS, CostModel, get_cost_model
 from aadhi_research.backtest.data import MarketData
 from aadhi_research.backtest.runner import (
@@ -34,7 +35,6 @@ from aadhi_research.backtest.runner import (
     Inputs,
     Outcome,
     dataset_hash,
-    execute,
     fingerprint,
     planned_work,
 )
@@ -379,6 +379,7 @@ class BacktestService:
     ) -> tuple[Outcome, str, str, models.DataSource, list[str]]:  # fmt: skip
         request = backtest.request
         _, version, spec = await self._strategies.version_of(tenant_id, request.strategy_version_id)  # fmt: skip
+        await self._strategies.require_signed(tenant_id, version)
         cost = get_cost_model(request.cost_model_version)
         assert cost is not None and backtest.interval is not None and backtest.effective_to is not None  # fmt: skip
         start, end = request.from_.astimezone(UTC), backtest.effective_to.astimezone(UTC)
@@ -397,7 +398,7 @@ class BacktestService:
         )  # fmt: skip
         data_hash = dataset_hash(bars, backtest.interval.value, sources, adjusted.hashes)
         print_ = self._fingerprint(version.spec_hash, data_hash, backtest, cost, spec)
-        outcome = await asyncio.get_running_loop().run_in_executor(self._pool, execute, inputs)
+        outcome = await asyncio.get_running_loop().run_in_executor(self._pool, run_backtest, inputs)
         # One label for the run: synthetic if any price was synthetic.
         seen = sorted(set(sources.values()))
         label = "SYNTHETIC" if "SYNTHETIC" in seen else seen[0]
@@ -430,7 +431,7 @@ class BacktestService:
         return rules, bars, sources, adjusted
 
     async def in_pool[T](self, work: Callable[[], T]) -> T:
-        """Run ``work`` on the backtest workers, off the event loop."""
+        """Run ``work`` in turn with the backtests, off the event loop."""
         return await asyncio.get_running_loop().run_in_executor(self._pool, work)
 
     @staticmethod

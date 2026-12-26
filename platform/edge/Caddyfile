@@ -25,11 +25,14 @@
 			}
 			# The address of the page before this one can carry the same token.
 			request>headers>Referer delete
+			# The firewall logs the address it refused in a field of its own.
+			uri regexp "[?].*" "?hidden"
 		}
 	}
 	admin off
 	metrics
 	order rate_limit before handle
+	order coraza_waf after rate_limit
 	servers {
 		timeouts {
 			read_header 10s
@@ -39,6 +42,8 @@
 		max_header_size 32KB
 	}
 }
+
+import waf.caddy
 
 (upstream_defaults) {
 	# Who the client is comes from the connection. Nothing in front of this proxy is
@@ -94,12 +99,30 @@
 			window 1m
 		}
 	}
+	# The firewall reads the body of every request that changes something, which takes time.
+	rate_limit {
+		zone {args[1]}_changes {
+			match {
+				method POST PUT PATCH DELETE
+			}
+			key {remote_host}
+			events {$AADHI_RATE_CHANGES_PER_MINUTE:240}
+			window 1m
+		}
+	}
 	rate_limit {args[0]} {
 		zone {args[1]}_sign_in {
 			key {remote_host}
 			events {$AADHI_RATE_SIGN_IN_PER_MINUTE:30}
 			window 1m
 		}
+	}
+	import firewall
+	handle_errors 400 {
+		import problem 400 "Not a valid request" VALIDATION_FAILED
+	}
+	handle_errors 403 {
+		import problem 403 "Refused by the firewall" FORBIDDEN
 	}
 	handle_errors 429 {
 		import problem 429 "Too many requests" RATE_LIMITED

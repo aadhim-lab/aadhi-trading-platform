@@ -13,6 +13,7 @@ import csv
 import io
 import json
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -116,7 +117,9 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
-def markdown(body: dict[str, Any], known: tracker.Tracker) -> str:
+def markdown(
+    body: dict[str, Any], known: tracker.Tracker, gates: Mapping[str, list[str]] | None = None
+) -> str:
     build = body["build"]
     totals = body["totals"]
     lines = [
@@ -140,6 +143,22 @@ def markdown(body: dict[str, Any], known: tracker.Tracker) -> str:
     ]
     if body["problems"]:
         lines += ["", "## Problems", ""] + [f"- {_cell(p)}" for p in body["problems"]]
+    if gates:
+        lines += [
+            "",
+            "## Release gates",
+            "",
+            "What still stops each stage. This is advice to people: it switches nothing on, and "
+            "live trading stays off in the code.",
+            "",
+            "| Gate | Missing | Vetoes among them | First |",
+            "|---|---:|---:|---|",
+        ]
+        lines += [
+            f"| {gate} | {len(lacks)} | {sum(x.startswith('VETO') for x in lacks)} | "
+            f"{_cell(lacks[0]) if lacks else 'Open'} |"
+            for gate, lacks in gates.items()
+        ]
     lines += [
         "",
         "## Acceptance groups",
@@ -189,13 +208,17 @@ def markdown(body: dict[str, Any], known: tracker.Tracker) -> str:
 
 
 def write(
-    out: Path, body: dict[str, Any], known: tracker.Tracker, source: Path = tracker.TRACKER
+    out: Path,
+    body: dict[str, Any],
+    known: tracker.Tracker,
+    source: Path = tracker.TRACKER,
+    gates: Mapping[str, list[str]] | None = None,
 ) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "evidence.json").write_text(
         json.dumps(body, indent=1, sort_keys=True) + "\n", encoding="utf-8"
     )
-    (out / "evidence.md").write_text(markdown(body, known), encoding="utf-8")
+    (out / "evidence.md").write_text(markdown(body, known, gates), encoding="utf-8")
     (out / "requirements.csv").write_text(
         tracker_csv(source / "requirements.csv", "ID", body["requirements"]), encoding="utf-8"
     )

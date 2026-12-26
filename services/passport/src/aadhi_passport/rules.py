@@ -19,10 +19,12 @@ __all__ = [
     "CLOCK_SKEW",
     "FINAL_DECISIONS",
     "MODEL_CHANGE",
+    "STRATEGY_VERSION",
     "check_append",
     "check_model_change",
     "effective_payloads",
     "is_model_change",
+    "is_other_record",
     "parse_time",
 ]
 
@@ -36,6 +38,8 @@ _NOT_CORRECTABLE: Final = frozenset({T.CANDIDATE_ADMITTED, T.DECISION_MADE, T.CO
 MODEL_CHANGE: Final = "MODEL_CHANGE"
 """The event type of a step in the record of a governed model change. Such a record is a
 chain of its own: it is not a Passport event type and never part of a decision's chain."""
+STRATEGY_VERSION: Final = "STRATEGY_VERSION"
+"""The event type of the one event in the record of a strategy version, a chain of its own too."""
 # What may follow what in the record of a governed model change. Nothing follows a
 # rejection or a rollback.
 _MODEL_CHANGE_NEXT: Final = {
@@ -120,6 +124,11 @@ def is_model_change(chain: Sequence[Mapping[str, Any]]) -> bool:
     return bool(chain) and chain[0]["event_type"] == MODEL_CHANGE
 
 
+def is_other_record(chain: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether this chain is a signed record of something else than a trading decision."""
+    return bool(chain) and chain[0]["event_type"] in (MODEL_CHANGE, STRATEGY_VERSION)
+
+
 def check_model_change(
     *,
     payload: Mapping[str, Any],
@@ -199,9 +208,9 @@ def check_append(
         raise ApiError.validation(
             "supersedes_sequence is required for a correction and refused otherwise."
         )
-    if is_model_change(chain):
+    if is_other_record(chain):
         raise ApiError.conflict(
-            "A model change and a trading decision are never recorded in one chain."
+            "A trading decision never shares a chain with the record of something else."
         )
     if not chain:
         if event_type is not T.CANDIDATE_ADMITTED:

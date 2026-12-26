@@ -43,6 +43,6 @@ make edge-routes
 uv run pytest platform
 ```
 
-The edge tests need a Caddy binary with the rate-limit module (`AADHI_CADDY=/path/to/caddy`,
+The edge tests need a Caddy binary with the rate limiter and the firewall (`AADHI_CADDY=/path/to/caddy`,
 built as in `docker/edge.Dockerfile`); the backup tests need `age` and the PostgreSQL
 tools. Without them those tests are skipped on a developer machine and fail in the pipeline.

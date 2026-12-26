@@ -73,6 +73,7 @@ services:
       AADHI_API_ADDRESS: api.${AADHI_DOMAIN:?}
       AADHI_ACME_EMAIL: ${AADHI_ACME_EMAIL:?}
       AADHI_RATE_PER_MINUTE: ${AADHI_RATE_PER_MINUTE:-1200}
+      AADHI_RATE_CHANGES_PER_MINUTE: ${AADHI_RATE_CHANGES_PER_MINUTE:-240}
       AADHI_RATE_SIGN_IN_PER_MINUTE: ${AADHI_RATE_SIGN_IN_PER_MINUTE:-30}
     ports:
       - "80:80"
@@ -84,7 +85,8 @@ services:
     networks:
       public: {}
       backend: { aliases: [gateway] }
-    mem_limit: 256m
+    mem_limit: 384m
+    cpus: 2 # reading requests must not take the processors from the services
     depends_on:
       web: { condition: service_started }
 
@@ -235,7 +237,8 @@ services:
       - { source: database_url_research, target: database_url }
       - { source: service_secret_research, target: service_secret }
     networks: [backend]
-    mem_limit: 768m
+    # Two strategy tests at once may use 512 MB each (backtest/confined.py).
+    mem_limit: 1536m
     depends_on:
       postgres: { condition: service_healthy }
       control: { condition: service_healthy }
