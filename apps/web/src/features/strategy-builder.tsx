@@ -18,6 +18,7 @@ import { useCreateStrategy, usePreviewStrategy, useStrategyTemplates } from "@/l
 import { parameterError, parameterText, parameterValue, readTunable, readWeights, readableSummary, writePath, type Spec } from "@/lib/spec";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
+import { StrategyCode } from "./strategy-code";
 import { GoalFields } from "./strategy-goal";
 
 type Template = Schemas["StrategyTemplate"];
@@ -369,6 +370,7 @@ function CheckAndSave({
         <div role="status" className="space-y-2 rounded-lg border border-line p-3 text-sm">
           <p className="font-semibold">{preview.valid ? "This is how the rules read" : "These rules cannot be used yet"}</p>
           {preview.summary ? <p>{readableSummary(preview.summary)}</p> : null}
+          <StrategyCode code={preview.code} />
           {preview.issues.length > 0 ? (
             <ul className="list-disc space-y-1 pl-5 text-negative">
               {preview.issues.map((issue) => (

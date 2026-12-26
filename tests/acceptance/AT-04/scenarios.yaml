@@ -36,3 +36,9 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-08.01]
+  # The other half of V3-08.02, a specification drafted by an AI model, is not built: the text a
+  # person writes is read by fixed rules. So this does not close the requirement.
+  - id: AT-04.08
+    proves: "Every strategy can be read as code before it is saved and after. The code uses the platform's strategy interface and nothing else, and run on its own over the same prices it gives every trade and result the platform published"
+    evidence: automated
+    due: beta

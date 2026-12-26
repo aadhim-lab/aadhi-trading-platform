@@ -1745,6 +1745,7 @@ abstract final class Strings {
   static const whatItDoes = 'What this version does';
   static const noVersionSummary = 'The server gave no description of this version. Read its saved rules below.';
   static const savedRules = 'Every rule as saved';
+  static const rulesAsCode = 'Show the rules as code';
   static const reviewNote = 'Note (optional)';
   static const reject = 'Reject';
   static const decidedOnce = 'This cannot be changed afterwards. An approval says nothing about future results.';

@@ -13,6 +13,7 @@ import { formatDateTime, shorten } from "@/lib/format";
 import { useBacktests, useDecideVersion, useEvaluations, useMe, useRollBack, useStrategyVersion } from "@/lib/queries";
 import { canSetLimits } from "@/lib/roles";
 import { evidenceFor } from "./evidence-card";
+import { StrategyCode } from "./strategy-code";
 
 type Strategy = Schemas["Strategy"];
 type Version = Schemas["StrategyVersion"];
@@ -140,6 +141,7 @@ function ReviewForm({ strategy, version, own, stopped, onDone }: { strategy: Str
           {detail.data.summary}
         </section>
       ) : null}
+      <StrategyCode code={detail.data?.code} />
       <dl className="space-y-2">
         <div className="flex items-baseline justify-between gap-4 border-b border-line pb-2">
           <dt className="shrink-0 text-fg-muted">Evidence</dt>

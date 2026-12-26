@@ -11,6 +11,7 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
+import '../widgets/strategy_code.dart';
 import 'emergency_stop.dart';
 import 'evidence_card.dart';
 
@@ -244,6 +245,7 @@ class _VersionReviewScreenState extends State<VersionReviewScreen> {
         title: const Text(Strings.savedRules),
         children: [for (final (path, value) in listRules(detail.version.spec)) ValueRow(path, value)],
       ),
+      StrategyCode(detail.code),
     ],
   );
 
