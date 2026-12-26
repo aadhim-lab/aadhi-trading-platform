@@ -47,10 +47,11 @@ class _AccountBots extends StatefulWidget {
 class _AccountBotsState extends State<_AccountBots> {
   static const _page = 50;
 
-  int _limit = _page;
+  /// How many of the bots are drawn; all of them are read.
+  int _shown = _page;
   late final _bots = Loader(
     widget.session,
-    () => widget.session.forAccount(() => widget.session.backend.bots(widget.account.accountId, limit: _limit)),
+    () => widget.session.forAccount(() => widget.session.backend.allBots(widget.account.accountId)),
   );
   late final ForegroundTimer _timer;
   late final VoidCallback _stopListening;
@@ -115,15 +116,15 @@ class _AccountBotsState extends State<_AccountBots> {
             ] else
               FilledButton(onPressed: _new, child: const Text(Strings.newBot)),
           ],
-          LoaderCard<api.BotPage>(
+          LoaderCard<List<api.Bot>>(
             title: Strings.bots,
             simulated: true,
             loader: _bots,
-            builder: (context, page) => Column(
+            builder: (context, bots) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (page.items.isEmpty) const Text(Strings.noBots, style: TextStyle(fontWeight: FontWeight.w600)),
-                for (final bot in page.items)
+                if (bots.isEmpty) const Text(Strings.noBots, style: TextStyle(fontWeight: FontWeight.w600)),
+                for (final bot in bots.take(_shown))
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     onTap: () => _open(bot.botId),
@@ -147,16 +148,8 @@ class _AccountBotsState extends State<_AccountBots> {
                     ),
                     trailing: const Icon(Icons.chevron_right),
                   ),
-                if (page.nextCursor != null && _limit < 200)
-                  TextButton(
-                    onPressed: _bots.loading
-                        ? null
-                        : () {
-                            _limit += _page;
-                            _bots.load();
-                          },
-                    child: const Text(Strings.loadMore),
-                  ),
+                if (bots.length > _shown)
+                  TextButton(onPressed: () => setState(() => _shown += _page), child: const Text(Strings.loadMore)),
               ],
             ),
           ),

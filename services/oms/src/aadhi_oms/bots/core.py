@@ -479,9 +479,13 @@ class Bots:
         async with self.oms.db.tenant(tenant) as conn:
             count = await (
                 await conn.execute(
-                    "SELECT count(*) AS n FROM bots WHERE account_id = %s", [body.account_id]
+                    # The bots of one guided start take turns: only one of them may buy. They
+                    # count as one, and a plan that has bots already may finish its set.
+                    "SELECT count(DISTINCT coalesce(guided_start_id, bot_id)) AS n FROM bots "
+                    "WHERE account_id = %s AND (guided_start_id IS NULL OR guided_start_id <> %s)",
+                    [body.account_id, body.guided_start_id or ""],
                 )
-            ).fetchone()
+            ).fetchone()  # fmt: skip
             if count is not None and count["n"] >= MAX_BOTS_PER_ACCOUNT:
                 raise ApiError.conflict(f"An account can have {MAX_BOTS_PER_ACCOUNT} bots.")
             if body.guided_start_id is not None:

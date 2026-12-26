@@ -191,6 +191,24 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     expect(api.requests.filter((item) => item.method === "POST")).toHaveLength(0);
   });
 
+  it("shows a long list one line each with its outcome, and the figures and reasons on request", async () => {
+    const user = userEvent.setup();
+    const base = suggestedPlan();
+    const others = Array.from({ length: 19 }, (_, at) => ({ ...base.candidates[1]!, candidate_id: `other-${at}`, symbol: `COIN${at}INR` }));
+    renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan({ ...base, candidates: [base.candidates[0]!, ...others], candidates_tried: 20 })));
+    const list = await screen.findByRole("list", { name: "Strategies tested" });
+    const rows = [...list.children] as HTMLElement[];
+    expect(rows).toHaveLength(20);
+    // The one suggested is open; of every other the name and that it did not pass are in sight.
+    expect(within(rows[0]!).getByText("Largest fall")).toBeVisible();
+    for (const row of rows.slice(1)) expect(within(row).getByText("Did not pass")).toBeVisible();
+    const reason = within(rows[7]!).getAllByRole("listitem", { hidden: true })[0]!;
+    expect(reason).not.toBeVisible();
+    await user.click(rows[7]!.querySelector("summary")!);
+    expect(reason).toBeVisible();
+    expect(within(rows[7]!).getByText("Largest fall")).toBeVisible();
+  });
+
   it("runs the one that fell least as practice only when the person asks, and names the bot Practice", async () => {
     const user = userEvent.setup();
     const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan()));
@@ -447,14 +465,17 @@ describe("autopilot of a guided start (V3-01.10, V3-09.25)", () => {
     const stopped = api.state.bots[0]!;
     stopped.state = "STOPPED";
     stopped.state_reason = "Stopped by a person.";
+    // More newer bots than one answer of the server holds do not hide the plan's own.
+    api.state.bots = [...Array.from({ length: 230 }, (_, at) => ({ ...stopped, bot_id: `bot_other_${at}`, guided_start_id: null, mandate_id: "mdt_other" })), stopped];
+    const own = () => api.state.bots.filter((bot) => bot.guided_start_id === "gst_1");
     renderScreen(<GuidedStartScreen planId="gst_1" />, api);
     await user.click(await screen.findByRole("button", { name: "Finish the setup" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Finish the setup" })).not.toBeInTheDocument());
-    expect(api.state.bots).toHaveLength(2);
+    expect(own()).toHaveLength(2);
     expect(stopped.state).toBe("STOPPED");
-    expect(api.state.bots.find((bot) => bot !== stopped)!.state).toBe("RUNNING");
+    expect(own().find((bot) => bot !== stopped)!.state).toBe("RUNNING");
     expect(api.state.mandates).toHaveLength(1);
-    expect(new Set(api.state.bots.map((bot) => bot.mandate_id)).size).toBe(1);
+    expect(new Set(own().map((bot) => bot.mandate_id)).size).toBe(1);
   });
 
   it("takes the permission of an earlier visit that was cut off before the first bot", async () => {

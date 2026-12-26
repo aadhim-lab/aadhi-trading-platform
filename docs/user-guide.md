@@ -41,7 +41,7 @@ Choose this if you are new. You do not run any test yourself.
 
 1. Open **Bots** and choose **Guided start**.
 2. Enter the amount the bot may use, and choose the loss you can accept: 5%, 10% or 20%.
-3. Choose **Test strategies for me**. The platform tests a fixed list of strategies on past prices with your amount, after costs. This usually takes under a minute.
+3. Choose **Test strategies for me**. The platform tests a fixed list of five strategies, each on Bitcoin, Ethereum, Solana and XRP, on past prices with your amount, after costs. This usually takes a minute or two.
 4. Read the answer. It shows every strategy that was tested, also the ones that failed, and your limits in rupees.
 5. Under **Let it run by itself**, read the rules, tick the box to approve them and choose **Turn on the autopilot**.
 
@@ -57,7 +57,7 @@ In an organisation the last step differs: a second person approves the strategy 
 
 ### When no strategy passes
 
-This happens often and nothing is broken. The money stays in cash, because nothing gave a good reason to buy. The platform keeps testing every day.
+This happens often and nothing is broken. The more strategies are tried, the likelier one looks good by luck, so each has to pass by a wider margin. The money stays in cash, because nothing gave a good reason to buy. The platform keeps testing every day.
 
 If you want to see a bot trade anyway, tick **Also trade while no strategy passes, as practice** before you turn the autopilot on. Those rules did not pass their test, so expect them to lose.
 

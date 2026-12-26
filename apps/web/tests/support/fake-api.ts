@@ -896,7 +896,10 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if (path === "/v1/passport/verify" && method === "POST") return json(state.verification);
       if (path === "/v1/bots" && method === "GET") {
         const account = url.searchParams.get("account_id");
-        return json({ items: state.bots.filter((item) => !account || item.account_id === account) } satisfies S["BotPage"]);
+        const found = state.bots.filter((item) => !account || item.account_id === account);
+        const from = Number(url.searchParams.get("cursor") ?? 0);
+        const to = from + Number(url.searchParams.get("limit") ?? 50);
+        return json({ items: found.slice(from, to), next_cursor: to < found.length ? String(to) : null } satisfies S["BotPage"]);
       }
       if (path === "/v1/bots" && method === "POST") {
         const input = body as S["BotCreate"];

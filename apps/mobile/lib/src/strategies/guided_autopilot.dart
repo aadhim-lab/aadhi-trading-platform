@@ -52,9 +52,9 @@ class AutopilotSteps {
     final backend = session.backend;
     failure = null;
 
-    final all = await _submission.send(#bots, (_) => backend.bots(account.accountId, limit: 100));
+    final all = await _submission.send(#bots, (_) => backend.allBots(account.accountId));
     if (all == null) return _stopped(bots: 0);
-    final had = [...all.items.where((bot) => bot.guidedStartId == plan.guidedStartId)];
+    final had = [...all.where((bot) => bot.guidedStartId == plan.guidedStartId)];
     var bots = had.length;
     final candidates = mayBeNamed(plan);
 
@@ -78,7 +78,7 @@ class AutopilotSteps {
       if (decided == null) return _stopped(bots: bots);
     }
 
-    final mandateId = had.firstOrNull?.mandateId ?? await _permission(all.items);
+    final mandateId = had.firstOrNull?.mandateId ?? await _permission(all);
     if (mandateId == null) return _stopped(bots: bots);
 
     final on = await _submission.send((

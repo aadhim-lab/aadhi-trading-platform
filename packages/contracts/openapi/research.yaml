@@ -1547,7 +1547,7 @@ components:
         not_tested_reason: { type: string, nullable: true }
         verdict: { allOf: [{ $ref: '#/components/schemas/BacktestVerdict' }], nullable: true }
         gate_reason: { type: string, nullable: true, description: The research gate's own words. }
-        suitable: { type: boolean, nullable: true, description: True only when every check passed. Not a promise of any result. }
+        suitable: { type: boolean, nullable: true, description: 'True only when every check passed. It can be false for a candidate whose verdict is PASSES_RESEARCH_GATE: the verdict judges its test alone, the RESEARCH_GATE check also counts how many were tried. Not a promise of any result.' }
         checks: { type: array, items: { $ref: '#/components/schemas/GuidedStartCheck' } }
         tested_from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         tested_to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
@@ -1578,7 +1578,7 @@ components:
         limits: { $ref: '#/components/schemas/GuidedStartLimits' }
         rules_version: { type: string }
         candidates: { type: array, items: { $ref: '#/components/schemas/GuidedStartCandidate' } }
-        candidates_tried: { type: integer, description: How many strategies were tried. One picked from several looks better than it is. }
+        candidates_tried: { type: integer, description: 'How many strategies were tried. One picked from several looks better than it is, so from rules version guided-start@3 on the more are tried, the wider the margin each has to pass the RESEARCH_GATE check by.' }
         outcome: { type: string, enum: [SUGGESTED, NONE_SUITABLE, null], nullable: true }
         suggested_candidate_id: { type: string, nullable: true }
         practice_candidate_id: { type: string, nullable: true }

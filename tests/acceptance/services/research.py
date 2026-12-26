@@ -79,7 +79,7 @@ class NewerTests:
 
     The real backtest service makes every repeat. No strategy passes honestly on generated
     prices, so for a version named with ``passing`` the verdict of its repeat is stood in,
-    and nothing else. How the verdict follows from a run is proved in
+    with a result wide enough to hold among all that were tried, and nothing else. How the verdict follows from a run is proved in
     ``services/research/tests/test_backtests.py``.
     """
 
@@ -97,7 +97,7 @@ class NewerTests:
         if run.strategy_version_id not in self.passing:
             return run
         assessment = run.assessment.model_copy(update={"verdict": models.BacktestVerdict.PASSES_RESEARCH_GATE})  # fmt: skip
-        figures = run.out_of_sample.model_copy(update={"max_drawdown_pct": Decimal(4)})
+        figures = run.out_of_sample.model_copy(update={"max_drawdown_pct": Decimal(4), "return_pct": Decimal(80), "return_low_pct": Decimal(45)})  # fmt: skip
         return dataclasses.replace(run, assessment=assessment, out_of_sample=figures)
 
 

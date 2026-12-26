@@ -106,12 +106,12 @@ async def test_an_autopilot_waits_names_and_stops_by_itself_inside_the_persons_b
     # Nothing passes: the real tests are made again and the money stays in cash.
     await away.day()
     pilot = await away.pilot()
-    assert tests.made == 3 and pilot["checks_made"] == 1, pilot
+    assert len(away.bots) == 20 and tests.made == 20 and pilot["checks_made"] == 1, pilot
     assert all(r["suitable"] is False and r["result_hash"] for r in pilot["results"]), pilot
     assert await away.may_buy() == [] and await away.orders() == []
 
     # One strategy passes on newer prices: its bot, and no other, may buy.
-    first, second, _ = away.bots
+    first, second, *_ = away.bots
     tests.passing = {second}
     await away.day()
     assert await away.may_buy() == [second]
@@ -147,7 +147,7 @@ async def test_an_autopilot_waits_names_and_stops_by_itself_inside_the_persons_b
         assert (await p.call("getBot", away.person, bot_id=bot_id))["state"] == "HALTED"
     assert len(await away.orders()) == before
     told = (await p.call("listAccountNotices", away.person))["items"]
-    assert [n["kind"] for n in told].count("BOT_STOPPED") == 3
+    assert [n["kind"] for n in told].count("BOT_STOPPED") == len(away.bots)
     # The daily test goes on, but naming a strategy starts no bot again.
     await away.day()
     for bot_id in away.bots.values():

@@ -1,6 +1,6 @@
 "use client";
 
-import { ApiProblemError, newIdempotencyKey, unwrap, type Schemas } from "@aadhi/contracts";
+import { ApiProblemError, newIdempotencyKey, unwrap, type ApiClient, type Schemas } from "@aadhi/contracts";
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { isProblem, useApi } from "./api";
@@ -68,14 +68,26 @@ export function useOrders(accountId: string | null) {
   });
 }
 
+/** Every bot of an account, newest first, across pages: an old bot may still hold something. */
+async function allBots(api: ApiClient, accountId: string, signal: AbortSignal | null = null): Promise<Schemas["Bot"][]> {
+  const all: Schemas["Bot"][] = [];
+  let cursor: string | null | undefined;
+  do {
+    const query = { account_id: accountId, limit: 200, ...(cursor ? { cursor } : {}) };
+    const page: Schemas["BotPage"] = unwrap(await api.GET("/v1/bots", { params: { query }, signal }));
+    all.push(...page.items);
+    cursor = page.items.length > 0 ? page.next_cursor : null;
+  } while (cursor);
+  return all;
+}
+
 export function useBots(accountId: string | null) {
   const api = useApi();
   return useQuery({
     queryKey: keys.bots(accountId ?? ""),
     enabled: accountId !== null,
     refetchInterval: LIVE_MS,
-    queryFn: async ({ signal }) =>
-      unwrap(await api.GET("/v1/bots", { params: { query: { account_id: accountId!, limit: 100 } }, signal })).items,
+    queryFn: ({ signal }) => allBots(api, accountId!, signal),
   });
 }
 
@@ -1807,7 +1819,7 @@ export function useStartAutopilot() {
   return useMutation({
     mutationFn: async ({ planId, allowPractice, mandate, runs, key }: AutopilotSetup): Promise<{ notStarted: unknown[] }> => {
       const step = (name: string) => ({ "Idempotency-Key": `${key}:${name}` });
-      const all = unwrap(await api.GET("/v1/bots", { params: { query: { account_id: mandate.account_id, limit: 100 } } })).items;
+      const all = await allBots(api, mandate.account_id);
       const had = all.filter((item) => item.guided_start_id === planId);
       for (const [at, run] of runs.entries()) {
         unwrap(

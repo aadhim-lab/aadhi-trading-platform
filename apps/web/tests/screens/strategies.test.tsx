@@ -143,6 +143,34 @@ async function sayWhatItIsFor(user: ReturnType<typeof userEvent.setup>) {
 }
 const GOAL = { market: "SHARES", objective: "FOLLOW_RISES", capital: { amount: "100000", currency: "INR" }, max_loss: { amount: "5000", currency: "INR" } } as const;
 
+describe("changing the rules of a strategy (V3-08.01)", () => {
+  const rsi = (extra: object) => ({ kind: "MEAN_REVERSION", interval: "1d", params: { indicators: { rsi: { type: "RSI", period: 14 }, ...extra } } });
+  const period = (name: string, label: string) => ({ path: `params.indicators.${name}.period`, label, value_type: "INTEGER" as const, minimum: "2", maximum: "500" });
+  const bounce: Schemas["StrategyTemplate"] = { ...template, template_id: "bounce", kind: "MEAN_REVERSION", spec: rsi({}), parameters: [period("rsi", "RSI period, bars")] };
+  const pullback: Schemas["StrategyTemplate"] = { ...bounce, template_id: "pullback", spec: rsi({ average: { type: "SMA", period: 50 } }), parameters: [period("rsi", "RSI period, bars"), period("average", "Average, bars")] };
+
+  async function change(own: object) {
+    const user = userEvent.setup();
+    const fake = api((state) => {
+      state.templates = [template, bounce, pullback];
+      state.strategies = [{ ...structuredClone(strategy), kind: "MEAN_REVERSION", draft_spec: own as Record<string, unknown> }];
+    });
+    renderScreen(<StrategyScreen strategyId="stg_1" />, fake);
+    await user.click(await screen.findByRole("button", { name: "Change" }));
+    await screen.findByLabelText("RSI period, bars");
+  }
+
+  it("offers the values of the template the rules came from, when several are of one kind", async () => {
+    await change(rsi({ average: { type: "SMA", period: 40 } }));
+    expect(screen.getByLabelText("Average, bars")).toHaveValue("40");
+  });
+
+  it("offers the first template's values for rules that are like none of them", async () => {
+    await change(rsi({ other: { type: "EMA", period: 9 } }));
+    expect(screen.queryByLabelText("Average, bars")).not.toBeInTheDocument();
+  });
+});
+
 describe("building a strategy (V3-08.01, V3-13.05)", () => {
   it("shows when a template loses money before anyone starts", async () => {
     renderScreen(<NewStrategyScreen />, api());

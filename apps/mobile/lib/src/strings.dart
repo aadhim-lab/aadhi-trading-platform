@@ -1802,7 +1802,7 @@ abstract final class Strings {
   static const guidedLossLimit = 'No more buying after closed losses of';
   static const guidedDecision = 'What the system decided';
   static String guidedTesting(int done, int count) =>
-      'Testing $count strategies with your amount: $done of $count done. This takes under a minute.';
+      'Testing $count strategies with your amount: $done of $count done. This usually takes a minute or two.';
   static const guidedSuggested = 'One strategy suggested';
   static const guidedNone = 'No strategy passed';
   static const guidedNoneDetail =
@@ -1822,6 +1822,7 @@ abstract final class Strings {
   static const guidedPassed = 'Passed the checks';
   static const guidedNotPassed = 'Did not pass';
   static const guidedFigures = 'See the figures';
+  static const guidedChecksAndFigures = 'Checks and figures';
   static const guidedEarlier = 'Earlier tests of these rules';
   static const guidedContinue = 'Read it and decide';
   static const guidedPractice = 'Practice run';
