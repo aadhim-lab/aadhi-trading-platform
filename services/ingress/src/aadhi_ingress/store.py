@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -64,6 +64,10 @@ class Tx(Protocol):
     ) -> dict[str, tuple[str, str]]:
         """For each business key already recorded: the newest (trade_id, row_sha256)."""
 
+    async def row_trades(self, account_id: str, row_keys: Sequence[str]) -> dict[str, str]:
+        """The business key of the trade each row stands for, where it is not the row's own."""
+
+    async def put_row_trades(self, account_id: str, found: Mapping[str, str]) -> None: ...
     async def trades_by_number(
         self, account_id: str, numbers: Sequence[str]
     ) -> list[tuple[str, models.ImportedTrade]]:
@@ -92,6 +96,7 @@ class _Tenant:
     imports: dict[str, models.ImportJob] = field(default_factory=dict)
     rows: dict[str, list[StagedRow]] = field(default_factory=dict)
     trades: list[tuple[str, models.ImportedTrade]] = field(default_factory=list)
+    row_trades: dict[tuple[str, str], str] = field(default_factory=dict)
     idempotency: dict[str, tuple[str, str]] = field(default_factory=dict)
     sequences: dict[str, int] = field(default_factory=dict)
     events: list[models.EventEnvelope] = field(default_factory=list)
@@ -148,6 +153,13 @@ class _MemoryTx:
             if trade.account_id == account_id and key in wanted:
                 found[key] = (trade.trade_id, trade.row_sha256)
         return found
+
+    async def row_trades(self, account_id: str, row_keys: Sequence[str]) -> dict[str, str]:
+        held = self._d.row_trades
+        return {key: held[account_id, key] for key in row_keys if (account_id, key) in held}
+
+    async def put_row_trades(self, account_id: str, found: Mapping[str, str]) -> None:
+        self._d.row_trades |= {(account_id, row): key for row, key in found.items()}
 
     async def trades_by_number(
         self, account_id: str, numbers: Sequence[str]

@@ -9,7 +9,7 @@ Read-only file imports with preview, duplicate detection and mapping review. Sig
 | Lane | Data |
 | Contract | [`packages/contracts/openapi/ingress.yaml`](../../packages/contracts/openapi/ingress.yaml) |
 | Database schema | `ingress` (own role `svc_ingress`; no other service reads or writes it) |
-| Tables | imports, import_rows, trades, idempotency_keys, event_sequences, outbox |
+| Tables | imports, import_rows, trades, row_trades, idempotency_keys, event_sequences, outbox |
 | Events it produces | import.applied/v1, import.trade/v1, signal.ingested/v1, signal.rejected/v1 |
 | Events it consumes | (none) |
 

@@ -309,6 +309,59 @@ def test_a_trade_number_finds_the_trade_in_another_file(world: dict[str, Any]) -
         assert counts(send(world, other, mapping(other)).json())[1:4] == (1, 0, 0)
 
 
+OVERLAP = b"Date,Exch,Symbol,ISIN,Side,Qty,Price,Trade No,Balance\n%b,NSE,RELIANCE,INE002A01018,B,10,%b,1001,%b\n"  # fmt: skip
+
+
+def standing(world: dict[str, Any]) -> list[Any]:
+    trades = world["trades"](TENANT_A, ACCOUNT_A1)
+    replaced = {t.supersedes for t in trades}
+    return [t for t in trades if t.trade_id not in replaced]
+
+
+def add(world: dict[str, Any], data: bytes, chosen: dict[str, Any]) -> dict[str, Any]:
+    job = send(world, data, chosen).json()
+    done = confirm(world, job["import_id"])
+    assert done.status_code == 200, done.text
+    return job  # type: ignore[no-any-return]
+
+
+def test_a_correction_can_be_taken_back(world: dict[str, Any]) -> None:
+    """Right, wrong and right again, and an older file after a newer one: the trade returns to
+    what it said before."""
+    for order in ("DAY_FIRST", "MONTH_FIRST", "DAY_FIRST"):
+        add(world, FILE, mapping(date_order=order))
+    assert [t.executed_at.month for t in standing(world)] == [11, 11]
+    first, fixed = (OVERLAP % (b"2026-11-05", p, b) for p, b in ((b"2331.50", b"5"), (b"2331.55", b"9")))  # fmt: skip
+    for data in (first, fixed, first):
+        add(world, data, mapping(data))
+    assert [t.price.amount for t in standing(world)][2:] == [Decimal("2331.50")]
+
+
+def test_a_row_of_an_overlapping_file_goes_on_standing_for_its_trade(world: dict[str, Any]) -> None:  # fmt: skip
+    """Found by its number once, it is the same trade under every later reading."""
+    first, second = (OVERLAP % (b"03/11/2026", b"2331.50", b) for b in (b"5", b"9"))
+    add(world, first, mapping(first))
+    add(world, second, mapping(second))
+    add(world, second, without(mapping(second), "TRADE_ID"))
+    add(world, second, mapping(second, date_order="MONTH_FIRST"))
+    assert [t.executed_at.month for t in standing(world)] == [3]
+    unread = send(world, second, mapping(second, date_order=None)).json()
+    assert unread["counts"]["rows_kept"] == 1 and "added before" in unread["issues"][0]["message"]
+    add(world, second, mapping(second))
+    assert [t.executed_at.month for t in standing(world)] == [11]
+
+
+def test_a_correction_that_would_double_a_trade_is_refused_by_name(world: dict[str, Any]) -> None:
+    """The second file was read wrongly first, so its row has a trade of its own."""
+    first, second = (OVERLAP % (b"03/11/2026", b"2331.50", b) for b in (b"5", b"9"))
+    add(world, first, mapping(first))
+    add(world, second, mapping(second, date_order="MONTH_FIRST"))
+    job = add(world, second, mapping(second))
+    assert counts(job)[1:4] == (0, 0, 0) and job["counts"]["rows_kept"] == 1
+    assert "1001 is in the account already" in job["issues"][0]["message"]
+    assert sorted(t.executed_at.month for t in standing(world)) == [3, 11]
+
+
 def test_a_zerodha_file_is_not_added_a_second_time_as_another_brokers(
     world: dict[str, Any],
 ) -> None:

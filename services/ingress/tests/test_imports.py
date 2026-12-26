@@ -410,7 +410,15 @@ def test_the_database_itself_enforces_the_tenant(
         return  # the in-memory store keeps tenants in separate objects; nothing more to prove
     confirm(world, upload(world, csv(*ROWS)).json()["import_id"])
     url = request.getfixturevalue("service_database_url")
-    tables = ["imports", "import_rows", "trades", "idempotency_keys", "event_sequences", "outbox"]
+    tables = [
+        "imports",
+        "import_rows",
+        "trades",
+        "row_trades",
+        "idempotency_keys",
+        "event_sequences",
+        "outbox",
+    ]
     with psycopg.connect(url) as conn:
         for table in tables:
             # No tenant set: nothing is visible, not even to the table's owner.

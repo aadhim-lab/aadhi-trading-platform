@@ -25,7 +25,8 @@ finished.
   the new reading leaves out keeps the trade it has, and the preview says so.
 - **A trade is found in another file by its number.** The same trade number, instrument and day is
   the same trade, also when a running balance next to it differs or one file is a Zerodha
-  tradebook. It keeps its key, so it has one history.
+  tradebook. It keeps its key, so it has one history, and it is on record which trade the row of
+  the second file stands for.
 - **An order that was not filled is no trade.** Where the file has a status, only rows that say
   they are complete are read, and the filled quantity is suggested before the ordered one.
 - **A share is found by its ISIN.** A file without one is matched by symbol against the instrument
@@ -44,6 +45,9 @@ finished.
   says to choose the trade number, or files whose dates do not overlap.
 - Two rows that are the same to the letter in files of two brokers count as one trade when both go
   to one account. An account is meant for one broker.
+- Nothing can take a trade out of the books, only replace it. So when an overlapping file is first
+  read wrongly and then corrected, its row turns out to be a trade that is already there, and the
+  wrong one cannot be withdrawn. The row is refused, and the preview names it.
 - A partly filled and then cancelled order is left out, and listed.
 - A release from before this cannot read an import that carries a mapping. The trades themselves
   are not affected.

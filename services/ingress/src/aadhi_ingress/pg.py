@@ -8,7 +8,7 @@ tenant for inserts, and the database enforces it for everything.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -128,6 +128,25 @@ class _PgTx:
             row["business_key"]: (row["trade_id"], row["row_sha256"])
             for row in await cur.fetchall()
         }
+
+    async def row_trades(self, account_id: str, row_keys: Sequence[str]) -> dict[str, str]:
+        if not row_keys:
+            return {}
+        cur = await self._c.execute(
+            "SELECT row_key, business_key FROM row_trades WHERE account_id = %s AND row_key = ANY(%s)",
+            (account_id, list(row_keys)),
+        )
+        return {row["row_key"]: row["business_key"] for row in await cur.fetchall()}
+
+    async def put_row_trades(self, account_id: str, found: Mapping[str, str]) -> None:
+        if not found:
+            return
+        async with self._c.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO row_trades (tenant_id, account_id, row_key, business_key) "
+                "VALUES (%s, %s, %s, %s)",
+                [(self._t, account_id, row, key) for row, key in found.items()],
+            )
 
     async def trades_by_number(
         self, account_id: str, numbers: Sequence[str]
