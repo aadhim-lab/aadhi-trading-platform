@@ -48,6 +48,9 @@ finished.
 - Nothing can take a trade out of the books, only replace it. So when an overlapping file is first
   read wrongly and then corrected, its row turns out to be a trade that is already there, and the
   wrong one cannot be withdrawn. The row is refused, and the preview names it.
+- Two files may each have a trade of the same number on different days. Read with the wrong date
+  order, one of them is taken for the other. Correcting it makes a different trade of the one that
+  both stood for. The preview says so, and adding the other file again brings its trade back.
 - A partly filled and then cancelled order is left out, and listed.
 - A release from before this cannot read an import that carries a mapping. The trades themselves
   are not affected.

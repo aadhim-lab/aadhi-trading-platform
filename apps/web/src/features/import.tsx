@@ -14,7 +14,7 @@ import { PageHeader } from "@/components/ui/page";
 import { Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { IMPORT_ISSUE, IMPORT_STATUS, copy } from "@/lib/copy";
-import { formatDateTime, formatMoney, formatQuantity, shorten } from "@/lib/format";
+import { formatDateTime, formatIndianDateTime, formatMoney, formatQuantity, shorten } from "@/lib/format";
 import { useConfirmImport, useCreateAccount, useCreateImport, useReadImportColumns } from "@/lib/queries";
 import { ColumnsForm, IsinForm } from "./import-columns";
 
@@ -262,7 +262,7 @@ const SAMPLE_COLUMNS: ReadonlyArray<Column<Schemas["ImportSampleRow"]>> = [
   { key: "side", header: "Side", cell: (row) => (row.side === "BUY" ? "Buy" : "Sell") },
   { key: "quantity", header: "Quantity", numeric: true, cell: (row) => formatQuantity(row.quantity) },
   { key: "price", header: "Price", numeric: true, cell: (row) => formatMoney(row.price) },
-  { key: "at", header: "Traded", cell: (row) => formatDateTime(row.executed_at) },
+  { key: "at", header: "Traded", cell: (row) => formatIndianDateTime(row.executed_at) },
 ];
 
 const STATUS_TONE: Record<ImportJob["status"], Tone> = {

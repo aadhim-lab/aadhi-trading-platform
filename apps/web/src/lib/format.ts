@@ -57,7 +57,7 @@ export function isPositiveDecimal(text: string): boolean {
   return !Decimal.from(text).isZero;
 }
 
-const DATE_TIME = new Intl.DateTimeFormat("en-IN", {
+const DATE_TIME_PARTS = {
   day: "2-digit",
   month: "short",
   year: "numeric",
@@ -66,10 +66,17 @@ const DATE_TIME = new Intl.DateTimeFormat("en-IN", {
   second: "2-digit",
   hour12: false,
   timeZoneName: "short",
-});
+} as const;
+const DATE_TIME = new Intl.DateTimeFormat("en-IN", DATE_TIME_PARTS);
+const INDIAN_DATE_TIME = new Intl.DateTimeFormat("en-IN", { ...DATE_TIME_PARTS, timeZone: "Asia/Kolkata" });
 
 export function formatDateTime(iso: string): string {
   return DATE_TIME.format(new Date(iso));
+}
+
+/** In Indian time wherever the reader is: the day of a trade on an Indian exchange. */
+export function formatIndianDateTime(iso: string): string {
+  return INDIAN_DATE_TIME.format(new Date(iso));
 }
 
 /** "just now", "12 s ago", "4 min ago", "3 h ago", "2 d ago". */

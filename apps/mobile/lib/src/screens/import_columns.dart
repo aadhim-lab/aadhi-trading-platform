@@ -100,8 +100,8 @@ class _ImportColumnsFormState extends State<ImportColumnsForm> {
           isExpanded: true,
           decoration: InputDecoration(
             labelText: label,
-            helperText: hint,
-            helperMaxLines: 3,
+            helperText: hint == null || hint.isEmpty ? null : hint,
+            helperMaxLines: 5,
             border: const OutlineInputBorder(),
           ),
           items: [
@@ -158,10 +158,10 @@ class _ImportColumnsFormState extends State<ImportColumnsForm> {
               _chosen[field] ?? 0,
               columns,
               (column) => column == 0 ? _chosen.remove(field) : _chosen[field] = column,
-              hint: switch (_column(field)) {
-                final column? => Strings.inFile(column.samples.join(', ')),
-                null => null,
-              },
+              hint: [
+                if (field == api.ImportField.TRADE_ID) Strings.tradeNumberHint,
+                if (_column(field) case final column?) Strings.inFile(column.samples.join(', ')),
+              ].join('\n'),
             ),
           if (!_has(api.ImportField.EXCHANGE)) _text(Strings.everyExchange, Strings.everyExchangeHint, _exchange, 16),
           _choice<api.ImportDateOrder?>(

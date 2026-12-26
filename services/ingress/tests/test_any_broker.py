@@ -318,6 +318,11 @@ def standing(world: dict[str, Any]) -> list[Any]:
     return [t for t in trades if t.trade_id not in replaced]
 
 
+def to_check(job: dict[str, Any]) -> list[str]:
+    """What is said about the rows, apart from the missing time of day."""
+    return [i["message"] for i in job["issues"] if i["kind"] != "AMBIGUOUS_TIMESTAMP"]
+
+
 def add(world: dict[str, Any], data: bytes, chosen: dict[str, Any]) -> dict[str, Any]:
     job = send(world, data, chosen).json()
     done = confirm(world, job["import_id"])
@@ -360,6 +365,44 @@ def test_a_correction_that_would_double_a_trade_is_refused_by_name(world: dict[s
     assert counts(job)[1:4] == (0, 0, 0) and job["counts"]["rows_kept"] == 1
     assert "1001 is in the account already" in job["issues"][0]["message"]
     assert sorted(t.executed_at.month for t in standing(world)) == [3, 11]
+
+
+def test_two_trades_of_one_number_are_told_apart_when_a_file_is_corrected(world: dict[str, Any]) -> None:  # fmt: skip
+    """Numbers start again each day. Read with the wrong date order, the trade of 11 March is
+    taken for the other file's trade of 3 November. Its correction says that the other file is
+    needed again, and then both are there, whatever is added after that."""
+    march, november = (OVERLAP % (d, b"2331.50", b"5") for d in (b"11/03/2026", b"03/11/2026"))
+    add(world, march, mapping(march, date_order="MONTH_FIRST"))
+    add(world, november, mapping(november))
+    job = add(world, march, mapping(march))
+    assert "Add the other file again" in job["issues"][0]["message"]
+    for data in (november, march, november):
+        add(world, data, mapping(data))
+        assert sorted(t.executed_at.month for t in standing(world)) == [3, 11]
+    # A correction of either changes its own trade.
+    cheaper = mapping(march, date_order="DAY_FIRST", time_zone="UTC")
+    assert add(world, march, cheaper)["counts"]["rows_amended"] == 1
+    assert len(standing(world)) == 2
+
+
+def test_two_files_read_wrongly_alike_are_corrected_alike(world: dict[str, Any]) -> None:
+    first, second = (OVERLAP % (b"03/11/2026", b"2331.50", b) for b in (b"5", b"9"))
+    for order in ("MONTH_FIRST", "DAY_FIRST"):
+        for data in (first, second):
+            job = add(world, data, mapping(data, date_order=order))
+    assert not to_check(job)
+    assert [t.executed_at.month for t in standing(world)] == [11]
+
+
+def test_a_clash_that_arises_after_the_preview_is_named_at_the_end(world: dict[str, Any]) -> None:
+    first, second = (OVERLAP % (b"03/11/2026", b"2331.50", b) for b in (b"5", b"9"))
+    add(world, second, mapping(second, date_order="MONTH_FIRST"))
+    waiting = send(world, second, mapping(second)).json()
+    assert not to_check(waiting)
+    add(world, first, mapping(first))
+    done = confirm(world, waiting["import_id"]).json()
+    assert done["counts"]["rows_kept"] == 1
+    assert "1001 is in the account already" in done["issues"][0]["message"]
 
 
 def test_a_zerodha_file_is_not_added_a_second_time_as_another_brokers(

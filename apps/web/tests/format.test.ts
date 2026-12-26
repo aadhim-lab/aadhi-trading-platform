@@ -1,8 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { humanize } from "@/lib/copy";
-import { formatAge, formatMoney, formatQuantity, formatSignedMoney, isPositiveDecimal } from "@/lib/format";
+import { formatAge, formatIndianDateTime, formatMoney, formatQuantity, formatSignedMoney, isPositiveDecimal } from "@/lib/format";
 import { safeNext } from "@/features/sign-in";
+
+describe("the time of a trade in a file", () => {
+  it("is Indian time wherever the reader is", () => {
+    expect(formatIndianDateTime("2026-11-02T18:30:00Z")).toContain("03 Nov 2026");
+  });
+});
 
 describe("exact display of money and quantities (rule 4)", () => {
   it("formats amounts from the decimal string, beyond what a float can hold", () => {

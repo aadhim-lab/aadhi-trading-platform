@@ -639,6 +639,7 @@ abstract final class Strings {
     api.ImportField.ORDER_ID => 'Order number',
     api.ImportField.STATUS => 'Status of an order',
   };
+  static const tradeNumberHint = 'Different for every trade. It finds a trade again in another file.';
   static const notInFile = 'Not in the file';
   static String inFile(String samples) => 'In the file: $samples';
   static const everyExchange = 'Exchange of every trade';
