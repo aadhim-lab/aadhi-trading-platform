@@ -1,4 +1,4 @@
 # The commit that runs on the server. Change it through a pull request: after the merge the
 # server takes a backup and moves to it by itself (docs/runbooks/deploy-and-rollback.md).
 # Build its images first (Actions, Images). While no commit stands here, nothing is deployed.
-8a6c09de832e0cf0d6f81e1a878cb049a8d7dfdf
+045efffdbcb660858577da5f72891719c493e8db
