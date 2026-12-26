@@ -163,59 +163,51 @@ async def test_an_unknown_order_is_unknown_to_every_client_and_is_never_sent_aga
 async def test_an_open_page_catches_up_after_its_live_connection_was_lost(
     site: Any, organisation: Any
 ) -> None:
-    """The live connection of an open page breaks and cannot come back for a while. The order on
-    the page is cancelled meanwhile, and nothing tells the page. When the connection is back,
-    the server says to fetch again, and the page does so before its own timer would."""
+    """The live connection of an open page breaks and comes back. The word that it is back is
+    held until the page's own timer has just fetched, and the order is cancelled right then.
+    Only that word can make the page fetch again before its timer, and it shows the change."""
     ws, p = organisation, organisation.platform
     resting = await ws.resting_order()
     page = await site.signed_in(ws.manager, "/")
-    connected: list[Any] = []
-    allowed = True
-    heard: list[str] = []
+    lines: list[Any] = []
+    held: list[tuple[Any, Any]] = []
+    ready = asyncio.Event()
+    hold = False
 
     async def through(line: Any) -> None:
-        if not allowed:
-            await line.close()
-            return
         server = line.connect_to_server()
 
         def pass_on(message: Any) -> None:
-            heard.append(json.loads(message)["kind"])
-            line.send(message)
+            if hold:
+                held.append((line, message))
+            else:
+                line.send(message)
+            if json.loads(message)["kind"] == "READY":
+                ready.set()
 
         server.on_message(pass_on)
-        connected.append(line)
+        lines.append(line)
 
     await page.route_web_socket(re.compile(r"/v1/stream"), through)
-    await page.goto("/trade")
-    row = page.get_by_role("table", name="Orders").locator("tbody").get_by_role("row")
+    # Home reads its orders every ten seconds. The Trade page reads an open order every two.
+    await page.goto("/")
+    row = page.get_by_role("table", name="Open orders").locator("tbody").get_by_role("row")
     await expect(row.get_by_text("Working", exact=True)).to_be_visible()
-    for _ in range(100):
-        if "READY" in heard:
-            break
-        await asyncio.sleep(0.1)
-    assert heard.count("READY") == 1
+    await asyncio.wait_for(ready.wait(), 10)
 
-    allowed = False
-    for line in connected:
-        await line.close()
-    heard.clear()
+    hold = True
+    ready.clear()
+    await lines[-1].close()
+    await asyncio.wait_for(ready.wait(), 30)
+    async with page.expect_response(lambda r: "/v1/orders" in r.url, timeout=15_000):
+        pass  # the page's own timer; the next one is ten seconds away
+    fetched = time.monotonic()
     await p.call("cancelOrder", ws.manager, order_id=resting["order_id"])
     await p.work()
     assert (await p.call("getOrder", ws.manager, order_id=resting["order_id"]))["state"] == "CANCELED"  # fmt: skip
-    await asyncio.sleep(1)
-    assert heard == [], "nothing reaches the page"
-
-    fetched: list[float] = []
-    page.on("request", lambda r: fetched.append(time.monotonic()) if "/v1/orders" in r.url else None)  # fmt: skip
-    allowed = True
-    for _ in range(300):
-        if "READY" in heard:
-            break
-        await asyncio.sleep(0.1)
-    back = time.monotonic()
-    assert heard[0] == "READY"
-    await expect(row.get_by_text("Cancelled", exact=True)).to_be_visible(timeout=3000)
-    await asyncio.sleep(1.5)
-    assert any(at >= back - 0.2 for at in fetched), "fetched at once, because it was told to"
+    await expect(row.get_by_text("Working", exact=True)).to_be_visible()
+    [(line, word)] = [(at, m) for at, m in held if json.loads(m)["kind"] == "READY"]
+    line.send(word)
+    await expect(page.get_by_text("No open orders")).to_be_visible(timeout=3000)
+    assert time.monotonic() - fetched < 9, "before its own timer"
     assert site.complaints == []
