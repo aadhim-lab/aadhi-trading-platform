@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
+import httpx
 from aadhi_contracts import models
 from aadhi_sdk import tokens
 from aadhi_sdk.auth import CurrentPrincipal, Principal
@@ -21,6 +22,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import ID_PATTERN
 from fastapi import Depends, Request
 
+from aadhi_control.openid import client_for
 from aadhi_control.security import Passwords, SecretBox
 from aadhi_control.settings import Settings
 
@@ -45,6 +47,7 @@ class Control:
         self._box = SecretBox(settings.data_key) if settings.data_key else None
         self.keys = tokens.StaticKeySource(settings.public_keys)
         self.verifier = tokens.JwtTokenVerifier(self.keys, issuer=settings.issuer)
+        self._provider_client: httpx.AsyncClient | None = None
         self._brand: models.Brand | None = None
 
     @property
@@ -59,6 +62,22 @@ class Control:
         if self._box is None:
             raise ApiError.dependency_unavailable("Sign-in")
         return self._box
+
+    @property
+    def provider_client(self) -> httpx.AsyncClient:
+        """Reaches the identity providers of organizations, and nothing else (ADR 0065)."""
+        if self._provider_client is None:
+            relay = self.settings.provider_relay
+            if relay is None and not self.settings.development:
+                raise ApiError.dependency_unavailable("Your organization's sign-in")
+            self._provider_client = client_for(relay)
+        return self._provider_client
+
+    async def close(self) -> None:
+        if self._provider_client is not None:
+            await self._provider_client.aclose()
+        if self.database is not None:
+            await self.database.close()
 
     async def ready(self) -> bool:
         if self.settings.missing_secrets or self.database is None:

@@ -49,6 +49,10 @@ class Settings:
     step_up_ttl_seconds: int = 300
     invitation_ttl_seconds: int = 7 * 86400
     service_token_ttl_seconds: int = 300
+    web_url: str | None = None
+    """Address of the web app. An organization's identity provider sends people back there."""
+    provider_relay: str | None = None
+    """The way out to identity providers. Outside development there is no other (ADR 0065)."""
     max_failed_attempts: int = 5
     password_time_cost: int = 3
     password_memory_kib: int = 65536
@@ -103,7 +107,13 @@ class Settings:
             retired_keys=retired,
             service_secret_hashes=hashes,
             brand_file=Path(brand) if brand else None,
+            web_url=os.environ.get("AADHI_WEB_URL", "").strip() or None,
+            provider_relay=os.environ.get("AADHI_SIGN_IN_RELAY", "").strip() or None,
         )
+
+    @property
+    def development(self) -> bool:
+        return self.environment in _DEVELOPMENT
 
     @property
     def public_keys(self) -> tuple[Ed25519PublicKey, ...]:

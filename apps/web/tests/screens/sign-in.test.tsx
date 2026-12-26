@@ -16,7 +16,7 @@ function wire(api: FakeApi): { pageSaw: string[]; jar: Map<string, string> } {
   const pageSaw: string[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
-    const step = { "/session/sign-in": "sign-in", "/session/mfa/enrol": "enrol", "/session/mfa/enrol/confirm": "enrol-confirm", "/session/mfa/verify": "verify" }[path];
+    const step = { "/session/organization/start": "organization-start", "/session/organization/finish": "organization-finish", "/session/sign-in": "sign-in", "/session/mfa/enrol": "enrol", "/session/mfa/enrol/confirm": "enrol-confirm", "/session/mfa/verify": "verify" }[path];
     if (!step) throw new Error(`unexpected call to ${path}`);
     const headers = new Headers(init?.headers);
     headers.set("host", "web.test");
@@ -132,6 +132,75 @@ describe("sign-in screen (V3-04.01)", () => {
     await user.click(screen.getByLabelText("I have saved these codes"));
     await user.click(proceed);
     expect(go).toHaveBeenCalledWith("/");
+  });
+});
+
+describe("sign-in at the person's organization (V3-05.02)", () => {
+  let api: FakeApi;
+  beforeEach(() => {
+    api = createFakeApi();
+    window.sessionStorage.clear();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+  });
+
+  async function leave(go: (path: string) => void) {
+    const user = userEvent.setup();
+    const page = render(<SignInScreen next="/risk" go={go} />);
+    await user.click(screen.getByRole("button", { name: "Sign in with your organization" }));
+    await user.type(screen.getByLabelText("Organization code"), CREDENTIALS.organization);
+    await user.click(screen.getByRole("button", { name: "Continue to your organization" }));
+    await waitFor(() => expect(go).toHaveBeenCalled());
+    page.unmount();
+    return user;
+  }
+
+  it("goes to the provider, comes back, asks for our code and opens the requested page", async () => {
+    const { pageSaw, jar } = wire(api);
+    const go = vi.fn();
+    const user = await leave(go);
+    expect(go).toHaveBeenLastCalledWith(expect.stringMatching(/^https:\/\/login\.example\.com\/authorize/));
+
+    window.history.replaceState(null, "", `/sign-in/organization?code=${CREDENTIALS.organizationAnswer}&state=s`);
+    render(<SignInScreen returned={{ code: CREDENTIALS.organizationAnswer, state: "s" }} go={go} />);
+    await user.type(await screen.findByLabelText("Six-digit code"), CREDENTIALS.code);
+    expect(window.location.search).toBe(""); // the code does not stay in the address
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(go).toHaveBeenLastCalledWith("/risk"));
+    expect(pageSaw.join("")).not.toMatch(/access-|refresh-|mfa-|org-/);
+    expect(jar.has("aq_org")).toBe(false);
+  });
+
+  it.each([
+    ["the provider's answer is not accepted", { code: "wrong", state: "s" }],
+    ["the person stopped at their organization", { code: "", state: "s" }],
+  ])("says so when %s, and lets them try again", async (_, returned) => {
+    wire(api);
+    const go = vi.fn();
+    await leave(go);
+    render(<SignInScreen returned={returned} go={go} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your organization's sign-in was not finished.");
+    expect(screen.getByLabelText("Organization code")).toBeInTheDocument();
+  });
+
+  it("refuses an answer in a browser that did not ask", async () => {
+    wire(api);
+    render(<SignInScreen returned={{ code: CREDENTIALS.organizationAnswer, state: "s" }} go={vi.fn()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("That took too long. Start again.");
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+  });
+
+  it("opens with the code from the administrator's link, and says when a code is unknown", async () => {
+    const user = userEvent.setup();
+    wire(api);
+    render(<SignInScreen organization="org1.unknown.one" go={vi.fn()} />);
+    expect(screen.getByLabelText("Organization code")).toHaveValue("org1.unknown.one");
+    await user.click(screen.getByRole("button", { name: "Continue to your organization" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Use email and password instead" }));
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
   });
 });
 

@@ -25,6 +25,9 @@ CONTRACT = Path(__file__).parents[3] / "packages" / "contracts" / "dist" / "open
 ISSUES_A_CREDENTIAL = {
     "acceptInvitation", "signIn", "verifyMfa", "refreshSession", "startTotpEnrolment",
     "confirmTotpEnrolment", "createInvitation", "issueServiceToken", "stepUp",
+    "startOrganizationSignIn", "finishOrganizationSignIn",
+    # Lets the person it is for upload one file, and gives no access by itself.
+    "createUploadSession",
 }  # fmt: skip
 CREDENTIAL = re.compile(r"password|secret|token|private_key|totp|api_key", re.I)
 # The assistant counts the words a language model reads and writes, which are called tokens.

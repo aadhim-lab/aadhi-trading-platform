@@ -207,7 +207,13 @@ async def sign_in(body: models.SignInRequest, control: ControlDep) -> models.Sig
             await throttle_failure(conn, key, max_failures=control.settings.max_failed_attempts)
     if member is None:
         raise ApiError.unauthenticated(identity.INVALID_CREDENTIALS)
-    device_name = (body.device_name or "").strip() or None
+    return sign_in_result(control, member, (body.device_name or "").strip() or None)
+
+
+def sign_in_result(
+    control: Control, member: identity.Member, device_name: str | None
+) -> models.SignInResult:
+    """The first step is done. The second factor comes next, whatever the first step was."""
     return models.SignInResult(
         status="MFA_REQUIRED" if member.mfa_enrolled else "MFA_ENROLMENT_REQUIRED",
         mfa_token=_mfa_token(control, member, device_name),

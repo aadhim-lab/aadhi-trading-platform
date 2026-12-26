@@ -26,7 +26,7 @@ const OBJECTIVES: NonNullable<Schemas["StrategyTemplateList"]["objectives"]> = [
   { objective: "FOLLOW_RISES", title: "Follow a rise", description: "Buy once a price is already rising.", kinds: ["TREND_FOLLOWING"] },
   { objective: "KEEP_A_MIX", title: "Keep a fixed mix", description: "Hold fixed shares.", kinds: ["REBALANCING"] },
 ];
-export const CREDENTIALS = { email: "asha@example.com", password: "correct horse battery staple", code: "123456" };
+export const CREDENTIALS = { email: "asha@example.com", password: "correct horse battery staple", code: "123456", organization: "org1.example.one", organizationAnswer: "from-the-provider" };
 
 let counter = 0;
 function id(prefix: string): string {
@@ -613,6 +613,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
   const accessTokens = new Set<string>();
   const refreshTokens = new Set<string>();
   const mfaTokens = new Set<string>();
+  const organizationTokens = new Set<string>();
 
   const api: FakeApi = {
     state,
@@ -652,6 +653,26 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       };
 
       // Sign-in. No bearer token on these.
+      if (path === "/v1/auth/organization/start" && method === "POST") {
+        const { organization_code } = body as S["OrganizationSignInStart"];
+        if (organization_code !== CREDENTIALS.organization) return problem(422, "VALIDATION_FAILED", "This organization code is not known.");
+        const token = `org-${id("tok")}`;
+        organizationTokens.add(token);
+        return json({
+          authorization_url: `https://login.example.com/authorize?state=${token.length}`,
+          sign_in_token: token,
+          sign_in_token_expires_in: 600,
+        } satisfies S["OrganizationSignIn"]);
+      }
+      if (path === "/v1/auth/organization/finish" && method === "POST") {
+        const finish = body as S["OrganizationSignInFinish"];
+        if (!organizationTokens.delete(finish.sign_in_token) || finish.code !== CREDENTIALS.organizationAnswer) {
+          return problem(401, "UNAUTHENTICATED", "Sign-in failed");
+        }
+        const mfaToken = `mfa-${id("tok")}`;
+        mfaTokens.add(mfaToken);
+        return json({ status: "MFA_REQUIRED", mfa_token: mfaToken, mfa_token_expires_in: 300, methods: ["TOTP", "RECOVERY_CODE"] } satisfies S["SignInResult"]);
+      }
       if (path === "/v1/auth/sign-in" && method === "POST") {
         const { email, password } = body as S["SignInRequest"];
         if (email !== CREDENTIALS.email || password !== CREDENTIALS.password) {

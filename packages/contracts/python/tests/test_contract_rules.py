@@ -143,7 +143,7 @@ def test_every_operation_has_an_owner_phase_and_unique_id() -> None:
 SIGN_IN_OPERATIONS = {
     "acceptInvitation", "signIn", "startTotpEnrolment", "confirmTotpEnrolment", "verifyMfa",
     "refreshSession", "signOut", "issueServiceToken", "stepUp", "changePassword",
-    "createStreamTicket",
+    "createStreamTicket", "startOrganizationSignIn", "finishOrganizationSignIn",
 }  # fmt: skip
 SIGNED_IN_ONLY = {"stepUp", "changePassword", "createStreamTicket"}
 

@@ -8,7 +8,7 @@ Sign-in with MFA, tenants, memberships, roles, accounts, audit log and brand con
 | Lane | Platform |
 | Contract | [`packages/contracts/openapi/control.yaml`](../../packages/contracts/openapi/control.yaml) |
 | Database schema | `control` (own role `svc_control`; no other service reads or writes it) |
-| Tables it owns | users, mfa_totp, recovery_codes, attempt_throttle, tenants, memberships, invitations, sessions, accounts, membership_accounts, audit_events, audit_heads, outbox, alerts, alert_events_seen, price_notices, account_notices, stream_tickets, usage_daily, usage_events_seen, product_consents, product_use |
+| Tables it owns | users, mfa_totp, recovery_codes, attempt_throttle, tenants, memberships, invitations, sessions, accounts, membership_accounts, audit_events, audit_heads, outbox, alerts, alert_events_seen, price_notices, account_notices, stream_tickets, usage_daily, usage_events_seen, product_consents, product_use, identity_providers, provider_identities, organization_sign_ins |
 | Events it produces | audit.recorded/v1, account.opened/v1 |
 | Events it consumes | order.state/v1, trade.fill/v1, bot.state/v1, ledger.posted/v1, risk.decision/v1, risk.halt/v1, risk.limit/v1, market.alert.triggered/v1, market.alert.expired/v1, backtest.completed/v1, import.applied/v1 |
 
@@ -18,7 +18,7 @@ Issues the access tokens every other service trusts. If it is down nobody can si
 
 ## Status
 
-Built: every beta operation in the contract (42 of 42). Sign-in by invitation with mandatory
+Built: every beta operation in the contract (44 of 44). Sign-in by invitation with mandatory
 authenticator MFA, rotating refresh tokens, sessions, step-up, workspaces, members, roles
 with separation of duties, account assignments, paper and import-only accounts, the
 hash-chained audit trail, service tokens and audit ingestion for other services, alerts
@@ -27,7 +27,15 @@ hash-chained audit trail, service tokens and audit ingestion for other services,
 who allow it ([0038](../../docs/adr/0038-product-analytics-by-consent.md)).
 Decisions: [`docs/adr/0012`](../../docs/adr/0012-sign-in-sessions-and-service-identity.md).
 
-Not built yet: open sign-up, email verification, password reset by email, passkeys, SSO.
+Not built yet: open sign-up, email verification, password reset by email, passkeys, provisioning
+by SCIM, an organization's sign-in inside the phone apps.
+
+## An organization's own sign-in
+
+The operator connects the identity provider of an organization ([0065](../../docs/adr/0065-an-organization-signs-in-at-its-own-provider.md)):
+`python -m aadhi_control.cli connect-sign-in --email <a member> --issuer <address> --client-id <ID>`,
+with the client secret as input. It prints the return address to register at the provider, and the
+code or link for the members. The provider's hosts must be in `AADHI_SIGN_IN_HOSTS`.
 
 ## For other services
 
@@ -57,6 +65,9 @@ async with db.tenant(principal.tenant_id) as conn:
 | `AADHI_CONTROL_RETIRED_KEYS` | JWKS of earlier public keys, during a rotation. |
 | `AADHI_CONTROL_DATA_KEY` or `_FILE` | 32 bytes, base64. Encrypts authenticator secrets. Required outside development. |
 | `AADHI_CONTROL_SERVICE_SECRET_HASHES` | JSON map of service name to the SHA-256 of its secret. |
+| `AADHI_WEB_URL` | Address of the web app, where an identity provider sends people back to. |
+| `AADHI_SIGN_IN_RELAY` | The relay to identity providers. Required outside development for that sign-in. |
+| `AADHI_SIGN_IN_HOSTS` | For the relay itself: the hosts it may reach, separated by commas. Empty by default. |
 | `AADHI_BRAND_FILE` | Path of `brand.json` when the repository layout is not present. |
 
 ## Run

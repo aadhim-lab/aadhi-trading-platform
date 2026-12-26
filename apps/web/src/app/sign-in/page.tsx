@@ -5,11 +5,14 @@ import { copy } from "@/lib/copy";
 
 export const metadata: Metadata = { title: copy.signIn };
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
-  const { next } = await searchParams;
+export default async function Page({ searchParams }: { searchParams: Promise<{ next?: string | string[]; organization?: string | string[] }> }) {
+  const { next, organization } = await searchParams;
   return (
     <PublicFrame title={copy.signIn}>
-      <SignInScreen next={typeof next === "string" ? next : undefined} />
+      <SignInScreen
+        next={typeof next === "string" ? next : undefined}
+        organization={typeof organization === "string" ? organization : undefined}
+      />
     </PublicFrame>
   );
 }

@@ -7,6 +7,8 @@
     python -m aadhi_control.cli make-personal --email a@example.com
     python -m aadhi_control.cli allow-own-use-prices --email a@example.com
     python -m aadhi_control.cli withdraw-own-use-prices --email a@example.com
+    python -m aadhi_control.cli connect-sign-in --email admin@example.com --issuer https://login.example.com --client-id aadhi < secret
+    python -m aadhi_control.cli disconnect-sign-in --email admin@example.com
 
 The beta is by invitation: ``create-workspace`` is how the first person of a workspace gets
 in. It prints a one-time invitation token to hand to them. Every command is written to the
@@ -25,7 +27,8 @@ from aadhi_sdk.db import Database, migrate
 from aadhi_sdk.db import migrations_directory as migrations_folder
 from aadhi_sdk.ids import new_id
 
-from aadhi_control import audit, identity, own_use, policy, security
+from aadhi_control import audit, identity, openid, own_use, policy, security
+from aadhi_control.routes import organization
 from aadhi_control.routes.workspace import create_invitation_row
 from aadhi_control.settings import Settings
 
@@ -256,6 +259,86 @@ async def set_own_use_prices(db: Database, *, email: str, allowed: bool) -> tupl
     )
 
 
+async def connect_sign_in(
+    db: Database,
+    box: security.SecretBox,
+    *,
+    email: str,
+    issuer: str,
+    client_id: str,
+    client_secret: str,
+    emails_verified: bool = False,
+    local: bool = False,
+) -> tuple[str, str | None]:
+    """Connect the identity provider of an organization to its workspace (ADR 0065), in place of
+    the one before. Returns what to tell the operator, and the code for the members."""
+    try:
+        openid.checked_address(issuer, local=local)
+    except openid.ProviderRefused:
+        return "Refused: the issuer must be a plain https address.", None
+    if not client_id.strip() or not client_secret.strip():
+        return "Refused: the client ID and the client secret are both needed.", None
+    found = await _person_and_tenant(db, email)
+    if found is None:
+        return UNKNOWN, None
+    _, tenant_id = found
+    provider_id = new_id("identity_provider")
+    async with db.tenant(tenant_id) as conn:
+        tenant = await (await conn.execute("SELECT kind FROM tenants FOR UPDATE")).fetchone()
+        if tenant is None or tenant["kind"] != "ORGANIZATION":
+            return "Refused: only an organization has its own identity provider.", None
+        await conn.execute("DELETE FROM identity_providers")
+        await conn.execute(
+            """
+            INSERT INTO identity_providers
+              (provider_id, tenant_id, issuer, client_id, client_secret_enc, emails_verified)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            [
+                provider_id, tenant_id, issuer, client_id.strip(),
+                box.seal(client_secret.strip().encode(), owner=provider_id), emails_verified,
+            ],
+        )  # fmt: skip
+        await audit.append(
+            conn,
+            tenant_id=tenant_id,
+            actor_id=OPERATOR,
+            actor_type="SYSTEM",
+            action="tenant.identity_provider.connected",
+            resource_type="identity_provider",
+            resource_id=provider_id,
+            after={"issuer": issuer, "client_id": client_id.strip(),
+                   "emails_verified": emails_verified},
+            correlation_id=OPERATOR,
+        )  # fmt: skip
+    return "Connected.", organization.organization_code(tenant_id, provider_id)
+
+
+async def disconnect_sign_in(db: Database, *, email: str) -> tuple[str, bool]:
+    """Members use their password again. Sessions that are open stay open."""
+    found = await _person_and_tenant(db, email)
+    if found is None:
+        return UNKNOWN, False
+    _, tenant_id = found
+    async with db.tenant(tenant_id) as conn:
+        removed = await (
+            await conn.execute("DELETE FROM identity_providers RETURNING provider_id")
+        ).fetchone()
+        if removed is None:
+            return "No identity provider was connected.", True
+        await audit.append(
+            conn,
+            tenant_id=tenant_id,
+            actor_id=OPERATOR,
+            actor_type="SYSTEM",
+            action="tenant.identity_provider.disconnected",
+            resource_type="identity_provider",
+            resource_id=removed["provider_id"],
+            correlation_id=OPERATOR,
+        )
+    return "Disconnected.", True
+
+
 async def _main(args: argparse.Namespace) -> int:
     settings = Settings.from_env()
     if not settings.database_url:
@@ -313,6 +396,35 @@ async def _main(args: argparse.Namespace) -> int:
             )
             sys.stdout.write(f"{answer}\n")
             return 0 if as_asked else 1
+        if args.command == "connect-sign-in":
+            if settings.data_key is None:
+                sys.stderr.write("AADHI_CONTROL_DATA_KEY is not set\n")
+                return 2
+            answer, code = await connect_sign_in(
+                db,
+                security.SecretBox(settings.data_key),
+                email=args.email,
+                issuer=args.issuer,
+                client_id=args.client_id,
+                client_secret=sys.stdin.readline(),
+                emails_verified=args.emails_verified,
+                local=settings.development,
+            )
+            sys.stdout.write(f"{answer}\n")
+            if code is None:
+                return 1
+            web = (settings.web_url or "<address of the web app>").rstrip("/")
+            sys.stdout.write(
+                f"Return address to register at the provider: {web}{organization.RETURN_PAGE}\n"
+                f"Code for the members: {code}\n"
+                f"Or as a link: {web}/sign-in?organization={code}\n"
+                "The provider's hosts must be in AADHI_SIGN_IN_HOSTS.\n"
+            )
+            return 0
+        if args.command == "disconnect-sign-in":
+            answer, as_asked = await disconnect_sign_in(db, email=args.email)
+            sys.stdout.write(f"{answer}\n")
+            return 0 if as_asked else 1
     finally:
         await db.close()
     return 2
@@ -342,6 +454,20 @@ def main() -> int:
     ):
         prices = commands.add_parser(command, help=text)
         prices.add_argument("--email", required=True, help="a person of the workspace")
+    connect = commands.add_parser(
+        "connect-sign-in",
+        help="connect an organization's identity provider; the client secret is read from input",
+    )
+    connect.add_argument("--email", required=True, help="a person of the workspace")
+    connect.add_argument("--issuer", required=True)
+    connect.add_argument("--client-id", required=True)
+    connect.add_argument(
+        "--emails-verified",
+        action="store_true",
+        help="only administrators of the provider can set an address, and it does not say so",
+    )
+    disconnect = commands.add_parser("disconnect-sign-in", help="back to passwords")
+    disconnect.add_argument("--email", required=True, help="a person of the workspace")
     return asyncio.run(_main(parser.parse_args()))
 
 

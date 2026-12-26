@@ -68,3 +68,14 @@ scenarios:
     proves: "A firewall in front of the website and the API refuses requests that look like a known attack before a service sees them, refuses nothing that the platform's own web app and API clients send, and adds nothing that was typed to the log"
     evidence: automated
     due: beta
+    closes: [V3-05.02]
+  - id: AT-09.16
+    proves: "A member of an organization signs in at the organization's own identity provider (OpenID Connect) and with the platform's second factor, in a browser; the provider's word counts for its own workspace only, and an answer that was stopped, used, forged or made for another browser signs nobody in"
+    evidence: automated
+    due: beta
+    closes: [V3-05.02]
+  - id: AT-09.17
+    proves: "The front door takes only encrypted connections from outside, slows down who asks too often and first of all who tries to sign in, and opens the live connection only with a fresh ticket of a signed-in person, once"
+    evidence: automated
+    due: beta
+    closes: [V3-05.02]
