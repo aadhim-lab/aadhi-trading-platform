@@ -67,3 +67,10 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-27.02]
+  # COMP-27.5 names a "revoked artifact". What can be revoked here is a signing key: every record
+  # signed with it then fails. A record itself is never revoked, it is corrected by a later event.
+  - id: AT-19.15
+    proves: "The verification program, given a downloaded record and the public keys alone, passes an untouched record and names a changed, missing or moved event and an unknown or revoked key, with the reason and the place. A person whose access to the account has ended gets no copy"
+    evidence: automated
+    due: beta
+    closes: [V3-27.06]
