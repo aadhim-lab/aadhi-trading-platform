@@ -56,15 +56,25 @@ def test_only_the_edge_is_reachable_from_outside() -> None:
     assert not any(c.get("network_mode") for c in CONTAINERS.values())
     # Only what must fetch or send something has a route out.
     with_route_out = {n for n in CONTAINERS if networks(n) & {"public", "egress"}}
-    assert with_route_out == {"edge", "data", "alertmanager", "blackbox"}
+    assert with_route_out == {"edge", "data", "alertmanager", "blackbox", "sign-in-relay"}
     for name in ["postgres", "redis", "redpanda", "risk", "oms", "ledger", "passport", "control"]:
         assert networks(name) == {"backend"}, name
+
+
+@pytest.mark.req("V3-05.02")
+def test_the_way_out_to_identity_providers_is_closed_and_holds_nothing() -> None:
+    relay = CONTAINERS["sign-in-relay"]
+    assert relay["environment"] == {"AADHI_SIGN_IN_HOSTS": "${AADHI_SIGN_IN_HOSTS:-}"}
+    assert secrets_of("sign-in-relay") == set() and "volumes" not in relay
+    assert relay["read_only"] is True and relay["cap_drop"] == ["ALL"]
 
 
 def test_images_are_addressed_by_commit_or_pinned_version() -> None:
     for name, container in CONTAINERS.items():
         image = container["image"]
-        if name in OURS:
+        if name == "sign-in-relay":  # another program of the same image
+            assert image == CONTAINERS["control"]["image"]
+        elif name in OURS:
             assert image == f"${{AADHI_REGISTRY:?}}/{name}:${{AADHI_RELEASE:?}}", name
         else:
             assert re.search(r":v?\d+\.\d+\.\d+", image), f"{name}: pin {image} to a version"
@@ -282,6 +292,7 @@ LEFT_OUT = {
     "AADHI_DATA_SYNTHETIC_SEED": "the default market is the intended one",
     "AADHI_LEDGER_COST_BASIS": "FIFO is the intended default",
     "AADHI_LEDGER_DATABASE_URL": "older name; AADHI_DATABASE_URL is set",
+    "AADHI_SIGN_IN_HOSTS": "read by the relay beside the control service, which has it",
     "AADHI_TCA_DATABASE_URL": "older name; AADHI_DATABASE_URL is set",
 }
 

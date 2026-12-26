@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 from .._platform import Workspace, tradebook
@@ -47,6 +48,18 @@ async def walk(ws: Workspace) -> None:
     job = await p.call(
         "createImport", who, file=other,
         data={"account_id": ws.imported, "source": "GENERIC_CSV", "mapping": json.dumps(mapping)},
+    )  # fmt: skip
+    ws.own(job["import_id"])
+    third = tradebook(30)
+    announced = await p.call(
+        "createUploadSession", who,
+        json={"account_id": ws.imported, "source": "ZERODHA_TRADEBOOK_CSV",
+              "file_sha256": hashlib.sha256(third).hexdigest(), "file_bytes": len(third)},
+    )  # fmt: skip
+    job = await p.call(
+        "createImport", who, file=third,
+        data={"account_id": ws.imported, "source": "ZERODHA_TRADEBOOK_CSV",
+              "upload_token": announced["upload_token"]},
     )  # fmt: skip
     ws.own(job["import_id"])
     await p.call("getImport", who, import_id=jobs[0])

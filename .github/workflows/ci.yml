@@ -76,7 +76,7 @@ jobs:
   python:
     name: Python
     runs-on: ubuntu-24.04
-    timeout-minutes: 45 # 23 minutes on most machines, over 30 on a slow one
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -110,7 +110,9 @@ jobs:
       - name: Type check
         run: uv run mypy packages/sdk/python/src packages/contracts/python/src/aadhi_contracts/base.py services adapters
       - name: Tests and repository guards
-        run: uv run pytest --junitxml=test-results/python.xml
+        # Not tests/acceptance: the job "Acceptance tests" runs every one of those, in parts. Run
+        # here a second time they took this job past its time limit on a slow machine.
+        run: uv run pytest --ignore=tests/acceptance --junitxml=test-results/python.xml
       - name: Contract operations built per service
         run: uv run python tools/conformance.py
       - uses: actions/upload-artifact@v4

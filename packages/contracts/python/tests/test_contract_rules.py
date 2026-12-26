@@ -143,7 +143,7 @@ def test_every_operation_has_an_owner_phase_and_unique_id() -> None:
 SIGN_IN_OPERATIONS = {
     "acceptInvitation", "signIn", "startTotpEnrolment", "confirmTotpEnrolment", "verifyMfa",
     "refreshSession", "signOut", "issueServiceToken", "stepUp", "changePassword",
-    "createStreamTicket",
+    "createStreamTicket", "startOrganizationSignIn", "finishOrganizationSignIn",
 }  # fmt: skip
 SIGNED_IN_ONLY = {"stepUp", "changePassword", "createStreamTicket"}
 
@@ -157,7 +157,9 @@ def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[st
             assert "tenant_id" not in params, where
             assert "#/components/parameters/RequestId" in params, where
             if method in ("post", "put", "patch", "delete") and op["operationId"] not in {
-                "previewOrder", "previewStrategy", "readImportColumns", "verifyPassportManifest", *SIGN_IN_OPERATIONS,
+                "previewOrder", "previewStrategy", "readImportColumns", "verifyPassportManifest",
+                # Only a token that ends by itself; asked twice, two tokens for the same file.
+                "createUploadSession", *SIGN_IN_OPERATIONS,
             }:  # fmt: skip
                 assert "#/components/parameters/IdempotencyKey" in params, where
             assert "default" in op["responses"], where

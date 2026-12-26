@@ -1,5 +1,7 @@
 // WP-18, importing trade history: nothing is added before it is confirmed, a lost answer never
 // opens a second account or a second import, and opened screens are covered by the app lock.
+import 'dart:convert';
+
 import 'package:aadhi_contracts/api.dart' as api;
 import 'package:aadhi_mobile/src/app.dart';
 import 'package:aadhi_mobile/src/imports/import_flow.dart';
@@ -8,6 +10,7 @@ import 'package:aadhi_mobile/src/screens/import_trades.dart';
 import 'package:aadhi_mobile/src/screens/markets.dart';
 import 'package:aadhi_mobile/src/session/session_controller.dart';
 import 'package:aadhi_mobile/src/strings.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -67,6 +70,12 @@ void main() {
     expect(upload.body, contains('filename="tradebook-EQ.csv"'));
     expect(upload.body, contains('RELIANCE,INE002A01018'));
     expect(upload.body, contains(importedAccountId));
+    // The file was announced first, by its size and hash, and is sent with that token (V3-28.06).
+    final sent = RegExp(r'filename=[^\r]*\r\n\r\n(.*?)\r\n--', dotAll: true).firstMatch(upload.body)!.group(1)!;
+    final announced = jsonDecode(t.server.calls('/v1/imports/upload-sessions').last.body) as Map<String, dynamic>;
+    expect(announced['file_bytes'], utf8.encode(sent).length);
+    expect(announced['file_sha256'], sha256.convert(utf8.encode(sent)).toString());
+    expect(upload.body, contains('one-upload'));
 
     await tap(tester, 'Add 3 trades');
     expect(t.server.calls('/confirm'), hasLength(1));

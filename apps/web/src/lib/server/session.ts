@@ -13,6 +13,9 @@ export const REFRESH_COOKIE = `${prefix}aq_refresh`;
 /** Holds the short-lived token between the password step and the second step of sign-in. */
 export const MFA_COOKIE = `${prefix}aq_mfa`;
 
+/** Holds the token that ties an organization's answer to the browser that asked for it. */
+export const ORGANIZATION_COOKIE = `${prefix}aq_org`;
+
 /** Read one cookie from a Cookie header without trusting its shape. */
 export function readCookie(header: string | null, name: string): string | null {
   if (!header) return null;

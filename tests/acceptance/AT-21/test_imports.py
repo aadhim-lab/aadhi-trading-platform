@@ -8,6 +8,7 @@ the in-memory store. The same behaviour on PostgreSQL with row-level security is
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import time
 from typing import Any
@@ -65,13 +66,29 @@ class World:
         self._n += 1
         return {"Authorization": "Bearer trader", "Idempotency-Key": f"at21-key-{self._n:012d}"}
 
-    def upload(self, data: bytes) -> Any:
+    def upload(self, data: bytes, token: str | None = None) -> Any:
         return self.client.post(
             "/v1/imports",
-            data={"account_id": ACCOUNT, "source": "ZERODHA_TRADEBOOK_CSV"},
+            data={"account_id": ACCOUNT, "source": "ZERODHA_TRADEBOOK_CSV"}
+            | ({"upload_token": token} if token else {}),
             files={"file": ("tradebook.csv", io.BytesIO(data))},
             headers=self._headers(),
         )
+
+    def announce(self, data: bytes) -> str:
+        answer = self.client.post(
+            "/v1/imports/upload-sessions",
+            json={
+                "account_id": ACCOUNT,
+                "source": "ZERODHA_TRADEBOOK_CSV",
+                "file_sha256": hashlib.sha256(data).hexdigest(),
+                "file_bytes": len(data),
+            },
+            headers={"Authorization": "Bearer trader"},
+        )
+        assert answer.status_code == 201, answer.text
+        token: str = answer.json()["upload_token"]
+        return token
 
     def confirm(self, import_id: str) -> Any:
         return self.client.post(f"/v1/imports/{import_id}/confirm", headers=self._headers())
@@ -150,3 +167,34 @@ def test_a_malformed_or_tampered_file_is_refused_and_nothing_is_half_imported(wo
     world.confirm(job["import_id"])
     assert world.stored()[0] == []  # no trades
     assert [e.event_type for e in world.stored()[1]] == ["import.applied/v1"]
+
+
+@pytest.mark.scenario("AT-21.09")
+@pytest.mark.req("V3-28.06")
+def test_the_announced_file_is_taken_once_and_its_counts_are_what_is_applied(world: World) -> None:
+    data = (
+        FILE
+        + b"NOSUCHNAME,INE000X00000,2026-11-04,NSE,EQ,EQ,buy,false,1,10,1,1,2026-11-04T10:00:00\n"
+    )
+    data += (
+        b"RELIANCE,INE002A01018,2026-11-04,NSE,EQ,EQ,buy,false,none,10,2,2,2026-11-04T10:00:00\n"
+    )
+    token = world.announce(data)
+    for arrived in (data[:-30], data.replace(b"2331.5", b"2331.6")):
+        refused = world.upload(arrived, token)
+        assert (refused.status_code, refused.json()["code"]) == (422, "VALIDATION_FAILED")
+    answer = world.upload(data, token)
+    assert answer.status_code == 201, answer.text
+    preview = answer.json()
+    assert world.upload(data, token).status_code == 409
+    assert world.stored() == ([], []), "a preview records nothing"
+
+    counts = preview["counts"]
+    assert counts["rows_total"] == 4 == sum(n for name, n in counts.items() if name != "rows_total")
+    assert (counts["rows_new"], counts["rows_unmapped"], counts["rows_invalid"]) == (2, 1, 1)
+    applied = world.confirm(preview["import_id"]).json()
+    assert applied["status"] == "APPLIED" and applied["counts"] == counts
+    trades, events = world.stored()
+    assert len(trades) == counts["rows_new"]
+    kinds = {event.event_type for event in events}
+    assert kinds and not [kind for kind in kinds if kind.startswith(("order.", "intent."))]

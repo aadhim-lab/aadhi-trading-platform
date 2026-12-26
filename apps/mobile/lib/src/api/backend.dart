@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:aadhi_contracts/api.dart' as api;
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -310,17 +311,31 @@ class Backend {
     required Uint8List bytes,
     required String key,
     api.ImportMapping? mapping,
-  }) => _signedIn(
-    // The file part is built inside the call: a multipart body can be sent only once.
-    () => _ingress.createImport(
-      key,
-      accountId,
-      source,
-      http.MultipartFile.fromBytes('file', bytes, filename: fileName),
-      mapping: mapping == null ? null : jsonEncode(mapping),
-    ),
-    limit: uploadTimeout,
-  );
+  }) async {
+    // Announced first, so that a file that is cut off or changed on the way is not read.
+    final announced = await _signedIn(
+      () => _ingress.createUploadSession(
+        api.UploadAnnouncement(
+          accountId: accountId,
+          source_: source,
+          fileSha256: sha256.convert(bytes).toString(),
+          fileBytes: bytes.length,
+        ),
+      ),
+    );
+    return _signedIn(
+      // The file part is built inside the call: a multipart body can be sent only once.
+      () => _ingress.createImport(
+        key,
+        accountId,
+        source,
+        http.MultipartFile.fromBytes('file', bytes, filename: fileName),
+        mapping: mapping == null ? null : jsonEncode(mapping),
+        uploadToken: announced.uploadToken,
+      ),
+      limit: uploadTimeout,
+    );
+  }
 
   Future<api.ImportJob> confirmImport({required String importId, required String key}) =>
       _signedIn(() => _ingress.confirmImport(importId, key), limit: uploadTimeout);

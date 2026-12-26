@@ -185,6 +185,10 @@ def test_incoming_events_with_bad_payload_or_missing_tenant_are_refused() -> Non
         events.parse_event({**good, "payload": {**good["payload"], "intended_quantity": 10.5}})
     with pytest.raises(ValueError):
         events.parse_event({**good, "unexpected": 1})
+    # An envelope that disagrees with what it carries, or names another sender.
+    for change in ({"producer": "oms"}, {"simulated": False}, {"partition_key": new_id("account")}):
+        with pytest.raises(ValueError):
+            events.parse_event({**good, **change})
 
 
 def test_a_derived_id_is_the_same_everywhere_and_differs_by_name_time_and_entity() -> None:

@@ -2,6 +2,7 @@ import { isProblem, type Problem, type Schemas } from "@aadhi/contracts";
 import { problemResponse } from "./problem";
 import {
   MFA_COOKIE,
+  ORGANIZATION_COOKIE,
   REFRESH_COOKIE,
   clearedSessionCookies,
   cookie,
@@ -23,6 +24,11 @@ import { upstreamClient, type Upstream } from "./upstream";
 export interface SignInStep {
   status: Schemas["SignInResult"]["status"];
   methods: Schemas["MfaMethod"][];
+}
+
+/** Where the page sends the person: their organization's own sign-in. */
+export interface OrganizationStep {
+  authorization_url: string;
 }
 
 /** What the page learns after confirming a new authenticator app. Shown once. */
@@ -91,7 +97,7 @@ export function deviceName(userAgent: string | null): string {
   return system ? `${browser} on ${system}` : browser;
 }
 
-type Step = "sign-in" | "enrol" | "enrol-confirm" | "verify" | "sign-out";
+type Step = "sign-in" | "organization-start" | "organization-finish" | "enrol" | "enrol-confirm" | "verify" | "sign-out";
 
 export async function handleSession(step: Step, request: Request, upstream: Upstream): Promise<Response> {
   const requestId = request.headers.get("x-request-id") ?? crypto.randomUUID();
@@ -105,7 +111,7 @@ export async function handleSession(step: Step, request: Request, upstream: Upst
   const cookies = request.headers.get("cookie");
   const mfaToken = readToken(cookies, MFA_COOKIE);
   const expired = () =>
-    problemResponse(401, "UNAUTHENTICATED", "Sign-in expired", "That took too long. Start again with your email and password.", requestId, [SIGN_IN_EXPIRED]);
+    problemResponse(401, "UNAUTHENTICATED", "Sign-in expired", "That took too long. Start again.", requestId, [SIGN_IN_EXPIRED]);
 
   try {
     switch (step) {
@@ -121,6 +127,31 @@ export async function handleSession(step: Step, request: Request, upstream: Upst
         if (!call.data) return refusal(call, requestId);
         const page: SignInStep = { status: call.data.status, methods: call.data.methods };
         return json(page, 200, [cookie(MFA_COOKIE, call.data.mfa_token, call.data.mfa_token_expires_in)]);
+      }
+      case "organization-start": {
+        const body = await readBody(request);
+        const call = await api.POST("/v1/auth/organization/start", {
+          body: {
+            organization_code: text(body.organization_code),
+            device_name: deviceName(request.headers.get("user-agent")),
+          },
+        });
+        if (!call.data) return refusal(call, requestId);
+        const page: OrganizationStep = { authorization_url: call.data.authorization_url };
+        return json(page, 200, [cookie(ORGANIZATION_COOKIE, call.data.sign_in_token, call.data.sign_in_token_expires_in)]);
+      }
+      case "organization-finish": {
+        const signInToken = readToken(cookies, ORGANIZATION_COOKIE);
+        if (!signInToken) return expired();
+        const body = await readBody(request);
+        const call = await api.POST("/v1/auth/organization/finish", {
+          body: { sign_in_token: signInToken, provider_id: text(body.provider_id), code: text(body.code), state: text(body.state) },
+        });
+        // It works once, whatever comes of it.
+        const used = cookie(ORGANIZATION_COOKIE, "", 0);
+        if (!call.data) return refusal(call, requestId, [used]);
+        const page: SignInStep = { status: call.data.status, methods: call.data.methods };
+        return json(page, 200, [used, cookie(MFA_COOKIE, call.data.mfa_token, call.data.mfa_token_expires_in)]);
       }
       case "enrol": {
         if (!mfaToken) return expired();

@@ -17,6 +17,7 @@ dependencies:
   aadhi_sdk:
     path: ../../packages/sdk/dart
   http: ^1.2.0
+  crypto: ^3.0.6
   flutter_secure_storage: ^11.2.0
   local_auth: ^3.0.4
   flutter_svg: ^2.6.0

@@ -26,7 +26,7 @@ const OBJECTIVES: NonNullable<Schemas["StrategyTemplateList"]["objectives"]> = [
   { objective: "FOLLOW_RISES", title: "Follow a rise", description: "Buy once a price is already rising.", kinds: ["TREND_FOLLOWING"] },
   { objective: "KEEP_A_MIX", title: "Keep a fixed mix", description: "Hold fixed shares.", kinds: ["REBALANCING"] },
 ];
-export const CREDENTIALS = { email: "asha@example.com", password: "correct horse battery staple", code: "123456" };
+export const CREDENTIALS = { email: "asha@example.com", password: "correct horse battery staple", code: "123456", organization: "org1.example.one", organizationAnswer: "from-the-provider" };
 
 let counter = 0;
 function id(prefix: string): string {
@@ -609,9 +609,11 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
   const requests: Recorded[] = [];
   const failures: Array<{ method: string; path: string; response: () => Response }> = [];
   const idempotent = new Map<string, { body: string; result: unknown; status: number }>();
+  const uploads = new Map<string, S["UploadAnnouncement"]>();
   const accessTokens = new Set<string>();
   const refreshTokens = new Set<string>();
   const mfaTokens = new Set<string>();
+  const organizationTokens = new Set<string>();
 
   const api: FakeApi = {
     state,
@@ -651,6 +653,26 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       };
 
       // Sign-in. No bearer token on these.
+      if (path === "/v1/auth/organization/start" && method === "POST") {
+        const { organization_code } = body as S["OrganizationSignInStart"];
+        if (organization_code !== CREDENTIALS.organization) return problem(422, "VALIDATION_FAILED", "This organization code is not known.");
+        const token = `org-${id("tok")}`;
+        organizationTokens.add(token);
+        return json({
+          authorization_url: `https://login.example.com/authorize?state=${token.length}`,
+          sign_in_token: token,
+          sign_in_token_expires_in: 600,
+        } satisfies S["OrganizationSignIn"]);
+      }
+      if (path === "/v1/auth/organization/finish" && method === "POST") {
+        const finish = body as S["OrganizationSignInFinish"];
+        if (!organizationTokens.delete(finish.sign_in_token) || finish.provider_id !== CREDENTIALS.organization.split(".")[2] || finish.code !== CREDENTIALS.organizationAnswer) {
+          return problem(401, "UNAUTHENTICATED", "Sign-in failed");
+        }
+        const mfaToken = `mfa-${id("tok")}`;
+        mfaTokens.add(mfaToken);
+        return json({ status: "MFA_REQUIRED", mfa_token: mfaToken, mfa_token_expires_in: 300, methods: ["TOTP", "RECOVERY_CODE"] } satisfies S["SignInResult"]);
+      }
       if (path === "/v1/auth/sign-in" && method === "POST") {
         const { email, password } = body as S["SignInRequest"];
         if (email !== CREDENTIALS.email || password !== CREDENTIALS.password) {
@@ -729,7 +751,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
 
       // Every change needs an idempotency key; a repeat returns the first answer.
       const key = request.headers.get("idempotency-key");
-      if (method !== "GET" && !["/v1/auth/step-up", "/v1/orders/preview", "/v1/passport/verify", "/v1/strategies/preview", "/v1/imports/columns"].includes(path)) {
+      if (method !== "GET" && !["/v1/auth/step-up", "/v1/orders/preview", "/v1/passport/verify", "/v1/strategies/preview", "/v1/imports/columns", "/v1/imports/upload-sessions"].includes(path)) {
         if (!key || key.length < 16) return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency key required");
         const seen = idempotent.get(key);
         if (seen) {
@@ -1582,7 +1604,14 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         return json({ items: state.ledger[found[1]!] ?? [] } satisfies S["LedgerEntryPage"]);
       }
       if (path === "/v1/imports/columns" && method === "POST") return json(state.importColumns);
+      if (path === "/v1/imports/upload-sessions" && method === "POST") {
+        const token = id("upload");
+        uploads.set(token, body as S["UploadAnnouncement"]);
+        return json({ upload_token: token, expires_at: new Date(Date.now() + 900_000).toISOString() } satisfies S["UploadSession"], 201);
+      }
       if (path === "/v1/imports" && method === "POST") {
+        const announced = uploads.get(String(form?.get("upload_token")));
+        if (!announced || announced.file_bytes !== (form?.get("file") as Blob).size) return problem(409, "CONFLICT", "This upload has ended or was used.");
         const file = form?.get("file");
         const account = state.accounts.find((item) => item.account_id === form?.get("account_id"));
         if (!account) return problem(403, "FORBIDDEN", "You do not have access to this account.");

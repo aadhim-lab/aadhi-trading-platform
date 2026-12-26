@@ -83,6 +83,7 @@ def test_contract_conformance_and_closed_by_default() -> None:
     assert served == {
         "createImport",
         "readImportColumns",
+        "createUploadSession",
         "getImport",
         "confirmImport",
     }  # signals are Phase 2

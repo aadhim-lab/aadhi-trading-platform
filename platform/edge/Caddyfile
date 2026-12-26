@@ -18,10 +18,13 @@
 	log {
 		# A ticket for the live connection works once and for 30 seconds. Still not logged.
 		# The token of an invitation is good for seven days, until it is used.
+		# The code of an organization's sign-in works once and only for the browser that asked.
 		format filter {
 			request>uri query {
 				replace ticket hidden
 				replace token hidden
+				replace code hidden
+				replace state hidden
 			}
 			# The address of the page before this one can carry the same token.
 			request>headers>Referer delete
@@ -106,7 +109,7 @@ import waf.caddy
 				method POST PUT PATCH DELETE
 			}
 			key {remote_host}
-			events {$AADHI_RATE_CHANGES_PER_MINUTE:240}
+			events {$AADHI_RATE_CHANGES_PER_MINUTE:100}
 			window 1m
 		}
 	}

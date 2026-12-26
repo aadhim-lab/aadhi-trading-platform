@@ -1,17 +1,19 @@
 "use client";
 
 import { ApiProblemError, isProblem, type Schemas } from "@aadhi/contracts";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { CheckboxField, TextField } from "@/components/ui/field";
 import { QrCode } from "@/components/ui/qr-code";
 import { FormError } from "@/components/ui/states";
 import { brand } from "@/lib/brand";
 import { copy } from "@/lib/copy";
-import type { EnrolmentDone, SignInStep } from "@/lib/server/auth";
+import type { EnrolmentDone, OrganizationStep, SignInStep } from "@/lib/server/auth";
 
 type Step =
   | { name: "password" }
+  | { name: "organization" }
+  | { name: "returned" }
   | { name: "code"; recovery: boolean }
   | { name: "enrol"; enrolment: Schemas["TotpEnrolment"] }
   | { name: "recovery-codes"; codes: string[] };
@@ -34,8 +36,26 @@ export function safeNext(next: string | null | undefined): string {
   return next && /^\/(?!\/|\\)/.test(next) ? next : "/";
 }
 
-export function SignInScreen({ next, go = (path) => window.location.assign(path) }: { next?: string | undefined; go?: (path: string) => void }) {
-  const [step, setStep] = useState<Step>({ name: "password" });
+/** The person came back without an answer, for example because they stopped at their organization. */
+class NothingReturned extends Error {}
+
+/** The page to open after sign-in, kept in this tab while the person is at their organization. */
+const NEXT_KEY = "aq-after-sign-in";
+
+interface SignInProps {
+  next?: string | undefined;
+  /** The code of the person's organization, from the link their administrator gave them. */
+  organization?: string | undefined;
+  /** What the organization's identity provider sent back in the address, and whose address it is. */
+  returned?: { provider_id: string; code: string; state: string } | undefined;
+  go?: (path: string) => void;
+}
+
+export function SignInScreen({ next, organization, returned, go = (path) => window.location.assign(path) }: SignInProps) {
+  const [step, setStep] = useState<Step>(
+    returned ? { name: "returned" } : organization ? { name: "organization" } : { name: "password" },
+  );
+  const [organizationCode, setOrganizationCode] = useState(organization ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [email, setEmail] = useState("");
@@ -43,7 +63,11 @@ export function SignInScreen({ next, go = (path) => window.location.assign(path)
   const [code, setCode] = useState("");
   const [saved, setSaved] = useState(false);
 
-  const finish = () => go(safeNext(next));
+  const finish = () => {
+    const kept = window.sessionStorage.getItem(NEXT_KEY);
+    window.sessionStorage.removeItem(NEXT_KEY);
+    go(safeNext(returned ? kept : next));
+  };
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -66,16 +90,49 @@ export function SignInScreen({ next, go = (path) => window.location.assign(path)
     setStep({ name: "password" });
   }
 
+  async function secondStep(result: SignInStep) {
+    if (result.status === "MFA_ENROLMENT_REQUIRED") {
+      setStep({ name: "enrol", enrolment: await session<Schemas["TotpEnrolment"]>("mfa/enrol") });
+    } else {
+      setStep({ name: "code", recovery: false });
+    }
+  }
+
+  function submitOrganization(event: FormEvent) {
+    event.preventDefault();
+    void run(async () => {
+      const { authorization_url } = await session<OrganizationStep>("organization/start", {
+        organization_code: organizationCode.trim(),
+      });
+      window.sessionStorage.setItem(NEXT_KEY, safeNext(next));
+      go(authorization_url);
+    });
+  }
+
+  const taken = useRef(false);
+  useEffect(() => {
+    if (!returned || taken.current) return;
+    taken.current = true; // the code works once
+    window.history.replaceState(null, "", window.location.pathname);
+    void run(async () => {
+      try {
+        if (!returned.code || !returned.state) throw new NothingReturned("the organization sent no code");
+        await secondStep(await session<SignInStep>("organization/finish", returned));
+      } catch (caught) {
+        setStep({ name: "organization" });
+        throw caught;
+      }
+    });
+    // Once, with what the address held when the page opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function submitPassword(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
       const result = await session<SignInStep>("sign-in", { email: email.trim(), password });
       setPassword("");
-      if (result.status === "MFA_ENROLMENT_REQUIRED") {
-        setStep({ name: "enrol", enrolment: await session<Schemas["TotpEnrolment"]>("mfa/enrol") });
-      } else {
-        setStep({ name: "code", recovery: false });
-      }
+      await secondStep(result);
     });
   }
 
@@ -94,6 +151,44 @@ export function SignInScreen({ next, go = (path) => window.location.assign(path)
       const done = await session<EnrolmentDone>("mfa/enrol/confirm", { code: code.trim() });
       setStep({ name: "recovery-codes", codes: done.recovery_codes });
     });
+  }
+
+  if (step.name === "returned") {
+    return (
+      <p role="status" className="text-sm text-fg-muted">
+        Checking your organization&apos;s answer.
+      </p>
+    );
+  }
+
+  if (step.name === "organization") {
+    return (
+      <form onSubmit={submitOrganization} className="space-y-4">
+        <TextField
+          label="Organization code"
+          hint="Your administrator gives you this code, or a link that has it. You sign in at your organization and come back here for your authenticator code."
+          name="organization"
+          autoComplete="off"
+          required
+          maxLength={120}
+          value={organizationCode}
+          onChange={(event) => setOrganizationCode(event.target.value)}
+        />
+        {isProblemCode(error, "UNAUTHENTICATED") || error instanceof NothingReturned ? (
+          <p role="alert" className="rounded-lg bg-negative-soft px-3 py-2 text-sm font-medium text-negative">
+            Your organization&apos;s sign-in was not finished. Try again, or ask your administrator whether you are a member here.
+          </p>
+        ) : (
+          <SignInError error={error} />
+        )}
+        <Button type="submit" variant="primary" size="lg" busy={busy} className="w-full">
+          Continue to your organization
+        </Button>
+        <Button variant="ghost" className="w-full" onClick={startAgain}>
+          Use email and password instead
+        </Button>
+      </form>
+    );
   }
 
   if (step.name === "password") {
@@ -120,6 +215,16 @@ export function SignInScreen({ next, go = (path) => window.location.assign(path)
         <SignInError error={error} />
         <Button type="submit" variant="primary" size="lg" busy={busy} className="w-full">
           {copy.signIn}
+        </Button>
+        <Button
+          variant="ghost"
+          className="w-full"
+          onClick={() => {
+            setError(null);
+            setStep({ name: "organization" });
+          }}
+        >
+          Use your organization&apos;s account
         </Button>
         <p className="text-xs text-fg-muted">
           The beta is by invitation. Open your invitation link to set your password first.
@@ -244,7 +349,7 @@ function SignInError({ error }: { error: unknown }) {
   if (hasExpired(error)) {
     return (
       <p role="alert" className="rounded-lg bg-warning-soft px-3 py-2 text-sm font-medium text-warning">
-        That took too long. Start again with your email and password.
+        That took too long. Start again.
       </p>
     );
   }

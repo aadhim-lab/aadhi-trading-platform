@@ -595,26 +595,39 @@ export function useReadImportColumns() {
   });
 }
 
+async function sha256(file: Blob): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** Send a file for preview. Nothing is added to the account until the import is confirmed. */
 export function useCreateImport() {
   const api = useApi();
   return useMutation({
-    mutationFn: async ({ accountId, source, file, mapping, key }: ImportUpload) =>
-      unwrap(
+    mutationFn: async ({ accountId, source, file, mapping, key }: ImportUpload) => {
+      // Announced first, so that a file that is cut off or changed on the way is not read.
+      const announced = unwrap(
+        await api.POST("/v1/imports/upload-sessions", {
+          body: { account_id: accountId, source, file_sha256: await sha256(file), file_bytes: file.size },
+        }),
+      );
+      return unwrap(
         await api.POST("/v1/imports", {
           params: { header: { "Idempotency-Key": key } },
           // The generated type describes the file as text; it is sent as the file itself.
-          body: { account_id: accountId, source, file: file as unknown as string, ...(mapping ? { mapping: JSON.stringify(mapping) } : {}) },
+          body: { account_id: accountId, source, file: file as unknown as string, upload_token: announced.upload_token, ...(mapping ? { mapping: JSON.stringify(mapping) } : {}) },
           bodySerializer(body) {
             const form = new FormData();
             form.set("account_id", body.account_id);
             form.set("source", body.source);
             if (body.mapping) form.set("mapping", body.mapping);
+            if (body.upload_token) form.set("upload_token", body.upload_token);
             form.set("file", body.file as unknown as Blob, file.name);
             return form;
           },
         }),
-      ),
+      );
+    },
   });
 }
 

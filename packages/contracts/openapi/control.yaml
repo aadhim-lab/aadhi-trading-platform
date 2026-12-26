@@ -3,6 +3,7 @@
 # Sign-in in short (docs/adr/0012-sign-in-sessions-and-service-identity.md):
 #   1. acceptInvitation   the invited person sets a name and a password (the beta is by invitation)
 #   2. signIn             email and password; never returns API tokens, only a short-lived mfa_token
+#      startOrganizationSignIn + finishOrganizationSignIn   the same step at the organization's own provider
 #   3. startTotpEnrolment + confirmTotpEnrolment   first sign-in: enrol an authenticator app
 #      verifyMfa          later sign-ins: a code from the app, or a recovery code
 #   4. refreshSession     rotates the refresh token; a reused one revokes the whole session
@@ -49,6 +50,33 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SignInRequest' } } } }
       responses:
         '200': { description: Password accepted. A second factor is needed., content: { application/json: { schema: { $ref: '#/components/schemas/SignInResult' } } } }
+  /v1/auth/organization/start:
+    post:
+      operationId: startOrganizationSignIn
+      summary: 'First step of sign-in through an organization''s own identity provider: where to send the person.'
+      description: >-
+        For members of a workspace whose identity provider is connected (OpenID Connect). It takes
+        the place of the password. Keep sign_in_token on this device and send the person to
+        authorization_url. The provider sends them back to the web app with a code and a state, to
+        an address that is this provider's alone and ends in its ID.
+      security: []
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-05.02, V3-06.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationSignInStart' } } } }
+      responses:
+        '200': { description: Where to send the person., content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationSignIn' } } } }
+  /v1/auth/organization/finish:
+    post:
+      operationId: finishOrganizationSignIn
+      summary: 'Second half: the code and the state the provider sent back. Returns an mfa_token as signIn does, never API tokens. Refused for a member who has no authenticator app yet.'
+      security: []
+      x-idempotent: false
+      x-phase: beta
+      x-req: [V3-05.02, V3-06.01]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationSignInFinish' } } } }
+      responses:
+        '200': { description: The provider vouched for a member. A second factor is needed., content: { application/json: { schema: { $ref: '#/components/schemas/SignInResult' } } } }
   /v1/auth/mfa/totp:
     post:
       operationId: startTotpEnrolment
@@ -554,12 +582,35 @@ components:
         email: { type: string, format: email, maxLength: 254 }
         password: { type: string, minLength: 1, maxLength: 128 }
         device_name: { type: string, maxLength: 80, description: 'Shown in the list of sessions, for example "Pixel 9" or "Chrome on Windows".' }
+    OrganizationSignInStart:
+      type: object
+      required: [organization_code]
+      additionalProperties: false
+      properties:
+        organization_code: { type: string, minLength: 10, maxLength: 120, description: 'From the administrator of the workspace, as text or in a link. It is not a secret.' }
+        device_name: { type: string, maxLength: 80, description: 'Shown in the list of sessions, as in SignInRequest.' }
+    OrganizationSignIn:
+      type: object
+      required: [authorization_url, sign_in_token, sign_in_token_expires_in]
+      properties:
+        authorization_url: { type: string, description: The provider's own sign-in page. }
+        sign_in_token: { type: string, description: 'Ties the answer to the device that asked. Never put it in an address.' }
+        sign_in_token_expires_in: { type: integer, description: Seconds. }
+    OrganizationSignInFinish:
+      type: object
+      required: [sign_in_token, provider_id, state, code]
+      additionalProperties: false
+      properties:
+        provider_id: { type: string, minLength: 1, maxLength: 40, description: 'The last part of the address the person came back to. A code is given to no other provider than the one it came from.' }
+        sign_in_token: { type: string, minLength: 20, maxLength: 160 }
+        state: { type: string, minLength: 1, maxLength: 100 }
+        code: { type: string, minLength: 1, maxLength: 2400 }
     MfaMethod:
       type: string
       enum: [TOTP, RECOVERY_CODE]
     SignInResult:
       type: object
-      description: The password was right. Continue with verifyMfa, or with startTotpEnrolment when no authenticator app is enrolled yet.
+      description: The first step is done. Continue with verifyMfa, or with startTotpEnrolment when no authenticator app is enrolled yet.
       required: [status, mfa_token, mfa_token_expires_in, methods]
       properties:
         status: { type: string, enum: [MFA_REQUIRED, MFA_ENROLMENT_REQUIRED] }

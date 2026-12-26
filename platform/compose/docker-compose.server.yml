@@ -9,7 +9,8 @@
 #   internet  -> edge :80, :443 only
 #   edge      -> web and the services, on the private "backend" network
 #   backend   -> no route to the internet at all ("internal: true"). Only the data service
-#                is also on "egress", because it fetches market data.
+#                is also on "egress", because it fetches market data, and the small relay
+#                through which the control service reaches listed identity providers.
 #   monitoring and the database are never published; Prometheus is on 127.0.0.1 for an
 #   SSH tunnel.
 #
@@ -73,7 +74,7 @@ services:
       AADHI_API_ADDRESS: api.${AADHI_DOMAIN:?}
       AADHI_ACME_EMAIL: ${AADHI_ACME_EMAIL:?}
       AADHI_RATE_PER_MINUTE: ${AADHI_RATE_PER_MINUTE:-1200}
-      AADHI_RATE_CHANGES_PER_MINUTE: ${AADHI_RATE_CHANGES_PER_MINUTE:-240}
+      AADHI_RATE_CHANGES_PER_MINUTE: ${AADHI_RATE_CHANGES_PER_MINUTE:-100}
       AADHI_RATE_SIGN_IN_PER_MINUTE: ${AADHI_RATE_SIGN_IN_PER_MINUTE:-30}
     ports:
       - "80:80"
@@ -109,6 +110,8 @@ services:
       AADHI_CONTROL_SIGNING_KEY_FILE: /run/secrets/control_signing_key
       AADHI_CONTROL_DATA_KEY_FILE: /run/secrets/control_data_key
       AADHI_CONTROL_SERVICE_SECRET_HASHES_FILE: /run/secrets/control_service_secret_hashes
+      AADHI_WEB_URL: https://${AADHI_DOMAIN:?}
+      AADHI_SIGN_IN_RELAY: http://sign-in-relay:8000
     secrets:
       - { source: database_url_control, target: database_url }
       - { source: service_secret_control, target: service_secret }
@@ -119,6 +122,23 @@ services:
     mem_limit: 768m
     depends_on:
       postgres: { condition: service_healthy }
+
+  # The control service's one way out: encrypted connections to the identity providers of
+  # organizations that are on this list, by name. It holds no key and no password. The list is
+  # empty until an organization is connected, and then nothing passes (ADR 0065).
+  sign-in-relay:
+    <<: *hardened
+    image: ${AADHI_REGISTRY:?}/control:${AADHI_RELEASE:?}
+    command: ["python", "-m", "aadhi_control.relay"]
+    environment:
+      AADHI_SIGN_IN_HOSTS: ${AADHI_SIGN_IN_HOSTS:-}
+    networks: [backend, egress]
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   data:
     <<: *hardened

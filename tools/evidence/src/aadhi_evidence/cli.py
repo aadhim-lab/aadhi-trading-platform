@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     body = report.bundle(evidence, build)
-    basis = release.basis(body)
+    basis = release.basis(body, evidence.known, register)
     gates = release.summary(evidence, register, datetime.now(UTC).date(), basis)
     if args.command == "release":
         sys.stdout.write(f"evidence hash for a decision: {basis or 'none, uncommitted changes'}\n")

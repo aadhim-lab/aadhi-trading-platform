@@ -185,11 +185,13 @@ def register_status(
     return PASS if evidence.tracker_status(requirement, level, claimed) == PASS else IN_PROGRESS
 
 
-def basis(body: dict[str, Any], repo: Path = tracker.REPO) -> str:
+def basis(
+    body: dict[str, Any], known: tracker.Tracker, register: Register, repo: Path = tracker.REPO
+) -> str:
     """What a decision is about: the source files of a build and the state of every item in it.
 
-    `docs/tracker` is left out, because the decision itself is written there. The states carry
-    what the sign-offs in it say. A build with uncommitted changes has no basis."""
+    `docs/tracker` is left out, because the decision itself is written there. What else in it a
+    gate depends on is added: each item's state and phase, and the exceptions. A build with uncommitted changes has no basis."""
     if body["build"]["dirty"]:
         return ""
     listed = subprocess.run(  # noqa: S603
@@ -200,7 +202,11 @@ def basis(body: dict[str, Any], repo: Path = tracker.REPO) -> str:
         return ""
     files = [line for line in listed.stdout.splitlines() if "\tdocs/tracker/" not in line]
     states = {part: {k: v["status"] for k, v in body[part].items()} for part in ("requirements", "groups")}  # fmt: skip
-    return canonical.sha256_hex({"files": files, **states})
+    asked = {
+        "phases": {r.id: r.phase for r in known.requirements.values()},
+        "exceptions": [{k: str(v) for k, v in e.items()} for e in register.exceptions],
+    }
+    return canonical.sha256_hex({"files": files, **states, **asked})
 
 
 def _decided(gate: str, register: Register, today: datetime.date, basis: str) -> list[str]:

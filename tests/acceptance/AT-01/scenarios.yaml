@@ -80,3 +80,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-13.01]
+  - id: AT-01.18
+    proves: "One order is allowed, and refused when a single thing about it changes: the role, the workspace, the account, the mode, the venue, the product or the version of the strategy; an event is held to its workspace, its sender and its account in the same way, and a limit or an approval is given for the version somebody read"
+    evidence: automated
+    due: beta
+    closes: [V3-03.10]

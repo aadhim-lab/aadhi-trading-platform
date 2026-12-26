@@ -36,7 +36,7 @@ def _operations_answering_a_secret() -> set[str]:
     """The operations of the whole contract with a secret, key, password or token anywhere in
     an answer. Counts of a language model's tokens are not that."""
     contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
-    secret = re.compile(r"secret|credential|password|passphrase|api_?key|private|(access|refresh|mfa|invitation|request|session)_token$", re.I)  # fmt: skip
+    secret = re.compile(r"secret|credential|password|passphrase|api_?key|private|(access|refresh|mfa|invitation|request|session|sign_in)_token$", re.I)  # fmt: skip
 
     def found(node: Any, seen: frozenset[str]) -> bool:
         if isinstance(node, list):
@@ -122,6 +122,7 @@ async def test_a_researcher_builds_and_tests_and_approves_nothing(
     assert _operations_answering_a_secret() == {
         "signIn", "verifyMfa", "refreshSession", "startTotpEnrolment", "confirmTotpEnrolment",
         "createInvitation", "issueServiceToken",
+        "startOrganizationSignIn", "finishOrganizationSignIn",
     }  # fmt: skip
     connect = await p.ask(
         "createConnection", researcher, json={"broker": "ANY", "scopes": ["READ_FUNDS"]}

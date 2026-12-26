@@ -9,7 +9,7 @@ Read-only file imports with preview, duplicate detection and mapping review. Sig
 | Lane | Data |
 | Contract | [`packages/contracts/openapi/ingress.yaml`](../../packages/contracts/openapi/ingress.yaml) |
 | Database schema | `ingress` (own role `svc_ingress`; no other service reads or writes it) |
-| Tables | imports, import_rows, trades, row_trades, idempotency_keys, event_sequences, outbox |
+| Tables | imports, upload_sessions, import_rows, trades, row_trades, idempotency_keys, event_sequences, outbox |
 | Events it produces | import.applied/v1, import.trade/v1, signal.ingested/v1, signal.rejected/v1 |
 | Events it consumes | (none) |
 
@@ -19,11 +19,14 @@ Imports are untrusted input and never create orders. A failed parse changes noth
 
 ## Status
 
-Built (WP-05): `readImportColumns`, `createImport`, `getImport`, `confirmImport`. Signal ingress is Phase 2.
+Built (WP-05): `createUploadSession`, `readImportColumns`, `createImport`, `getImport`, `confirmImport`. Signal ingress is Phase 2.
 
 - **Upload and preview** (`service.py`): parses the file, matches instruments through the
   data service, and stores a preview with counts of new, duplicate, amended, unrecognised
   and invalid rows. Nothing counts until the import is confirmed.
+- **Upload session**: a file can be announced first with its size and SHA-256. The token allows
+  one upload of that file for 15 minutes; a file that arrived otherwise is refused. Both apps do
+  this. An upload without a token is still taken.
 - **Mapping** (`resolver.py`): a row with an ISIN maps to the instrument for that exchange
   and ISIN. If the data service does not hold it yet, it is registered for this tenant from
   the file (decision record 0016). A row without an ISIN maps only by exact symbol.

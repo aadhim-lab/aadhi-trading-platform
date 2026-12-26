@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ from aadhi_contracts import models
 from aadhi_sdk.db import Connection, Database
 from psycopg.types.json import Jsonb
 
-from aadhi_ingress.store import Claim, StagedRow, TradeName, Tx
+from aadhi_ingress.store import AnnouncedFile, Claim, StagedRow, TradeName, Tx
 
 __all__ = ["MIGRATIONS", "PostgresStore"]
 
@@ -48,6 +49,33 @@ class _PgTx:
             "response_body) VALUES (%s, %s, 'import', %s, %s)",
             (self._t, key, fingerprint, Jsonb({"import_id": import_id})),
         )
+
+    async def put_upload_session(self, token_hash: str, file: AnnouncedFile) -> None:
+        await self._c.execute(
+            "INSERT INTO upload_sessions (tenant_id, token_sha256, account_id, source, "
+            "file_sha256, file_bytes, created_by, expires_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (self._t, token_hash, file.account_id, file.source, file.sha256, file.size,
+             file.created_by, file.expires_at),
+        )  # fmt: skip
+
+    async def upload_session(self, token_hash: str) -> AnnouncedFile | None:
+        cur = await self._c.execute(
+            "SELECT account_id, source, file_sha256 AS sha256, file_bytes AS size, created_by, "
+            "expires_at FROM upload_sessions WHERE token_sha256 = %s",
+            (token_hash,),
+        )
+        row = await cur.fetchone()
+        return AnnouncedFile(**row) if row else None
+
+    async def use_upload_session(self, token_hash: str) -> bool:
+        cur = await self._c.execute(
+            "DELETE FROM upload_sessions WHERE token_sha256 = %s", (token_hash,)
+        )
+        return cur.rowcount == 1
+
+    async def drop_upload_sessions(self, before: datetime) -> None:
+        await self._c.execute("DELETE FROM upload_sessions WHERE expires_at <= %s", (before,))
 
     async def insert_import(
         self, job: models.ImportJob, rows: Sequence[StagedRow], created_by: str

@@ -19,8 +19,24 @@ paths:
                 source: { $ref: '#/components/schemas/ImportSource' }
                 file: { type: string, format: binary }
                 mapping: { type: string, maxLength: 40000, description: "For GENERIC_CSV, and required there: an ImportMapping as JSON text." }
+                upload_token: { type: string, maxLength: 80, description: "From createUploadSession. The file must then be the one announced there, byte for byte." }
       responses:
         '201': { description: Import created and parsed for preview., content: { application/json: { schema: { $ref: '#/components/schemas/ImportJob' } } } }
+  /v1/imports/upload-sessions:
+    post:
+      operationId: createUploadSession
+      summary: Announce a file before it is uploaded and get a token that allows that one upload.
+      description: >-
+        The token allows one upload of one file, by the person who asked for it, to the account
+        named here, for 15 minutes. A file that differs from the one announced, because it was cut
+        off, changed or mixed up on the way, is refused and nothing is stored. The token adds a
+        check and gives no access: the upload needs the person's own sign-in as well.
+      x-phase: beta
+      x-req: [V3-28.06]
+      x-idempotent: false
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UploadAnnouncement' } } } }
+      responses:
+        '201': { description: The session., content: { application/json: { schema: { $ref: '#/components/schemas/UploadSession' } } } }
   /v1/imports/columns:
     post:
       operationId: readImportColumns
@@ -118,6 +134,21 @@ components:
         column: { type: integer, description: The first is 1. }
         name: { type: string }
         samples: { type: array, items: { type: string }, description: The first values under the heading. }
+    UploadAnnouncement:
+      type: object
+      additionalProperties: false
+      required: [account_id, source, file_sha256, file_bytes]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        source: { $ref: '#/components/schemas/ImportSource' }
+        file_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        file_bytes: { type: integer, minimum: 1, description: The size of the file. More than the service takes is refused here and not after the upload. }
+    UploadSession:
+      type: object
+      required: [upload_token, expires_at]
+      properties:
+        upload_token: { type: string, description: Shown once. The service keeps only a hash of it. }
+        expires_at: { type: string, format: date-time }
     ImportFileColumns:
       type: object
       required: [header_row, rows_total, columns, suggested, date_order_unclear]

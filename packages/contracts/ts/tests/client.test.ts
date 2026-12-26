@@ -54,6 +54,8 @@ describe("generated types", () => {
       // Sign-in operations are public because they are how a person gets a token (ADR 0012).
       "acceptInvitation",
       "confirmTotpEnrolment",
+      // Signing in through an organization's own provider (ADR 0065).
+      "finishOrganizationSignIn",
       // What a person agrees to before they have an account (ADR 0045).
       "getBetaNotice",
       "getBrand",
@@ -63,6 +65,7 @@ describe("generated types", () => {
       "refreshSession",
       "signIn",
       "signOut",
+      "startOrganizationSignIn",
       "startTotpEnrolment",
       "verifyMfa",
     ]);

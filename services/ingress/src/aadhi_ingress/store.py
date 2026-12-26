@@ -19,7 +19,7 @@ from aadhi_contracts import models
 from aadhi_contracts.base import DecimalStr
 from pydantic import BaseModel
 
-__all__ = ["ImportStore", "MemoryStore", "StagedRow", "Tx"]
+__all__ = ["AnnouncedFile", "ImportStore", "MemoryStore", "StagedRow", "Tx"]
 
 
 class StagedRow(BaseModel):
@@ -56,11 +56,31 @@ class Claim(NamedTuple):
     of another file made another trade of it."""
 
 
+@dataclass(frozen=True)
+class AnnouncedFile:
+    """The one file that a token allows somebody to upload."""
+
+    account_id: str
+    source: str
+    sha256: str
+    size: int
+    created_by: str
+    expires_at: datetime
+
+
 class Tx(Protocol):
     """One transaction for one tenant. Everything in it commits or nothing does."""
 
     async def idempotency_get(self, key: str) -> tuple[str, str] | None: ...
     async def idempotency_put(self, key: str, fingerprint: str, import_id: str) -> None: ...
+    async def put_upload_session(self, token_hash: str, file: AnnouncedFile) -> None: ...
+    async def upload_session(self, token_hash: str) -> AnnouncedFile | None: ...
+    async def use_upload_session(self, token_hash: str) -> bool:
+        """Removes it. False when it was gone already."""
+
+    async def drop_upload_sessions(self, before: datetime) -> None:
+        """Forgets those that ended."""
+
     async def insert_import(
         self, job: models.ImportJob, rows: Sequence[StagedRow], created_by: str
     ) -> None: ...
@@ -119,6 +139,7 @@ class _Tenant:
     rows: dict[str, list[StagedRow]] = field(default_factory=dict)
     trades: list[tuple[str, models.ImportedTrade]] = field(default_factory=list)
     claims: dict[tuple[str, str], Claim] = field(default_factory=dict)
+    uploads: dict[str, AnnouncedFile] = field(default_factory=dict)
     idempotency: dict[str, tuple[str, str]] = field(default_factory=dict)
     sequences: dict[str, int] = field(default_factory=dict)
     events: list[models.EventEnvelope] = field(default_factory=list)
@@ -133,6 +154,18 @@ class _MemoryTx:
 
     async def idempotency_put(self, key: str, fingerprint: str, import_id: str) -> None:
         self._d.idempotency[key] = (fingerprint, import_id)
+
+    async def put_upload_session(self, token_hash: str, file: AnnouncedFile) -> None:
+        self._d.uploads[token_hash] = file
+
+    async def upload_session(self, token_hash: str) -> AnnouncedFile | None:
+        return self._d.uploads.get(token_hash)
+
+    async def use_upload_session(self, token_hash: str) -> bool:
+        return self._d.uploads.pop(token_hash, None) is not None
+
+    async def drop_upload_sessions(self, before: datetime) -> None:
+        self._d.uploads = {k: f for k, f in self._d.uploads.items() if f.expires_at > before}
 
     async def insert_import(
         self, job: models.ImportJob, rows: Sequence[StagedRow], created_by: str
