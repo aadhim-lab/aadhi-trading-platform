@@ -35,6 +35,7 @@ Checks: `pnpm --filter @aadhi/web typecheck`, `lint`, `test` and `build`.
 | Shell | `src/components/shell` | Side bar on a desktop, tab bar on a phone, account switcher, simulated banner, halt banner, emergency stop. `nav.ts` is the one list of sections. |
 | Screens | `src/features`, `src/app` | One file per screen. Pages in `src/app` only mount them. |
 | Words | `src/lib/copy.ts` | Labels shared with the Android and iPhone apps. |
+| User guide | `scripts/guide.mjs`, `src/lib/guide.ts` | Shows `docs/user-guide.md`, the one text for the web, the phones and GitHub. Change it there. |
 | Session | `src/lib/server`, `src/app/session`, `src/app/api` | See below. |
 
 ## Session and security

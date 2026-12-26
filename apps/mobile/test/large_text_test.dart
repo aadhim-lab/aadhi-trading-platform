@@ -24,6 +24,7 @@ void main() {
       Strings.people,
       Strings.audit,
       Strings.usage,
+      Strings.userGuide,
       Strings.settings,
     ]) {
       testWidgets('$section, text x$scale', (tester) async {

@@ -16,6 +16,7 @@ export const copy = {
   opportunities: "Opportunities",
   bots: "Bots",
   guidedStart: "Guided start",
+  userGuide: "User guide",
   alerts: "Alerts",
   compare: "Compare charts",
   eligibility: "What may be traded",

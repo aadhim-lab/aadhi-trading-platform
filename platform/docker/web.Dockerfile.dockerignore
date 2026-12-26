@@ -3,6 +3,7 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !packages/brand
+!docs/user-guide.md
 !packages/contracts/ts
 !packages/sdk/ts
 !apps/web

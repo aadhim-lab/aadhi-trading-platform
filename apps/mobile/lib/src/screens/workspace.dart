@@ -33,6 +33,7 @@ import 'risk.dart';
 import 'strategies.dart';
 import 'trade.dart';
 import 'usage.dart';
+import 'user_guide.dart';
 
 /// The signed-in app: the simulated strip, the current section, and the navigation bar.
 ///
@@ -77,6 +78,7 @@ class _WorkspaceState extends State<Workspace> {
     Strings.people: api.ProductScreen.PEOPLE,
     Strings.audit: api.ProductScreen.AUDIT,
     Strings.settings: api.ProductScreen.SETTINGS,
+    Strings.userGuide: api.ProductScreen.GUIDE,
   };
 
   @override
@@ -106,6 +108,8 @@ class _WorkspaceState extends State<Workspace> {
       _push(title, SectionScreen(title: title, session: widget.session, child: child));
 
   void _openRisk() => _open(Strings.risk, RiskSection(session: widget.session));
+
+  void _openGuide() => _open(Strings.userGuide, const UserGuideSection());
 
   void _openBots() => _open(Strings.bots, BotsSection(session: widget.session));
 
@@ -147,7 +151,7 @@ class _WorkspaceState extends State<Workspace> {
         child: IndexedStack(
           index: _index,
           children: [
-            HomeSection(session: session),
+            HomeSection(session: session, onGuide: _openGuide),
             MarketsSection(session: session, onTrade: _tradeInstrument),
             TradeSection(
               key: _tradeSection,
@@ -184,6 +188,7 @@ class _WorkspaceState extends State<Workspace> {
                   ? () => _open(Strings.usage, UsageSection(session: session))
                   : null,
               onEligibility: () => _open(Strings.eligibility, EligibilitySection(session: session)),
+              onGuide: _openGuide,
               onSettings: () => _open(
                 Strings.settings,
                 ListenableBuilder(
@@ -252,6 +257,7 @@ class _MoreSection extends StatelessWidget {
     required this.onAudit,
     required this.onUsage,
     required this.onEligibility,
+    required this.onGuide,
     required this.onSettings,
   });
 
@@ -269,6 +275,7 @@ class _MoreSection extends StatelessWidget {
   final VoidCallback? onAudit;
   final VoidCallback? onUsage;
   final VoidCallback onEligibility;
+  final VoidCallback onGuide;
   final VoidCallback onSettings;
 
   @override
@@ -287,6 +294,7 @@ class _MoreSection extends StatelessWidget {
         (Icons.history_edu_outlined, Strings.audit, onAudit),
         (Icons.bar_chart, Strings.usage, onUsage),
         (Icons.rule, Strings.eligibility, onEligibility),
+        (Icons.menu_book_outlined, Strings.userGuide, onGuide),
         (Icons.settings_outlined, Strings.settings, onSettings),
       ])
         if (open != null)
@@ -352,9 +360,10 @@ class _SectionTitle extends StatelessWidget {
 }
 
 class HomeSection extends StatelessWidget {
-  const HomeSection({super.key, required this.session});
+  const HomeSection({super.key, required this.session, required this.onGuide});
 
   final SessionController session;
+  final VoidCallback onGuide;
 
   @override
   Widget build(BuildContext context) {
@@ -387,6 +396,16 @@ class HomeSection extends StatelessWidget {
               leading: const Icon(Icons.tune),
               title: const Text(Strings.mode),
               subtitle: Text(Strings.modeName(me.modeCeiling)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.menu_book_outlined),
+              title: const Text(Strings.userGuide),
+              subtitle: const Text(Strings.userGuideHint),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: onGuide,
             ),
           ),
           const _SectionTitle(Strings.whatIsAvailable),

@@ -55,3 +55,6 @@ app.*.map.json
 
 # Release signing material never enters the repository.
 /android/key.properties
+
+# Written from docs/user-guide.md by the same step.
+/assets/guide/

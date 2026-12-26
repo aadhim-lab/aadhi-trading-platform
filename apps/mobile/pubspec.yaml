@@ -36,3 +36,5 @@ flutter:
   # Copied from packages/brand by `make brand` (tool/sync_brand.dart). Not committed.
   assets:
     - assets/brand/
+    # Copied from docs/user-guide.md by the same step.
+    - assets/guide/
