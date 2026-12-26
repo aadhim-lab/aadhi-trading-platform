@@ -61,7 +61,7 @@ async def test_a_member_signs_in_at_their_organization(
     provider.person = {"sub": "e-17", "email": ws.manager.email, "email_verified": True}
 
     page = await site.open("/sign-in?next=/portfolio")
-    await page.get_by_role("button", name="Sign in with your organization").click()
+    await page.get_by_role("button", name="Use your organization's account").click()
     await page.get_by_label("Organization code").fill(code)
     await page.get_by_role("button", name="Continue to your organization").click()
     # The provider knows the person already and sends them straight back.

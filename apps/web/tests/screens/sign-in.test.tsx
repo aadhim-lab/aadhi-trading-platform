@@ -149,7 +149,7 @@ describe("sign-in at the person's organization (V3-05.02)", () => {
   async function leave(go: (path: string) => void) {
     const user = userEvent.setup();
     const page = render(<SignInScreen next="/risk" go={go} />);
-    await user.click(screen.getByRole("button", { name: "Sign in with your organization" }));
+    await user.click(screen.getByRole("button", { name: "Use your organization's account" }));
     await user.type(screen.getByLabelText("Organization code"), CREDENTIALS.organization);
     await user.click(screen.getByRole("button", { name: "Continue to your organization" }));
     await waitFor(() => expect(go).toHaveBeenCalled());

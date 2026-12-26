@@ -224,7 +224,7 @@ export function SignInScreen({ next, organization, returned, go = (path) => wind
             setStep({ name: "organization" });
           }}
         >
-          Sign in with your organization
+          Use your organization&apos;s account
         </Button>
         <p className="text-xs text-fg-muted">
           The beta is by invitation. Open your invitation link to set your password first.

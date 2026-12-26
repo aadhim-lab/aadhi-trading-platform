@@ -28,7 +28,7 @@ What you gain today is knowledge: which rules held up, which did not, and how mu
 
 You do this once. It takes a few minutes.
 
-1. **Open your invitation.** Accounts are by invitation. Open the link you were sent and choose a password. If your organization has connected its own sign-in, you can choose "Sign in with your organization" on the website from then on, with the code from your administrator.
+1. **Open your invitation.** Accounts are by invitation. Open the link you were sent and choose a password. If your organization has connected its own sign-in, you can choose "Use your organization's account" on the website from then on, with the code from your administrator.
 2. **Set up the second sign-in step.** Add the account to an authenticator app on your phone and type the six-digit code it shows. Save the recovery codes somewhere safe. They are shown only once.
 3. **Create an account for simulated money.** Open **Accounts** and choose **New paper account**. Keep the currency at INR, because a guided start needs rupees. The starting cash is simulated, so choose an amount you might really use one day.
 4. **Set your risk limits.** Open **Risk** and choose **Set limits**. Until limits are set, every order is refused.
