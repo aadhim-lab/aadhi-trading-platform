@@ -74,7 +74,7 @@ Together they aim at a loss of at most 1,000 rupees. This is an aim, not a guara
 
 Choose this if you have an idea of your own. Here you run the test.
 
-1. Open **Strategies** and choose **New strategy**. Start from a template, or describe in your own words when to buy and when to sell. You see how it was understood before you save it.
+1. Open **Strategies** and choose **New strategy**. Start from a template, or describe in your own words when to buy and when to sell. Say what it is for: what it should do, the market, the most money it may use and the largest loss you allow. In your own words, you can write these into the text. You see how everything was understood before you save it, and a bot of this strategy cannot be given more money or a larger loss than that.
 2. Choose **Test on past prices**. Keep **Walk-forward**: it judges the rules on prices they were not tuned on, so only this kind counts as evidence.
 3. Read the **Evidence Card**. It compares your rules with simply buying and holding, and with keeping cash. It also shows the largest fall.
 4. Approve the version under **Approval**. This lets bots follow exactly these rules. If you change the rules, test and approve them again.
