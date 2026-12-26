@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from typing import Any
 
@@ -67,6 +68,15 @@ def test_what_the_engine_refuses_is_refused_in_the_same_words() -> None:
     with pytest.raises(BacktestError) as there:
         confined.run_backtest(asked)
     assert str(there.value) == str(here.value)
+
+
+def test_a_fault_of_the_engine_is_logged_with_its_place(caplog: pytest.LogCaptureFixture) -> None:
+    job = json.loads(confined.pack(inputs(TEMPLATES[0].kind, TEMPLATES[0].spec)))
+    job["bars"][0][1][5][1] = "not a price"
+    with pytest.raises(RuntimeError):
+        confined._run(json.dumps(job).encode())
+    [record] = [r for r in caplog.records if r.message == "the engine failed"]
+    assert "_unpack" in record.fields["trace"]  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize(

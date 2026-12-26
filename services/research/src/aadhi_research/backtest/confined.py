@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import traceback
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -141,6 +142,11 @@ def work(job: bytes) -> bytes:
             }
     except BacktestError as error:
         answer = {"refused": str(error)}
+    except MemoryError:
+        raise
+    except Exception:
+        # A fault of the engine. The worker has nowhere to log it, so the service does.
+        answer = {"fault": traceback.format_exc(limit=-8)}
     return json.dumps(answer, separators=(",", ":")).encode()
 
 
@@ -155,6 +161,9 @@ def _run(job: bytes) -> dict[str, Any]:
             what = "time" if error.reason == "TIME" else "memory"
             raise BacktestError(_TOO_LARGE.format(what=what)) from None
         raise
+    if "fault" in answer:
+        log.error("the engine failed", extra={"fields": {"trace": answer["fault"]}})
+        raise RuntimeError("the engine failed in the sandbox")
     if "refused" in answer:
         raise BacktestError(str(answer["refused"]))
     return answer

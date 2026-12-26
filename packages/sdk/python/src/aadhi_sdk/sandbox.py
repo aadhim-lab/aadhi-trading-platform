@@ -321,6 +321,7 @@ class Sandbox:
             while piece := channel.recv(_MB):
                 answer += piece
                 if len(answer) > self._limits.answer_mb * _MB:
+                    channel.shutdown(socket.SHUT_RDWR)  # or it would wait to be read
                     return None
         except (BrokenPipeError, ConnectionResetError):
             pass  # the worker ended early; how it ended says why
