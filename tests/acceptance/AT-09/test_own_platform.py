@@ -67,7 +67,7 @@ def test_the_programs_call_nothing_but_what_is_on_this_list() -> None:
     found: dict[str, str] = {}
     for root in ["services", "adapters", "packages/sdk/python/src"]:
         for path in (REPO / root).rglob("*.py"):
-            if "src" not in path.parts or path.name == "testing.py":
+            if "src" not in path.parts or path.name.startswith("testing"):
                 continue
             for address in re.findall(r"""(?:https?|wss?)://[^\s"'`<>)]+""", path.read_text()):
                 host = urlsplit(address).hostname or ""
@@ -98,7 +98,11 @@ def test_the_server_shares_no_network_database_or_volume() -> None:
     database = containers["postgres"]
     assert database["networks"] == ["backend"] and not database.get("ports")
     way_out = {n for n, c in containers.items() if {"egress", "public"} & set(c["networks"])}
-    assert way_out == {"edge", "data", "alertmanager", "blackbox"}
+    assert way_out == {"edge", "data", "alertmanager", "blackbox", "sign-in-relay"}
+    # The relay to organizations' identity providers lets nothing through until one is listed.
+    assert containers["sign-in-relay"]["environment"] == {
+        "AADHI_SIGN_IN_HOSTS": "${AADHI_SIGN_IN_HOSTS:-}"
+    }
     folder = "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/"
     assert all(s["file"].startswith(folder) for s in STACK["secrets"].values())
 

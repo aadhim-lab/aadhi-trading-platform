@@ -7,7 +7,7 @@
     python -m aadhi_control.cli make-personal --email a@example.com
     python -m aadhi_control.cli allow-own-use-prices --email a@example.com
     python -m aadhi_control.cli withdraw-own-use-prices --email a@example.com
-    python -m aadhi_control.cli connect-sign-in --email admin@example.com --issuer https://login.example.com --client-id aadhi < secret
+    python -m aadhi_control.cli connect-sign-in --email admin@example.com --issuer <its address> --client-id aadhi < secret
     python -m aadhi_control.cli disconnect-sign-in --email admin@example.com
 
 The beta is by invitation: ``create-workspace`` is how the first person of a workspace gets
