@@ -1,0 +1,79 @@
+# The web application firewall: OWASP Coraza with the OWASP Core Rule Set, both compiled
+# into the proxy. It reads the address, headers and body of every request from the internet
+# before a service sees it. It is a second line: the services check every request themselves.
+#
+# Its own log lines never contain what a person typed. The Core Rule Set would log the text it
+# matched, which can be a password, so its rules say nothing (nolog). What is logged is the
+# number of the rule that refused: 1000930 to 1000944 say which kind of attack it looked like.
+(firewall) {
+	coraza_waf {
+		load_owasp_crs
+		directives `
+			SecRuleEngine On
+			SecRequestBodyAccess On
+			SecResponseBodyAccess Off
+			SecAuditEngine Off
+			SecRequestBodyLimit 11534336
+			SecRequestBodyInMemoryLimit 262144
+			SecRequestBodyLimitAction Reject
+			SecRequestBodyJsonDepthLimit 64
+			SecArgumentsLimit 5000
+			SecDefaultAction "phase:1,nolog,noauditlog,pass"
+			SecDefaultAction "phase:2,nolog,noauditlog,pass"
+
+			# How a body is read follows from its type. The platform takes JSON and, for trade
+			# files, multipart forms. A body that is not what it says it is, is refused.
+			SecRule REQUEST_HEADERS:Content-Type "@rx ^application/(?:[a-z0-9.+-]+[+])?json" "id:1000001,phase:1,pass,nolog,t:none,t:lowercase,ctl:requestBodyProcessor=JSON"
+			SecRule REQBODY_ERROR "!@eq 0" "id:1000002,phase:2,deny,status:400,nolog,t:none"
+			SecRule MULTIPART_STRICT_ERROR "!@eq 0" "id:1000003,phase:2,deny,status:400,nolog,t:none"
+			SecRule ARGUMENTS_LIMIT_REACHED "@eq 1" "id:1000004,phase:2,deny,status:400,nolog,t:none"
+
+			# The Core Rule Set at its first level, which is made for sites that take ordinary
+			# text. One clear sign of an attack is five points, and five points are refused.
+			SecAction "id:1000010,phase:1,pass,nolog,t:none,setvar:tx.crs_setup_version=4310,setvar:tx.blocking_paranoia_level=1,setvar:tx.detection_paranoia_level=1,setvar:tx.inbound_anomaly_score_threshold=5"
+			SecAction "id:1000011,phase:1,pass,nolog,t:none,setvar:'tx.allowed_methods=|GET| |HEAD| |POST| |PUT| |PATCH| |DELETE|'"
+			SecAction "id:1000012,phase:1,pass,nolog,t:none,setvar:'tx.allowed_request_content_type=|application/json| |multipart/form-data| |application/x-www-form-urlencoded| |text/plain|'"
+
+			# A password may be any text, also one that looks like an attack. It is only hashed.
+			SecAction "id:1000020,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:/^json[.](?:new_|current_)?password$/"
+			# Names, notes, reasons and questions are written in sentences: "select the top 5
+			# from the list; update weekly" is one, and reads like SQL. In these fields the rules
+			# for SQL and for commands are left out. The services pass text to the database only
+			# as a parameter and start no command (AT-09.01). All other rules stay.
+			SecAction "id:1000021,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:/^json[.](?:.*[.])?(?:[a-z_]*name|[a-z_]*note|description|natural_language|objective|question|rationale|reason|text)$/,ctl:ruleRemoveTargetByTag=attack-rce;ARGS:/^json[.](?:.*[.])?(?:[a-z_]*name|[a-z_]*note|description|natural_language|objective|question|rationale|reason|text)$/"
+
+			Include @owasp_crs/REQUEST-901-INITIALIZATION.conf
+			Include @owasp_crs/REQUEST-905-COMMON-EXCEPTIONS.conf
+			Include @owasp_crs/REQUEST-911-METHOD-ENFORCEMENT.conf
+			Include @owasp_crs/REQUEST-913-SCANNER-DETECTION.conf
+			Include @owasp_crs/REQUEST-920-PROTOCOL-ENFORCEMENT.conf
+			Include @owasp_crs/REQUEST-921-PROTOCOL-ATTACK.conf
+			Include @owasp_crs/REQUEST-922-MULTIPART-ATTACK.conf
+			Include @owasp_crs/REQUEST-930-APPLICATION-ATTACK-LFI.conf
+			Include @owasp_crs/REQUEST-931-APPLICATION-ATTACK-RFI.conf
+			Include @owasp_crs/REQUEST-932-APPLICATION-ATTACK-RCE.conf
+			Include @owasp_crs/REQUEST-933-APPLICATION-ATTACK-PHP.conf
+			Include @owasp_crs/REQUEST-934-APPLICATION-ATTACK-GENERIC.conf
+			Include @owasp_crs/REQUEST-941-APPLICATION-ATTACK-XSS.conf
+			Include @owasp_crs/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+			Include @owasp_crs/REQUEST-943-APPLICATION-ATTACK-SESSION-FIXATION.conf
+			Include @owasp_crs/REQUEST-944-APPLICATION-ATTACK-JAVA.conf
+
+			# Not signs of an attack here: a program without a User-Agent or an Accept header,
+			# and an address that is a number, as in the tests.
+			SecRuleRemoveById 920300 920310 920311 920320 920330 920350
+
+			# These would log what they matched, whatever the default says.
+			SecRuleUpdateActionById 921000-921999 944000-944999 "nolog"
+
+			SecRule TX:SQL_INJECTION_SCORE "@ge 5" "id:1000942,phase:2,deny,status:403,nolog,t:none"
+			SecRule TX:XSS_SCORE "@ge 5" "id:1000941,phase:2,deny,status:403,nolog,t:none"
+			SecRule TX:RCE_SCORE "@ge 5" "id:1000932,phase:2,deny,status:403,nolog,t:none"
+			SecRule TX:LFI_SCORE "@ge 5" "id:1000930,phase:2,deny,status:403,nolog,t:none"
+			SecRule TX:RFI_SCORE "@ge 5" "id:1000931,phase:2,deny,status:403,nolog,t:none"
+			SecRule TX:PHP_INJECTION_SCORE "@ge 5" "id:1000933,phase:2,deny,status:403,nolog,t:none"
+			SecRule TX:HTTP_VIOLATION_SCORE "@ge 5" "id:1000920,phase:2,deny,status:403,nolog,t:none"
+			Include @owasp_crs/REQUEST-949-BLOCKING-EVALUATION.conf
+		`
+	}
+}

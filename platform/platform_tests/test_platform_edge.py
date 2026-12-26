@@ -8,48 +8,31 @@ own name, so each test sees exactly where a request went.
 from __future__ import annotations
 
 import base64
-import http.client
-import importlib.util
 import json
 import os
 import socket
-import subprocess
 import threading
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from aadhi_contracts import operations
 
-from .conftest import PLATFORM
+from .conftest import PLATFORM, harness
 
 pytestmark = [pytest.mark.req("V3-05.02", "V3-15.01"), pytest.mark.at("AT-05", "AT-09")]
 
 EDGE = PLATFORM / "edge"
+Edge = harness.Edge
 SIGN_IN_LIMIT = 5
 
 
-def _generator():  # type: ignore[no-untyped-def]
-    spec = importlib.util.spec_from_file_location("generate_routes", EDGE / "generate_routes.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-routes = _generator()
+routes = harness.generator()
 PUBLIC_BETA = [op for op in operations.OPERATIONS if not op.internal and op.phase == "beta"]
 NOT_ROUTED = [op for op in operations.OPERATIONS if op.internal or op.phase != "beta"]
 SERVICES = sorted({op.owner for op in operations.OPERATIONS})
-
-
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 def _stand_in(name: str) -> tuple[ThreadingHTTPServer, int]:
@@ -90,77 +73,17 @@ def _stand_in(name: str) -> tuple[ThreadingHTTPServer, int]:
     return server, server.server_address[1]
 
 
-@dataclass(frozen=True)
-class Edge:
-    web: int
-    api: int
-    gateway: int
-    log: Path
-
-    def call(
-        self, port: int, method: str, path: str, headers: dict[str, str] | None = None
-    ) -> tuple[int, dict[str, str], dict[str, object]]:
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        try:
-            conn.request(method, path, headers=headers or {})
-            response = conn.getresponse()
-            raw = response.read()
-            got = {k.lower(): v for k, v in response.getheaders()}
-            try:
-                body = json.loads(raw) if raw else {}
-            except ValueError:
-                body = {"raw": raw.decode(errors="replace")}
-            return response.status, got, body
-        finally:
-            conn.close()
-
-
 @pytest.fixture(scope="module")
 def edge(caddy: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Edge]:
-    work = tmp_path_factory.mktemp("edge")
-    (work / "Caddyfile").write_text((EDGE / "Caddyfile").read_text())
-    (work / "routes.caddy").write_text(routes.render())
-    servers = []
-    env = {
-        "HOME": str(work),
-        "XDG_DATA_HOME": str(work / "data"),
-        "XDG_CONFIG_HOME": str(work / "config"),
-        "AADHI_ACME_EMAIL": "ops@example.com",
-        "AADHI_RATE_PER_MINUTE": "100000",
-        "AADHI_RATE_SIGN_IN_PER_MINUTE": str(SIGN_IN_LIMIT),
-    }
-    for name in [*SERVICES, "web"]:
-        server, port = _stand_in(name)
-        servers.append(server)
-        env[f"AADHI_UPSTREAM_{name.upper()}"] = f"127.0.0.1:{port}"
-    running = Edge(web=_free_port(), api=_free_port(), gateway=_free_port(), log=work / "caddy.log")
-    env["AADHI_SITE_ADDRESS"] = f"http://127.0.0.1:{running.web}"
-    env["AADHI_API_ADDRESS"] = f"http://127.0.0.1:{running.api}"
-    env["AADHI_GATEWAY_LISTEN"] = f"http://127.0.0.1:{running.gateway}"
-    log = (work / "caddy.log").open("w")
-    process = subprocess.Popen(
-        [caddy, "run", "--config", str(work / "Caddyfile"), "--adapter", "caddyfile"],
-        cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT,
-    )  # fmt: skip
+    stand_ins = {name: _stand_in(name) for name in [*SERVICES, "web"]}
+    upstreams = {name: f"127.0.0.1:{port}" for name, (_, port) in stand_ins.items()}
     try:
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                if running.call(running.gateway, "GET", "/healthz")[0] == 200:
-                    break
-            except OSError:
-                pass
-            if process.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(
-                    "the edge proxy did not start:\n" + (work / "caddy.log").read_text()[-3000:]
-                )
-            time.sleep(0.2)
-        yield running
+        with harness.running(
+            caddy, tmp_path_factory.mktemp("edge"), upstreams, SIGN_IN_LIMIT
+        ) as running:
+            yield running
     finally:
-        process.terminate()
-        process.wait(timeout=10)
-        log.close()
-        for server in servers:
+        for server, _ in stand_ins.values():
             server.shutdown()
 
 

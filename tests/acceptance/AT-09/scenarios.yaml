@@ -64,3 +64,7 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-08.03]
+  - id: AT-09.15
+    proves: "A firewall in front of the website and the API refuses requests that look like a known attack before a service sees them, refuses nothing that the platform's own web app and API clients send, and adds nothing that was typed to the log"
+    evidence: automated
+    due: beta

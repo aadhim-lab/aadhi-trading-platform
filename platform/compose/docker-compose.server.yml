@@ -84,7 +84,7 @@ services:
     networks:
       public: {}
       backend: { aliases: [gateway] }
-    mem_limit: 256m
+    mem_limit: 384m
     depends_on:
       web: { condition: service_started }
 

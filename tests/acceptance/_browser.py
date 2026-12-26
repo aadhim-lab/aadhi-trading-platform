@@ -1,7 +1,7 @@
 """The web app as people use it: the production build in a real browser, against the real
 services of the ``platform`` fixture. Nothing between the click and the database is a
-stand-in, except that this file does the routing the edge proxy does on the server
-(``platform/edge``, which has tests of its own).
+stand-in, except that this file does the routing the edge proxy does on the server. Where the
+proxy is installed, as in the pipeline, it stands in front with its firewall as on the server.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import shutil
 import socket
 import subprocess
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -231,7 +231,12 @@ async def serving_api(platform: Platform) -> AsyncIterator[str]:
 
 
 @asynccontextmanager
-async def site(platform: Platform, server_js: Path) -> AsyncIterator[Site]:
+async def site(
+    platform: Platform,
+    server_js: Path,
+    guard: Callable[[dict[str, str]], AbstractContextManager[Any]] | None = None,
+) -> AsyncIterator[Site]:
+    """``guard`` starts the edge proxy in front of the named upstreams."""
     gateway, web, front = free_ports(3)
     node = shutil.which("node")
     assert node, "the web app needs Node.js"
@@ -262,13 +267,17 @@ async def site(platform: Platform, server_js: Path) -> AsyncIterator[Site]:
                     browser = await playwright.chromium.launch(
                         executable_path=chrome(), args=["--no-sandbox"]
                     )
-                    opened = Site(
-                        platform, f"http://localhost:{front}", environment["AADHI_API_URL"], browser
-                    )
-                    try:
-                        yield opened
-                    finally:
-                        await browser.close()
+                    behind = {"web": f"127.0.0.1:{front}", "control": f"127.0.0.1:{front}"}
+                    with guard(behind) if guard else contextlib.nullcontext() as edge:
+                        public = edge.web if edge else front
+                        opened = Site(
+                            platform, f"http://localhost:{public}", environment["AADHI_API_URL"],
+                            browser,
+                        )  # fmt: skip
+                        try:
+                            yield opened
+                        finally:
+                            await browser.close()
             finally:
                 work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
