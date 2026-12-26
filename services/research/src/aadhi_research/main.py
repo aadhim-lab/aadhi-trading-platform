@@ -17,6 +17,7 @@ from fastapi import FastAPI
 
 from aadhi_research import __version__
 from aadhi_research.backtest import api as backtest_api
+from aadhi_research.backtest import confined
 from aadhi_research.backtest.data import HttpMarketData, MarketData, UnavailableMarketData
 from aadhi_research.backtest.evaluation import EvaluationService
 from aadhi_research.backtest.service import BacktestService
@@ -301,7 +302,11 @@ def create_app(
             backtest_api.build_router(backtests, evaluations),
             build_guided_router(guided, autopilot),
         ],
-        readiness_checks={"voro_store": voro_store_ready, "store": research_store.ping},
+        readiness_checks={
+            "voro_store": voro_store_ready,
+            "store": research_store.ping,
+            "sandbox": confined.ready,
+        },
         token_verifier=token_verifier or verifier_from_env(),
     )
     app.state.idempotency_exempt_paths = strategy_api.IDEMPOTENCY_EXEMPT

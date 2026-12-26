@@ -112,6 +112,10 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   in a form or read from the words. Where the two differ neither wins. A backtest or a bot that
   goes past them is refused.
 - **Registry** (`strategy/service.py`): drafts, immutable hashed versions, suspension.
+- **Where a test runs** (`backtest/confined.py`): each backtest and evaluation in a process of its
+  own that can only calculate, with limits on time and memory
+  ([ADR 0061](../../docs/adr/0061-a-strategy-is-tested-where-nothing-else-is-in-reach.md)).
+  `/readyz` says no when that process cannot be made. It needs Linux.
 - **Engine** (`backtest/engine.py`): decisions at the close fill on the next bar; spread,
   slippage, volume limits, tick and lot sizes, minimum orders; everything sold at the end.
 - **Costs** (`backtest/costs.py`): `in-equity-delivery-v1`, `in-crypto-spot-v1` and

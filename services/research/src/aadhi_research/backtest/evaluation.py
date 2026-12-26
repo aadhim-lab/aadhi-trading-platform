@@ -34,8 +34,9 @@ from aadhi_sdk.ids import new_id
 
 from aadhi_research import marks
 from aadhi_research.backtest import ENGINE_VERSION
+from aadhi_research.backtest.confined import run_evaluation
 from aadhi_research.backtest.costs import get_cost_model
-from aadhi_research.backtest.runner import BacktestError, Inputs, dataset_hash, evaluate
+from aadhi_research.backtest.runner import BacktestError, Inputs, dataset_hash
 from aadhi_research.backtest.service import _SECONDS, BacktestService
 from aadhi_research.strategy.access import page, request_hash, require_read, require_write
 from aadhi_research.strategy.builtin import build_strategy
@@ -229,8 +230,8 @@ class EvaluationService:
             folds=None, seed=0, start=history, end=end,
         )  # fmt: skip
         against_market = protocol.baseline.value == "BUY_AND_HOLD"
-        figures, _ = await self._backtests.in_pool(
-            lambda: evaluate(inputs, start, buy_and_hold=against_market)
+        figures = await self._backtests.in_pool(
+            lambda: run_evaluation(inputs, start, buy_and_hold=against_market)
         )
         dates = {b.start.date() for series in bars.values() for b in series if b.start >= start}
         days = (max(dates) - min(dates)).days + 1 if dates else 0

@@ -235,7 +235,8 @@ services:
       - { source: database_url_research, target: database_url }
       - { source: service_secret_research, target: service_secret }
     networks: [backend]
-    mem_limit: 768m
+    # Two strategy tests at once may use 512 MB each (backtest/confined.py).
+    mem_limit: 1536m
     depends_on:
       postgres: { condition: service_healthy }
       control: { condition: service_healthy }
