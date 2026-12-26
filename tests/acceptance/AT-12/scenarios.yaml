@@ -23,8 +23,19 @@ scenarios:
     proves: "The app keeps working through loss of connection and an upgrade, on emulator builds"
     evidence: automated
     due: later
+    closes: [V3-04.12]
   - id: AT-12.05
     proves: "Support and incident drills"
     evidence: external
     due: later
     needs: "Staffed support"
+  - id: AT-12.06
+    proves: "With every page and app closed and nobody signed in, the server fills a waiting order, runs a bot and watches a price alert, and the person finds all three when they return"
+    evidence: automated
+    due: beta
+    closes: [V3-04.12]
+  - id: AT-12.07
+    proves: "An order confirmed on a web page without a connection is not kept for later: it is shown as not answered, and only a person sends it again, once"
+    evidence: automated
+    due: beta
+    closes: [V3-04.12]

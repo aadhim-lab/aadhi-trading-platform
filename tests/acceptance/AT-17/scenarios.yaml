@@ -51,7 +51,7 @@ scenarios:
     proves: "A bot runs on the server without anyone signed in, only when its schedule says and at most once a candle, stays in its mandate, and each of its orders can be followed to the ledger"
     evidence: automated
     due: beta
-    closes: [V3-06.07]
+    closes: [V3-06.07, V3-04.12]
   - id: AT-17.12
     proves: "A halt, a lost service, a restart or a revoked mandate never makes a bot order more, and only a person starts it again"
     evidence: automated
