@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Final
 
 from aadhi_contracts import models
@@ -216,7 +217,8 @@ def draft(text: str, kind: models.StrategyKind | None = None) -> Draft:
             rules[side].append(_cmp({"price": "close"}, "GT" if _up(match.group(1)) else "LT", average))  # fmt: skip
             families.append(K.TREND_FOLLOWING)
             used = True
-        if match := _RSI.search(clause):
+        # The index runs from 0 to 100. "Below 30,50,100" is a list, not one large number.
+        if (match := _RSI.search(clause)) and Decimal(match.group(3)) <= 100:
             rsi = indicator("RSI", int(match.group(1) or 14))
             up = _up(match.group(2))
             rules[side].append(_cmp(rsi, "GT" if up else "LT", {"value": match.group(3)}))

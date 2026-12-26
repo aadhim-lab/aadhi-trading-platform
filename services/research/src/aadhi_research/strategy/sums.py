@@ -9,7 +9,7 @@ The same holds when the text states two different sums for one thing.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Final
@@ -47,9 +47,15 @@ _SUM = re.compile(
 _OF_IT = re.compile(r"\s*of (?:it|that|(?:the |my |this )?(?:capital|money|budget))\b")
 # What may follow a sum without changing what it means.
 _TAIL = re.compile(rf"{FILLER}|{SHARE_WORDS}|{CRYPTO_WORDS}|\b(?:total|all|altogether|overall)\b")
-_NEXT = re.compile(r"(?:^|\s+)(?:when|but|and(?!\s*(?:\d|₹|\$|rs\b|inr\b|usd)))\b.*")
+_COUNT = re.compile(rf"\s*(?:{SHARE_WORDS}|{CRYPTO_WORDS})")  # "20 shares" is not money
+_NEXT = re.compile(r"(?:^|\s+)(?:when|and(?!\s*(?:\d|₹|\$|rs\b|inr\b|usd)))\b.*")
+_RATE = re.compile(
+    r"\b(?:per|each|every|daily|weekly|monthly|yearly|an? (?:day|week|month|year|trade|order|time)|at a time|at once|only)\b"
+)
 # A number follows at once or after a word or two, such as "budget around 5000".
 _AHEAD = r"(?=[\s:=]*(?:(?!when|if|and|but)[a-z]+\s+){0,2}[₹$]?\s*\d)"
+_MENTION = re.compile(r"\b(?:capital|budget|lose|losing|(?:maximum|max|largest|biggest) loss)\b")
+_SHARE_OF = re.compile(r"(?:%|percent|per cent)\s*of\s+(?:the |my |this )?(?:capital|budget)\b")
 _START = re.compile(rf"\bstart(?:ing)? with\b{_AHEAD}")
 _CAPITAL = re.compile(
     rf"\b(?:capital|budget|set(?:ting)? aside|(?:use|invest|spend)\s+(?:up to|at most|no more than))\b{_AHEAD}"
@@ -78,10 +84,13 @@ class _Said:
     percent: bool
 
 
-def _read(rest: str) -> _Said | None:
-    """The one sum that ``rest`` starts with, or None when there is any doubt about it."""
+def _read(rest: str, *, conditional: bool = False) -> _Said | None:
+    """The one sum that ``rest`` starts with, or None when there is any doubt about it.
+    ``conditional``: a "when" after it says when to spend it, not when to buy."""
     match = _SUM.match(rest)
     if match is None:
+        return None
+    if match["percent"] is None and _COUNT.match(rest, match.end()):
         return None
     amount, last = Decimal(0), None
     for digits, scale in _PART.findall(match["parts"]):
@@ -93,7 +102,11 @@ def _read(rest: str) -> _Said | None:
     tail = rest[match.end() :]
     if percent:
         tail = _OF_IT.sub("", tail, count=1)
-    if _TAIL.sub("", _NEXT.sub("", tail)).strip():
+    if (more := _NEXT.search(tail)) is not None:
+        if conditional or _RATE.search(more[0]):
+            return None
+        tail = tail[: more.start()]
+    if _TAIL.sub("", tail).strip():
         return None
     said = f"{match['before'] or ''}{match['after'] or ''}"
     if percent:
@@ -108,12 +121,14 @@ def _money(amount: Decimal, currency: str) -> dict[str, str]:
     return {"amount": format(amount.normalize(), "f"), "currency": currency}
 
 
-def read_sums(clauses: Iterable[str]) -> Sums:
+def read_sums(clauses: Sequence[str]) -> Sums:
     """Every statement about the money and the largest loss in these clauses."""
     found: dict[str, list[tuple[str, _Said | None]]] = {"capital": [], "max_loss": []}
     for clause in clauses:
         for name, lead in (("capital", _CAPITAL), ("max_loss", _LOSS)):
-            found[name] += [(clause, _read(clause[m.end() :])) for m in lead.finditer(clause)]
+            for match in lead.finditer(clause):
+                spend = match[0].startswith(("use", "invest", "spend"))
+                found[name].append((clause, _read(clause[match.end() :], conditional=spend)))
         for match in _START.finditer(clause):
             # "Start with the 20-day average" is not about money, so it is no failed sum.
             if (said := _read(clause[match.end() :])) and not said.percent:
@@ -142,6 +157,12 @@ def read_sums(clauses: Iterable[str]) -> Sums:
         if unsaid:
             sums.unsaid.add(name)
         sums.read |= {clause for clause, _ in statements}
+    for clause in clauses:
+        # Money is spoken of, but not in a way this module knows. That is said too.
+        if clause in sums.read or clause in sums.unread or not re.search(r"\d", clause):
+            continue
+        if _MENTION.search(_SHARE_OF.sub("", clause)):
+            sums.unread.append(clause)
     named = {v["currency"] for k, v in sums.goal.items() if k not in sums.unsaid}
     return in_currency(sums, named.pop()) if len(named) == 1 else sums
 

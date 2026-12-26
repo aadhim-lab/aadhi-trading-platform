@@ -189,6 +189,10 @@ def test_amounts_as_people_write_them(words: str, amount: str) -> None:
         "Invest up to 5000 per order", "Spend at most 5000 a week", "Budget 5000 and 2000 more",
         "Budget 5000. Use up to 6000", "Lose at most 2% per trade", "Lose at most 5000 a day",
         "Lose at most 5000. Max loss 8000", "Budget 5000 usdt a month",
+        "Budget 0.5 btc", "Start with 20 shares", "Invest up to 10 coins",
+        "Lose at most 5000 but only per day", "Invest up to 5000 when the rsi is below 30",
+        "My budget for this strategy is 5000 daily", "Budget 5000 and lose up to 100 every week",
+        "Lose less than 5000", "Budget 5000 when it falls each month",
     ],
 )  # fmt: skip
 def test_a_sum_in_doubt_is_not_taken_and_is_said(words: str) -> None:
@@ -198,6 +202,11 @@ def test_a_sum_in_doubt_is_not_taken_and_is_said(words: str) -> None:
     assert "max_loss" not in drafted.goal
     assert "capital" not in drafted.goal
     assert drafted.spec is not None and drafted.spec["risk"] == {"stop_loss_pct": "5"}
+
+
+def test_a_list_of_levels_is_not_one_number() -> None:
+    drafted = draft("Buy when the rsi is below 30,50,100")
+    assert drafted.spec is None and drafted.not_understood
 
 
 def test_starting_with_an_average_is_not_money() -> None:

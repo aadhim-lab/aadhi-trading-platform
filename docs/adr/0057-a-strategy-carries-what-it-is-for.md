@@ -1,4 +1,4 @@
-# 0056. A strategy carries what it is for
+# 0057. A strategy carries what it is for
 
 Status: Accepted
 
