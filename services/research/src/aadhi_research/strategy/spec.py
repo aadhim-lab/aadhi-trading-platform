@@ -456,9 +456,12 @@ def parse_spec(raw: Any, *, kind: Kind | None = None) -> StrategySpec:
         spec = StrategySpec.model_validate(data)
     except ValidationError as error:
         raise SpecError(_issues(error)) from None
+    if issues := _beyond_the_goal(spec):
+        raise SpecError(issues)
+    # A backtest or a bot may use any of these, so each has to stay inside the goal.
     for combination in tuning_combinations(spec):
         try:
-            with_parameters(spec, combination)
+            tuned = with_parameters(spec, combination)
         except KeyError as error:
             raise SpecError(
                 [Issue(path="tunable", message=f"{error.args[0]} is not in the specification",
@@ -469,8 +472,8 @@ def parse_spec(raw: Any, *, kind: Kind | None = None) -> StrategySpec:
             for issue in issues:
                 issue.path = f"tunable {combination}: {issue.path}"
             raise SpecError(issues) from None
-    if issues := _beyond_the_goal(spec):
-        raise SpecError(issues)
+        if issues := _beyond_the_goal(tuned):
+            raise SpecError(issues)
     return spec
 
 

@@ -145,6 +145,11 @@ RULES = "Buy when the 20-day average crosses above the 50-day average, sell when
          goal(capital=inr("200000"), max_loss=inr("20000"))),
         ("Crypto. Set aside 500 usdt. " + RULES + ". Maximum loss 50 usdt.",
          goal(market="CRYPTO", capital={"amount": "500", "currency": "USDT"}, max_loss={"amount": "50", "currency": "USDT"})),
+        ("Shares. Budget 1.5 lakh. Lose at most 2.5%. " + RULES,
+         goal(capital=inr("150000"), max_loss=inr("3750"))),
+        ("Shares. Budget Rs. 1,00,000/-. Max loss: 5k. " + RULES, goal()),
+        ("Crypto. Budget 500 when it falls. Lose at most 50 usdt. " + RULES,
+         goal(market="CRYPTO", capital={"amount": "500", "currency": "USDT"}, max_loss={"amount": "50", "currency": "USDT"})),
         (RULES, {"objective": "FOLLOW_RISES"}),
         ("Bitcoin and shares. " + RULES, {"objective": "FOLLOW_RISES"}),
         ("Lose no more than 10%. " + RULES, {"objective": "FOLLOW_RISES"}),
@@ -160,6 +165,62 @@ def test_what_cannot_be_read_is_said() -> None:
     drafted = draft("Lose no more than 10%. " + RULES)
     assert drafted.not_understood == ["lose no more than 10%"], "a share of an unknown sum"
     assert "budget of 50% of it" in draft("Budget of 50% of it. " + RULES).not_understood
+
+
+@pytest.mark.parametrize(
+    ("words", "amount"),
+    [
+        ("Budget 2 lac", "200000"), ("Budget 10L", "1000000"), ("Budget 5 cr", "50000000"),
+        ("Budget 10 thousand rupees", "10000"), ("Budget 1 million rupees", "1000000"),
+        ("Budget 1 lakh 50 thousand", "150000"), ("Budget 12,34,567.50 rupees", "1234567.5"),
+        ("My budget is 5000 in total", "5000"), ("Budget 5000. Use up to 5,000", "5000"),
+    ],
+)  # fmt: skip
+def test_amounts_as_people_write_them(words: str, amount: str) -> None:
+    drafted = draft(words + ". " + RULES)
+    assert drafted.goal["capital"] == inr(amount) and drafted.not_understood == []
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Budget 100000 euros", "Budget 5,000 to 10,000 rupees", "Budget 2-3 lakh", "Budget 5m",
+        "Budget 50 thousand 1 lakh", "Budget 10 000 rupees", "Budget around 5000", "Budget $500 rs",
+        "Invest up to 5000 per order", "Spend at most 5000 a week", "Budget 5000 and 2000 more",
+        "Budget 5000. Use up to 6000", "Lose at most 2% per trade", "Lose at most 5000 a day",
+        "Lose at most 5000. Max loss 8000", "Budget 5000 usdt a month",
+    ],
+)  # fmt: skip
+def test_a_sum_in_doubt_is_not_taken_and_is_said(words: str) -> None:
+    """A wrong amount is worse than none: whatever qualifies it leaves the field empty."""
+    drafted = draft("Shares. " + words + ". " + RULES)
+    assert drafted.not_understood, drafted.goal
+    assert "max_loss" not in drafted.goal
+    assert "capital" not in drafted.goal
+    assert drafted.spec is not None and drafted.spec["risk"] == {"stop_loss_pct": "5"}
+
+
+def test_starting_with_an_average_is_not_money() -> None:
+    drafted = draft("Start with 20-day average crossing above the 50-day average")
+    assert "capital" not in drafted.goal and drafted.not_understood == []
+    assert draft("Start with 50,000 rupees. " + RULES).goal["capital"] == inr("50000")
+
+
+@given(st.integers(1, 10**10), st.sampled_from(["", " rupees", " rs", " in total"]))
+def test_every_whole_amount_reads_back_in_indian_groups(amount: int, after: str) -> None:
+    digits = str(amount)
+    head, tail = digits[:-3], digits[-3:]
+    while len(head) > 2:
+        head, tail = head[:-2], head[-2:] + "," + tail
+    written = f"{head},{tail}" if head else tail
+    assert draft(f"Budget {written}{after}. " + RULES).goal["capital"] == inr(digits)
+
+
+def test_a_value_that_may_be_tuned_has_to_stay_inside_the_money() -> None:
+    rules = spec("DCA", goal=goal(capital=inr("10000"), max_loss=inr("1000")))
+    parse_spec(rules | {"tunable": {"params.amount": ["5000", "10000"]}})
+    with pytest.raises(SpecError, match="One buy takes 50000 INR"):
+        parse_spec(rules | {"tunable": {"params.amount": ["5000", "50000"]}})
 
 
 def test_a_share_of_the_account_is_not_the_money() -> None:

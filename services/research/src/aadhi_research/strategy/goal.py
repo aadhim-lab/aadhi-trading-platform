@@ -25,6 +25,8 @@ from aadhi_research.strategy.spec import (
     RebalanceParams,
     RulesParams,
     StrategySpec,
+    tuning_combinations,
+    with_parameters,
 )
 
 __all__ = ["MARKET_OPTIONS", "OBJECTIVES", "cautions", "combine", "describe_goal", "outside"]
@@ -160,7 +162,9 @@ def cautions(spec: StrategySpec) -> list[str]:
     if spec.kind not in option.kinds:
         found.append(f"You chose: {option.title.lower()}. These rules do something else. Check that they are the ones you want.")  # fmt: skip
     limit = _money(goal.max_loss.amount, goal.max_loss.currency)
-    lost = _at_risk(spec, goal.capital.amount)
+    choices = [spec, *(with_parameters(spec, each) for each in tuning_combinations(spec))]
+    losses = [_at_risk(each, goal.capital.amount) for each in choices]
+    lost = None if None in losses else max(loss for loss in losses if loss is not None)
     if lost is None:
         found.append(f"Nothing in these rules sells a holding because it has lost money, so what is held can lose more than {limit}.")  # fmt: skip
     elif lost > goal.max_loss.amount:

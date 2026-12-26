@@ -168,12 +168,14 @@ function WordsForm({ children, options, goalNeeded, ...saving }: Saving) {
     );
   }
   function change(next: GoalText) {
+    // Amounts belong to their currency: choosing another one states them anew.
+    const restated = next.currency !== goal.currency;
     setTyped({
       market: next.market === goal.market ? typed.market : next.market,
       objective: next.objective === goal.objective ? typed.objective : next.objective,
       currency: next.currency === goal.currency ? typed.currency : next.currency,
-      capital: next.capital === goal.capital ? typed.capital : next.capital,
-      loss: next.loss === goal.loss ? typed.loss : next.loss,
+      capital: next.capital === goal.capital && !restated ? typed.capital : next.capital,
+      loss: next.loss === goal.loss && !restated ? typed.loss : next.loss,
     });
     preview.reset();
   }

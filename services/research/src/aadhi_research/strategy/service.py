@@ -33,6 +33,7 @@ from aadhi_research.strategy.spec import (
     spec_hash,
 )
 from aadhi_research.strategy.store import IdempotencyMismatch, ResearchStore
+from aadhi_research.strategy.sums import form_currency, in_currency
 
 __all__ = ["StrategyService"]
 
@@ -95,8 +96,11 @@ class StrategyService:
             raw, drafted_by = drafted.spec, DRAFTER
             kind = drafted.kind or kind
         stated = raw.get("goal") if raw is not None else None
-        words = {**drafted.goal, **(stated if isinstance(stated, dict) else {})}
         form = {k: v for k, v in body.goal.to_wire().items() if v is not None} if body.goal else {}
+        if currency := form_currency(form):
+            # "Budget 500" names no currency, so the one chosen in the form is meant.
+            drafted.goal |= in_currency(drafted.sums, currency).goal
+        words = {**drafted.goal, **(stated if isinstance(stated, dict) else {})}
         goal, differences = combine(form, words)
 
         def answer(issues: list[Issue], spec: StrategySpec | None = None) -> models.StrategyPreview:
@@ -158,6 +162,13 @@ class StrategyService:
             raw = drafted.spec
             if len(drafted.goal) == len(models.StrategyGoal.model_fields):
                 raw = {**raw, "goal": drafted.goal}
+            elif drafted.sums.goal or drafted.sums.unread:
+                # Limits a person wrote down are never dropped without a word.
+                raise ApiError.validation(
+                    "The description states money or a largest loss, but not everything a strategy "
+                    "is held to: the market, the money and the largest loss. Use the preview to see "
+                    "what was understood."
+                )
         if raw is None:
             raw = templates.default_spec(body.kind)
         if raw is None:

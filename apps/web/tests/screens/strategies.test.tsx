@@ -246,6 +246,23 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
     expect(sent.goal).toEqual({ capital: { amount: "9000", currency: "INR" }, max_loss: { amount: "500", currency: "INR" } });
   });
 
+  it("sends the money anew when another currency is chosen for it", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(
+      <NewStrategyScreen />,
+      api((state) => {
+        state.preview = { goal: { market: "CRYPTO", objective: "FOLLOW_RISES", capital: { amount: "500", currency: "INR" }, max_loss: { amount: "50", currency: "INR" } } };
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Describe the rules" }));
+    await user.type(screen.getByLabelText("The rules"), "crypto, budget 500, lose at most 50");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    await user.selectOptions(await screen.findByLabelText("Currency"), "USDT");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    const sent = posts(fake, "/v1/strategies/preview")[1]!.body as { goal: unknown };
+    expect(sent.goal).toEqual({ capital: { amount: "500", currency: "USDT" }, max_loss: { amount: "50", currency: "USDT" } });
+  });
+
   it("reads the goal from the text, asks for what is missing and shows what to look at", async () => {
     const user = userEvent.setup();
     const { api: fake } = renderScreen(

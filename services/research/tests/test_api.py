@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import pytest
@@ -50,6 +51,36 @@ def test_templates_give_a_client_everything_it_needs_to_draw_the_builder(world: 
 
 
 @pytest.mark.req("V3-08.01", "V3-08.02")
+@pytest.mark.req("V3-08.01")
+def test_a_sum_without_a_currency_takes_the_one_chosen_in_the_form(world: World) -> None:
+    text = "Crypto. Budget 500. Lose at most 10%. Buy when the price is above the 50-day average"
+
+    def goal_of(**form: Any) -> dict[str, Any]:
+        body = {"natural_language": text, "goal": form}
+        return world.client.post("/v1/strategies/preview", json=body, headers=world.headers(key=None)).json()  # type: ignore[no-any-return]  # fmt: skip
+
+    assert goal_of()["goal"]["capital"] == {"amount": "500", "currency": "INR"}
+    chosen = goal_of(
+        capital={"amount": "500", "currency": "USDT"}, max_loss={"amount": "50", "currency": "USDT"}
+    )
+    assert chosen["valid"] is True and chosen["issues"] == []
+    assert chosen["spec"]["goal"]["capital"] == {"amount": "500", "currency": "USDT"}
+    other = goal_of(capital={"amount": "600", "currency": "USDT"})
+    assert [i["code"] for i in other["issues"]] == ["goal_differs"]
+
+
+@pytest.mark.req("V3-08.01")
+@pytest.mark.parametrize("money", ["Budget 50000", "Lose at most 5000", "Budget 5000 a week"])
+def test_limits_in_a_description_are_never_dropped_without_a_word(world: World, money: str) -> None:
+    rules = ". Buy when the price is above the 50-day average"
+    body = {"name": "x", "kind": "TREND_FOLLOWING", "natural_language": money + rules}
+    refused = world.client.post("/v1/strategies", json=body, headers=world.headers())
+    assert refused.status_code == 422 and "money or a largest loss" in refused.json()["detail"]
+    whole = "Shares. Budget 50000. Lose at most 5000" + rules
+    made = world.client.post("/v1/strategies", json={**body, "natural_language": whole}, headers=world.headers())  # fmt: skip
+    assert made.status_code == 201 and made.json()["draft_spec"]["goal"]["market"] == "SHARES"
+
+
 def test_preview_reads_plain_language_back_and_saves_nothing(world: World) -> None:
     """The description becomes a typed specification the user can check before saving."""
     text = "Buy when the 20-day EMA crosses above the 50-day EMA, sell when it crosses below. Stop loss 5%. Never lose."  # fmt: skip
