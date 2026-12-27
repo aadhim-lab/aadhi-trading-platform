@@ -604,7 +604,7 @@ def test_a_replace_cut_off_by_a_stopped_process_can_be_asked_for_again(
 ) -> None:
     """The process stops with the new order stored and the old one untouched. The new one
     runs out, the old one goes on, and the same terms asked again are a new order."""
-    old = world.submit(limit_price="99.00")
+    old = world.submit(limit_price="99.00", time_in_force="GTC")  # a day order ends at midnight
 
     async def stops(self: core.Oms, *args: Any) -> Any:
         raise RuntimeError("the process stopped")

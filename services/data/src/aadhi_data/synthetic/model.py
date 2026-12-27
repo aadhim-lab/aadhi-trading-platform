@@ -387,7 +387,14 @@ class SyntheticMarket:
             bid, ask = max(series.tick, last - half), last + half
             bid_size = series.lot * series.depth_lots * (1 + jitter[60] % 16)
             ask_size = series.lot * series.depth_lots * (1 + jitter[61] % 16)
-            volume = series.lot * path.lots_before[k]
+            lots = path.lots_before[k]
+            # A venue that never closes says what traded in the last 24 hours, as real ones do.
+            # Counted from midnight, the market would look empty at the start of every day.
+            if series.calendar.continuous and (index := self._index(session.trading_date)) > 0:
+                before = series.path(index - 1)
+                assert before is not None
+                lots += before.lots_before[-1] - before.lots_before[k]
+            volume = series.lot * lots
             as_of = now
         else:
             closed = series.calendar.last_session_closed_by(now, not_before=ANCHOR)
