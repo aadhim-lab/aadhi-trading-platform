@@ -279,3 +279,24 @@ def test_a_closed_venue_quotes_its_last_close_timed_at_the_close(
     assert quote.as_of == datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
     assert (quote.last, quote.volume) == (day.close, day.volume)
     assert quote.bid is None and quote.ask is None
+
+
+@pytest.mark.req("V3-11.06")
+@pytest.mark.at("AT-06")
+@pytest.mark.parametrize("symbol", ["BTCINR", "XRPINR", "ETHUSDT"])
+def test_a_market_that_never_closes_is_not_empty_at_midnight(
+    master: InstrumentMaster, symbol: str
+) -> None:
+    """Its volume is that of the last 24 hours. Counted from midnight it was nothing in the
+    first minute, and risk refused every order that opens a position (min_volume)."""
+    pair = pick(master, symbol)
+    midnight = datetime(2026, 12, 23, tzinfo=UTC)
+    for at in (
+        midnight,
+        midnight + timedelta(seconds=46),
+        midnight + timedelta(hours=7, minutes=3),
+    ):
+        quote = MARKET.quote(*pair, now=at)
+        minute = at.replace(second=0)
+        traded, _ = MARKET.candles(*pair, IV.field_1m, minute - timedelta(days=1), minute, now=at, limit=1440)  # fmt: skip
+        assert quote is not None and quote.volume == sum(c.volume for c in traded) > 0
