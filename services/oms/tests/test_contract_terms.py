@@ -37,6 +37,7 @@ def _instrument(kind: str, multiplier: str | None, expiry: datetime | None) -> A
         asset_class=models.AssetClass(kind),
         contract_multiplier=None if multiplier is None else Decimal(multiplier),
         expiry=expiry,
+        quote_currency="INR",
     )
 
 
@@ -47,7 +48,7 @@ def terms(found: Any) -> ContractTerms | None:
 @pytest.mark.req("V3-10.02")
 def test_a_contract_is_passed_on_with_its_multiplier_and_its_end() -> None:
     assert terms(_instrument("FUTURE", "50", EXPIRY)) == ContractTerms(
-        "FUTURE", Decimal(50), EXPIRY
+        "FUTURE", Decimal(50), EXPIRY, "INR"
     )
     option = terms(_instrument("OPTION", "1", EXPIRY))
     assert option is not None and option.contract and option.expiry == EXPIRY
@@ -56,7 +57,7 @@ def test_a_contract_is_passed_on_with_its_multiplier_and_its_end() -> None:
 @pytest.mark.req("V3-10.02")
 def test_a_share_has_no_end_and_one_unit_is_one_unit() -> None:
     share = terms(_instrument("EQUITY", None, None))
-    assert share == ContractTerms("EQUITY", Decimal(1), None) and not share.contract
+    assert share == ContractTerms("EQUITY", Decimal(1), None, "INR") and not share.contract
 
 
 @pytest.mark.req("V3-10.02", "V3-11.09")

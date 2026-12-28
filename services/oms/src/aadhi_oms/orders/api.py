@@ -70,19 +70,23 @@ async def preview_order(body: models.OrderRequest, principal: CurrentPrincipal, 
             "The risk service cannot assess this order, so no estimate can be given.",
         )
     notional = seen.estimated_notional
-    sources = await oms.price_sources(principal.tenant_id, body.instrument_id)
+    # One read of the instrument serves both the costs and the sharing notice. If it cannot
+    # be read here, risk has already refused the order above or says so in its checks.
+    instrument = await oms.known_instrument(principal.tenant_id, body.instrument_id)
+    sources = await oms.sources_of(principal.tenant_id, body.instrument_id, instrument)
     costs = estimate_fees(Decimal(notional.amount), notional.currency)
-    if oms.market is not None:
-        # A future or option is charged by its own schedule. If the instrument cannot be
-        # read here, risk has already refused the order above or says so in its checks.
+    if instrument is not None and instrument.asset_class.value in ("FUTURE", "OPTION"):
+        # A future or option is charged by its own schedule, which is in one currency.
         try:
-            instrument = await oms.market.instrument(principal.tenant_id, body.instrument_id)
-        except Unavailable as exc:
-            raise ApiError.dependency_unavailable("The market data service") from exc
-        if instrument is not None and instrument.asset_class.value in ("FUTURE", "OPTION"):
             costs = estimate_contract_fees(
-                instrument.asset_class.value, body.side.value, Decimal(notional.amount)
-            )
+                instrument.asset_class.value, body.side.value, Decimal(notional.amount),
+                notional.currency,
+            )  # fmt: skip
+        except ValueError as exc:
+            raise ApiError.unsupported(
+                "This contract is not quoted in the currency of the simulated venue's charges, "
+                "so it cannot be traded here."
+            ) from exc
     return models.OrderPreview.model_validate(
         {
             "estimated_notional": notional,

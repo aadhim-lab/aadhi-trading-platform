@@ -18,7 +18,9 @@ from . import Kit
 async def start(kit: Kit) -> None:
     p, database, tokens = kit.platform, kit.db("oms"), kit.tokens("oms")
     quotes = HttpMarket("http://data", tokens, transport=kit.route("data"))
-    p.venue = PaperVenue(quotes.quote, calendar_of=quotes.calendar, clock=p.market_clock)
+    p.venue = PaperVenue(quotes.quote, calendar_of=quotes.calendar, terms=quotes.terms,
+        clock=p.market_clock,
+    )  # fmt: skip
 
     async def start_oms() -> None:
         """A new process: nothing but its database, and the venue, which runs elsewhere."""

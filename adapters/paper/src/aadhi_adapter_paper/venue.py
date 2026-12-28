@@ -90,6 +90,9 @@ class ContractTerms:
     multiplier: Decimal = Decimal(1)
     expiry: datetime | None = None
     """When a future or option ends. None for anything else."""
+    currency: str | None = None
+    """The currency the instrument is quoted in. A contract needs it: its charges are set
+    in one currency, and a contract quoted in another is not taken."""
 
     @property
     def contract(self) -> bool:
@@ -132,12 +135,20 @@ def estimate_fees(notional: Decimal, currency: str, config: PaperConfig | None =
 
 
 def estimate_contract_fees(
-    asset_class: str, side: str, value: Decimal, *, order_value_before: Decimal = _ZERO
+    asset_class: str,
+    side: str,
+    value: Decimal,
+    currency: str,
+    *,
+    order_value_before: Decimal = _ZERO,
 ) -> models.CostBreakdown:
     """Explicit charges on one fill of a future or option worth ``value`` (quantity x price
     x contract multiplier), in an order of which ``order_value_before`` had traded already.
-    Brokerage is the order's, so a later fill pays only what the order has not yet paid."""
+    Brokerage is the order's, so a later fill pays only what the order has not yet paid.
+    The schedule is in one currency; a value in another has no charges here (ValueError)."""
     schedule = fee_schedules.SIM_CONTRACTS
+    if currency != schedule.currency:
+        raise ValueError(f"contract charges are set in {schedule.currency}, not {currency}")
     brokerage = schedule.brokerage(asset_class, order_value_before + value) - schedule.brokerage(
         asset_class, order_value_before
     )
@@ -358,6 +369,10 @@ class PaperVenue:
             return None
         if book.terms.expiry is None or book.terms.multiplier <= 0:
             return "the contract's terms are incomplete"
+        if book.terms.currency != fee_schedules.SIM_CONTRACTS.currency:
+            # Charges worked out on an amount in another currency would be wrong figures
+            # under the wrong label. Such a contract is not traded here.
+            return "the contract is not quoted in the currency of the venue's charges"
         if self._ended(book):
             return "the contract has ended"
         return None
@@ -395,6 +410,10 @@ class PaperVenue:
         if book.state not in _OPEN:
             return  # cancelled while the prices were asked for: nothing trades after that
         usable = quote is not None and not quote.stale
+        if usable and book.terms is not None and book.terms.contract:
+            assert quote is not None
+            # A contract fills only on a price in the currency its terms state.
+            usable = (quote.currency or book.terms.currency) == book.terms.currency
         slices: list[tuple[Decimal, Decimal]] = []
         if usable and quote is not None:
             if kind in ("STOP", "STOP_LIMIT") and not book.triggered and quote.last is not None:
@@ -488,7 +507,7 @@ class PaperVenue:
             return estimate_fees(quantity * price, currency, self._config)
         return estimate_contract_fees(
             terms.asset_class, book.order.intent.side.value,
-            quantity * price * terms.multiplier,
+            quantity * price * terms.multiplier, currency,
             order_value_before=book.value * terms.multiplier,
         )  # fmt: skip
 

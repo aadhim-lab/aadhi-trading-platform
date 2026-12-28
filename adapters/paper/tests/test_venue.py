@@ -392,8 +392,8 @@ class Clock:
         return self.now
 
 
-FUTURE = ContractTerms("FUTURE", Decimal(1), EXPIRY)
-OPTION = ContractTerms("OPTION", Decimal(1), EXPIRY)
+FUTURE = ContractTerms("FUTURE", Decimal(1), EXPIRY, "INR")
+OPTION = ContractTerms("OPTION", Decimal(1), EXPIRY, "INR")
 
 
 def contract_venue(market: Market, terms: ContractTerms | None) -> tuple[PaperVenue, Terms, Clock]:
@@ -421,7 +421,7 @@ def test_a_future_is_charged_on_its_contract_value_by_the_contract_schedule(mark
 @pytest.mark.req("V3-13.03")
 def test_the_contract_multiplier_is_part_of_the_value_charged(market: Market) -> None:
     market.set("21999", "22000", size="2")
-    venue, _, _ = contract_venue(market, ContractTerms("FUTURE", Decimal(50), EXPIRY))
+    venue, _, _ = contract_venue(market, ContractTerms("FUTURE", Decimal(50), EXPIRY, "INR"))
     done = run(venue.submit(order(quantity="2")))
     # 2 x 22,000 x 50 = 2,200,000: stamp duty of 0.002% is 44.
     assert done.fills[0].fees.stamp_duty == Decimal("44.00")
@@ -484,7 +484,7 @@ def test_without_terms_nothing_is_guessed(market: Market) -> None:
     assert run(venue.submit(order("client-down"))).state.value == "REJECTED"
     source.down, source.terms = False, None
     assert run(venue.submit(order("client-unknown"))).state.value == "REJECTED"
-    source.terms = ContractTerms("OPTION", Decimal(1), None)
+    source.terms = ContractTerms("OPTION", Decimal(1), None, "INR")
     assert run(venue.submit(order("client-no-end"))).state.value == "REJECTED"
 
 
@@ -517,7 +517,7 @@ def test_contract_charges_are_never_negative_and_add_up() -> None:
     for kind in ("FUTURE", "OPTION"):
         for side in ("BUY", "SELL"):
             fees = estimate_contract_fees(
-                kind, side, Decimal("2100"), order_value_before=Decimal("500")
+                kind, side, Decimal("2100"), "INR", order_value_before=Decimal("500")
             )
             parts = [
                 fees.brokerage,
@@ -528,3 +528,36 @@ def test_contract_charges_are_never_negative_and_add_up() -> None:
             ]
             assert all(p is not None and p >= 0 for p in parts)
             assert fees.total == sum(p for p in parts if p is not None)
+
+
+@pytest.mark.req("V3-10.02", "V3-13.03")
+def test_a_contract_quoted_in_another_currency_is_not_taken(market: Market) -> None:
+    """The contract charges are set in INR. A contract quoted in anything else, or in
+    nothing stated, is refused when it arrives: no fill, so no charge under a wrong label."""
+    market.set("309.95", "310.00", size="500")
+    for currency in ("USD", None):
+        venue, _, _ = contract_venue(market, ContractTerms("FUTURE", Decimal(1), EXPIRY, currency))
+        refused = run(venue.submit(order(f"client-cur{currency}", quantity="500")))
+        assert refused.state.value == "REJECTED" and not refused.fills
+    with pytest.raises(ValueError, match="INR"):
+        estimate_contract_fees("FUTURE", "BUY", Decimal("155000"), "USD")
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_day_order_in_a_contract_ends_with_its_day_while_the_terms_cannot_be_read(
+    market: Market,
+) -> None:
+    """An order taken back after a restart has no terms until they are read again. While
+    they cannot be read it does not trade, and a DAY order still ends with its day."""
+    market.set("309.95", "310.00", size="500")
+    venue, source, clock = contract_venue(market, FUTURE)
+    resting = run(venue.submit(order("client-day1", quantity="500", type="LIMIT", limit_price="300", time_in_force="DAY")))  # fmt: skip
+    assert resting.state.value == "WORKING"
+    venue = PaperVenue(market, clock=clock, terms=source)  # a new process
+    venue.restore([resting])
+    source.down = True
+    market.set("299.95", "300.00", size="500")
+    assert run(venue.advance()) == []  # it would cross now, and waits for its terms
+    clock.now = NOW + timedelta(days=1)
+    (ended,) = run(venue.advance())
+    assert ended.state.value == "EXPIRED" and not ended.fills

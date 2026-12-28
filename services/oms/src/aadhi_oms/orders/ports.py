@@ -224,11 +224,7 @@ class HttpMarket(ServiceClient):
         """What the simulated venue needs to know of the instrument: whether it is a
         future or option, what one unit stands for, and when it ends. None: not known."""
         found = await self.instrument(tenant_id, instrument_id)
-        if found is None:
-            return None
-        return ContractTerms(
-            found.asset_class.value, found.contract_multiplier or Decimal(1), found.expiry
-        )
+        return None if found is None else contract_terms(found)
 
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
         try:
@@ -241,6 +237,16 @@ class HttpMarket(ServiceClient):
             if quote.instrument_id == instrument_id:
                 return quote
         return None
+
+
+def contract_terms(found: models.Instrument) -> ContractTerms:
+    """The venue's view of an instrument from the instrument list."""
+    return ContractTerms(
+        found.asset_class.value,
+        found.contract_multiplier or Decimal(1),
+        found.expiry,
+        found.quote_currency,
+    )
 
 
 def _parse[T: ContractModel](model: type[T], data: Any) -> T:
