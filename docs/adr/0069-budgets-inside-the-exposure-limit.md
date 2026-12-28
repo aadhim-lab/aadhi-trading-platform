@@ -35,6 +35,12 @@ instruments that are in effect one position.
   account ends. An order that already rests is judged by size alone, as before: a stop that
   has become too large, because part of the position was sold, is protection and is not
   cancelled at a loss limit.
+  **What this leaves open:** at a pause a new order is compared with the position alone, not
+  with what is already on its way out. Two sales that each fit within the position are both
+  let through, so that a resting stop never blocks the way out, and if both fill the account
+  ends on the other side. The same holds for a strategy over its share that closes what it
+  holds. Taking the older order away when the new one comes in would close this without
+  closing the way out. That is not built.
 - **What is not known counts against the order.** A position whose venue or kind of market
   risk does not know counts in every venue and every kind. An instrument that cannot be
   compared with the order's counts as moving with it, in the direction that makes the group
