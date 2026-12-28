@@ -120,6 +120,9 @@ Reason codes: `STALE`, `EXPIRED`, `SENT_IN_THE_FUTURE`, `LIFETIME_NOT_ALLOWED`, 
 `QUANTITY_OUT_OF_SCOPE`, `NO_TESTED_FORECAST` (the strategy has no test that passed the research
 check), `BEING_ASSESSED`. New ones can be added.
 
+A signal to sell ends as `NO_TRADE` for now. A sale is only proposed when the holding it sells from
+is known, a signal cannot state one, and the platform does not look it up yet.
+
 ## 5. Change or end a key
 
 Make a new pair, and give the public half on the same page or with
