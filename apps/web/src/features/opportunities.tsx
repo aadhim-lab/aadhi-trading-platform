@@ -18,6 +18,7 @@ import { isProblem } from "@/lib/api";
 import { ABSENCE, COST_COMPONENT, COVERAGE_REASON, DECISION, SCENARIO, SIDE, SIZE_BREACH, SOMETIMES_COST, copy, ideaField, reasonText } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useOpportunities, useOpportunity, useOpportunitySnapshot } from "@/lib/queries";
+import { EnterRate, RATE_ORIGIN } from "./fx-rates";
 import { InstrumentName } from "./instrument-name";
 import { BackToStrategies } from "./strategy-builder";
 
@@ -218,6 +219,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
                 </ul>
               </div>
             ) : null}
+            <ConversionProblem candidate={candidate} />
             <Link href={`/decisions/${candidate.decision_id}`} className="inline-block font-medium text-accent-text hover:underline">
               See the signed decision record
             </Link>
@@ -253,6 +255,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
                 {`${formatQuantity(candidate.forecast_range.expected)} (${formatQuantity(candidate.forecast_range.low)} to ${formatQuantity(candidate.forecast_range.high)})`}
               </Row>
             ) : null}
+            <Conversion candidate={candidate} />
             <Row label="Confidence, from 0 to 1">{candidate.confidence ? formatQuantity(candidate.confidence) : "Not given"}</Row>
             <Row label="Seen at">{formatDateTime(candidate.observation_time)}</Row>
             <Row label="Valid until">{formatDateTime(candidate.expiry_time)}</Row>
@@ -353,6 +356,41 @@ function Row({ label, children }: { label: ReactNode; children: ReactNode }) {
       <dt className="text-fg-muted">{label}</dt>
       <dd className="num text-right font-medium">{children}</dd>
     </div>
+  );
+}
+
+/** The idea is in one currency and the account settles in another. */
+function currencies({ currency, settlement_currency: base }: Candidate): { from: string; base: string } | null {
+  return currency && base && currency !== base ? { from: currency, base } : null;
+}
+
+/** The person can put this right, so it is said here and not only in the list of what was missing. */
+function ConversionProblem({ candidate }: { candidate: Candidate }) {
+  const pair = currencies(candidate);
+  const missing = (candidate.absences ?? []).some((absence) => absence.field === "fx_quote");
+  if (!pair || (!missing && !candidate.fx_quote?.stale)) return null;
+  return (
+    <div className="space-y-2">
+      <p>
+        This trade is in {pair.from} and the account settles in {pair.base}.{" "}
+        {missing ? "No rate between them had been entered, so the costs could not be worked out." : "The rate entered for them was too old to decide on."}
+      </p>
+      <EnterRate accountId={candidate.account_scope} from={pair.from} base={pair.base} />
+    </div>
+  );
+}
+
+function Conversion({ candidate }: { candidate: Candidate }) {
+  const pair = currencies(candidate);
+  const quote = candidate.fx_quote;
+  if (!pair || !quote) return null;
+  const rate = quote.bid === quote.ask ? formatQuantity(quote.bid) : `${formatQuantity(quote.bid)} to ${formatQuantity(quote.ask)}`;
+  return (
+    <Row label="Exchange rate used">
+      1 {pair.from} = {rate} {pair.base}
+      {quote.origin ? <span className="block text-xs font-normal text-fg-muted">{RATE_ORIGIN[quote.origin]}</span> : null}
+      {quote.stale ? <span className="block text-xs text-warning">Out of date</span> : null}
+    </Row>
   );
 }
 

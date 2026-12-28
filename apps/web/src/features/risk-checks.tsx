@@ -3,7 +3,7 @@
 import type { Schemas } from "@aadhi/contracts";
 import type { Route } from "next";
 import Link from "next/link";
-import { reasonText, riskCheckText } from "@/lib/copy";
+import { budgetPartText, isBudgetCheck, reasonText, riskCheckText } from "@/lib/copy";
 import { formatFact } from "@/lib/format";
 import { useRiskEvents } from "@/lib/queries";
 
@@ -31,6 +31,17 @@ export function BooksDiffer() {
   );
 }
 
+/** A budget check sees the part that the order belongs to, with the order and all open ones in it. */
+function OverBudget({ check }: { check: Partial<Schemas["RiskCheck"]> }) {
+  const [amount = "", part] = (check.observed ?? "").split(" ").reverse();
+  return (
+    <span className="num block text-xs">
+      Limit {formatFact(check.limit)}, with this order {formatFact(amount || null)}
+      {part ? ` (${budgetPartText(part)})` : null}
+    </span>
+  );
+}
+
 /** The checks an order did not pass, each with its limit when it has one. */
 export function FailedChecks({ checks }: { checks: ReadonlyArray<Partial<Schemas["RiskCheck"]>> }) {
   return (
@@ -46,6 +57,8 @@ export function FailedChecks({ checks }: { checks: ReadonlyArray<Partial<Schemas
             <span className="block text-xs">
               <BooksDiffer />
             </span>
+          ) : isBudgetCheck(check.check ?? "") ? (
+            <OverBudget check={check} />
           ) : check.limit ? (
             <span className="num block text-xs">
               Limit {formatFact(check.limit)}, this order {formatFact(check.observed)}

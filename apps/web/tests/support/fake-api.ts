@@ -987,13 +987,14 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         if (request.headers.get("if-match") !== `"${current?.version ?? 0}"`) {
           return problem(412, "PRECONDITION_FAILED", "Changed", { detail: "Someone else changed this first. Read it again." });
         }
-        const { max_losing_streak, max_volatility_ratio, ...limits } = body as S["RiskLimits"];
+        const { max_losing_streak, max_volatility_ratio, budgets = current?.budgets, ...limits } = body as S["RiskLimits"];
         const policy: S["RiskPolicy"] = {
           policy_id: id("rpl"),
           account_id: found[1]!,
           version: (current?.version ?? 0) + 1,
           limits,
           pauses: { ...(max_losing_streak ? { max_losing_streak } : {}), ...(max_volatility_ratio ? { max_volatility_ratio } : {}) },
+          ...(budgets && Object.keys(budgets).length ? { budgets } : {}),
           effective_from: new Date().toISOString(),
           created_by: IDS.user,
         };
