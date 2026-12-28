@@ -3,9 +3,9 @@ paths:
   /v1/replays:
     post:
       operationId: createReplay
-      summary: Replay a stored decision. Evidence replay is in the beta; counterfactual replay is Phase 2.
+      summary: 'Replay a stored decision: re-check it as it was, or work out what an alternative would have decided with what was known then.'
       x-phase: beta
-      x-req: [V3-13.15]
+      x-req: [V3-13.15, V3-27.12]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ReplayRequest' } } } }
       responses:
         '202': { description: Replay queued., content: { application/json: { schema: { $ref: '#/components/schemas/ScenarioJob' } } } }
@@ -42,8 +42,55 @@ components:
       properties:
         decision_id: { $ref: '#/components/schemas/Id' }
         replay_type: { $ref: '#/components/schemas/ReplayType' }
-        alternative_artifact_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true }
+        alternative: { allOf: [{ $ref: '#/components/schemas/ReplayAlternative' }], nullable: true, description: 'What to try instead. Needed for COUNTERFACTUAL and refused for EVIDENCE.' }
+        alternative_artifact_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], nullable: true, description: 'The SHA-256 of the alternative in canonical form, for a caller that fixed the alternative beforehand. The replay is refused if it does not match.' }
         seed: { type: integer, default: 0 }
+    ReplayAlternative:
+      type: object
+      description: 'What to try instead of the recorded decision. It can change only what the person could have chosen at the time, or trust the recorded forecast less. Prices, costs, rules and a better forecast cannot be changed, because they would bring in what became known later.'
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [NO_TRADE, CHANGED_INPUTS], description: 'NO_TRADE: the baseline of doing nothing; no other field may be set. CHANGED_INPUTS: at least one field below is set.' }
+        quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: More than zero. }
+        side: { allOf: [{ $ref: '#/components/schemas/Side' }], nullable: true }
+        confidence: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Between 0 and the recorded confidence. A replay never raises it. }
+        expected_move_share: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Between 0 and 1: how much of the recorded expected price move to count on. 0.5 is half of it.' }
+    ReplayFillEstimate:
+      type: object
+      description: 'How much of the alternative the recorded order book could have filled. An estimate from the size shown at the best price, never a fill.'
+      required: [model, state, requested_quantity, fillable_quantity, share_of_shown_size, statement]
+      additionalProperties: false
+      properties:
+        model: { type: string }
+        state: { type: string, enum: [FULL, PARTIAL, NONE, NOT_NEEDED], description: 'NONE: no size was shown. NOT_NEEDED: no trade was asked for.' }
+        requested_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        fillable_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        share_of_shown_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        statement: { type: string }
+    ReplayCounterfactual:
+      type: object
+      description: 'An alternative to a recorded decision, worked out from what was recorded at the time. Nothing was traded on it.'
+      x-carries-results: true
+      required: [alternative, alternative_artifact_hash, changed, decision_changed, reason_codes, as_of, policy_version, fee_schedule_version, benchmark_ref, estimated_cost, fill_estimate, net_edge_low, net_edge_high, limits, label, simulated]
+      additionalProperties: false
+      properties:
+        alternative: { $ref: '#/components/schemas/ReplayAlternative' }
+        alternative_artifact_hash: { $ref: '#/components/schemas/Sha256' }
+        changed: { type: array, items: { type: string }, description: Names of the inputs that differ from the record. }
+        decision_changed: { type: boolean, nullable: true, description: Whether the same rules would have decided otherwise. Null when it could not be worked out. }
+        reason_codes: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The moment of the original decision. Nothing later was used. }
+        policy_version: { type: string, nullable: true, description: The version of the rules in the record. An alternative is held to the same rules. }
+        fee_schedule_version: { type: string, nullable: true, description: The version of the costs in the record. }
+        benchmark_ref: { type: string, nullable: true }
+        estimated_cost: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        fill_estimate: { $ref: '#/components/schemas/ReplayFillEstimate' }
+        net_edge_low: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'The forecast result after costs at the end of the recorded forecast range that is worse for this side. Not a limit on a loss.' }
+        net_edge_high: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: The same at the better end. }
+        limits: { type: array, items: { type: string }, description: What this estimate leaves out. To be shown with it. }
+        label: { type: string, description: The fixed words to show beside every figure. }
+        simulated: { type: boolean }
     ScenarioJob:
       type: object
       x-carries-results: true
@@ -52,7 +99,7 @@ components:
         replay_id: { $ref: '#/components/schemas/Id' }
         decision_id: { $ref: '#/components/schemas/Id' }
         replay_type: { $ref: '#/components/schemas/ReplayType' }
-        status: { type: string, enum: [QUEUED, RUNNING, MATCHED, MISMATCHED, UNVERIFIABLE, FAILED] }
+        status: { type: string, enum: [QUEUED, RUNNING, MATCHED, MISMATCHED, UNVERIFIABLE, FAILED], description: 'What was found about the recorded decision. An alternative is worked out only when the record itself was reproduced (MATCHED); otherwise a counterfactual replay is UNVERIFIABLE.' }
         unverifiable_reason: { allOf: [{ $ref: '#/components/schemas/AbsenceReason' }], nullable: true }
         input_manifest_hash: { $ref: '#/components/schemas/Sha256' }
         original_decision_code: { allOf: [{ $ref: '#/components/schemas/DecisionCode' }], nullable: true }
@@ -61,7 +108,8 @@ components:
         outcome_kind: { type: string, enum: [VERIFICATION, HYPOTHETICAL], description: 'VERIFICATION re-checks what was decided and carries no result. HYPOTHETICAL is an estimate of an alternative and is never an actual result.' }
         differences: { type: array, items: { type: string }, description: Names of the recorded values the replay did not reproduce. Empty when it matched. }
         detail: { type: string, description: Plain statement of what the replay found. }
-        hypothetical_outcome: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: Counterfactual estimate. Never a realised result or a missed loss. }
+        hypothetical_outcome: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'The forecast result of the alternative after costs, worked out from what was known then; zero when it would not have traded. Never a realised result, a missed gain or an avoided loss.' }
+        counterfactual: { allOf: [{ $ref: '#/components/schemas/ReplayCounterfactual' }], nullable: true, description: Set only for a counterfactual replay. }
         results: { $ref: '#/components/schemas/ReplayResults' }
         sharing_notice: { type: string, nullable: true, description: 'Set when the record holds figures worked out from prices that their provider''s terms forbid showing to third parties. It must be shown with the figures and stay on every copy.' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
@@ -120,7 +168,7 @@ components:
       properties:
         kind: { type: string, enum: [HYPOTHETICAL] }
         label: { type: string, description: The fixed words to show beside every figure of this result. }
-        basis: { type: string, enum: [RERUN_OF_RECORDED_INPUTS, COUNTERFACTUAL], description: 'RERUN_OF_RECORDED_INPUTS: the recorded rules run again on the recorded inputs. COUNTERFACTUAL: an alternative, in a later phase.' }
+        basis: { type: string, enum: [RERUN_OF_RECORDED_INPUTS, COUNTERFACTUAL], description: 'RERUN_OF_RECORDED_INPUTS: the recorded rules run again on the recorded inputs. COUNTERFACTUAL: an alternative on what was known at the time.' }
         available: { type: boolean }
         absence_reason: { allOf: [{ $ref: '#/components/schemas/AbsenceReason' }], nullable: true, description: Set when the decision could not be re-run. It is never a guess. }
         decision_code: { allOf: [{ $ref: '#/components/schemas/DecisionCode' }], nullable: true }

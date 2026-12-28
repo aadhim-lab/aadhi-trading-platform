@@ -33,3 +33,4 @@ scenarios:
     proves: "Counterfactual replay: what a changed input would have decided"
     evidence: automated
     due: later
+    closes: [V3-27.12]

@@ -21,13 +21,14 @@ import io
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
-__all__ = ["LABELS", "REPORT_COLUMNS", "build", "render_csv"]
+__all__ = ["COUNTERFACTUAL_LABEL", "LABELS", "REPORT_COLUMNS", "build", "render_csv"]
 
 LABELS: Final[Mapping[str, str]] = {
     "EXPECTED": "Expected when decided: a forecast, not a result",
     "ACTUAL": "Actual, as recorded",
     "HYPOTHETICAL": "Hypothetical: a re-run, not a result",
 }
+COUNTERFACTUAL_LABEL: Final = "Hypothetical: an alternative, not a result"
 _FIGURES: Final = ("gross_edge", "net_edge", "conservative_net_edge")
 _AFTERWARDS: Final = ("ORDER_STATE", "FILL", "RECONCILED")
 _RECONCILIATION: Final = frozenset({"RECONCILED", "EXCEPTION"})
@@ -119,6 +120,7 @@ def build(
     replayed: Mapping[str, Any] | None,
     replayed_decision_code: str | None,
     unverifiable_reason: str | None,
+    counterfactual: bool = False,
 ) -> dict[str, Any]:
     """The three results for one replay.
 
@@ -152,17 +154,20 @@ def build(
     rerun = trusted and replayed is not None
     hypothetical = {
         "kind": "HYPOTHETICAL",
-        "label": LABELS["HYPOTHETICAL"],
-        "basis": "RERUN_OF_RECORDED_INPUTS",
+        "label": COUNTERFACTUAL_LABEL if counterfactual else LABELS["HYPOTHETICAL"],
+        "basis": "COUNTERFACTUAL" if counterfactual else "RERUN_OF_RECORDED_INPUTS",
         "available": rerun,
         "absence_reason": None if rerun else (unverifiable_reason or "UNVERIFIABLE"),
         "decision_code": replayed_decision_code if rerun else None,
         **_figures(replayed if rerun else None),
         "statement": (
-            "The recorded rules run again on the recorded inputs. "
+            "The decision could not be re-run, so no figure is given. It is never a guess."
+            if not rerun
+            else "The recorded rules run on an alternative, with only what was recorded at the "
+            "time. It did not happen and nothing was traded on it."
+            if counterfactual
+            else "The recorded rules run again on the recorded inputs. "
             "It did not happen and nothing was traded on it."
-            if rerun
-            else "The decision could not be re-run, so no figure is given. It is never a guess."
         ),
         "simulated": True,
     }

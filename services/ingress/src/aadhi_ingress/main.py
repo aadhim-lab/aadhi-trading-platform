@@ -18,6 +18,10 @@ from aadhi_ingress import __version__
 from aadhi_ingress.api import IDEMPOTENCY_EXEMPT, build_router
 from aadhi_ingress.resolver import DataServiceResolver, InstrumentResolver
 from aadhi_ingress.service import ImportService
+from aadhi_ingress.signals.api import SIGNALS_PATH
+from aadhi_ingress.signals.api import build_router as build_signals_router
+from aadhi_ingress.signals.ports import ports_from_env
+from aadhi_ingress.signals.service import SignalGateway
 from aadhi_ingress.store import ImportStore, MemoryStore, Tx
 
 SERVICE = "ingress"
@@ -52,29 +56,36 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     store: ImportStore | None = None,
     resolver: InstrumentResolver | None = None,
+    signals: SignalGateway | None = None,
 ) -> FastAPI:
-    """Build the app. Signal ingress (``/v1/signals``) is Phase 2 and is not served."""
+    """Build the app. Without a database there is no signal gateway: it answers 503."""
     database = database_from_env(SERVICE) if store is None else None
     store = store or _default_store(database)
     if resolver is None:
         base_url = os.environ.get("AADHI_DATA_SERVICE_URL", "http://data:8000")
         resolver = DataServiceResolver(httpx.AsyncClient(base_url=base_url, timeout=5.0))
     service = ImportService(store, resolver)
+    ports = None
+    if signals is None:
+        ports = ports_from_env()
+        signals = SignalGateway(database, ports)
     app = create_service(
         SERVICE,
         version=__version__,
-        routers=[build_router(service)],
+        routers=[build_router(service), build_signals_router(signals)],
         token_verifier=token_verifier or verifier_from_env(),
         readiness_checks={"store": store.ready},
     )
     app.state.imports = service
     app.state.store = store
-    app.state.idempotency_exempt_paths = IDEMPOTENCY_EXEMPT
+    app.state.signals = signals
+    app.state.idempotency_exempt_paths = IDEMPOTENCY_EXEMPT | {SIGNALS_PATH}
     # Deliver confirmed imports to the services subscribed in AADHI_EVENT_ROUTES (ADR 0023).
     attach_relay(app, relay_from_env(SERVICE, database, table=OUTBOX))
-    closer = getattr(store, "close", None)
-    if closer is not None:
-        app.router.on_shutdown.append(closer)
+    for held in (store, ports):
+        closer = getattr(held, "close", None)
+        if closer is not None:
+            app.router.on_shutdown.append(closer)
     return app
 
 

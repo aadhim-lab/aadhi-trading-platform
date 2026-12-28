@@ -1,4 +1,4 @@
-"""Signals from the bot runtime, turned into VORO candidates with a tested forecast.
+"""Signals from the bot runtime and from outside, turned into VORO candidates with a tested forecast.
 
 ``POST /internal/v1/signals`` takes what a running strategy decided at the close of a
 candle: account, strategy version, instrument, side and size. It takes no forecast and no
@@ -29,8 +29,10 @@ from aadhi_research.voro.service import VoroService, away
 
 __all__ = ["NO_TESTED_FORECAST", "SENDERS", "SignalService", "TradeEvidence", "build_router"]
 
-SENDERS: Final = frozenset({service_scope("oms")})
-"""The bot runtime lives in the order manager."""
+SENDERS: Final = frozenset({service_scope("oms"), service_scope("ingress")})
+"""The bot runtime lives in the order manager. The gateway for signed signals from outside
+lives in the import service: it has checked who sent one and what they may name, and here the
+signal is assessed like any other."""
 NO_TESTED_FORECAST: Final = "NO_TESTED_FORECAST"
 
 Record = dict[str, Any]
@@ -87,7 +89,9 @@ class SignalService:
         self, principal: Principal, signal: models.SignalSubmission, idempotency_key: str
     ) -> Record:
         if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(SENDERS):
-            raise ApiError.forbidden("Only the bot runtime may send a signal.")
+            raise ApiError.forbidden(
+                "Only the bot runtime and the signal gateway may send a signal."
+            )
         async with self.voro.intake.input(principal.tenant_id) as outcome:
             return await self._evaluate(principal.tenant_id, signal, idempotency_key, outcome)
 
