@@ -228,7 +228,7 @@ export const COST_COMPONENT = {
   depository: "Depository charge",
   spread: "Spread",
   slippage: "Slippage",
-  funding: "Funding",
+  funding: "Funding, borrowing and interest",
   fx: "Currency conversion",
   execution_failure: "Allowance for sending the order again",
 } as const satisfies Record<Exclude<keyof Schemas["CostBreakdown"], "currency" | "total" | "fee_schedule_version">, string>;
@@ -248,11 +248,11 @@ export const COVERAGE_REASON: Record<Coverage["reason"], string> = {
   PERPETUAL_CONTRACT: "It is a perpetual contract",
   NOT_A_PERPETUAL_CONTRACT: "It is not a perpetual contract",
   SHORT_SALE: "What is sold has to be borrowed",
-  NOT_A_SHORT_SALE: "Nothing has to be borrowed",
+  NOT_A_SHORT_SALE: "It is not a short sale",
   FINANCED_POSITION: "The position is financed",
   NOT_FINANCED: "The position is not financed",
   SETTLES_IN_ANOTHER_CURRENCY: "The account settles in another currency",
-  SETTLES_IN_THE_SAME_CURRENCY: "The account settles in the same currency",
+  SETTLES_IN_THE_SAME_CURRENCY: "No conversion to another currency was given",
   ORDER_MAY_HAVE_TO_BE_SENT_AGAIN: "An order can fail and have to be sent again",
 };
 
@@ -260,7 +260,7 @@ export const SIZE_BREACH: Record<NonNullable<Schemas["OpportunityCandidate"]["si
   LOT_SIZE: "The quantity is not a whole number of lots",
   MIN_QUANTITY: "The quantity is below the smallest the venue accepts",
   MIN_NOTIONAL: "The order value is below the smallest the venue accepts",
-  INVENTORY: "The account holds less than it would sell",
+  INVENTORY: "Less is held than would be sold",
 };
 
 export const SCENARIO: Record<Schemas["OpportunityScenario"]["name"], string> = {

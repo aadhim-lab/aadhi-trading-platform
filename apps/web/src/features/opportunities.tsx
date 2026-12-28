@@ -362,6 +362,7 @@ function Coverage({ items, currency }: { items: ReadonlyArray<Schemas["CostCover
   return (
     <details className="mt-3 text-sm">
       <summary className="cursor-pointer font-medium text-accent-text">Costs that only some trades have</summary>
+      <p className="mt-2 text-xs text-fg-muted">These amounts are already in the total above.</p>
       <dl className="mt-2 space-y-2">
         {items.map((item) => (
           <Row
@@ -400,7 +401,7 @@ function Scenarios({ score }: { score: Schemas["OpportunityScore"] }) {
             <MoneyText value={scenario.net_edge} />
           </Row>
         ))}
-        <Row label="Room in the quoted size, from 0 to 1">{formatQuantity(score.liquidity_headroom)}</Row>
+        <Row label="Unused share of the liquidity limit, from 0 to 1">{formatQuantity(score.liquidity_headroom)}</Row>
         <Row label="Score for comparing ideas">{formatQuantity(score.score)}</Row>
       </dl>
       <p className="mt-3 text-xs text-fg-muted">The amounts are estimates after all costs.</p>

@@ -152,9 +152,12 @@ describe("opportunities (V3-13.16)", () => {
     ];
     renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
     expect((await screen.findByText("Allowance for sending the order again")).closest("div")).toHaveTextContent("₹0.35");
+    // One line of the total holds all three, so its name must not say that only funding was charged.
+    expect(screen.getByText("Funding, borrowing and interest").closest("div")).toHaveTextContent("₹1.50");
     await user.click(screen.getByText("Costs that only some trades have"));
+    expect(screen.getByText("These amounts are already in the total above.")).toBeInTheDocument();
     expect(screen.getByText("What is sold has to be borrowed").closest("div")).toHaveTextContent("₹1.50");
-    expect(screen.getByText("The account settles in the same currency").closest("div")).toHaveTextContent("Does not apply");
+    expect(screen.getByText("No conversion to another currency was given").closest("div")).toHaveTextContent("Does not apply");
   });
 
   it("shows the three scenarios only together with the statement that they are no forecast of profit (V3-09.12)", async () => {
@@ -197,7 +200,7 @@ describe("opportunities (V3-13.16)", () => {
     ];
     renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
     expect(await screen.findByText("The quantity is not a whole number of lots")).toBeInTheDocument();
-    expect(screen.getByText("The account holds less than it would sell")).toBeInTheDocument();
+    expect(screen.getByText("Less is held than would be sold")).toBeInTheDocument();
   });
 
   it("names every reason and everything that was missing", async () => {
