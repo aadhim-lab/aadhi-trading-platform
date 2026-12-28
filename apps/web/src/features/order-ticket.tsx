@@ -437,6 +437,51 @@ function OwnMoney({ margin }: { margin: NonNullable<Preview["margin"]> }) {
   );
 }
 
+/** For a future or an option: the most it can lose, first, and the margin. */
+function ContractFigures({ contract }: { contract: NonNullable<Preview["contract"]> }) {
+  return (
+    <>
+      <dl className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
+        <Line label="The most this order can lose">
+          <MoneyText value={contract.largest_loss} />
+        </Line>
+      </dl>
+      <p className="text-xs text-fg-muted">Before charges. This is a limit, not a forecast.</p>
+      <dl className="space-y-1.5 text-sm">
+        <Line label="Margin this order ties up">
+          <MoneyText value={contract.margin} />
+        </Line>
+        <Line label="Margin in total with this order">
+          <MoneyText value={contract.margin_in_total} />
+        </Line>
+        <Line label="Free cash before this order">
+          {contract.free_cash ? <MoneyText value={contract.free_cash} /> : "Not known"}
+        </Line>
+      </dl>
+      <p className="text-xs text-fg-muted">
+        A loss can be larger than the margin.
+        {contract.basis === "ASSUMED"
+          ? " The margin rate is an assumption of this simulation, not that of an exchange or a broker."
+          : ""}
+      </p>
+    </>
+  );
+}
+
+/** What the order can lose or ties up. A future or an option without its figures is said to be without them. */
+function MoneyAtRisk({ preview, instrumentId }: { preview: Preview; instrumentId: string }) {
+  const instrument = useInstrument(instrumentId).data;
+  if (preview.contract) return <ContractFigures contract={preview.contract} />;
+  if (instrument?.asset_class === "FUTURE" || instrument?.asset_class === "OPTION") {
+    return (
+      <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
+        The most this order can lose cannot be worked out now. Until it can, only an order that closes a position is taken.
+      </p>
+    );
+  }
+  return preview.margin ? <OwnMoney margin={preview.margin} /> : null;
+}
+
 function ReviewOrder({
   review,
   account,
@@ -474,7 +519,7 @@ function ReviewOrder({
           </Line>
         </dl>
         <Charges costs={preview.estimated_costs} label="Charges in total" />
-        {preview.margin ? <OwnMoney margin={preview.margin} /> : null}
+        <MoneyAtRisk preview={preview} instrumentId={request.instrument_id} />
         <SharingNotice text={preview.sharing_notice} />
         <p className="text-xs text-fg-muted">
           {hasLimit(request.type) ? "" : "The order value is the highest the risk check allows for. "}

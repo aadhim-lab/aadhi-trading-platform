@@ -3,7 +3,7 @@
 import type { Schemas } from "@aadhi/contracts";
 import type { Route } from "next";
 import Link from "next/link";
-import { budgetPartText, isBudgetCheck, reasonText, riskCheckText } from "@/lib/copy";
+import { budgetPartText, isBudgetCheck, reasonText, riskCheckHelp, riskCheckText } from "@/lib/copy";
 import { formatFact } from "@/lib/format";
 import { useRiskEvents } from "@/lib/queries";
 
@@ -64,6 +64,7 @@ export function FailedChecks({ checks }: { checks: ReadonlyArray<Partial<Schemas
               Limit {formatFact(check.limit)}, this order {formatFact(check.observed)}
             </span>
           ) : null}
+          {riskCheckHelp(check.check ?? "") ? <span className="block text-xs">{riskCheckHelp(check.check ?? "")}</span> : null}
         </li>
       ))}
     </ul>

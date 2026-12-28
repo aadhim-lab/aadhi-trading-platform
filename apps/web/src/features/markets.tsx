@@ -21,6 +21,7 @@ import { CorporateActionsCard } from "./corporate-actions";
 import { IntervalPicker } from "./interval-picker";
 import { ConditionsCard } from "./market-context";
 import { NewsCard } from "./news";
+import { OptionChainCard } from "./option-chain";
 import { WatchCard } from "./watch";
 import { useCandles, useInstrument, useInstruments, useQuotes, PRICED_VENUE, type InstrumentFilter } from "@/lib/queries";
 
@@ -282,6 +283,8 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
           <History instrumentId={instrumentId} interval={interval} symbol={data.symbol} />
         </Card>
 
+        {data.underlying_instrument_id ? null : <OptionChainCard key={data.instrument_id} instrument={data} />}
+
         <ConditionsCard instrumentId={instrumentId} interval={interval} />
 
         <WatchCard instrument={data} hasPrice={Boolean(quote?.last)} />
@@ -299,7 +302,17 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
             {data.calendar ? <Rule label="Trading hours" value={data.calendar === "24x7" ? "Always open" : data.calendar} /> : null}
             {data.isin ? <Rule label="ISIN" value={data.isin} /> : null}
             {data.expiry ? <Rule label="Expires" value={formatDateTime(data.expiry)} /> : null}
+            {data.option_type ? <Rule label="Kind" value={data.option_type === "CALL" ? "Call" : "Put"} /> : null}
+            {data.strike ? <Rule label="Strike" value={formatQuantity(data.strike)} /> : null}
           </dl>
+          {data.underlying_instrument_id ? (
+            <p className="mt-4 text-sm">
+              {data.settlement_type === "CASH" ? "At its end it is closed and paid out in cash. Nothing is delivered. " : null}
+              <Link href={`/markets/${data.underlying_instrument_id}` as Route} className="font-medium text-accent-text hover:underline">
+                See all futures and options of this market
+              </Link>
+            </p>
+          ) : null}
         </Card>
       </div>
     </>

@@ -21,7 +21,7 @@ from aadhi_sdk.safety import LIVE_TRADING_ENABLED, is_simulated
 
 __all__ = ["ORDER_MODES", "VERSION", "Rule", "has_real_prices", "matrix", "rule"]
 
-VERSION: Final = 1
+VERSION: Final = 2
 """Goes up with every change of the table."""
 
 A = models.AssetClass
@@ -30,12 +30,13 @@ P = models.PriceKind
 
 ORDER_MODES: Final = tuple(mode for mode in M if mode is not M.RESEARCH)
 
-_MODELLED: Final = frozenset({A.EQUITY, A.ETF, A.CRYPTO_SPOT})
-"""What the simulated venue and the ledger model correctly: bought and held in full."""
+_CONTRACTS: Final = frozenset({A.FUTURE, A.OPTION})
+"""Modelled for the generated index only: margin, expiry and cash settlement (ADR 0078)."""
+
+_MODELLED: Final = frozenset({A.EQUITY, A.ETF, A.CRYPTO_SPOT}) | _CONTRACTS
+"""What the simulated venue, risk and the ledger model correctly."""
 
 _NOT_MODELLED: Final = {
-    A.FUTURE: "Margin, expiry and settlement are not simulated.",
-    A.OPTION: "Margin, expiry, exercise and assignment are not simulated.",
     A.COMMODITY: "Contract terms and delivery are not simulated.",
     A.FOREX: "Swaps and rollover are not simulated.",
     A.CRYPTO_DERIVATIVE: "Funding, margin and liquidation are not simulated.",
@@ -44,7 +45,7 @@ _NOT_MODELLED: Final = {
 }
 
 _REAL_PRICES_WAIT: Final = dict.fromkeys(
-    (A.EQUITY, A.ETF),
+    (A.EQUITY, A.ETF, *sorted(_CONTRACTS)),
     "The regulator in India has warned against simulated trading at the real prices of "
     "listed companies. Closed until a lawyer has confirmed it.",
 )
@@ -107,6 +108,11 @@ def rule(
         return no("NOT_CONFIRMED", why, _BEFORE_PUBLIC, "The right to show the exchange's prices.")
     if prices is P.REAL:
         why = "Simulated orders at real prices, for our own testers only."
+    elif asset_class in _CONTRACTS:
+        why = (
+            "Simulated orders at generated prices, placed by a person. Only positions whose "
+            "largest loss is known: no short futures, and no option sold without a bought one."
+        )
     else:
         why = "Simulated orders at generated prices."
     return Rule(asset_class, mode, prices, True, None, why, (_BEFORE_PUBLIC,))

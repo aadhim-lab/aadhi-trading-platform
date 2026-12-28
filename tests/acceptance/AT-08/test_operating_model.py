@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -209,7 +209,7 @@ async def test_the_whole_catalogue_is_listed_and_nothing_is_offered_as_live(
         if row["mode"] not in simulated:
             assert not row["allowed"] and row["reason_code"] == "LIVE_TRADING_DISABLED", row
     offered = {r["asset_class"] for r in rows if r["allowed"]}
-    assert offered == {"EQUITY", "ETF", "CRYPTO_SPOT"}
+    assert offered == {"EQUITY", "ETF", "CRYPTO_SPOT", "FUTURE", "OPTION"}
     listed = await platform.call("listInstruments", who, params={"limit": "200"})
     assert {i["asset_class"] for i in listed["items"]} <= offered
 
@@ -235,15 +235,26 @@ async def test_an_order_is_answered_as_the_published_table_says(
         "REAL": models.DataSource.USER_HISTORY,
     }
     answered = {True: 0, False: 0}
+    ends = {
+        "contract_multiplier": Decimal(1), "underlying_instrument_id": w.instrument,
+        "expiry": p.market_clock() + timedelta(days=20),
+    }  # fmt: skip
+    terms: dict[str, dict[str, Any]] = {
+        "FUTURE": ends,
+        "OPTION": ends | {"option_type": models.OptionType.CALL, "strike": Decimal(100)},
+    }
     for row in rows:
+        # What an account has as a share is not a contract next: each of those has its own.
+        account = await w.another_account() if row["asset_class"] in terms else w.account
         listed[w.instrument] = usual.model_copy(
             update={
                 "asset_class": models.AssetClass(row["asset_class"]),
                 "data_source": source[row["prices"]],
+                **terms.get(row["asset_class"], {}),
             }
         )
         try:
-            order = await p.call("submitOrder", w.manager, json=await w.order())
+            order = await p.call("submitOrder", w.manager, json=await w.order(account_id=account))
         finally:
             listed[w.instrument] = usual
         where = f"{row['asset_class']} {row['prices']}"
@@ -262,4 +273,4 @@ async def test_an_order_is_answered_as_the_published_table_says(
             assert "INELIGIBLE" in order["reason_codes"], (where, order["reason_codes"])
             assert Decimal(order["filled_quantity"]) == 0, where
         answered[row["allowed"]] += 1
-    assert answered == {True: 4, False: 16}
+    assert answered == {True: 6, False: 14}
