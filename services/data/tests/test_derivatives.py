@@ -814,8 +814,10 @@ def test_the_chain_lists_every_strike_of_the_nearest_expiry_with_quotes_and_gree
 ) -> None:
     found = chain(world)
     assert found.simulated is True and found.data_source is models.DataSource.SYNTHETIC
-    assert found.expiries == sorted(found.expiries) and len(found.expiries) == MONTHS_OPEN
-    assert found.expiry == found.expiries[0] == datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
+    ends = [e.expires_at for e in found.expiries]
+    assert ends == sorted(ends) and len(ends) == MONTHS_OPEN
+    assert [e.day for e in found.expiries] == [e.date() for e in ends]
+    assert found.expiry == ends[0] == datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
     assert len(found.rows) == 2 * FAMILY.strikes_each_side + 1
     assert [r.strike for r in found.rows] == sorted(r.strike for r in found.rows)
     assert found.lot_size == FAMILY.lot_size and found.currency == "INR"
@@ -853,10 +855,10 @@ def test_a_put_deep_in_the_money_is_worth_less_than_exercising_now_would_pay(wor
     value says so with its sign, and never falls below the interest on the strike. A call
     pays its strike later too, which only helps it."""
     below = 0
-    for day in chain(world).expiries:
-        found = chain(world, day.date())
+    for end in chain(world).expiries:
+        found = chain(world, end.day)
         assert found.as_of is not None
-        t = pricing.years((day - found.as_of).total_seconds())
+        t = pricing.years((end.expires_at - found.as_of).total_seconds())
         for row in found.rows:
             assert row.call is not None and row.put is not None
             assert row.call.time_value is not None and row.put.time_value is not None
@@ -868,8 +870,8 @@ def test_a_put_deep_in_the_money_is_worth_less_than_exercising_now_would_pay(wor
 
 def test_the_chain_of_another_expiry_and_of_an_instrument_without_options(world: World) -> None:
     nearest = chain(world)
-    later = chain(world, nearest.expiries[1].date())
-    assert later.expiry == nearest.expiries[1] and later.expiries == nearest.expiries
+    later = chain(world, nearest.expiries[1].day)
+    assert later.expiry == nearest.expiries[1].expires_at and later.expiries == nearest.expiries
     assert {r.call.instrument_id for r in later.rows if r.call}.isdisjoint(
         {r.call.instrument_id for r in nearest.rows if r.call}
     )

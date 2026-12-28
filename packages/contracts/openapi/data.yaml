@@ -97,7 +97,7 @@ paths:
       x-req: [V3-02.04]
       parameters:
         - { name: instrument_id, in: path, required: true, description: The underlying., schema: { $ref: '#/components/schemas/Id' } }
-        - { name: expiry, in: query, required: false, description: "The expiry day: the UTC date of one of `expiries`.", schema: { type: string, format: date } }
+        - { name: expiry, in: query, required: false, description: "The expiry day: the `day` of one of `expiries`, which is its UTC date.", schema: { type: string, format: date } }
       responses:
         '200': { description: The option chain., content: { application/json: { schema: { $ref: '#/components/schemas/OptionChain' } } } }
   /v1/markets/connectors:
@@ -584,6 +584,12 @@ components:
         strike: { $ref: '#/components/schemas/DecimalString' }
         call: { allOf: [{ $ref: '#/components/schemas/OptionLeg' }], nullable: true }
         put: { allOf: [{ $ref: '#/components/schemas/OptionLeg' }], nullable: true }
+    OptionExpiry:
+      type: object
+      required: [day, expires_at]
+      properties:
+        day: { type: string, format: date, description: The UTC date the contracts end on. It is what the `expiry` parameter takes. }
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: The moment they end. }
     OptionChain:
       type: object
       required: [underlying_instrument_id, expiries, rows, data_source, simulated]
@@ -593,7 +599,7 @@ components:
         currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true }
         as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         expiry: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: When the contracts of this answer end. Null when the underlying has no open options. }
-        expiries: { type: array, items: { $ref: '#/components/schemas/Timestamp' }, description: 'Every expiry with open options on the underlying, nearest first.' }
+        expiries: { type: array, items: { $ref: '#/components/schemas/OptionExpiry' }, description: 'Every expiry with open options on the underlying, nearest first.' }
         lot_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Units in one lot of these contracts. }
         future_instrument_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The future of the same expiry. }
         future_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }

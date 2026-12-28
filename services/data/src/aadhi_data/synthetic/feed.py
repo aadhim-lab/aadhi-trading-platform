@@ -330,7 +330,7 @@ class SyntheticFeed:
         volatility = pricing.annual_volatility(profile.daily_volatility)
         answer: dict[str, Any] = {
             "underlying_instrument_id": underlying_id, "underlying_price": source.last,
-            "currency": under.quote_currency, "as_of": source.as_of, "expiries": expiries,
+            "currency": under.quote_currency, "as_of": source.as_of, "expiries": [{"day": e.astimezone(UTC).date(), "expires_at": e} for e in expiries],
             "interest_rate": pricing.RATE, "volatility": volatility.quantize(Decimal("0.000001")),
             "model": f"BLACK_SCHOLES_EUROPEAN@{PRICING_VERSION}", "rows": [],
             "data_source": models.DataSource.SYNTHETIC, "simulated": True,
