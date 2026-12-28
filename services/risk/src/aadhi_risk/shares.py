@@ -236,5 +236,13 @@ async def restate(conn: Connection, account_id: str, now: datetime) -> int:
             "WHERE account_id = %s AND instrument_id = %s",
             [quantity, cost, mark, now, account_id, instrument_id],
         )
+        if quantity != before:
+            # A strategy's part of the position is in the same shares as the position.
+            await conn.execute(
+                "UPDATE strategy_positions SET quantity = CASE WHEN %s = 0 THEN 0 "
+                "ELSE quantity * %s / %s END, updated_at = %s "
+                "WHERE account_id = %s AND instrument_id = %s",
+                [before, quantity, before if before != 0 else 1, now, account_id, instrument_id],
+            )
         moved += 1
     return moved
