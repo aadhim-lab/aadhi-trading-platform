@@ -186,8 +186,15 @@ class _BacktestScreenState extends State<BacktestScreen> {
             const SizedBox(height: 8),
             Text(Strings.capacityNote, style: small),
           ],
-          if ((test.outOfSample ?? inSample).unpaidPurchases case final unpaid? when unpaid > 0)
-            WarningNote(Strings.unpaidPurchases(unpaid)),
+          // Each period has its own count, and the table above shows the figures of both.
+          for (final (period, metrics) in [
+            if (test.outOfSample != null) (Strings.onUnseen, test.outOfSample!),
+            (test.outOfSample == null ? null : Strings.onTuned, inSample),
+          ])
+            if (metrics.unpaidPurchases case final unpaid? when unpaid > 0)
+              WarningNote(
+                period == null ? Strings.unpaidPurchases(unpaid) : '$period: ${Strings.unpaidPurchases(unpaid)}',
+              ),
         ],
       ),
       _trades(),
