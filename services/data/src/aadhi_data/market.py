@@ -255,10 +255,14 @@ class MarketService:
         instrument = await self._visible(principal, instrument_id)
         now = self._clock()
         if self._capabilities.serves_prices(instrument):
-            quote = (await self.get_quotes(principal, [instrument_id])).items[0]
+            under = instrument.underlying_instrument_id
+            asked = [instrument_id, under] if under is not None else [instrument_id]
+            quote, *rest = (await self.get_quotes(principal, asked)).items
         else:
-            quote = self._no_price(instrument, now)
-        return payoff(instrument, quote, now).model_copy(update=marks(instrument))
+            quote, rest = self._no_price(instrument, now), []
+        return payoff(instrument, quote, rest[0] if rest else None, now).model_copy(
+            update=marks(instrument)
+        )
 
     async def list_settlement_prices(
         self, principal: Principal, *, instrument_id: str, first: date, last: date

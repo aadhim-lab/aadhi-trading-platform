@@ -266,11 +266,14 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
                 </Stat>
                 <Stat label="Volume">{formatOptional(quote.volume)}</Stat>
               </dl>
-              <p className="mt-4 text-xs text-fg-muted">
-                {quote.bid_size || quote.ask_size
-                  ? "Size is what is on offer at the best price on each side. Prices further away are not in this feed, so none are shown."
-                  : "This feed does not say how much is on offer at these prices, so no size is shown."}
-              </p>
+              {/* With nobody bidding or asking, as after hours, there is nothing to say about sizes. */}
+              {quote.bid || quote.ask ? (
+                <p className="mt-4 text-xs text-fg-muted">
+                  {quote.bid_size || quote.ask_size
+                    ? "Size is what is on offer at the best price on each side. Prices further away are not in this feed, so none are shown."
+                    : "This feed does not say how much is on offer at these prices, so no size is shown."}
+                </p>
+              ) : null}
             </>
           )}
         </Card>

@@ -955,23 +955,27 @@ def test_no_price_of_a_contract_changes_without_a_new_pricing_version() -> None:
 # -- what one bought lot comes to at its end (V3-29.03) ----------------------------------
 
 
-def _bought(contract: models.Instrument, ask: str, now: datetime = NOW) -> models.ContractPayoff:
+def _bought(
+    contract: models.Instrument, ask: str, now: datetime = NOW, spot: str = "310.00"
+) -> models.ContractPayoff:
     quote = models.Quote(
         instrument_id=contract.instrument_id, ask=D(ask), as_of=now, received_at=now,
         currency="INR", stale=False, data_source=models.DataSource.SYNTHETIC, sequence=1,
     )  # fmt: skip
-    return payoff(contract, quote, now)
+    under = quote.model_copy(update={"ask": None, "last": D(spot)})
+    return payoff(contract, quote, under, now)
 
 
 # Worked by hand for lots of 500 units: symbol, price asked, largest loss, break-even, and
-# the result at end prices that are among the points.
+# the result at end prices that are among the points. With 36 days left and the market at 310
+# the outermost are 13% away: 40% times the root of 36.2 / 365 is 12.6%.
 HAND_WORKED = [
     ("SIMINDEX27JAN310CE", "8.05", "4025", "318.05",
-     {"248": "-4025", "310": "-4025", "318.05": "0", "341": "11475", "372": "26975"}),
+     {"269.70": "-4025", "310": "-4025", "318.05": "0", "330.15": "6050", "350.30": "16125"}),
     ("SIMINDEX27JAN310PE", "7.10", "3550", "302.90",
-     {"248": "27450", "302.90": "0", "310": "-3550", "372": "-3550"}),
+     {"269.70": "16600", "302.90": "0", "310": "-3550", "350.30": "-3550"}),
     ("SIMINDEX27JANFUT", "310", "155000", "310",
-     {"248": "-31000", "310": "0", "325.5": "7750", "372": "31000"}),
+     {"269.70": "-20150", "310": "0", "330.15": "10075", "350.30": "20150"}),
 ]  # fmt: skip
 
 
@@ -987,6 +991,9 @@ def test_a_bought_lot_comes_to_what_was_worked_out_by_hand(
     at = {p.underlying_price: p for p in found.points}
     assert list(at) == sorted(at)
     assert {p.underlying_price.as_tuple().exponent for p in found.points} == {-2}
+    assert found.underlying_price == 310 and at[D(310)].change_pct == 0
+    assert [min(at), max(at)] == [D("269.70"), D("350.30")]
+    assert (at[min(at)].change_pct, at[max(at)].change_pct) == (-13, 13)
     for end, result in results.items():
         point = at[D(end)]
         assert point.result.amount == D(result)
@@ -1046,9 +1053,30 @@ def test_the_payoff_over_http_uses_the_asking_price_and_invents_none(
 def test_without_a_current_asking_price_nothing_is_worked_out(world: World) -> None:
     contract = world.get("SIMINDEX27JAN310CE")
     quote = world.quote(contract)
-    assert quote is not None and payoff(contract, quote, NOW).points
+    under = world.quote(world.under)
+    assert quote is not None and under is not None
+    assert payoff(contract, quote, under, NOW).points
     for change in ({"ask": None}, {"stale": True}):
-        found = payoff(contract, quote.model_copy(update=change), NOW)
+        found = payoff(contract, quote.model_copy(update=change), under, NOW)
         assert found.points == [] and found.price is None and found.largest_loss is None
+    for missing in (None, *(under.model_copy(update=x) for x in ({"last": None}, {"stale": True}))):
+        assert payoff(contract, quote, missing, NOW).points == []
     delivered = contract.model_copy(update={"settlement_type": models.SettlementType.PHYSICAL})
-    assert payoff(delivered, quote, NOW).points == []
+    assert payoff(delivered, quote, under, NOW).points == []
+
+
+@pytest.mark.req("V3-29.03")
+def test_the_end_prices_fit_the_time_left(world: World) -> None:
+    """Close to its end a contract is not shown with ends the market would need months for,
+    and the strike and the break-even are in the table even when they lie outside."""
+    contract = world.get("SIMINDEX27JAN310CE")
+    assert contract.expiry is not None
+
+    def widest(days: int, spot: str = "310.00") -> Decimal:
+        assert contract.expiry is not None
+        found = _bought(contract, "2.00", contract.expiry - timedelta(days=days), spot)
+        assert {D(spot), D(310), D(312)} <= {p.underlying_price for p in found.points}
+        return max(p.change_pct for p in found.points)
+
+    assert [widest(d) for d in (90, 30, 3, 1)] == [20, 12, 4, 3]
+    assert widest(0 + 1, "250.00") == D("24.8"), "the break-even of 312"

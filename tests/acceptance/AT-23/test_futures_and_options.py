@@ -126,6 +126,7 @@ async def test_the_chain_its_greeks_and_the_payoff_agree_with_golden_values(
             ask = D((await desk.quote(contract))["ask"])
             assert D(told["price"]) == ask and D(told["units"]) == LOT and told["simulated"] is True
             assert len(told["points"]) >= 7
+            assert told["underlying_price"] == desk.chain["underlying_price"]
             for point in told["points"]:
                 result = (worth(D(point["underlying_price"])) - ask) * LOT
                 assert D(point["result"]["amount"]) == result
