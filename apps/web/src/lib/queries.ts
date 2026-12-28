@@ -415,6 +415,18 @@ export function useOptionChain(instrumentId: string, expiry: string) {
   });
 }
 
+/** What one bought lot of a future or option comes to at its end, worked out by the server. */
+export function useContractPayoff(instrumentId: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["contract-payoff", instrumentId] as const,
+    enabled,
+    refetchInterval: 10_000,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/markets/instruments/{instrument_id}/payoff", { params: { path: { instrument_id: instrumentId } }, signal })),
+  });
+}
+
 export function useCandles(instrumentId: string, interval: Schemas["CandleInterval"]) {
   const api = useApi();
   return useQuery({

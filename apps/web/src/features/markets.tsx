@@ -22,6 +22,7 @@ import { IntervalPicker } from "./interval-picker";
 import { ConditionsCard } from "./market-context";
 import { NewsCard } from "./news";
 import { OptionChainCard } from "./option-chain";
+import { PayoffCard } from "./payoff";
 import { WatchCard } from "./watch";
 import { useCandles, useInstrument, useInstruments, useQuotes, PRICED_VENUE, type InstrumentFilter } from "@/lib/queries";
 
@@ -265,6 +266,11 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
                 </Stat>
                 <Stat label="Volume">{formatOptional(quote.volume)}</Stat>
               </dl>
+              <p className="mt-4 text-xs text-fg-muted">
+                {quote.bid_size || quote.ask_size
+                  ? "Size is what is on offer at the best price on each side. Prices further away are not in this feed, so none are shown."
+                  : "This feed does not say how much is on offer at these prices, so no size is shown."}
+              </p>
             </>
           )}
         </Card>
@@ -284,6 +290,8 @@ export function InstrumentScreen({ instrumentId }: { instrumentId: string }) {
         </Card>
 
         {data.underlying_instrument_id ? null : <OptionChainCard key={data.instrument_id} instrument={data} />}
+
+        <PayoffCard instrument={data} />
 
         <ConditionsCard instrumentId={instrumentId} interval={interval} />
 

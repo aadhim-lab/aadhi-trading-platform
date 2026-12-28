@@ -22,6 +22,7 @@ from aadhi_data.derivatives import FAMILIES, MONTHS_OPEN, Listing, expiry_of
 from aadhi_data.instruments import InstrumentMaster, load_seed
 from aadhi_data.main import create_app
 from aadhi_data.market import MarketService
+from aadhi_data.payoff import payoff
 from aadhi_data.quality import QualityMonitor
 from aadhi_data.synthetic import ANCHOR, SyntheticFeed, SyntheticMarket
 from aadhi_sdk import contract_prices as pricing
@@ -949,3 +950,102 @@ def test_no_price_of_a_contract_changes_without_a_new_pricing_version() -> None:
         1,
         "0500c74aa3edb4434b188c924abf6922d426f5fd23cf1ac7bba94b3f6f4c6bcd",
     )
+
+
+# -- what one bought lot comes to at its end (V3-29.03) ----------------------------------
+
+
+def _bought(contract: models.Instrument, ask: str, now: datetime = NOW) -> models.ContractPayoff:
+    quote = models.Quote(
+        instrument_id=contract.instrument_id, ask=D(ask), as_of=now, received_at=now,
+        currency="INR", stale=False, data_source=models.DataSource.SYNTHETIC, sequence=1,
+    )  # fmt: skip
+    return payoff(contract, quote, now)
+
+
+# Worked by hand for lots of 500 units: symbol, price asked, largest loss, break-even, and
+# the result at end prices that are among the points.
+HAND_WORKED = [
+    ("SIMINDEX27JAN310CE", "8.05", "4025", "318.05",
+     {"248": "-4025", "310": "-4025", "318.05": "0", "341": "11475", "372": "26975"}),
+    ("SIMINDEX27JAN310PE", "7.10", "3550", "302.90",
+     {"248": "27450", "302.90": "0", "310": "-3550", "372": "-3550"}),
+    ("SIMINDEX27JANFUT", "310", "155000", "310",
+     {"248": "-31000", "310": "0", "325.5": "7750", "372": "31000"}),
+]  # fmt: skip
+
+
+@pytest.mark.req("V3-29.03")
+@pytest.mark.parametrize(("symbol", "ask", "loss", "even", "results"), HAND_WORKED)
+def test_a_bought_lot_comes_to_what_was_worked_out_by_hand(
+    world: World, symbol: str, ask: str, loss: str, even: str, results: dict[str, str]
+) -> None:
+    found = _bought(world.get(symbol), ask)
+    assert found.units == 500 and found.price == D(ask) and found.price_as_of == NOW
+    assert found.largest_loss is not None and found.largest_loss.amount == D(loss)
+    assert found.break_even == D(even) and found.simulated is True
+    at = {p.underlying_price: p for p in found.points}
+    assert list(at) == sorted(at)
+    assert {p.underlying_price.as_tuple().exponent for p in found.points} == {-2}
+    for end, result in results.items():
+        point = at[D(end)]
+        assert point.result.amount == D(result)
+        assert point.worth.amount == D(result) + D(loss)
+
+
+@pytest.mark.req("V3-29.03")
+@given(ask=st.integers(min_value=1, max_value=6000), pick=st.integers(min_value=0, max_value=PER_MONTH - 1))  # fmt: skip
+@settings(max_examples=150, deadline=None)
+def test_no_end_price_loses_more_than_the_largest_loss(world: World, ask: int, pick: int) -> None:
+    contract = world.contracts(active=True)[pick]
+    found = _bought(contract, str(D(ask) * contract.tick_size))
+    assert found.largest_loss is not None and found.points
+    assert all(p.result.amount >= -found.largest_loss.amount for p in found.points)
+    assert all(p.underlying_price > 0 for p in found.points)
+    even = [p for p in found.points if p.underlying_price == found.break_even]
+    assert [p.result.amount for p in even] == ([0] if (found.break_even or 0) > 0 else [])
+
+
+@pytest.mark.req("V3-29.03")
+def test_the_payoff_over_http_uses_the_asking_price_and_invents_none(
+    served: dict[str, Any], trader: dict[str, str]
+) -> None:
+    client, w = served["client"], served["world"]
+    call = w.get("SIMINDEX27JAN310CE")
+
+    def ask(instrument: models.Instrument) -> dict[str, Any]:
+        path = f"/v1/markets/instruments/{instrument.instrument_id}/payoff"
+        answer = client.get(path, headers=trader)
+        assert answer.status_code == 200, answer.text
+        return answer.json()  # type: ignore[no-any-return]
+
+    def nothing(body: dict[str, Any]) -> bool:
+        figures = ("units", "price", "price_as_of", "largest_loss", "break_even")
+        return body["points"] == [] and all(body[f] is None for f in figures)
+
+    body = ask(call)
+    quote = client.get("/v1/markets/quotes", params={"instrument_ids": call.instrument_id}, headers=trader).json()["items"][0]  # fmt: skip
+    assert (body["price"], body["price_as_of"]) == (quote["ask"], quote["as_of"])
+    assert body["simulated"] is True and body["price_source"] == quote["price_source"]
+    assert D(body["largest_loss"]["amount"]) == 500 * D(quote["ask"])
+    assert isinstance(body["points"][0]["result"]["amount"], str)
+
+    assert nothing(ask(w.under)), "a share has no end"
+    w.now = datetime(2027, 1, 28, 10, 0, tzinfo=UTC)
+    assert nothing(ask(call)), "it has ended"
+    path = f"/v1/markets/instruments/{call.instrument_id}/payoff"
+    assert client.get(path).status_code == 401
+    unknown = "/v1/markets/instruments/ins_00000000000000000000000000/payoff"
+    assert client.get(unknown, headers=trader).status_code == 404
+
+
+@pytest.mark.req("V3-29.03")
+def test_without_a_current_asking_price_nothing_is_worked_out(world: World) -> None:
+    contract = world.get("SIMINDEX27JAN310CE")
+    quote = world.quote(contract)
+    assert quote is not None and payoff(contract, quote, NOW).points
+    for change in ({"ask": None}, {"stale": True}):
+        found = payoff(contract, quote.model_copy(update=change), NOW)
+        assert found.points == [] and found.price is None and found.largest_loss is None
+    delivered = contract.model_copy(update={"settlement_type": models.SettlementType.PHYSICAL})
+    assert payoff(delivered, quote, NOW).points == []

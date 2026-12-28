@@ -20,6 +20,7 @@ from aadhi_data.clock import Clock, system_clock
 from aadhi_data.connectors import CapabilityTable
 from aadhi_data.entitlements import visible_sources
 from aadhi_data.instruments import InstrumentMaster
+from aadhi_data.payoff import payoff
 from aadhi_data.price_lag import PriceLag
 from aadhi_data.provenance import marked, marks
 from aadhi_data.quality import QualityMonitor
@@ -246,6 +247,18 @@ class MarketService:
         if expiry is not None and chain.expiry is None and chain.expiries:
             raise ApiError.validation("No options on this instrument end on that day.")
         return chain.model_copy(update=marks(instrument))
+
+    async def contract_payoff(
+        self, principal: Principal, *, instrument_id: str
+    ) -> models.ContractPayoff:
+        """What one bought lot comes to at its end, from the price asked now."""
+        instrument = await self._visible(principal, instrument_id)
+        now = self._clock()
+        if self._capabilities.serves_prices(instrument):
+            quote = (await self.get_quotes(principal, [instrument_id])).items[0]
+        else:
+            quote = self._no_price(instrument, now)
+        return payoff(instrument, quote, now).model_copy(update=marks(instrument))
 
     async def list_settlement_prices(
         self, principal: Principal, *, instrument_id: str, first: date, last: date
