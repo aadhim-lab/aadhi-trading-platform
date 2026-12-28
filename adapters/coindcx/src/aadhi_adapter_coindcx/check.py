@@ -1,6 +1,7 @@
 """One gentle check of the price feed against the live exchange.
 
     python -m aadhi_adapter_coindcx.check
+    python -m aadhi_adapter_coindcx.check --history
 
 Run it on a machine that may reach the exchange, before the feed is switched on and after
 the exchange changes its API. It makes about ten public ``GET`` requests, two seconds
@@ -9,6 +10,9 @@ apart, with no key, and prints one JSON report. It exits 0 when every check pass
 The report holds counts, ages and pass or fail, and on a failure the names of the fields
 the exchange sent. It holds no prices: the exchange's terms do not allow its market data to
 be passed on, and a report tends to be pasted into a ticket.
+
+With ``--history`` it reports instead how far back the daily candles of every seeded market
+go: the first and last day, how many days there are and how many are missing between them.
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from aadhi_sdk.ids import new_id
 
 from aadhi_adapter_coindcx.feed import VENUE, CoinDCXFeed, FeedUnavailable
 
-__all__ = ["MARKETS", "run"]
+__all__ = ["MARKETS", "history", "run"]
 
 # The markets in the data service's seed: symbol, base and quote currency.
 MARKETS = (
@@ -35,6 +39,8 @@ MARKETS = (
 )  # fmt: skip
 PAUSE_SECONDS = 2.0
 MAX_QUOTE_AGE = timedelta(minutes=10)
+HISTORY_YEARS = 10  # the longest range the data service accepts
+MAX_HISTORY_PAGES = 12
 MAX_GAP_TO_CANDLE = Decimal("0.05")  # the ticker and the newest candle are one market
 
 
@@ -158,11 +164,59 @@ async def run(
     }  # fmt: skip
 
 
-async def _main() -> int:
+async def history(
+    feed: CoinDCXFeed,
+    instruments: Sequence[models.Instrument],
+    *,
+    clock: Callable[[], datetime],
+    pause: Callable[[], Awaitable[None]],
+) -> dict[str, Any]:
+    """How far back each market's daily candles go. Days and counts only, no prices."""
+    day = timedelta(days=1)
+    now = clock()
+    markets: list[dict[str, Any]] = []
+    for instrument in instruments:
+        entry: dict[str, Any] = {"market": instrument.symbol, "passed": False}
+        days: set[datetime] = set()
+        start: datetime | None = now - timedelta(days=365 * HISTORY_YEARS)
+        try:
+            for _ in range(MAX_HISTORY_PAGES):
+                if start is None:
+                    break
+                page, start = await feed.get_candles_page(
+                    instrument.instrument_id, models.CandleInterval.field_1d, start, now, limit=1000
+                )
+                days.update(c.start for c in page)
+                await pause()
+            if start is not None:
+                entry["problem"] = "the history was not read to its end"
+            elif not days:
+                entry["problem"] = "no candles came back"
+            else:
+                first, last = min(days), max(days)
+                entry.update(
+                    passed=True, first_day=first.date().isoformat(),
+                    last_day=last.date().isoformat(), days=len(days),
+                    days_missing_between=(last - first) // day + 1 - len(days),
+                )  # fmt: skip
+        except FeedUnavailable as error:
+            entry["problem"] = f"the exchange gave no usable answer: {error}"
+        markets.append(entry)
+    return {
+        "adapter": "coindcx", "checked_at": now.isoformat(), "requests_are": "public GET, no key",
+        "interval": "1d", "passed": all(m["passed"] for m in markets), "markets": markets,
+    }  # fmt: skip
+
+
+async def _main(arguments: Sequence[str]) -> int:
+    if any(a != "--history" for a in arguments):
+        sys.stderr.write("usage: python -m aadhi_adapter_coindcx.check [--history]\n")
+        return 2
     instruments = _instruments()
     feed = CoinDCXFeed(instruments)
+    report_of = history if arguments else run
     try:
-        report = await run(
+        report = await report_of(
             feed, instruments,
             clock=lambda: datetime.now(UTC), pause=lambda: asyncio.sleep(PAUSE_SECONDS),
         )  # fmt: skip
@@ -173,4 +227,4 @@ async def _main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(_main()))
+    sys.exit(asyncio.run(_main(sys.argv[1:])))
