@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, Final
 
 from aadhi_contracts import models
@@ -14,8 +15,10 @@ from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
+from aadhi_sdk.money import Money
 
 from aadhi_replay import results
+from aadhi_replay.counterfactual import Alternative, work_out
 from aadhi_replay.engine import ReplayOutcome, replay_decision
 from aadhi_replay.ports import (
     DecisionNotFound,
@@ -42,6 +45,17 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _estimate(outcome: ReplayOutcome) -> dict[str, str] | None:
+    """What the alternative was expected to bring after costs, or None if that is not known.
+    An alternative that the rules would not have traded expects nothing: zero, not a missed
+    gain or an avoided loss."""
+    if outcome.replayed is None:
+        return None
+    if outcome.replayed_decision_code != "PROPOSED":
+        return Money(Decimal(0), str(outcome.replayed["currency"])).to_wire()
+    return outcome.replayed.get("net_edge")
+
+
 class ReplayService:
     def __init__(
         self,
@@ -65,12 +79,17 @@ class ReplayService:
     async def create(
         self, principal: Principal, body: models.ReplayRequest, idempotency_key: str
     ) -> Job:
-        if body.replay_type is not models.ReplayType.EVIDENCE:
-            raise ApiError.unsupported(
-                "Counterfactual replay is not available yet. Evidence replay is."
-            )
+        alternative = None
+        if body.replay_type is models.ReplayType.COUNTERFACTUAL:
+            alternative = Alternative.from_request(body)
+        elif body.alternative is not None:
+            raise ApiError.validation("An evidence replay takes no alternative.")
         tenant_id = principal.tenant_id
-        request_hash = sha256_hex(body.model_dump(mode="json"))
+        asked = body.model_dump(mode="json")
+        if alternative is None:
+            # An evidence replay asked for before alternatives existed keeps its key.
+            asked.pop("alternative", None)
+        request_hash = sha256_hex(asked)
         try:
             existing = await self._store.find(tenant_id, idempotency_key, request_hash)
         except IdempotencyMismatch:
@@ -109,6 +128,9 @@ class ReplayService:
                 original_decision_code=outcome.original_decision_code,
                 account_scope=account,
             )
+        counterfactual = None
+        if alternative is not None:
+            outcome, counterfactual = work_out(events, outcome, alternative, body.seed or 0)
         job: Job = {
             "replay_id": new_id("replay"),
             "decision_id": body.decision_id,
@@ -119,11 +141,12 @@ class ReplayService:
             "original_decision_code": outcome.original_decision_code,
             "replayed_decision_code": outcome.replayed_decision_code,
             "seed": body.seed or 0,
-            "outcome_kind": "VERIFICATION",
+            "outcome_kind": "VERIFICATION" if counterfactual is None else "HYPOTHETICAL",
             "differences": list(outcome.differences),
             "detail": outcome.detail,
             # An evidence replay checks a decision. It has no result of its own to show.
-            "hypothetical_outcome": None,
+            "hypothetical_outcome": None if counterfactual is None else _estimate(outcome),
+            "counterfactual": counterfactual,
             # Expected, actual and hypothetical are three separate things, each labelled.
             "results": results.build(
                 events,
@@ -132,6 +155,7 @@ class ReplayService:
                 replayed=outcome.replayed,
                 replayed_decision_code=outcome.replayed_decision_code,
                 unverifiable_reason=outcome.unverifiable_reason,
+                counterfactual=counterfactual is not None,
             ),
             # A replay of figures that are not for sharing is not for sharing either.
             "sharing_notice": sharing.record_notice(event.get("payload") for event in events),

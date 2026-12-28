@@ -84,6 +84,23 @@ def build_router(service: MarketService) -> APIRouter:
             principal, instrument_id=instrument_id, first=first, last=last
         )
 
+    @router.get(
+        "/settlement-prices/final",
+        response_model=models.FinalSettlementList,
+        operation_id="listFinalSettlements",
+    )
+    async def list_final_settlements(
+        principal: CurrentPrincipal,
+        instrument_ids: Annotated[str, Query(max_length=4000)],
+    ) -> models.FinalSettlementList:
+        try:
+            ids = _IDS.validate_python([part for part in instrument_ids.split(",") if part])
+        except ValidationError:
+            raise ApiError.validation(
+                "instrument_ids must be a comma-separated list of IDs."
+            ) from None
+        return await service.list_final_settlements(principal, ids)
+
     @router.get("/quotes", response_model=models.QuoteList, operation_id="getQuotes")
     async def get_quotes(
         principal: CurrentPrincipal,

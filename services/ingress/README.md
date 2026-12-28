@@ -1,6 +1,6 @@
 # ingress service
 
-Read-only file imports with preview, duplicate detection and mapping review. Signed signal ingress arrives in Phase 2.
+Read-only file imports with preview, duplicate detection and mapping review, and the gateway for signed signals from outside.
 
 | | |
 |---|---|
@@ -9,17 +9,17 @@ Read-only file imports with preview, duplicate detection and mapping review. Sig
 | Lane | Data |
 | Contract | [`packages/contracts/openapi/ingress.yaml`](../../packages/contracts/openapi/ingress.yaml) |
 | Database schema | `ingress` (own role `svc_ingress`; no other service reads or writes it) |
-| Tables | imports, upload_sessions, import_rows, trades, row_trades, idempotency_keys, event_sequences, outbox |
+| Tables | imports, upload_sessions, import_rows, trades, row_trades, idempotency_keys, event_sequences, outbox, signal_sources, signal_keys, signals |
 | Events it produces | import.applied/v1, import.trade/v1, signal.ingested/v1, signal.rejected/v1 |
 | Events it consumes | (none) |
 
 ## Failure behaviour
 
-Imports are untrusted input and never create orders. A failed parse changes nothing.
+Imports and signals are untrusted input and never create orders. A failed parse changes nothing. A signal that cannot be assessed stays received, and the same message sent again goes on from there.
 
 ## Status
 
-Built (WP-05): `createUploadSession`, `readImportColumns`, `createImport`, `getImport`, `confirmImport`. Signal ingress is Phase 2.
+Built (WP-05): `createUploadSession`, `readImportColumns`, `createImport`, `getImport`, `confirmImport`, and the signal gateway.
 
 - **Upload and preview** (`service.py`): parses the file, matches instruments through the
   data service, and stores a preview with counts of new, duplicate, amended, unrecognised
@@ -43,6 +43,12 @@ Built (WP-05): `createUploadSession`, `readImportColumns`, `createImport`, `getI
   decompression bombs are refused. The uploaded file itself is not kept, only its SHA-256,
   the normalised rows and their row numbers.
 
+- **Signals from outside** (`signals/`, [ADR 0067](../../docs/adr/0067-signals-from-outside-are-signed-and-only-candidates.md),
+  [guide for senders](../../docs/SIGNAL_GATEWAY.md)): a person registers a source with a public key
+  and the most it may say. A signed message is checked for who, once, when and what, then VORO
+  assesses it like the signal of a strategy here. It becomes a candidate at most. The package has
+  no client for the order manager or the risk service.
+
 Not built yet: F&O symbols, prices in a currency other than rupees, and the charges in a file.
 
 ## Configuration
@@ -50,6 +56,8 @@ Not built yet: F&O symbols, prices in a currency other than rupees, and the char
 | Variable | Meaning |
 |---|---|
 | `AADHI_DATABASE_URL` | PostgreSQL URL for role `svc_ingress`. Required in production. |
+| `AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET` | Where the service gets its own token, and the audit trail. Without them no source can be registered and no signal is taken. |
+| `AADHI_RESEARCH_URL` | Base URL of VORO. Default `http://research:8000`. |
 | `AADHI_DATA_SERVICE_URL` | Base URL of the data service. Default `http://data:8000`. |
 
 Apply migrations with `aadhi_sdk.db.migrate(url, service="ingress", directory=...)`.

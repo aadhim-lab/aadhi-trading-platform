@@ -28,6 +28,7 @@ import { formatDateTime, formatQuantity, shorten } from "@/lib/format";
 import { useCreateExport, useCreateReplay, useDecisionPassport, useDecisionTimeline, useExport, useReplay, useStrategyVersion, useVerifyExport } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 import { FailedChecks } from "./risk-checks";
+import { WhatIfCard } from "./what-if";
 
 type Event = Schemas["PassportEvent"];
 type DecisionCode = Schemas["DecisionCode"];
@@ -97,6 +98,7 @@ export function DecisionScreen({ decisionId }: { decisionId: string }) {
           </Card>
           <SignedRecordCard decisionId={decisionId} />
           {manual ? null : <ReplayCard decisionId={decisionId} />}
+          {manual ? null : <WhatIfCard decisionId={decisionId} />}
         </div>
       </div>
     </>

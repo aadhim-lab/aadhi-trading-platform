@@ -45,6 +45,7 @@ from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
 from psycopg.types.json import Jsonb
 
 from aadhi_oms import pricing
+from aadhi_oms.orders.leader import Leadership
 from aadhi_oms.orders.ports import MarketPort, PassportPort, Refused, RiskPort, Unavailable
 
 __all__ = ["FINAL", "MANUAL_STRATEGY", "Oms", "Origin", "order_model"]
@@ -131,9 +132,12 @@ class Oms:
         clock: Callable[[], datetime] | None = None,
         intent_ttl: timedelta = timedelta(seconds=60),
         market: MarketPort | None = None,
+        leader: Leadership | None = None,
     ) -> None:
         self.database, self.venue, self.risk, self.passport = database, venue, risk, passport
         self.market = market
+        self.leader = leader
+        """Which process may act. None only where one process is all there is, as in tests."""
         self.verifier = verifier
         self.clock = clock or (lambda: datetime.now(UTC))
         self.intent_ttl = intent_ttl
@@ -150,6 +154,12 @@ class Oms:
         if None in (self.database, self.venue, self.risk, self.passport):
             return False
         return await self.db.ping()
+
+    def require_lead(self) -> None:
+        """Refuse, with nothing stored, when another process looks after the orders or this
+        one is still making sure of what it took over."""
+        if self.leader is not None:
+            self.leader.require()
 
     # Access ----------------------------------------------------------------------------
 
@@ -281,6 +291,7 @@ class Oms:
         ``price_sources`` are the sources that may not be shared, when the caller already
         has them from the market data service; otherwise they are asked for here."""
         _check_terms(request)
+        self.require_lead()
         if price_sources is None:
             price_sources = await self.price_sources(tenant_id, request.instrument_id)
         terms: dict[str, Any] = request.to_wire()
@@ -439,6 +450,7 @@ class Oms:
         except Unavailable:
             return await self._end_unsent(tenant_id, order_id, "REJECTED", ["INCOMPLETE_EVIDENCE"], release=True)  # fmt: skip
 
+        epoch = self.leader.epoch if self.leader else None
         async with self.db.tenant(tenant_id) as conn:
             row = await self._row(conn, order_id, lock=True)
             assert row is not None
@@ -446,6 +458,10 @@ class Oms:
                 return row
             row = await self._move(conn, row, "SUBMITTING")
             order = await self.view(conn, row)
+        if self.leader is not None and not self.leader.may_send(epoch):
+            # Another process may act by now, and would settle this order as never sent.
+            log.warning("order %s: not sent, the lead is no longer certain", order_id)
+            return await self.mark_unknown(tenant_id, order_id)
         try:
             seen = await self.venue.submit(order)
         except Exception as exc:  # the outcome is not known; never send again
@@ -593,6 +609,8 @@ class Oms:
         """Ask for a cancel. The order is CANCELED only when the venue says so; a fill that
         got there first stands."""
         assert self.venue is not None
+        if self.leader is not None and self.leader.epoch is None:
+            self.leader.require()
         async with self.db.tenant(tenant_id) as conn:
             row = await self._row(conn, order_id, lock=True)
             if row is None:
@@ -620,6 +638,7 @@ class Oms:
         tenant_id = principal.tenant_id
         if change.quantity is None and change.limit_price is None and change.stop_price is None:
             raise ApiError.validation("A replace needs a new quantity or price.")
+        self.require_lead()
         async with self.db.tenant(tenant_id) as conn:
             old = await self._row(conn, order_id, lock=True)
             if old is None or not self.may_read(principal, old["account_id"]):

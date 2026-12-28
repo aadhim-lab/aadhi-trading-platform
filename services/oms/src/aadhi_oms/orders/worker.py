@@ -13,8 +13,8 @@ Halts do not wait for that pass, which takes as long as its slowest order: ``wat
 looks for them on its own, four times a second, so a stop reaches resting orders within a
 second (V3-17.09) even while the venue or another service is slow.
 
-Every step is safe to repeat and safe to run in more than one process: each change is made
-under the order's row lock and only from the state it expects.
+Every step is safe to repeat: each change is made under the order's row lock and only from the
+state it expects. One process at a time does this work, for all accounts (``leader.py``).
 """
 
 from __future__ import annotations
@@ -29,9 +29,12 @@ from aadhi_contracts import models
 from fastapi import FastAPI
 
 from aadhi_oms.orders.core import AT_VENUE, FINAL, Oms, Row, order_model
+from aadhi_oms.orders.leader import RENEW_SECONDS
 from aadhi_oms.orders.ports import Refused, Unavailable
 
-__all__ = ["attach_worker", "deliver", "enforce_halts", "pump", "recover", "watch_halts"]
+__all__ = [
+    "attach_worker", "deliver", "enforce_halts", "lead", "pump", "recover", "take_over", "watch_halts",
+]  # fmt: skip
 
 log = logging.getLogger("aadhi.oms.worker")
 _FINAL_SQL = "('FILLED', 'CANCELED', 'REJECTED', 'EXPIRED', 'RISK_REJECTED')"
@@ -260,19 +263,51 @@ async def watch_halts(oms: Oms) -> None:
     await asyncio.gather(*(check(t) for t in await _tenants_with_work(oms)))
 
 
+async def take_over(oms: Oms) -> None:
+    """The first thing a new leader does, before it takes any order. What this process knew is
+    dropped, because another one may have acted since. What is stored counts: submissions of
+    unknown outcome are marked, the venue gets the resting orders back, then one pass tells
+    risk, enforces the halts and asks the venue about every unknown order."""
+    if oms.venue is not None:
+        oms.venue.forget()
+    oms.reported.clear()
+    await recover(oms)
+    await pump(oms)
+
+
+async def lead(oms: Oms, led: int | None) -> int | None:
+    """One turn of the worker under the lead. ``led`` is the epoch that this process has
+    already made sure of. Returns the epoch it has made sure of now."""
+    assert oms.leader is not None
+    epoch = oms.leader.epoch
+    if epoch is None:
+        return None
+    if epoch == led:
+        await pump(oms)
+        return led
+    await take_over(oms)
+    oms.leader.open(epoch)
+    return epoch
+
+
 def attach_worker(app: FastAPI, oms: Oms, *, interval_seconds: float = 1.0) -> None:
-    """Run ``recover`` once and then ``pump``, with ``watch_halts`` beside it, for as long as
-    the app runs."""
+    """While this process leads: take over, and then ``pump`` with ``watch_halts`` beside it,
+    for as long as the app runs. While another leads, wait for its lead to end."""
+    leader = oms.leader
+    if leader is None:
+        raise ValueError("a running order manager needs to know whether it leads")
     tasks: list[asyncio.Task[None]] = []
 
+    async def keep() -> None:
+        while True:
+            await _guarded("holding the lead", leader.hold())
+            await asyncio.sleep(RENEW_SECONDS if leader.epoch is not None else interval_seconds)
+
     async def run() -> None:
-        recovered = False
+        led: int | None = None
         while True:
             try:
-                if not recovered:
-                    await recover(oms)
-                    recovered = True
-                await pump(oms)
+                led = await lead(oms, led)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -281,10 +316,13 @@ def attach_worker(app: FastAPI, oms: Oms, *, interval_seconds: float = 1.0) -> N
 
     async def watch() -> None:
         while True:
-            await _guarded("looking for halts", watch_halts(oms))
+            if leader.epoch is not None:
+                await _guarded("looking for halts", watch_halts(oms))
             await asyncio.sleep(HALT_CHECK_SECONDS)
 
     async def start() -> None:
+        await _guarded("holding the lead", leader.hold())
+        tasks.append(asyncio.create_task(keep()))
         tasks.append(asyncio.create_task(run()))
         tasks.append(asyncio.create_task(watch()))
 
@@ -292,6 +330,7 @@ def attach_worker(app: FastAPI, oms: Oms, *, interval_seconds: float = 1.0) -> N
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await _guarded("handing over the lead", leader.release())
 
     app.router.on_startup.append(start)
     app.router.on_shutdown.append(stop)

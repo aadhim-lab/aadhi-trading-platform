@@ -32,6 +32,17 @@ Replay reads only the Passport service. It has no client for orders, risk, venue
 data, and it adds no event to the decision it replays. It imports VORO's rules
 (`aadhi_research.voro`) as a library, because replaying the original rules means running them.
 
+## What if
+
+`replay_type: COUNTERFACTUAL` with an `alternative` works out what another choice would have
+decided and expected (`counterfactual.py`, record 0066). The alternative is doing nothing,
+another `quantity` or `side`, a lower `confidence`, or an `expected_move_share` between 0 and
+1. Nothing that became known later can be put in: there is no field for a price, a cost, a
+rule or a better forecast. The record is checked first, and without a match the answer is
+`UNVERIFIABLE`. `counterfactual` in the answer holds the versions used, the estimated cost,
+how much of the size shown it needed, the range of the forecast after costs and `limits`,
+the list of what the estimate leaves out. A screen shows `label` and `limits` with it.
+
 ## Expected, actual and hypothetical
 
 Every replay answer carries `results` with three separate things (Version 3.0 section 27.3):
@@ -51,7 +62,7 @@ shows a replay figure shows its `label` with it.
 ## Status
 
 Evidence replay is built and tested (`tests/acceptance/AT-20`, scenarios 01 to 06).
-Counterfactual replay is Phase 2 and is refused. It verifies VORO's own decision; a later
+Counterfactual replay is built and tested (scenario 07). Evidence replay verifies VORO's own decision; a later
 decision by risk or a person is not re-run. 
 
 Replay reads the Passport service at `AADHI_PASSPORT_URL` with its own token from the control

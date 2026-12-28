@@ -15,9 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from aadhi_control import cli as control_cli
-from aadhi_oms.orders.worker import attach_worker
 from aadhi_sdk.db import Database
-from fastapi import FastAPI
 
 from ._browser import serving_api
 
@@ -42,9 +40,7 @@ async def run(platform: Any, *options: str) -> tuple[int, dict[str, Any], str]:
             await asyncio.sleep(0.2)
 
     ticking = asyncio.create_task(clock())
-    worker = FastAPI()
-    attach_worker(worker, platform.oms)
-    async with worker.router.lifespan_context(worker), serving_api(platform) as address:
+    async with platform.oms_running(), serving_api(platform) as address:
         process = await asyncio.create_subprocess_exec(
             sys.executable, str(PROGRAM), *options,
             env={**os.environ, "AADHI_LOAD_URL": address, "AADHI_LOAD_EMAIL": email,

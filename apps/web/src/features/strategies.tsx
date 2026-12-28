@@ -100,6 +100,9 @@ export function StrategiesScreen() {
         <Link href="/strategies/opportunities" className={buttonClass("secondary")}>
           {copy.opportunities}
         </Link>
+        <Link href="/strategies/sources" className={buttonClass("secondary")}>
+          {copy.signalSources}
+        </Link>
       </PageHeader>
       <Card flush>
         {strategies.isPending ? (

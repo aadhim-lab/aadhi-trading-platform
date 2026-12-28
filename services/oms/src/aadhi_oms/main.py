@@ -19,6 +19,7 @@ from aadhi_oms.bots.ports import HttpPrices, HttpSignals, HttpStrategies
 from aadhi_oms.bots.worker import attach_scheduler
 from aadhi_oms.orders import api
 from aadhi_oms.orders.core import Oms
+from aadhi_oms.orders.leader import Leadership
 from aadhi_oms.orders.ports import HttpMarket, HttpPassport, HttpRisk, ServiceClient
 from aadhi_oms.orders.worker import attach_worker
 from aadhi_oms.rebalance import api as rebalance_api
@@ -50,8 +51,10 @@ def _from_env() -> tuple[Oms, HttpMarket | None]:
 
     risk_url, passport_url, data_url = url("AADHI_RISK_URL"), url("AADHI_PASSPORT_URL"), url("AADHI_DATA_SERVICE_URL")  # fmt: skip
     market = HttpMarket(data_url, tokens) if data_url and tokens else None
+    database = database_from_env(SERVICE)
     state = Oms(
-        database=database_from_env(SERVICE),
+        database=database,
+        leader=Leadership(database) if database else None,
         venue=PaperVenue(market.quote, calendar_of=market.calendar, terms=market.terms)
         if market
         else None,

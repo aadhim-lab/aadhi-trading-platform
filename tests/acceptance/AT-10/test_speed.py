@@ -17,9 +17,7 @@ from typing import Any
 
 import pytest
 from aadhi_contracts import models
-from aadhi_oms.orders.worker import attach_worker
 from aadhi_sdk.money import Rounding, quantize_to_step
-from fastapi import FastAPI
 
 pytestmark = pytest.mark.at("AT-10")
 
@@ -189,9 +187,7 @@ async def test_a_halt_reaches_resting_orders_within_a_second(
 
         return [t for part in await asyncio.gather(*(ten(a) for a in accounts)) for t in part]
 
-    running = FastAPI()
-    attach_worker(running, platform.oms)
-    async with running.router.lifespan_context(running):
+    async with platform.oms_running():
         await meets(1.0, 0.99, measure)
 
 

@@ -1,5 +1,5 @@
 import type { Schemas } from "@aadhi/contracts";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { DecisionScreen } from "@/features/decision";
@@ -118,13 +118,13 @@ describe("signed copy (V3-28.08)", () => {
   });
 });
 
-describe("running a decision again (V3-13.15)", () => {
-  function proposed(): FakeApi {
-    const api = refused();
-    api.state.decisions[DECISION]!.passport.strategy_version = "sv_01jg2m4t6y8a0c2e4g6j8m0p2r";
-    return api;
-  }
+function proposed(): FakeApi {
+  const api = refused();
+  api.state.decisions[DECISION]!.passport.strategy_version = "sv_01jg2m4t6y8a0c2e4g6j8m0p2r";
+  return api;
+}
 
+describe("running a decision again (V3-13.15)", () => {
   it("is not offered for an order a person placed, which has no rules to run again", async () => {
     renderScreen(<DecisionScreen decisionId={DECISION} />, refused());
     expect(await screen.findByText("A person, by hand")).toBeInTheDocument();
@@ -173,6 +173,92 @@ describe("running a decision again (V3-13.15)", () => {
     expect(await screen.findByText("Different decision")).toBeInTheDocument();
     expect(screen.getByText(/Did not match: Net edge/)).toBeInTheDocument();
     expect(screen.queryByText("Same decision again")).not.toBeInTheDocument();
+  });
+});
+
+const inr = (amount: string) => ({ amount, currency: "INR" });
+
+/** A counterfactual replay as the server sends it. */
+function whatIf(): Partial<Schemas["ScenarioJob"]> {
+  const common = { available: true, absence_reason: null, simulated: true };
+  return {
+    status: "MATCHED",
+    detail: "The record was reproduced. With the change, the same rules decide otherwise.",
+    original_decision_code: "PROPOSED",
+    replayed_decision_code: "NO_TRADE",
+    outcome_kind: "HYPOTHETICAL",
+    hypothetical_outcome: inr("0"),
+    results: {
+      expected: { ...common, kind: "EXPECTED", label: "Expected when decided: a forecast, not a result", decision_code: "PROPOSED", gross_edge: inr("3000"), net_edge: inr("2650.00"), conservative_net_edge: inr("900.00"), statement: "What the record says." },
+      actual: { ...common, kind: "ACTUAL", label: "Actual, as recorded", order_refs: [], order_state: null, fill_refs: [], reconciliation_status: null, outcome_ref: null, statement: "No order is recorded." },
+      hypothetical: { ...common, kind: "HYPOTHETICAL", label: "Hypothetical: an alternative, not a result", basis: "COUNTERFACTUAL", decision_code: "NO_TRADE", gross_edge: inr("60000"), net_edge: inr("41000.00"), conservative_net_edge: inr("-1200.00"), statement: "It did not happen and nothing was traded on it." },
+    },
+    counterfactual: {
+      alternative: { kind: "CHANGED_INPUTS", quantity: "2000" },
+      alternative_artifact_hash: "e".repeat(64),
+      changed: ["quantity"],
+      decision_changed: true,
+      reason_codes: ["RISK_LIMIT"],
+      as_of: T0,
+      policy_version: "voro-policy@1",
+      fee_schedule_version: "paper-assumed@1",
+      benchmark_ref: null,
+      estimated_cost: inr("19000.00"),
+      fill_estimate: { model: "recorded-touch@1", state: "FULL", requested_quantity: "2000", fillable_quantity: "2000", share_of_shown_size: "0.4", statement: "5000 was shown at the best price at that moment." },
+      net_edge_low: inr("-29000.00"),
+      net_edge_high: inr("81000.00"),
+      limits: ["It does not say what the market did afterwards."],
+      label: "Hypothetical: an alternative, not a result",
+      simulated: true,
+    },
+  };
+}
+
+describe("what another choice would have decided (V3-27.12)", () => {
+  it("shows the recorded and the hypothetical figures apart, with what the estimate leaves out", async () => {
+    const user = userEvent.setup();
+    const api = proposed();
+    api.state.replay = whatIf();
+    renderScreen(<DecisionScreen decisionId={DECISION} />, api);
+    await user.selectOptions(await screen.findByLabelText("Instead of what was decided"), "Another quantity");
+    await user.click(screen.getByRole("button", { name: "Work it out" }));
+    expect(await screen.findByText("Enter a quantity above zero.")).toBeInTheDocument();
+    expect(api.requests.some((item) => item.path === "/v1/replays")).toBe(false);
+
+    await user.type(screen.getByLabelText("Quantity"), "2,000");
+    await user.click(screen.getByRole("button", { name: "Work it out" }));
+    expect(await screen.findByText("The rules would have decided otherwise.")).toBeInTheDocument();
+    expect(api.requests.find((item) => item.path === "/v1/replays")!.body).toEqual({
+      decision_id: DECISION,
+      replay_type: "COUNTERFACTUAL",
+      alternative: { kind: "CHANGED_INPUTS", quantity: "2000" },
+      seed: 0,
+    });
+    const row = screen.getByRole("row", { name: /Expected after costs/ });
+    expect(within(row).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["+₹2,650.00", "+₹41,000.00"]);
+    expect(screen.getByRole("columnheader", { name: "Hypothetical" })).toBeInTheDocument();
+    expect(screen.getByText("Hypothetical: an alternative, not a result.")).toBeInTheDocument();
+    expect(screen.getByText("It does not say what the market did afterwards.")).toBeInTheDocument();
+    expect(screen.getByText(/2,000 of 2,000 could have been filled/)).toBeInTheDocument();
+    // The check of the decision itself is another card and says nothing of this.
+    expect(screen.queryByText("Same decision again")).not.toBeInTheDocument();
+  });
+
+  it("gives no figure when the record cannot be relied on", async () => {
+    const user = userEvent.setup();
+    const api = proposed();
+    const found = whatIf();
+    api.state.replay = {
+      ...found,
+      status: "UNVERIFIABLE",
+      detail: "The record lacks what the estimate needs: quote.",
+      results: { ...found.results!, hypothetical: { ...found.results!.hypothetical, available: false, absence_reason: "NOT_PROVIDED", decision_code: null, net_edge: null } },
+    };
+    renderScreen(<DecisionScreen decisionId={DECISION} />, api);
+    await user.click(await screen.findByRole("button", { name: "Work it out" }));
+    expect(await screen.findByText("This could not be worked out.")).toBeInTheDocument();
+    expect(screen.getByText("The record lacks what the estimate needs: quote.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 });
 

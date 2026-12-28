@@ -8,13 +8,13 @@ Order manager with the full order lifecycle against the paper venue, and the ser
 | Lane | Trading |
 | Contract | [`packages/contracts/openapi/oms.yaml`](../../packages/contracts/openapi/oms.yaml) |
 | Database schema | `oms` (own role `svc_oms`; no other service reads or writes it) |
-| Tables it owns | orders, fills, follow_ups, outbox, bots, bot_runs |
+| Tables it owns | orders, fills, follow_ups, outbox, bots, bot_runs, execution_leader |
 | Events it produces | order.state/v1, trade.fill/v1, bot.state/v1 |
 | Events it consumes | signal.intent/v1, risk.halt/v1, market.quote/v1 |
 
 ## Failure behaviour
 
-Every intent passes risk before the paper venue. An ambiguous submission becomes UNKNOWN and is reconciled, never resent. Bots run on the server whether or not any app is open.
+Every intent passes risk before the paper venue. An ambiguous submission becomes UNKNOWN and is reconciled, never resent. One order manager acts at a time ([ADR 0068](../../docs/adr/0068-one-order-manager-acts-at-a-time.md)): a second one refuses orders with 503 and takes over when the first stops, at once after an orderly stop and within about ten seconds after a crash. Bots run on the server whether or not any app is open.
 
 ## Status
 
@@ -26,6 +26,8 @@ whole lifecycle against the simulated venue. Bots are built (WP-15, WP-16, ADR 0
 list, get, start, pause, resume and stop, for trend, momentum, mean reversion, breakout,
 custom rules, grid, DCA and rebalancing strategy versions, all in simulation.
 
+- `orders/leader.py` holds the lead. A new table of trading state needs the `require_leader`
+  trigger of `migrations/0005`.
 - `orders/core.py` is the order logic, `orders/api.py` the endpoints, `orders/worker.py` the
   background pass (venue matching, unknown orders, halts, loss limits, follow-ups), `orders/ports.py` the
   calls to risk, the Passport and the data service.

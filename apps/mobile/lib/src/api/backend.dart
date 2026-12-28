@@ -787,6 +787,19 @@ class Backend {
     () => _replay.createReplay(key, api.ReplayRequest(decisionId: decisionId, replayType: api.ReplayType.EVIDENCE)),
   );
 
+  /// What another choice would have decided, from what was known then. It places no order.
+  Future<api.ScenarioJob> whatIf(String decisionId, api.ReplayAlternative alternative, {required String key}) =>
+      _signedIn(
+        () => _replay.createReplay(
+          key,
+          api.ReplayRequest(
+            decisionId: decisionId,
+            replayType: api.ReplayType.COUNTERFACTUAL,
+            alternative: alternative,
+          ),
+        ),
+      );
+
   Future<api.ScenarioJob> replay(String replayId) => _signedIn(() => _replay.getReplay(replayId));
 
   // The assistant: statements about records, each with its sources. It changes nothing.
