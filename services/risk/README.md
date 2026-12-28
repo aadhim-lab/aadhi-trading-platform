@@ -29,6 +29,17 @@ Built (WP-12): every contract operation. Decision record:
   A preview also says what the order ties up of the account's own money: everything held and
   ordered, divided by the leverage limit. It is this platform's rule, and it agrees with the
   leverage check; it is not a broker's margin.
+- **Budgets inside the exposure limit** (`budgets.py`, V3-11.04,
+  [ADR 0069](../../docs/adr/0069-budgets-inside-the-exposure-limit.md)): a policy may give one
+  venue, one kind of market, one currency, one strategy version, and the positions that move
+  together, a share of `max_gross_exposure` in percent. Left out, a share is 100, the gross
+  limit itself. Pending orders count, and an order that adds no exposure is never refused by a
+  budget. What risk cannot place counts against the order: a position whose venue it does not
+  know counts in every venue, and an instrument with too little history to compare counts as
+  moving with the order's instrument. Two instruments move together when the correlation of
+  their daily returns on the days both traded is 0.7 or more, on at least 15 returns. A
+  strategy's part of a position comes from the fills of its own orders (`strategy_positions`)
+  and is never taken as more than the account holds.
 - **Limits** (`limits.py`, `policies.py`): versioned per account, changed with `If-Match`
   (`"0"` for the first version), under platform ceilings.
 - **Mandates** (`mandates.py`): proposed, approved by a second person in an organisation,
@@ -61,13 +72,20 @@ Built (WP-12): every contract operation. Decision record:
 - **What it asks others** (`ports.py`): prices, daily candles and instrument terms from the data service,
   the account's equity from the ledger.
 
-**To decide before futures and options may trade** (open item of
-[ADR 0052](../../docs/adr/0052-pauses-after-losses-in-a-row-and-when-prices-jump.md), part of the
-futures and options risk work): their own trigger for a price that jumps. `movement_ratio` compares a
-contract with its own usual day, and an option moves many times more than its underlying, more so
-near expiry and far from the strike, while a new contract has too few days to be judged at all.
-Judging the underlying's movement is the likely start. Until then no such order may be approved on
-the strength of this check.
+**Futures and options** ([ADR 0071](../../docs/adr/0071-contracts-that-end-and-their-price-jumps.md)).
+A price that jumps is judged on what the contract is a contract on, never on the contract's
+own days: an option moves many times more than its underlying, and a new contract has too
+few days to be judged at all. `max_volatility_ratio` therefore reads the underlying's days
+and price, at a decision and for resting orders alike. If the contract names no underlying,
+or the underlying has too little history or no usable price, an order that adds exposure is
+refused with `STALE_DATA`; an order that reduces passes, and no resting order is cancelled
+on a guess. A contract's end is kept with its position (`expiry.py`). Once it has passed,
+each round of the monitor asks the market data service for the final settlement price
+(`listFinalSettlements`) and closes the position at it, once, with a row in
+`contract_settlements`. Without a final price, or without an answer, the position stays as
+it is. A price of zero is a real final price. No such order can be approved yet: the
+eligibility table still refuses futures and options, and margin and the options checks are
+the remaining work.
 
 Not built yet: conversion between currencies, margin and options risk (later phase), and conduct
 checks across accounts or against the wider

@@ -916,6 +916,10 @@ components:
         bid: { $ref: '#/components/schemas/DecimalString' }
         ask: { $ref: '#/components/schemas/DecimalString' }
         as_of: { $ref: '#/components/schemas/Timestamp' }
+        basis: { type: string, enum: [QUOTED, RECORDED_RATE], nullable: true, description: 'RECORDED_RATE when it is the one rate recorded for the account in the ledger, so bid and ask are the same and only the schedule''s conversion fee is charged. Left out for a price with two sides.' }
+        fx_rate_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The ledger's record of the rate. }
+        origin: { allOf: [{ $ref: '#/components/schemas/FxRateOrigin' }], nullable: true }
+        stale: { type: boolean, nullable: true, description: 'True when the ledger marks the recorded rate as old. The idea is then a no-trade.' }
     VenuePrecision:
       type: object
       description: The order sizes a venue accepts for an instrument. An order outside them is not costed as if it could be placed.
@@ -1003,7 +1007,7 @@ components:
         short_sale: { type: boolean, nullable: true, description: 'True when the sale opens a short position, so what is sold has to be borrowed. Such a candidate is costed only with `financing`.' }
         available_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'How much of the instrument the account holds free to sell. A sale that is not a short sale needs it, and is refused when it is less than the quantity.' }
         financing: { allOf: [{ $ref: '#/components/schemas/FinancingTerms' }], nullable: true, description: 'What holding the position costs: the borrow fee of a short sale or the carry of a financed position. Charged to the forecast horizon.' }
-        settlement_currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true, description: 'The currency the account settles in. When it is not `currency`, conversion there and back is costed from `fx_quote`, and without that quote there is no estimate.' }
+        settlement_currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true, description: 'The currency the account settles in. VORO replaces it, and `fx_quote`, with what the ledger holds for the account, and never uses the sender''s. When it is not `currency`, conversion there and back is costed. When it is not known, or its price is not, there is no estimate.' }
         fx_quote: { allOf: [{ $ref: '#/components/schemas/FxQuote' }], nullable: true }
         venue_precision: { allOf: [{ $ref: '#/components/schemas/VenuePrecision' }], nullable: true, description: 'The order sizes the venue accepts. VORO replaces it with what the market data service lists for the instrument.' }
         eligibility_status: { type: string, enum: [ELIGIBLE, INELIGIBLE, UNKNOWN], nullable: true, description: From the instrument and account checks. UNKNOWN when left out. }

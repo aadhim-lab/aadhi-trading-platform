@@ -9,6 +9,7 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import 'adjustments.dart';
+import 'fx_rates.dart';
 import 'journal.dart';
 
 /// What an account holds and what it has made or lost, as the ledger service reports it.
@@ -154,6 +155,7 @@ class _PortfolioSectionState extends State<PortfolioSection> {
           ],
           if (portfolio != null) ...[
             _Totals(portfolio: portfolio),
+            FxRatesCard(session: widget.session, portfolio: portfolio, onRecorded: _load),
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
               child: Text(Strings.openPositions, style: theme.textTheme.titleSmall),
@@ -285,7 +287,7 @@ class _Totals extends StatelessWidget {
             _Figure(Strings.feesRecorded, Strings.money(p.feesPaid)),
             _Figure(Strings.cash, cash),
             if (!valued) ...[const Divider(height: 24), Text(Strings.noMarketValue, style: theme.textTheme.bodyMedium)],
-            for (final absence in p.absences)
+            for (final absence in p.absences.where((a) => !FxRatesCard.explains(a)))
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(

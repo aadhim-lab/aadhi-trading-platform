@@ -24,8 +24,8 @@ from aadhi_research.voro.costs import (
     ScheduleBook,
     estimate_costs,
 )
-from aadhi_research.voro.engine import evaluate
-from aadhi_research.voro.policy import DEFAULT_POLICY, POLICY_V1
+from aadhi_research.voro.engine import candidate_hash, evaluate
+from aadhi_research.voro.policy import DEFAULT_POLICY, POLICY_V1, POLICY_V2, SCHEDULED_POLICY
 from aadhi_research.voro.service import plain_reason
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
@@ -61,7 +61,7 @@ def submission(**overrides: Any) -> models.OpportunitySubmission:
         "side": "BUY", "quantity": "100", "currency": "INR",
         "quote": {"as_of": stamp(NOW - timedelta(seconds=1)), "bid": "999.50", "ask": "1000.50", "bid_size": "5000", "ask_size": "5000"},
         "forecast_range": {"low": "995", "expected": "1030", "high": "1050", "horizon_seconds": 3600},
-        "confidence": "0.70", "eligibility_status": "ELIGIBLE",
+        "confidence": "0.70", "settlement_currency": "INR", "eligibility_status": "ELIGIBLE",
         "observation_time": stamp(NOW - timedelta(seconds=1)),
         "expiry_time": stamp(NOW + timedelta(minutes=5)), "mode": "PAPER",
     }  # fmt: skip
@@ -330,7 +330,7 @@ def test_an_order_that_fits_the_venue_is_costed_to_the_currencys_smallest_unit()
 def test_a_decision_made_with_the_first_versions_reads_exactly_as_it_did() -> None:
     first_book = ScheduleBook().pinned("PAPER", "paper-assumed@1")
     assert first_book is not None and ("PAPER", "paper-assumed@1") in SCHEDULES
-    candidate = decide(POLICY_V1, first_book)
+    candidate = decide(POLICY_V1, first_book, settlement_currency=None)
     later = {
         "short_sale", "available_quantity", "financing", "settlement_currency", "fx_quote",
         "venue_precision", "size_breaches", "cost_coverage", "opportunity_score",
@@ -341,5 +341,43 @@ def test_a_decision_made_with_the_first_versions_reads_exactly_as_it_did() -> No
     assert candidate["net_edge"]["amount"] == "2597.04" and candidate["policy_version"] == "voro-policy@1"  # fmt: skip
     assert validator.attest(candidate, POLICY_V1, NOW)["result"] == "ATTESTED"
     # And a sale under the first policy is decided as it was, with no holding asked for.
-    sale = decide(POLICY_V1, first_book, side="SELL", forecast_range={"low": "950", "expected": "970", "high": "1005", "horizon_seconds": 60})  # fmt: skip
+    sale = decide(POLICY_V1, first_book, settlement_currency=None, side="SELL", forecast_range={"low": "950", "expected": "970", "high": "1005", "horizon_seconds": 60})  # fmt: skip
     assert sale["decision_code"] == "PROPOSED" and sale["absences"] == []
+
+
+def test_a_decision_made_before_the_currency_was_asked_for_reads_exactly_as_it_did() -> None:
+    before = decide(POLICY_V2, settlement_currency=None)
+    assert before["decision_code"] == "PROPOSED" and "settlement_currency" not in before
+    assert "FX" in {entry["component"] for entry in before["cost_coverage"]}
+    assert validator.attest(before, POLICY_V2, NOW)["result"] == "ATTESTED"
+    quoted = {"bid": "0.0119", "ask": "0.0121", "as_of": stamp(NOW)}
+    priced = decide(POLICY_V2, settlement_currency="USD", fx_quote=quoted)
+    assert set(priced["fx_quote"]) == {"bid", "ask", "as_of"}, "no field a later version added"
+
+
+@pytest.mark.parametrize("policy", [DEFAULT_POLICY, SCHEDULED_POLICY])
+def test_an_unknown_settlement_currency_is_never_read_as_the_same_one(policy: Any) -> None:
+    unknown = decide(policy, settlement_currency=None)
+    assert (unknown["decision_code"], unknown["reason_codes"]) == ("NO_TRADE", ["INCOMPLETE_EVIDENCE"])  # fmt: skip
+    assert unknown.get("cost_breakdown") is None and unknown.get("opportunity_score") is None
+    assert "settlement_currency" in [a["field"] for a in unknown["absences"]]
+    # Written down as a proposal all the same, the validator refuses it.
+    good = decide(policy)
+    assert validator.attest(good, policy, NOW)["result"] == "ATTESTED"
+    for change in ({"settlement_currency": None}, {"settlement_currency": "USD"}):
+        forged = {**good, **change}
+        forged["candidate_hash"] = candidate_hash(forged)
+        assert validator.attest(forged, policy, NOW)["result"] == "REJECTED", change
+
+
+def test_a_recorded_rate_is_too_old_when_the_ledger_says_so_and_a_quote_by_its_age() -> None:
+    hours_ago = stamp(NOW - timedelta(hours=6))
+    rate = {"bid": "0.012", "ask": "0.012", "as_of": hours_ago}
+    for extra, stale in (
+        ({"basis": "RECORDED_RATE", "stale": False}, False),
+        ({"basis": "RECORDED_RATE", "stale": True}, True),
+        ({"basis": "QUOTED"}, True),
+        ({}, True),
+    ):
+        made = decide(settlement_currency="USD", fx_quote={**rate, **extra})
+        assert ("STALE_DATA" in made["reason_codes"]) is stale, extra

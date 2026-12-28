@@ -65,7 +65,8 @@ def decide(
     body: dict[str, Any] = {
         "account_id": new_id("account"), "strategy_version": VERSION, "instrument_id": INSTRUMENT,
         "venue_id": "PAPER", "asset_class": "EQUITY", "side": "BUY", "quantity": "100",
-        "currency": "INR", "observation_time": NOW - timedelta(seconds=2),
+        "currency": "INR", "settlement_currency": "INR",
+        "observation_time": NOW - timedelta(seconds=2),
         "expiry_time": NOW + timedelta(minutes=5), "mode": "PAPER", "eligibility_status": "ELIGIBLE",
         "quote": {"as_of": NOW, "bid": "999.50", "ask": "1000.50", "bid_size": "5000",
                   "ask_size": "5000", "snapshot_id": "q-1", "data_source": "SYNTHETIC"},

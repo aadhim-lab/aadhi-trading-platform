@@ -40,7 +40,7 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.service import trace_id
 from fastapi import APIRouter, FastAPI
 
-from aadhi_risk import engine, permits, reconcile
+from aadhi_risk import engine, expiry, permits, reconcile
 from aadhi_risk.context import RISK_DAY_ZONE, Risk, RiskDep, queue_event
 from aadhi_risk.engine import adds_exposure
 from aadhi_risk.limits import effective
@@ -59,6 +59,7 @@ DRAWDOWN: Final = "MAX_DRAWDOWN_PCT"
 STREAK: Final = "MAX_LOSING_STREAK"
 _ZERO = Decimal(0)
 _IN_FLIGHT = ("HELD", "WORKING")
+_CONTRACTS = frozenset(kind.value for kind in engine.CONTRACTS)
 _QUOTES_AT_ONCE: Final = 100
 """The most instruments the data service gives quotes for in one answer."""
 _ASKED_AT_ONCE: Final = 8
@@ -288,11 +289,22 @@ async def _jumping(risk: Risk, tenant: str) -> dict[str, Decimal]:
     async with risk.db.tenant(tenant) as conn:
         rows = await (
             await conn.execute(
-                "SELECT DISTINCT instrument_id FROM reservations WHERE status = ANY(%s)",
+                "SELECT DISTINCT instrument_id, asset_class, underlying_instrument_id "
+                "FROM reservations WHERE status = ANY(%s)",
                 [list(_IN_FLIGHT)],
             )
         ).fetchall()
-    return await movements(risk.market, tenant, [r["instrument_id"] for r in rows], risk.clock())
+    # A future or option is judged on what it is a contract on (ADR 0071). One whose
+    # underlying is not known cannot be judged, and is left out like anything unknown.
+    judged_on: dict[str, str] = {}
+    for row in rows:
+        if row["asset_class"] in _CONTRACTS:
+            if row["underlying_instrument_id"] is not None:
+                judged_on[row["instrument_id"]] = row["underlying_instrument_id"]
+        else:
+            judged_on[row["instrument_id"]] = row["instrument_id"]
+    moving = await movements(risk.market, tenant, sorted(set(judged_on.values())), risk.clock())
+    return {name: moving[on] for name, on in judged_on.items() if on in moving}
 
 
 async def movements(
@@ -349,9 +361,37 @@ async def _adding_in_jumps(conn: Any, account_id: str, jumping: dict[str, Decima
     return await _in_flight_adding(conn, account_id, wild) if wild else []
 
 
+async def not_in_force(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
+    """Only the orders whose connector or legal rule is no longer in force. No price and no
+    account value is asked for, so the answer is quick and does not depend on another service."""
+    now = risk.clock()
+    async with risk.db.tenant(tenant) as conn:
+        on_record = await permits.current(conn)
+        if all(p.state(now) == "IN_FORCE" for p in on_record):
+            return []
+
+        def barred(row: dict[str, Any]) -> bool:
+            return not engine.permitted(on_record, row["venue"], row["legal_subject"], now)
+
+        found = []
+        for account_id in await _accounts(conn, now):
+            named = await _in_flight_barred(conn, account_id, barred)
+            if named:
+                found.append(models.ReachedAccount(account_id=account_id, limits=[], intent_ids=named))  # fmt: skip
+    return found
+
+
 async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
     """Every account of the tenant that is at a loss limit now. Breaches are opened and
     cleared on the way. An account whose value the ledger cannot give is left as it was."""
+    # Contracts that have ended are closed first, so the limits below see what is left.
+    try:
+        await expiry.place(risk, tenant)
+        await expiry.settle(risk, tenant)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.exception("closing ended contracts failed")
     async with risk.db.tenant(tenant) as conn:
         accounts = await _accounts(conn, risk.clock())
         unreconciled = await reconcile.open_accounts(conn)
@@ -393,8 +433,11 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
 
 
 @router.post("/internal/v1/risk/limit-checks", response_model=models.LossLimitCheck)
-async def check_loss_limits(principal: OrderManager, risk: RiskDep) -> models.LossLimitCheck:
-    items = await check(risk, principal.tenant_id)
+async def check_loss_limits(
+    principal: OrderManager, risk: RiskDep, not_in_force_only: bool = False
+) -> models.LossLimitCheck:
+    look = not_in_force if not_in_force_only else check
+    items = await look(risk, principal.tenant_id)
     return models.LossLimitCheck(items=items, simulated=True)
 
 

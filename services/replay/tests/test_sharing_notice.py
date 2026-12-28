@@ -134,7 +134,7 @@ class Bench:
             "account_id": ACCOUNT, "strategy_version": "momentum@3", "instrument_id": instrument_id,
             "venue_id": "PAPER", "asset_class": "EQUITY", "side": "BUY", "quantity": "100", "currency": "INR",
             "forecast_range": {"low": "995", "expected": "1030", "high": "1050", "horizon_seconds": 3600},
-            "confidence": "0.70", "eligibility_status": "ELIGIBLE", "observation_time": stamp(self.now),
+            "confidence": "0.70", "settlement_currency": "INR", "eligibility_status": "ELIGIBLE", "observation_time": stamp(self.now),
             "expiry_time": stamp(self.now + timedelta(minutes=5)), "mode": "PAPER",
         }  # fmt: skip
         body.update(overrides)

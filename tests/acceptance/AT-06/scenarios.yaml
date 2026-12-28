@@ -99,3 +99,28 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-11.07]
+  - id: AT-06.21
+    proves: "A venue is held to its share of the account's exposure limit across instruments, pending and filled orders alike; selling is never held back, and the share is whatever the latest policy says"
+    evidence: automated
+    due: beta
+    closes: [V3-11.04]
+  - id: AT-06.22
+    proves: "A strategy is held to its own share of the exposure limit, filled and pending orders alike; another strategy and an order by hand are not held to it"
+    evidence: automated
+    due: beta
+    closes: [V3-11.04]
+  - id: AT-06.23
+    proves: "One kind of market and one currency are held to their shares of the exposure limit, and limits saved by an app that does not know budgets keep them"
+    evidence: automated
+    due: beta
+    closes: [V3-11.04]
+  - id: AT-06.24
+    proves: "Positions that move together, judged on the daily prices the market data service serves, share one part of the exposure limit; one that goes its own way does not, and one without a history counts with everything held"
+    evidence: automated
+    due: beta
+    closes: [V3-11.04]
+  - id: AT-06.25
+    proves: "Only a person who is a risk officer or administrator sets a hard limit: no service, the ones that run models and strategies included, no other role, no approved mandate and no guided plan raises one, and an order beyond it is refused"
+    evidence: automated
+    due: beta
+    closes: [V3-11.01]

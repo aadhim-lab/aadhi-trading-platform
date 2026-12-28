@@ -111,6 +111,10 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   used and marks one older than four days stale. The gain or loss from holding a balance
   in another currency while the rate moves is not in realized or unrealized P&L; it shows
   only in equity. Positions and reports stay in their own currency.
+- **Settlement currency** (V3-09.17): `GET /internal/v1/accounts/{id}/settlement-currency`
+  (`getSettlementCurrency`) gives research, and no other caller, the base currency an account
+  was announced with, the rate in force into it and whether that rate is too old
+  (`fx.STALE_AFTER`). An account that was not announced is not found, never INR by default.
 - **Events in**: `POST /internal/v1/ledger/events` (`applyLedgerEvents`), from the service
   that owns each topic.
 - **Storage** (`pg.py`, `migrations/`): PostgreSQL with forced row-level security,

@@ -97,6 +97,7 @@ async def test_what_a_decision_was_based_on_is_frozen_and_a_changed_copy_is_foun
     assert other["snapshot"]["source_snapshot_ref"] == "the strategy's own data"
     assert {a["field"] for a in other["snapshot"]["missing"]} == {
         "forecast_range", "confidence", "tested_trades",
+        "fx_quote",  # a trade in dollars for an account in rupees, with no rate recorded
     }  # fmt: skip
 
     # The signed record of each decision names its copy.

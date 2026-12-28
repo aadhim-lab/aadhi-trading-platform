@@ -221,6 +221,7 @@ def evaluate(
             financing_rate=sub.financing.rate if sub.financing else None,
             financing_interval_seconds=sub.financing.interval_seconds if sub.financing else None,
             settlement_currency=sub.settlement_currency,
+            settlement_required=policy.settlement_required,
             fx_bid=sub.fx_quote.bid if sub.fx_quote else None,
             fx_ask=sub.fx_quote.ask if sub.fx_quote else None,
         ),
@@ -265,7 +266,13 @@ def evaluate(
                 reason(R.STALE_DATA)
         if sub.fx_quote is not None and sub.settlement_currency not in (None, currency):
             fx_age = now - sub.fx_quote.as_of
-            if fx_age > timedelta(seconds=policy.max_quote_age_seconds) or fx_age < -CLOCK_SKEW:
+            # A recorded rate is not a live quote: the ledger says when it is too old.
+            too_old = (
+                bool(sub.fx_quote.stale)
+                if sub.fx_quote.basis is not None and sub.fx_quote.basis.value == "RECORDED_RATE"
+                else fx_age > timedelta(seconds=policy.max_quote_age_seconds)
+            )
+            if too_old or fx_age < -CLOCK_SKEW:
                 stale = True
                 reason(R.STALE_DATA)
         if (
@@ -461,6 +468,11 @@ def evaluate(
     costs = candidate.get("cost_breakdown")
     if costs is not None and costs.get("execution_failure") is None:
         costs.pop("execution_failure", None)  # a line only later schedules have
+    conversion = candidate.get("fx_quote")
+    if conversion is not None:
+        for name in ("basis", "fx_rate_id", "origin", "stale"):  # only a recorded rate has them
+            if conversion.get(name) is None:
+                conversion.pop(name, None)
     candidate["candidate_hash"] = candidate_hash(candidate)
     return Evaluation(candidate, cost, policy)
 

@@ -2,12 +2,20 @@
 
 One pass (``pump``) does, in order:
 
-1. lets the simulated venue match resting orders against the latest quotes and applies
-   what changed;
-2. for every tenant with open orders or undelivered follow-ups: ends orders that were never
+1. cancels the resting orders that may not fill any more: those of every active halt, and
+   those that would add exposure and whose connector or legal rule is no longer in force;
+2. lets the simulated venue match the orders that are left against the latest quotes and
+   applies what changed;
+3. for every tenant with open orders or undelivered follow-ups: cancels the orders that would
+   add exposure where a loss limit is reached or a price jumps, ends orders that were never
    sent and have expired, turns a submission that never came back into UNKNOWN, asks the
-   venue about UNKNOWN orders, repeats cancels the venue has not confirmed, cancels the
-   resting orders of every active halt, and delivers follow-ups to risk and the Passport.
+   venue about UNKNOWN orders, repeats cancels the venue has not confirmed, and delivers
+   follow-ups to risk and the Passport.
+
+A stop that a person ordered or a date set comes before the match: nothing may fill once it
+holds. A stop that a price causes comes after it. A real venue would have filled a resting
+order as the price went through it, before anybody could react, and a simulation that took
+such orders back in time would show better results than trading can give.
 
 Halts do not wait for that pass, which takes as long as its slowest order: ``watch_halts``
 looks for them on its own, four times a second, so a stop reaches resting orders within a
@@ -164,14 +172,16 @@ async def enforce_halts(oms: Oms, tenant_id: str) -> int:
     return asked
 
 
-async def enforce_loss_limits(oms: Oms, tenant_id: str) -> int:
+async def enforce_loss_limits(oms: Oms, tenant_id: str, *, not_in_force_only: bool = False) -> int:
     """Cancel the resting orders that would add exposure to an account that has reached a
-    loss limit. Risk says which: an order that only reduces a position is left alone, and
-    nothing is halted. Returns how many were asked."""
+    loss limit, or, on request, only those whose connector or legal rule is no longer in
+    force. Risk says which: an order that only reduces a position is left alone, and nothing
+    is halted. Returns how many were asked."""
     if oms.risk is None:
         return 0
     try:
-        reached = await oms.risk.loss_limits_reached(tenant_id)
+        ask = oms.risk.not_in_force if not_in_force_only else oms.risk.loss_limits_reached
+        reached = await ask(tenant_id)
     except (Unavailable, Refused):
         return 0
     adding = {intent_id for account in reached for intent_id in account.intent_ids}
@@ -233,11 +243,27 @@ async def _tenant_pass(oms: Oms, tenant_id: str) -> None:
     # What risk must know comes first: an UNKNOWN order locks its reservation before the
     # venue is asked about it, whether or not the venue or the prices can be reached.
     await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))
-    await _guarded(f"enforcing halts of {tenant_id}", enforce_halts(oms, tenant_id))
     await _guarded(f"enforcing loss limits of {tenant_id}", enforce_loss_limits(oms, tenant_id))
     for row in await _open_orders(oms, tenant_id):
         await _guarded(f"looking after order {row['order_id']}", _look_after(oms, tenant_id, row))
     await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))
+
+
+async def _stop_first(oms: Oms) -> None:
+    """Cancel what may not fill any more before the venue looks at a price: the orders under
+    an active halt, and those whose connector or legal rule is no longer in force. Several
+    tenants are asked at once, so that a slow answer holds up the match as little as possible."""
+    at_once = asyncio.Semaphore(HALT_CHECKS_AT_ONCE)
+
+    async def check(tenant_id: str) -> None:
+        async with at_once:
+            await _guarded(f"enforcing halts of {tenant_id}", enforce_halts(oms, tenant_id))
+            await _guarded(
+                f"ending what is not in force for {tenant_id}",
+                enforce_loss_limits(oms, tenant_id, not_in_force_only=True),
+            )
+
+    await asyncio.gather(*(check(t) for t in await _tenants_with_work(oms)))
 
 
 async def pump(oms: Oms) -> None:
@@ -245,6 +271,7 @@ async def pump(oms: Oms) -> None:
     Passport being out of reach stops only the step that needs it, never halts or follow-ups."""
     if oms.database is None or oms.venue is None:
         return
+    await _guarded("cancelling what may not fill any more", _stop_first(oms))
     await _guarded("matching resting orders", _match(oms))
     for tenant_id in await _tenants_with_work(oms):
         await _guarded(f"the pass for {tenant_id}", _tenant_pass(oms, tenant_id))
@@ -266,8 +293,8 @@ async def watch_halts(oms: Oms) -> None:
 async def take_over(oms: Oms) -> None:
     """The first thing a new leader does, before it takes any order. What this process knew is
     dropped, because another one may have acted since. What is stored counts: submissions of
-    unknown outcome are marked, the venue gets the resting orders back, then one pass tells
-    risk, enforces the halts and asks the venue about every unknown order."""
+    unknown outcome are marked, the venue gets the resting orders back, then one pass
+    enforces the halts, tells risk and asks the venue about every unknown order."""
     if oms.venue is not None:
         oms.venue.forget()
     oms.reported.clear()

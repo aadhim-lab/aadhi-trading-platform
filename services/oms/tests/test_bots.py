@@ -1140,6 +1140,54 @@ def test_a_version_without_a_tested_forecast_is_not_asked_about_again_for_an_hou
     assert world.bots._untested == {}  # the passed hour is forgotten, not kept for ever
 
 
+class TestedPurchases(Signals):
+    """Research as it answers today: tested trades are purchases, so a sale has no forecast."""
+
+    async def submit(self, tenant_id: str, signal: dict[str, Any], key: str) -> bool:
+        self.known = signal["side"] == "BUY"
+        return await super().submit(tenant_id, signal, key)
+
+
+@pytest.mark.req("V3-09.17", "V3-09.16")
+def test_a_sale_without_a_forecast_does_not_silence_the_purchase_that_follows(world: BotWorld) -> None:  # fmt: skip
+    world.bots.signals = world.signals = TestedPurchases()
+    world.history("100", "100", "100", "100", "100")
+    bot_id = world.started(TREND)["bot_id"]
+    world.tick(bot_id)
+    for price in ("104", "106", "107", "90"):
+        world.step(bot_id, price)
+    assert [signal["side"] for signal, _ in world.signals.told] == ["BUY", "SELL"]
+    assert world.bots._untested == {}, "a sale says nothing about the version's tests"
+    # Minutes later, well inside the hour: the next purchase is told as well.
+    for price in ("104", "112", "120"):
+        world.step(bot_id, price)
+        if len(world.signals.told) > 2:
+            break
+    orders = world.orders(bot_id)
+    assert [o["intent"]["side"] for o in orders] == ["BUY", "SELL", "BUY"]
+    assert [(s["side"], s["quantity"]) for s, _ in world.signals.told] == [
+        (o["intent"]["side"], o["intent"]["quantity"]) for o in orders
+    ]
+
+
+@pytest.mark.req("V3-09.17", "V3-09.16")
+def test_a_sale_told_first_does_not_stop_the_purchase_of_the_same_candle(world: BotWorld) -> None:
+    world.bots.signals = world.signals = TestedPurchases()
+    second = world.h.market.add("OTHER")
+    weights = spec_of("REBALANCING", {"weights": {world.instrument: "60", second: "40"}, "threshold_pct": "5"})  # fmt: skip
+    world.history("100", "100")
+    world.history("200", "200", instrument=second)
+    bot_id = world.started(weights, instrument_ids=[world.instrument, second])["bot_id"]
+    assert world.tick(bot_id) == "ORDERED"
+    before = len(world.signals.told)
+    world.bar("134")
+    world.bar("200", second, advance=False)
+    assert world.tick(bot_id) == "ORDERED"
+    assert [(s["instrument_id"], s["side"]) for s, _ in world.signals.told[before:]] == [
+        (world.instrument, "SELL"), (second, "BUY"),
+    ]  # fmt: skip
+
+
 @pytest.mark.req("V3-09.16")
 def test_shutdown_lets_a_signal_on_its_way_arrive(world: BotWorld) -> None:
     class Slow(Signals):

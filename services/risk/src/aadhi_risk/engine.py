@@ -26,6 +26,8 @@ from aadhi_sdk import canonical, eligibility
 from aadhi_sdk.money import Money, Rounding, divide
 from aadhi_sdk.safety import is_simulated
 
+from aadhi_risk import budgets
+from aadhi_risk.budgets import Exposure, worst_case
 from aadhi_risk.limits import Limits
 from aadhi_risk.triggers import NO_STREAK, Day, Streak, movement_ratio
 
@@ -77,6 +79,10 @@ class InstrumentFacts:
     asset_class: models.AssetClass
     prices: models.PriceKind
     venue: str
+    expiry: datetime | None = None
+    """When a future or option ends. None for anything else."""
+    underlying_instrument_id: str | None = None
+    """What a future or option is a contract on."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,12 +118,15 @@ class AccountFacts:
 
 
 @dataclass(frozen=True, slots=True)
-class Exposure:
-    """One instrument of the account, in the account's currency."""
+class Underlying:
+    """The instrument a future or option is a contract on: its finished days and its price
+    now. None where the data service did not say."""
 
-    position: Decimal = _ZERO  # signed: long above zero, short below
-    pending_buys: Decimal = _ZERO
-    pending_sells: Decimal = _ZERO
+    days: Sequence[Day] | None = None
+    mark: Decimal | None = None
+
+
+CONTRACTS: Final = frozenset({models.AssetClass.FUTURE, models.AssetClass.OPTION})
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +202,11 @@ class Inputs:
     instrument_answered: bool = True
     """False when the data service did not say whether the instrument exists."""
     exposures: Mapping[str, Exposure] = field(default_factory=dict)
+    groups: budgets.Facts | None = None
+    """Where the account's other instruments belong, for the budgets. None: nothing is
+    known, and everything the account has counts against each budget."""
+    underlying: Underlying | None = None
+    """For a future or option: what is known of what it is a contract on."""
     halts: Sequence[HaltFacts] = ()
     permits: Sequence[PermitFacts] = ()
     """Every connector and legal rule on record. What is not on record permits nothing."""
@@ -280,13 +294,6 @@ def drawdown_pct(account: AccountFacts) -> Decimal:
             (account.peak_equity - account.equity) * _HUNDRED, account.peak_equity, 4, Rounding.UP
         )
     return _HUNDRED
-
-
-def worst_case(exposure: Exposure) -> Decimal:
-    return max(
-        abs(exposure.position + exposure.pending_buys),
-        abs(exposure.position - exposure.pending_sells),
-    )
 
 
 def adds_exposure(side: str, quantity: Decimal, held: Decimal) -> bool:
@@ -580,7 +587,19 @@ def evaluate(inputs: Inputs) -> Verdict:
 
     if quote is not None:
         _liquidity(run, intent, quote, limits, adds_exposure)
-    if inputs.days is None:
+    if instrument.asset_class in CONTRACTS:
+        # A contract is judged on what it is a contract on, never on its own short and
+        # leveraged history (ADR 0071). If that cannot be judged, nothing is added.
+        known = inputs.underlying
+        moving = None
+        if known is not None and known.days is not None and known.mark is not None:
+            moving = movement_ratio(known.days, known.mark)
+        run.add("max_volatility_ratio",
+                not adds_exposure or (moving is not None and moving < limits.max_volatility_ratio),
+                R.RISK_LIMIT if moving is not None else R.STALE_DATA,
+                limit=limits.max_volatility_ratio,
+                observed=moving if moving is not None else "the underlying cannot be judged")  # fmt: skip
+    elif inputs.days is None:
         run.add("max_volatility_ratio", not adds_exposure, R.INCOMPLETE_EVIDENCE,
                 limit=limits.max_volatility_ratio, observed="not answered")  # fmt: skip
     else:
@@ -611,6 +630,22 @@ def evaluate(inputs: Inputs) -> Verdict:
     run.add("max_gross_exposure",
             not adds_exposure or gross_after <= limits.max_gross_exposure, R.RISK_LIMIT,
             limit=limits.max_gross_exposure, observed=gross_after)  # fmt: skip
+    budgets.check(
+        run.add,
+        budgets=limits.budgets,
+        gross_limit=limits.max_gross_exposure,
+        instrument_id=intent.instrument_id,
+        member=budgets.Member(
+            venue=instrument.venue,
+            asset_class=instrument.asset_class.value,
+            currency=instrument.quote_currency,
+        ),
+        strategy_id=intent.strategy_version_id,
+        before=inputs.exposures,
+        after=after,
+        adds_exposure=adds_exposure,
+        facts=inputs.groups,
+    )
 
     margin: Margin | None = None
     if have_account and account is not None and currency_ok:
