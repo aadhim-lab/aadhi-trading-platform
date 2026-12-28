@@ -31,7 +31,7 @@ P = models.PriceKind
 ORDER_MODES: Final = tuple(mode for mode in M if mode is not M.RESEARCH)
 
 _CONTRACTS: Final = frozenset({A.FUTURE, A.OPTION})
-"""Modelled for the generated index only: margin, expiry and cash settlement (ADR 0077)."""
+"""Modelled for the generated index only: margin, expiry and cash settlement (ADR 0078)."""
 
 _MODELLED: Final = frozenset({A.EQUITY, A.ETF, A.CRYPTO_SPOT}) | _CONTRACTS
 """What the simulated venue, risk and the ledger model correctly."""

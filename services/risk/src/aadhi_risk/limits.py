@@ -58,7 +58,7 @@ MAX_UNFILLED_ORDERS_PER_HOUR: Final = 60
 # that is tight enough and large enough for it.
 MAX_SPREAD_PCT: Final = Decimal("2")
 # An option costs little, so one step of its price is already a large part of it: 2 percent
-# would measure the step and not the market (ADR 0077).
+# would measure the step and not the market (ADR 0078).
 MAX_OPTION_SPREAD_PCT: Final = Decimal("10")
 MAX_DEPTH_PARTICIPATION_PCT: Final = Decimal("100")
 MAX_VOLUME_PARTICIPATION_PCT: Final = Decimal("10")

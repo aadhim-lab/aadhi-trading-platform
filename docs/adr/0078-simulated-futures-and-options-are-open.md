@@ -1,4 +1,4 @@
-# 0077. Simulated futures and options at generated prices are open to people
+# 0078. Simulated futures and options at generated prices are open to people
 
 Status: Accepted, 28 December 2026
 

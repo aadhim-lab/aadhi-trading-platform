@@ -589,7 +589,7 @@ def evaluate(inputs: Inputs) -> Verdict:
     if instrument.asset_class in CONTRACTS:
         terms = _contract(instrument)
         # A mandate does not see what a contract realises at its end, so its loss budget
-        # would not hold. Until it does, only a person orders contracts (ADR 0077).
+        # would not hold. Until it does, only a person orders contracts (ADR 0078).
         # The order manager states the source; a person's request has no field for it.
         run.add("contract_by_person",
                 intent.source is models.IntentSource.MANUAL and intent.bot_id is None
