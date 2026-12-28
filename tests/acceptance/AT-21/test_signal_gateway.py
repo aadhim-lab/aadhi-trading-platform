@@ -12,6 +12,7 @@ import asyncio
 import base64
 import json
 import re
+import string
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -409,3 +410,26 @@ async def test_the_program_in_the_guide_works_as_it_is_printed(sender: Sender) -
     service = REPO / "services" / "ingress" / "src" / "aadhi_ingress" / "signals" / "service.py"
     codes = set(re.findall(r'_(?:rejected|quarantined)\(\s*"([A-Z_]+)"', service.read_text()))
     assert len(codes) >= 14 and not [code for code in codes if f"`{code}`" not in guide]
+
+
+def respelled(text: str) -> str:
+    """The same bytes in base64 with another last letter, whose low bits stand for nothing."""
+    letters = string.ascii_uppercase + string.ascii_lowercase + string.digits + "+/"
+    body = text.rstrip("=")
+    return body[:-1] + letters[letters.index(body[-1]) + 1] + "=" * (len(text) - len(body))
+
+
+@pytest.mark.scenario("AT-21.05")
+async def test_a_signature_and_a_key_have_one_spelling(sender: Sender) -> None:
+    """Otherwise one message would count as two, and one key could belong to two sources."""
+    message = sender.signed()
+    other = {**message, "signature": respelled(message["signature"])}
+    assert base64.b64decode(other["signature"]) == base64.b64decode(message["signature"])
+    assert (await sender.deliver(other)).status_code == 401
+    assert kept(sender) == 0
+    assert (await sender.deliver(message)).json()["status"] == "ACCEPTED_AS_CANDIDATE"
+    body = sender.registration()
+    body["public_key"] = respelled(body["public_key"])
+    platform = sender.ws.platform
+    answer = await platform.ask("createSignalSource", sender.ws.manager, json=body)
+    assert answer.status_code == 422, answer.text

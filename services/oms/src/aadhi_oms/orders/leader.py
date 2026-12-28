@@ -35,6 +35,16 @@ RENEW_SECONDS = 2.0
 SEND_MARGIN_SECONDS = 3.0
 """An order is only sent with this much of the lead left: more than a venue call may take."""
 TRANSACTION_IDLE_SECONDS = 15
+
+
+def _own_clock() -> float:
+    """Seconds that go on while the machine is suspended, where the system has such a clock.
+    ``time.monotonic`` stands still then, and a paused machine would think its lead still holds."""
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.monotonic()
+
+
 _LOCK = 6820016  # the name of the lock in migrations/0005
 
 
@@ -44,7 +54,7 @@ class Leadership:
         database: Database,
         *,
         lead_seconds: float = LEAD_SECONDS,
-        monotonic: Callable[[], float] = time.monotonic,
+        monotonic: Callable[[], float] = _own_clock,
     ) -> None:
         self._db = database
         self._lead = lead_seconds
@@ -150,4 +160,4 @@ class Leadership:
     def may_send(self, epoch: int | None) -> bool:
         """Whether an order stored under ``epoch`` may still go to the venue."""
         time_left = self._sure_until - self._monotonic()
-        return epoch is not None and epoch == self.epoch and time_left >= SEND_MARGIN_SECONDS
+        return self.active and epoch == self.epoch and time_left >= SEND_MARGIN_SECONDS

@@ -43,6 +43,8 @@ same resting order. And a process that was only cut off or paused could wake up 
 - **A real venue needs one more thing.** The three seconds must be more than a call to it can take,
   its adapter needs a hard time limit below them, and an order it does not know must not be settled as
   never sent before that limit has passed. This is part of the review before any real-money trading.
+- The process measures its lead on a clock that goes on while the machine is suspended, so a paused
+  virtual machine does not think that its lead still holds.
 - A transaction without an epoch is let through, so that the release before this one still runs
   after going back to it. Nothing in the present release leaves it out.
 - The database is still one. Losing it is covered by backups and the restore drill (AT-10.04), and

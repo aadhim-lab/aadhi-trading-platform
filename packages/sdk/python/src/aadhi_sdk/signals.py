@@ -42,10 +42,20 @@ _SMALL_ORDER: Final = frozenset(
 by anybody, so it proves nothing."""
 
 
+def _decoded(text: str) -> bytes:
+    """The bytes of standard base64, in its one proper spelling. The last letter has bits that
+    stand for nothing; with them set, one signature or key could be written in several ways."""
+    raw = base64.b64decode(text, validate=True)
+    if base64.b64encode(raw).decode("ascii") != text:
+        raise ValueError("not the standard spelling of this base64")
+    return raw
+
+
 def is_weak(public_key: str) -> bool:
-    """Whether this cannot serve as a public key: not 32 bytes, or a point of small order."""
+    """Whether this cannot serve as a public key: not 32 bytes in standard base64, or a point
+    of small order."""
     try:
-        raw = base64.b64decode(public_key, validate=True)
+        raw = _decoded(public_key)
     except (binascii.Error, ValueError):
         return True
     return len(raw) != 32 or raw[:31] + bytes([raw[31] & 0x7F]) in _SMALL_ORDER
@@ -65,8 +75,8 @@ def sign(message: Mapping[str, Any], key: Ed25519PrivateKey) -> dict[str, Any]:
 def verify(message: Mapping[str, Any], public_key: str) -> bool:
     """Whether ``message`` was signed, exactly as it is, with the key of ``public_key``."""
     try:
-        signature = base64.b64decode(str(message.get("signature", "")), validate=True)
-        key = Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key, validate=True))
+        signature = _decoded(str(message.get("signature", "")))
+        key = Ed25519PublicKey.from_public_bytes(_decoded(public_key))
         key.verify(signature, signed_bytes(message))
     except (InvalidSignature, binascii.Error, ValueError, TypeError):
         return False

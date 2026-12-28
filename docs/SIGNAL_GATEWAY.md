@@ -82,7 +82,7 @@ Rules for the fields:
 | Field | Rule |
 |---|---|
 | `external_id` | Your own name for the signal, 1 to 128 characters without spaces. One name stands for one signal, for good. |
-| `nonce` | New random text in every message, 16 to 128 characters. |
+| `nonce` | New random text in every message, 16 to 128 characters. Use hexadecimal, as above: the firewall can take other random signs for an attack. |
 | `sent_at` | At most 5 minutes old, and at most 30 seconds ahead. Keep the clock of the machine right. |
 | `expires_at` | After `sent_at`, by at most one hour. |
 | `side` | `BUY` or `SELL`. |
@@ -97,6 +97,7 @@ trades of the strategy version that `strategy_ref` stands for.
 |---|---|---|
 | 202 | Received and kept. Read `status`. | |
 | 401 | The signature was not accepted: wrong key, a changed message, or a key that ended or was revoked. Nothing is kept. | Check the key and how the text is made. The answer does not say which it was. |
+| 403 | The firewall took the message for an attack. Nothing is kept. | Keep `nonce` hexadecimal and `external_id` to letters, digits and `-`. |
 | 422 | Not a message as described here. Nothing is kept. | Correct the program. |
 | 429 | More signals than the source may send in a minute. Nothing is kept. | Wait as long as `Retry-After` says. |
 | 503 | Received or not, but not assessed yet. | Send **the same message** again, unchanged. |
