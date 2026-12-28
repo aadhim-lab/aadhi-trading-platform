@@ -1438,7 +1438,8 @@ abstract final class Strings {
 
   /// What a failed check means for the person, where its name does not say it (ADR 0049).
   static String? riskCheckHelp(String check) => switch (check) {
-    'contract_by_person' => 'Bots cannot trade futures and options yet. A person can.',
+    'contract_by_person' =>
+      'Only an order you enter yourself is taken here. Bots and AI ideas cannot trade futures and options yet.',
     'contract_open' => 'This contract has ended, or its terms are not known.',
     'contract_positions' => 'What the account holds in contracts could not be read, so no order is taken. Try again.',
     'cover_kept' => 'This option covers one you sold. Buy back the one you sold first, or sell less.',
