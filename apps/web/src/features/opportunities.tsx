@@ -15,7 +15,7 @@ import { PageHeader } from "@/components/ui/page";
 import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { isProblem } from "@/lib/api";
-import { ABSENCE, COST_COMPONENT, DECISION, SIDE, copy, ideaField, reasonText } from "@/lib/copy";
+import { ABSENCE, COST_COMPONENT, COVERAGE_REASON, DECISION, SCENARIO, SIDE, SIZE_BREACH, SOMETIMES_COST, copy, ideaField, reasonText } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useOpportunities, useOpportunity, useOpportunitySnapshot } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
@@ -174,6 +174,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
   const { candidate, attestation, plain_reason: reason, simulated, sharing_notice: notice } = query.data;
   const reasons = (candidate.reason_codes ?? []).filter((code) => code !== "OK");
   const absences = candidate.absences ?? [];
+  const breaches = candidate.size_breaches ?? [];
   const empty = query.data.empty_fields ?? [];
   return (
     <>
@@ -194,6 +195,16 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
                   <li key={code}>{reasonText(code)}</li>
                 ))}
               </ul>
+            ) : null}
+            {breaches.length > 0 ? (
+              <div>
+                <p className="font-medium">Why an order of this size cannot be placed</p>
+                <ul className="list-disc space-y-1 pl-5">
+                  {breaches.map((breach) => (
+                    <li key={breach}>{SIZE_BREACH[breach]}</li>
+                  ))}
+                </ul>
+              </div>
             ) : null}
             {absences.length > 0 ? (
               <div className="rounded-lg bg-warning-soft px-3 py-2 text-warning">
@@ -228,8 +239,10 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
               <Estimate value={candidate.threshold} />
             </Row>
           </dl>
+          <Coverage items={candidate.cost_coverage ?? []} currency={candidate.cost_breakdown?.currency} />
           <p className="mt-3 text-xs text-fg-muted">An estimate, not a result and not a promise.</p>
         </Card>
+        {candidate.opportunity_score ? <Scenarios score={candidate.opportunity_score} /> : null}
         <Card title="What it was based on">
           <dl className="space-y-2 text-sm">
             <Row label="Side">{candidate.side ? SIDE[candidate.side] : "Not given"}</Row>
@@ -334,12 +347,64 @@ function FrozenCopy({ candidateId }: { candidateId: string }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b border-line pb-2 last:border-0">
       <dt className="text-fg-muted">{label}</dt>
       <dd className="num text-right font-medium">{children}</dd>
     </div>
+  );
+}
+
+/** For each cost that only some trades have: what it came to, or why it does not apply. */
+function Coverage({ items, currency }: { items: ReadonlyArray<Schemas["CostCoverage"]>; currency: string | undefined }) {
+  if (items.length === 0 || !currency) return null;
+  return (
+    <details className="mt-3 text-sm">
+      <summary className="cursor-pointer font-medium text-accent-text">Costs that only some trades have</summary>
+      <dl className="mt-2 space-y-2">
+        {items.map((item) => (
+          <Row
+            key={item.component}
+            label={
+              <>
+                {SOMETIMES_COST[item.component]}
+                <span className="block text-xs">{COVERAGE_REASON[item.reason]}</span>
+              </>
+            }
+          >
+            {item.applies ? <MoneyText value={{ amount: item.amount, currency }} /> : <span className="font-normal text-fg-muted">Does not apply</span>}
+          </Row>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+/** What would be left at three points of the forecast. The service's statement always stays with the figures. */
+function Scenarios({ score }: { score: Schemas["OpportunityScore"] }) {
+  return (
+    <Card title="At three prices of the forecast">
+      <p className="mb-3 text-sm">{score.statement}</p>
+      <dl className="space-y-2 text-sm">
+        {score.scenarios.map((scenario) => (
+          <Row
+            key={scenario.name}
+            label={
+              <>
+                {SCENARIO[scenario.name]}
+                <span className="num block text-xs">Price {formatQuantity(scenario.price)}</span>
+              </>
+            }
+          >
+            <MoneyText value={scenario.net_edge} />
+          </Row>
+        ))}
+        <Row label="Room in the quoted size, from 0 to 1">{formatQuantity(score.liquidity_headroom)}</Row>
+        <Row label="Score for comparing ideas">{formatQuantity(score.score)}</Row>
+      </dl>
+      <p className="mt-3 text-xs text-fg-muted">The amounts are estimates after all costs.</p>
+    </Card>
   );
 }
 
