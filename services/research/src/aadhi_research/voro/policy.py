@@ -4,11 +4,18 @@ replayed against the exact policy that made it."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from typing import Any, Final
 
-__all__ = ["DEFAULT_POLICY", "POLICIES", "SCHEDULED_POLICY", "PolicyBook", "VoroPolicy"]
+__all__ = [
+    "DEFAULT_POLICY",
+    "POLICIES",
+    "POLICY_V1",
+    "SCHEDULED_POLICY",
+    "PolicyBook",
+    "VoroPolicy",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +35,10 @@ class VoroPolicy:
     max_participation: Decimal = Decimal("0.25")
     """Largest order as a share of the size shown at the touch. Beyond it the book is too
     thin for the cost estimate to mean anything."""
+    scored: bool = False
+    """Whether a candidate that shows an edge gets an opportunity score with its scenarios."""
+    inventory_required: bool = False
+    """Whether a sale that is not a short sale has to show what the account holds to sell."""
 
     def __post_init__(self) -> None:
         if not (0 <= self.min_confidence <= 1 and 0 <= self.uncertainty_weight <= 1):
@@ -41,10 +52,14 @@ class VoroPolicy:
             raise ValueError("thresholds cannot be negative")
 
     def to_wire(self) -> dict[str, Any]:
-        return {k: str(v) if isinstance(v, Decimal) else v for k, v in asdict(self).items()}
+        wire = {k: str(v) if isinstance(v, Decimal) else v for k, v in asdict(self).items()}
+        for name in ("scored", "inventory_required"):
+            if not wire[name]:
+                del wire[name]  # a policy from before these existed reads as it always has
+        return wire
 
 
-DEFAULT_POLICY: Final = VoroPolicy(
+POLICY_V1: Final = VoroPolicy(
     version="voro-policy@1",
     edge_required=True,
     min_confidence=Decimal("0.55"),
@@ -53,6 +68,11 @@ DEFAULT_POLICY: Final = VoroPolicy(
     max_cost_rate=Decimal("0.005"),
     max_quote_age_seconds=5,
 )
+DEFAULT_POLICY: Final = replace(
+    POLICY_V1, version="voro-policy@2", scored=True, inventory_required=True
+)
+"""The thresholds of @1. What @2 adds: every candidate with an edge is scored, and a sale has
+to show the holding it sells from or say that it is a short sale."""
 SCHEDULED_POLICY: Final = VoroPolicy(
     version="voro-scheduled@1",
     edge_required=False,
@@ -64,7 +84,9 @@ SCHEDULED_POLICY: Final = VoroPolicy(
 )
 
 
-POLICIES: Final = {policy.version: policy for policy in (DEFAULT_POLICY, SCHEDULED_POLICY)}
+POLICIES: Final = {
+    policy.version: policy for policy in (POLICY_V1, DEFAULT_POLICY, SCHEDULED_POLICY)
+}
 """Every policy version that has ever decided, so an old decision can be replayed against
 the policy that made it. A version is never changed or removed; a change is a new version."""
 

@@ -105,7 +105,7 @@ def test_the_expected_cost_is_the_models_own_figure_for_one_order() -> None:
     version, explicit, slippage = learning.expected_one_way(
         PAPER_SCHEDULE, side="SELL", turnover=TURNOVER, asset_class="EQUITY", currency="INR"
     )
-    assert version == "paper-assumed@1"
+    assert version == "paper-assumed@2"
     assert explicit == expected("SELL")
     assert slippage == TURNOVER * PAPER_SCHEDULE.slippage_base_rate
 
@@ -363,7 +363,7 @@ def test_cost_analysis_delivers_and_a_calibration_is_registered(world: World) ->
     assert made["version"] == 1 and made["status"] == "PROPOSED"
     assert made["calibration_id"].startswith("cal_")
     assert (made["venue_id"], made["asset_class"], made["currency"]) == ("PAPER", "EQUITY", "INR")
-    assert made["cost_model_version"] == "paper-assumed@1"
+    assert made["cost_model_version"] == "paper-assumed@2"
     assert made["observations"] == 40 and made["turnover"] == "4000000"
     assert made["explicit_error_bps"]["mean"] == "6.0000"
     assert (
@@ -502,7 +502,7 @@ def test_an_approval_never_changes_the_rates_voro_uses(world: World) -> None:
     assert made["drift"] == "DRIFT"
     assert world.decide(made["calibration_id"], "admin").json()["status"] == "APPROVED"
     assert estimate() == before
-    assert before[0] == "paper-assumed@1" == learning.model_for("PAPER").version  # type: ignore[union-attr]
+    assert before[0] == "paper-assumed@2" == learning.model_for("PAPER").version  # type: ignore[union-attr]
 
 
 def test_no_single_trade_can_be_read_from_the_registry(world: World) -> None:

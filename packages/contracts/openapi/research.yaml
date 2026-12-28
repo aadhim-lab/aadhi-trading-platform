@@ -898,6 +898,64 @@ components:
         created_at: { $ref: '#/components/schemas/Timestamp' }
         finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
         simulated: { type: boolean }
+    FinancingTerms:
+      type: object
+      description: The price of holding a position, per interval, as a fraction of its value.
+      required: [kind, rate, interval_seconds]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [BORROW, CARRY], description: 'BORROW is the fee for what a short sale borrows. CARRY is the interest on a financed position.' }
+        rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'Per interval. Only a cost is counted: a negative rate counts as zero.' }
+        interval_seconds: { type: integer, minimum: 1 }
+    FxQuote:
+      type: object
+      description: 'The price of one unit of the candidate''s `currency` in the settlement currency.'
+      required: [bid, ask, as_of]
+      additionalProperties: false
+      properties:
+        bid: { $ref: '#/components/schemas/DecimalString' }
+        ask: { $ref: '#/components/schemas/DecimalString' }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+    VenuePrecision:
+      type: object
+      description: The order sizes a venue accepts for an instrument. An order outside them is not costed as if it could be placed.
+      additionalProperties: false
+      properties:
+        lot_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The quantity is a whole number of these. }
+        min_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        min_notional: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Least order value, in the candidate''s currency.' }
+    CostCoverage:
+      type: object
+      description: Whether a cost that arises only for some trades arose for this one. A cost that does not apply says why; it is not a silent zero.
+      required: [component, applies, reason, amount]
+      additionalProperties: false
+      properties:
+        component: { type: string, enum: [FUNDING, BORROW, CARRY, FX, EXECUTION_FAILURE] }
+        applies: { type: boolean }
+        reason: { type: string, enum: [PERPETUAL_CONTRACT, NOT_A_PERPETUAL_CONTRACT, SHORT_SALE, NOT_A_SHORT_SALE, FINANCED_POSITION, NOT_FINANCED, SETTLES_IN_ANOTHER_CURRENCY, SETTLES_IN_THE_SAME_CURRENCY, ORDER_MAY_HAVE_TO_BE_SENT_AGAIN] }
+        amount: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'In the candidate''s currency. Funding, borrow and carry are added together on the `funding` line of the breakdown.' }
+    OpportunityScenario:
+      type: object
+      description: What the trade would leave after every estimated cost if the price reached this point of the forecast. An estimate, not a promise.
+      required: [name, price, net_edge, net_edge_rate]
+      additionalProperties: false
+      properties:
+        name: { type: string, enum: [ADVERSE, EXPECTED, FAVOURABLE] }
+        price: { $ref: '#/components/schemas/DecimalString' }
+        net_edge: { $ref: '#/components/schemas/Money' }
+        net_edge_rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: Net edge as a fraction of the position's value. }
+    OpportunityScore:
+      type: object
+      description: 'How a candidate compares with others: the estimated edge after every cost, under three scenarios, with confidence and liquidity. A measure for ranking. It is not a forecast of profit and not an approval.'
+      required: [version, score, scenarios, confidence, liquidity_headroom, statement]
+      additionalProperties: false
+      properties:
+        version: { type: string }
+        score: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'The conservative net edge as a fraction of the position''s value, multiplied by confidence and by liquidity headroom. When the conservative net edge is negative it is that fraction itself, so low confidence or thin liquidity never makes a losing candidate look better.' }
+        scenarios: { type: array, items: { $ref: '#/components/schemas/OpportunityScenario' } }
+        confidence: { $ref: '#/components/schemas/DecimalString' }
+        liquidity_headroom: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'One minus the order''s share of the size quoted, over the largest share the policy allows. Zero at the limit.' }
+        statement: { type: string }
     ForecastRange:
       type: object
       required: [low, expected, high, horizon_seconds]
@@ -942,6 +1000,12 @@ components:
         calibration_ref: { type: string, nullable: true }
         funding_rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Funding rate per interval for a perpetual contract. Positive means longs pay. }
         funding_interval_seconds: { type: integer, minimum: 1, nullable: true }
+        short_sale: { type: boolean, nullable: true, description: 'True when the sale opens a short position, so what is sold has to be borrowed. Such a candidate is costed only with `financing`.' }
+        available_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'How much of the instrument the account holds free to sell. A sale that is not a short sale needs it, and is refused when it is less than the quantity.' }
+        financing: { allOf: [{ $ref: '#/components/schemas/FinancingTerms' }], nullable: true, description: 'What holding the position costs: the borrow fee of a short sale or the carry of a financed position. Charged to the forecast horizon.' }
+        settlement_currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true, description: 'The currency the account settles in. When it is not `currency`, conversion there and back is costed from `fx_quote`, and without that quote there is no estimate.' }
+        fx_quote: { allOf: [{ $ref: '#/components/schemas/FxQuote' }], nullable: true }
+        venue_precision: { allOf: [{ $ref: '#/components/schemas/VenuePrecision' }], nullable: true, description: 'The order sizes the venue accepts. VORO replaces it with what the market data service lists for the instrument.' }
         eligibility_status: { type: string, enum: [ELIGIBLE, INELIGIBLE, UNKNOWN], nullable: true, description: From the instrument and account checks. UNKNOWN when left out. }
         observation_time: { $ref: '#/components/schemas/Timestamp' }
         expiry_time: { $ref: '#/components/schemas/Timestamp' }
@@ -989,6 +1053,15 @@ components:
         currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true }
         funding_rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         funding_interval_seconds: { type: integer, nullable: true }
+        short_sale: { type: boolean, nullable: true, description: Left out unless the submission said so. }
+        available_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Left out when the submission had none. }
+        financing: { allOf: [{ $ref: '#/components/schemas/FinancingTerms' }], nullable: true, description: Left out when the submission had none. }
+        settlement_currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true, description: Left out when the submission had none. }
+        fx_quote: { allOf: [{ $ref: '#/components/schemas/FxQuote' }], nullable: true, description: Left out when the submission had none. }
+        venue_precision: { allOf: [{ $ref: '#/components/schemas/VenuePrecision' }], nullable: true, description: 'Left out when the venue''s sizes were not known.' }
+        size_breaches: { type: array, nullable: true, items: { type: string, enum: [LOT_SIZE, MIN_QUANTITY, MIN_NOTIONAL, INVENTORY] }, description: 'Why an order of this size could not be placed: not a whole number of lots, below the venue''s minimum, or more than the account holds to sell. Left out when there is no such reason. Such a candidate is rejected as INELIGIBLE.' }
+        cost_coverage: { type: array, nullable: true, items: { $ref: '#/components/schemas/CostCoverage' }, description: 'For each cost that arises only for some trades, whether it arose for this one, why, and its amount. Left out for estimates from schedules made before it existed.' }
+        opportunity_score: { allOf: [{ $ref: '#/components/schemas/OpportunityScore' }], nullable: true, description: 'Left out when an input is missing or the policy does not score.' }
         reference_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Mid price of the quote the candidate was priced against. }
         quote: { allOf: [{ $ref: '#/components/schemas/QuoteSnapshot' }], nullable: true }
         threshold: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: The least conservative net edge the policy accepts for this candidate. }
@@ -1334,6 +1407,8 @@ components:
         bar_time: { $ref: '#/components/schemas/Timestamp', description: Close of the candle the strategy decided on. }
         expiry_time: { $ref: '#/components/schemas/Timestamp' }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
+        short_sale: { type: boolean, nullable: true, description: 'True when the sale opens a short position, so what is sold has to be borrowed. Such a candidate is costed only with `financing`.' }
+        available_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'How much of the instrument the account holds free to sell. A sale that is not a short sale needs it, and is refused when it is less than the quantity.' }
         signal_id: { type: string, minLength: 1, maxLength: 200, nullable: true, description: 'Left out, it is the strategy version, instrument, venue, side and candle. A repeat of a signal is answered with the first decision.' }
     MarketContext:
       type: object

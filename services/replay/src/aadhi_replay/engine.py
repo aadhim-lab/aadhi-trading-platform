@@ -42,12 +42,14 @@ _SUBMISSION_FIELDS: Final = (
     "quote", "forecast_range", "confidence", "calibration_ref", "funding_rate",
     "funding_interval_seconds", "eligibility_status", "observation_time", "expiry_time",
     "feature_snapshot_id", "feature_pipeline_hash", "model_version", "original_model_output_ref",
-    "source_signal_id", "benchmark_ref", "mode", "price_sources",
+    "source_signal_id", "benchmark_ref", "mode", "price_sources", "short_sale",
+    "available_quantity", "financing", "settlement_currency", "fx_quote", "venue_precision",
 )  # fmt: skip
 _NEEDED: Final = ("quantity", "asset_class", "currency", "side", "policy_version")
 _COMPARED: Final = (
     "gross_edge", "cost_breakdown", "net_edge", "conservative_net_edge", "threshold",
     "reference_price", "scenario_losses", "absences", "liquidity_snapshot", "eligibility_status",
+    "size_breaches", "cost_coverage", "opportunity_score",
     "decision_code", "decision_reason", "reason_codes", "candidate_hash",
 )  # fmt: skip
 

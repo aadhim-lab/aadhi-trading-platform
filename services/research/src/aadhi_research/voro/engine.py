@@ -13,6 +13,20 @@ A candidate is proposed only if its conservative net edge reaches the threshold,
 confidence reaches the policy's minimum and the order is a small enough share of the size
 shown at the touch. Anything VORO needs and does not have (a quote, a
 size, a forecast, a confidence, a fee schedule) makes it abstain; it never fills a gap.
+
+An order the venue would not take as sized (not a whole number of lots, below its minimum)
+or a sale of more than the account holds is rejected, not costed as if it could be placed.
+
+The opportunity score (policies that score) is for comparing candidates, never for
+approving one. It sets out the net edge after every cost under three scenarios of the
+forecast, and one figure:
+
+    score = conservative net edge / notional x confidence x liquidity headroom
+
+where the headroom is the share of the policy's liquidity limit the order leaves unused. A
+negative conservative edge is not scaled, so nothing makes a losing candidate look better.
+No score is ever a reason to trade: a candidate still has to pass every check above, the
+validator and then the risk service.
 """
 
 from __future__ import annotations
@@ -32,7 +46,17 @@ from aadhi_sdk.money import Money, Rounding, divide
 from aadhi_research.voro.costs import CostEstimate, CostInput, ScheduleBook, estimate_costs
 from aadhi_research.voro.policy import VoroPolicy
 
-__all__ = ["HASH_EXCLUDED", "Evaluation", "candidate_hash", "evaluate", "rank", "wire_time"]
+__all__ = [
+    "HASH_EXCLUDED",
+    "SCORE_STATEMENT",
+    "SCORE_VERSION",
+    "Evaluation",
+    "candidate_hash",
+    "evaluate",
+    "rank",
+    "score_of",
+    "wire_time",
+]
 
 R = models.ReasonCode
 D = models.DecisionCode
@@ -42,6 +66,18 @@ HASH_EXCLUDED: Final = (
 )  # fmt: skip
 """The hash covers the inputs and every number worked out from them. The verdict is left
 out: the validator can overturn it, and the final decision is its own signed Passport event."""
+SCORE_VERSION: Final = "voro-score@1"
+SCORE_STATEMENT: Final = (
+    "A measure for comparing candidates, from estimates under three scenarios of the "
+    "forecast. It is not a forecast of profit, not a guarantee and not an approval."
+)
+_LATER_FIELDS: Final = (
+    "price_sources", "sharing_notice", "short_sale", "available_quantity", "financing",
+    "settlement_currency", "fx_quote", "venue_precision", "size_breaches", "cost_coverage",
+    "opportunity_score",
+)  # fmt: skip
+"""Fields added after the first records were signed. A candidate without one of them does
+not carry the key at all, so an old record replays to the hash it was signed with."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +121,57 @@ def _check_shape(sub: models.OpportunitySubmission, now: datetime) -> None:
             raise ApiError.validation("forecast_range needs 0 < low <= expected <= high.")
         if forecast.horizon_seconds <= 0:
             raise ApiError.validation("forecast_range.horizon_seconds must be more than zero.")
+    if sub.short_sale and sub.side is not models.Side.SELL:
+        raise ApiError.validation("short_sale is for a SELL.")
+    if sub.available_quantity is not None and sub.available_quantity < 0:
+        raise ApiError.validation("available_quantity cannot be negative.")
+    sizes = sub.venue_precision
+    if sizes is not None and any(
+        value is not None and value <= 0
+        for value in (sizes.lot_size, sizes.min_quantity, sizes.min_notional)
+    ):
+        raise ApiError.validation("venue_precision values must be more than zero.")
+
+
+def _size_breaches(sub: models.OpportunitySubmission, mid: Decimal | None) -> list[str]:
+    """Why an order of this size could not be placed at all."""
+    found: list[str] = []
+    sizes = sub.venue_precision
+    if sizes is not None:
+        if sizes.lot_size is not None and sub.quantity % sizes.lot_size != 0:
+            found.append("LOT_SIZE")
+        if sizes.min_quantity is not None and sub.quantity < sizes.min_quantity:
+            found.append("MIN_QUANTITY")
+        if sizes.min_notional is not None and mid is not None:
+            multiplier = sub.contract_multiplier if sub.contract_multiplier is not None else 1
+            if sub.quantity * multiplier * mid < sizes.min_notional:
+                found.append("MIN_NOTIONAL")
+    if (
+        sub.side is models.Side.SELL
+        and not sub.short_sale
+        and sub.available_quantity is not None
+        and sub.quantity > sub.available_quantity
+    ):
+        found.append("INVENTORY")
+    return found
+
+
+def score_of(
+    *,
+    conservative: Decimal,
+    notional: Decimal,
+    confidence: Decimal,
+    participation: Decimal,
+    max_participation: Decimal,
+) -> tuple[Decimal, Decimal]:
+    """The score and the liquidity headroom it used. Rounded down, never up."""
+    headroom = max(Decimal(0), 1 - divide(participation, max_participation, 6, Rounding.CEILING))
+    rate = divide(conservative, notional, 10, Rounding.FLOOR)
+    if rate <= 0:
+        return rate, headroom
+    return (rate * confidence * headroom).quantize(
+        Decimal("1e-10"), rounding="ROUND_FLOOR"
+    ), headroom
 
 
 def evaluate(
@@ -130,6 +217,12 @@ def evaluate(
             horizon_seconds=forecast.horizon_seconds if forecast else None,
             funding_rate=sub.funding_rate,
             funding_interval_seconds=sub.funding_interval_seconds,
+            short_sale=bool(sub.short_sale),
+            financing_rate=sub.financing.rate if sub.financing else None,
+            financing_interval_seconds=sub.financing.interval_seconds if sub.financing else None,
+            settlement_currency=sub.settlement_currency,
+            fx_bid=sub.fx_quote.bid if sub.fx_quote else None,
+            fx_ask=sub.fx_quote.ask if sub.fx_quote else None,
         ),
         schedules.for_venue(sub.venue_id),
     )
@@ -142,10 +235,16 @@ def evaluate(
 
     code = D.PROPOSED
     stale = False
+    mid = (
+        (quote.bid + quote.ask) / 2
+        if quote is not None and quote.bid is not None and quote.ask is not None
+        else None
+    )
+    breaches = _size_breaches(sub, mid)
     if sub.expiry_time <= now:
         code = D.EXPIRED
         reason(R.EXPIRED)
-    elif eligibility == "INELIGIBLE":
+    elif eligibility == "INELIGIBLE" or breaches:
         code = D.REJECTED
         reason(R.INELIGIBLE)
     else:
@@ -164,6 +263,20 @@ def evaluate(
             )
             if stale:
                 reason(R.STALE_DATA)
+        if sub.fx_quote is not None and sub.settlement_currency not in (None, currency):
+            fx_age = now - sub.fx_quote.as_of
+            if fx_age > timedelta(seconds=policy.max_quote_age_seconds) or fx_age < -CLOCK_SKEW:
+                stale = True
+                reason(R.STALE_DATA)
+        if (
+            policy.inventory_required
+            and sub.side is models.Side.SELL
+            and not sub.short_sale
+            and sub.available_quantity is None
+        ):
+            # A sale has to show the holding it sells from, or say that it is a short sale.
+            absent("available_quantity")
+            reason(R.INCOMPLETE_EVIDENCE)
         for name in cost.missing:
             if not (name.startswith("quote") and quote is None):
                 absent(name, "NOT_APPLICABLE" if name == "quote" else "NOT_PROVIDED")
@@ -184,6 +297,7 @@ def evaluate(
             reason(R.RISK_LIMIT)
 
     gross = net = conservative = threshold = None
+    score: dict[str, Any] | None = None
     scenario_losses: list[dict[str, str]] = []
     if cost.available:
         assert cost.reference_price is not None and cost.notional is not None
@@ -208,6 +322,45 @@ def evaluate(
             )
             if adverse_result.is_negative:
                 scenario_losses.append(abs(adverse_result).to_wire())
+            if (
+                policy.scored
+                and sub.confidence is not None
+                and participation is not None
+                and cost.notional.amount > 0
+            ):
+                favourable = forecast.high if direction > 0 else forecast.low
+                points = (("ADVERSE", adverse), ("EXPECTED", forecast.expected), ("FAVOURABLE", favourable))  # fmt: skip
+                scenarios = []
+                for name, price in points:
+                    left = (
+                        _money((price - reference) * direction * units, currency, Rounding.FLOOR)
+                        - cost.total
+                    )
+                    scenarios.append(
+                        {
+                            "name": name,
+                            "price": format_decimal(price),
+                            "net_edge": left.to_wire(),
+                            "net_edge_rate": format_decimal(
+                                divide(left.amount, cost.notional.amount, 10, Rounding.FLOOR)
+                            ),
+                        }
+                    )
+                figure, headroom = score_of(
+                    conservative=conservative.amount,
+                    notional=cost.notional.amount,
+                    confidence=sub.confidence,
+                    participation=participation,
+                    max_participation=policy.max_participation,
+                )
+                score = {
+                    "version": SCORE_VERSION,
+                    "score": format_decimal(figure),
+                    "scenarios": scenarios,
+                    "confidence": format_decimal(sub.confidence),
+                    "liquidity_headroom": format(headroom.normalize(), "f"),
+                    "statement": SCORE_STATEMENT,
+                }
         if code is D.PROPOSED and not reasons:
             if policy.edge_required:
                 assert net is not None and conservative is not None and sub.confidence is not None
@@ -261,6 +414,15 @@ def evaluate(
         "currency": currency,
         "funding_rate": _decimal_text(sub.funding_rate),
         "funding_interval_seconds": sub.funding_interval_seconds,
+        "short_sale": sub.short_sale,
+        "available_quantity": _decimal_text(sub.available_quantity),
+        "financing": sub.financing.to_wire() if sub.financing else None,
+        "settlement_currency": sub.settlement_currency,
+        "fx_quote": sub.fx_quote.to_wire() if sub.fx_quote else None,
+        "venue_precision": sub.venue_precision.to_wire() if sub.venue_precision else None,
+        "size_breaches": breaches or None,
+        "cost_coverage": list(cost.coverage) if cost.available and cost.coverage else None,
+        "opportunity_score": score,
         "reference_price": _decimal_text(cost.reference_price),
         "quote": quote.to_wire() if quote else None,
         "threshold": threshold.to_wire() if threshold else None,
@@ -291,11 +453,14 @@ def evaluate(
     # Through the contract model once, so the stored record is exactly its wire form.
     candidate["candidate_hash"] = "0" * 64
     candidate = models.OpportunityCandidate.model_validate(candidate).to_wire()
-    if not restricted:
-        # A candidate on prices that are open to share reads exactly as it always has, so
-        # records made before these fields existed still replay to the same hash.
-        for name in ("price_sources", "sharing_notice"):
+    # A field added later is not carried when it has nothing to say, so a candidate without
+    # it reads exactly as it always has and an old record replays to the same hash.
+    for name in _LATER_FIELDS:
+        if candidate.get(name) is None:
             candidate.pop(name, None)
+    costs = candidate.get("cost_breakdown")
+    if costs is not None and costs.get("execution_failure") is None:
+        costs.pop("execution_failure", None)  # a line only later schedules have
     candidate["candidate_hash"] = candidate_hash(candidate)
     return Evaluation(candidate, cost, policy)
 
@@ -308,6 +473,9 @@ def rank(candidates: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """
 
     def score(candidate: Mapping[str, Any]) -> Decimal:
+        scored = candidate.get("opportunity_score")
+        if scored:
+            return Decimal(scored["score"])
         edge = Decimal(candidate["conservative_net_edge"]["amount"])
         return edge / Decimal(candidate["liquidity_snapshot"]["notional"])
 

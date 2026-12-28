@@ -27,7 +27,8 @@ pytestmark = [pytest.mark.req("V3-09.14", "V3-12.01", "V3-09.23"), pytest.mark.a
 
 D = Decimal
 NSE = ScheduleBook().for_venue("NSE")
-VERSION = "zerodha-equity@2026-12-23+slippage-assumed@1"
+VERSION = "zerodha-equity@2026-12-23+execution-assumed@2"
+FIRST_VERSION = "zerodha-equity@2026-12-23+slippage-assumed@1"
 
 
 def order(**overrides: object) -> CostInput:
@@ -69,7 +70,13 @@ def test_a_delivery_round_trip_matches_an_independent_calculation() -> None:
     # Slippage, assumed: (0.02 % + 0.1 % x 100/5000) x 100000, both ways.
     assert wire["slippage"] == "44.00"
     assert (wire["funding"], wire["fx"]) == ("0.00", "0.00")
-    assert wire["total"] == "381.82"
+    # Sending the purchase again, assumed at 5%: 50.00 spread + 22.00 slippage + the buy's
+    # own charges (3.07 + 0.10 + 15.00 + 100.00 + 0.57) = 190.74.
+    assert wire["execution_failure"] == "9.54"
+    assert wire["total"] == "391.36"
+    # The version the first records were priced with has no such line and its old total.
+    first = estimate_costs(order(), SCHEDULES[("NSE", FIRST_VERSION)]).to_wire()
+    assert "execution_failure" not in first and first["total"] == "381.82"
     assert D(wire["total"]) == sum(
         D(v) for k, v in wire.items() if k not in ("currency", "total", "fee_schedule_version")
     )
@@ -87,7 +94,7 @@ def test_cost_analysis_and_voro_charge_the_same_for_the_same_trade() -> None:
 
 def test_the_paper_venue_keeps_its_own_assumed_schedule_and_shape() -> None:
     wire = estimate_costs(order(), PAPER_SCHEDULE).to_wire()
-    assert wire["fee_schedule_version"] == "paper-assumed@1"
+    assert wire["fee_schedule_version"] == "paper-assumed@2"
     assert "depository" not in wire, "recorded paper estimates keep the form they had"
 
 
@@ -123,6 +130,8 @@ def test_the_basis_says_the_rates_are_published_unconfirmed_and_an_estimate() ->
 def test_a_recorded_version_is_pinned_to_its_venue_for_replay() -> None:
     pinned = ScheduleBook().pinned("NSE", VERSION)
     assert pinned is not None and pinned.for_venue("NSE") is NSE
+    first = ScheduleBook().pinned("NSE", FIRST_VERSION)
+    assert first is not None and first.for_venue("NSE").version == FIRST_VERSION  # type: ignore[union-attr]
     assert pinned.for_venue("BSE") is None and pinned.for_venue("PAPER") is None
     assert ScheduleBook().pinned("PAPER", VERSION) is None
     assert ScheduleBook().pinned("NSE", "zerodha-equity@2026-12-23") is None

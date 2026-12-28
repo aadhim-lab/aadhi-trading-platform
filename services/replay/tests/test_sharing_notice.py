@@ -287,7 +287,7 @@ async def test_a_record_on_generated_prices_carries_no_line_and_reads_as_before(
     # What a submitter says about the source is replaced by what the market data service says.
     answer = await bench.decide(bench.market.simulated, price_sources=[COINDCX])
     candidate = answer["candidate"]
-    assert answer["sharing_notice"] is None and bench.market.instrument_calls == 0
+    assert answer["sharing_notice"] is None
     assert "price_sources" not in candidate and "sharing_notice" not in candidate
     assert "price_source" not in candidate["quote"]
     decision = candidate["decision_id"]
@@ -350,5 +350,8 @@ async def test_if_the_source_cannot_be_named_no_record_is_made(bench: Bench) -> 
         principal("service:research"), account_id=None, decision_code=None, cursor=None, limit=50
     )
     assert listed["items"] == []
-    # Generated prices need no lookup, so they are unaffected.
+    # Nor on generated prices: the venue's order sizes come from the same listing.
+    with pytest.raises(ApiError):
+        await bench.decide(bench.market.simulated)
+    bench.market.down = False
     assert (await bench.decide(bench.market.simulated))["sharing_notice"] is None
