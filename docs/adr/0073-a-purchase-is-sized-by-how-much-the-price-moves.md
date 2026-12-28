@@ -9,11 +9,9 @@ moves 7 percent a day then carries more than twice the risk of one that moves 3 
 largest falls of a test came from the wildest instrument. The guided start also tested every rule
 on one coin at a time with stops of a few percent.
 
-The 20 strategies of a guided start (record 0056) were measured with the platform's own engine,
-cost model and gate on three years of daily prices to 28 December 2026. None passed. 16 of the 20
-ended with a loss, 8 of them lost more than half, and the costs of a test were 18 to 83 percent
-of the money it started with. The three rules that buy a falling price lost on every coin except
-one, and also when they were run on all coins together and on two earlier periods.
+The 20 strategies of a guided start (record 0056) were measured outside the platform with its
+own engine, cost model and gate. None passed, and most ended with a loss after costs. The
+figures were taken out of this record with the tables below (record 0075).
 
 ## Decision
 
@@ -36,32 +34,10 @@ one, and also when they were run on all coins together and on two earlier period
 
 ## What was measured
 
-Each row is one walk-forward test of four coins together (three in the first period), 100,000 to
-start with, the rupee crypto cost model, results after all costs on the part of the test that was
-not used for tuning. The first two periods were used to choose the numbers; the third was looked
-at once for those numbers, afterwards. It is not untouched evidence for the design, which came
-from what the 20 strategies did in that same third period.
-
-| Period | Template | Result | Buy and hold | Largest fall | Costs | Research gate |
-|---|---|---|---|---|---|---|
-| 2018 to 2020 | Slow breakout | +82.0% | +175.5% | 21.3% | 11,226 | Not passed: a loss is among the likely results |
-| 2018 to 2020 | Filtered trend | +95.9% | +175.5% | 26.4% | 22,545 | Not passed, same reason |
-| 2021 to 2023 | Slow breakout | +60.0% | +61.6% | 35.7% | 13,321 | Not passed, same reason |
-| 2021 to 2023 | Filtered trend | +61.8% | +61.6% | 41.8% | 26,277 | Not passed, same reason |
-| 2024 to 2026 | Slow breakout | +29.4% | -1.8% | 21.2% | 16,499 | Not passed, same reason |
-| 2024 to 2026 | Filtered trend | +44.2% | -1.8% | 30.3% | 29,432 | Not passed, same reason |
-
-On the first two periods, sizing the slow breakout this way took the largest fall from 27.1 to
-21.3 percent and from 49.1 to 35.7 percent and the costs down by about 40 percent. It also took
-the result down, from 128.1 to 82.0 and from 118.0 to 60.0 percent: less is invested.
-
-The four coins are ones that are large today. That they are still traded and did well enough over
-these years was known when they were named, so every row, buy and hold included, looks better
-than a choice made in 2018 could have. Coins that vanished are not in the table.
-
-The prices were Binance's public daily prices in US dollar stablecoin, not the rupee prices of the
-exchange the platform reads, and they are not in the repository. The measurement compares rules
-with each other. It is past data in simulation and says nothing about what any rule will do.
+The tables that stood here were worked out from Binance's public price files. They were taken
+out on 28 December 2026 at the owner's decision, because those files are licensed for personal
+non-production research only (record 0075). Earlier versions of this file remain in the history
+of the repository. In short, and without figures: nothing passed the research gate.
 
 ## Consequences
 

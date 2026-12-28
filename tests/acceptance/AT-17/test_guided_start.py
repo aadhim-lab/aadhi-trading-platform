@@ -82,7 +82,7 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
         chosen = by_id[plan["suggested_candidate_id"]]
         assert chosen["suitable"] is True
         assert (
-            "24 strategies were tried, 20 of them on the earlier list"
+            "62 strategies were tried, 58 of them before this list was made"
             in chosen["checks"][1]["plain"]
         )
         assert chosen["verdict"] == "PASSES_RESEARCH_GATE"

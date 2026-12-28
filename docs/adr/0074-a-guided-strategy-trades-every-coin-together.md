@@ -8,8 +8,7 @@ Changes records 0047 and 0056 for new plans. Plans and autopilots made under rul
 ## Context
 
 Record 0073 measured the guided start of record 0056: 20 strategies, each on one coin, with a stop
-of half the accepted loss. On three years of daily prices none passed and 16 lost money after
-costs. Three things stood out.
+of half the accepted loss. None passed and most lost money after costs. Three things stood out.
 
 - **The stop was inside an ordinary day.** Somebody who accepts 10 percent got a stop of 5
   percent. A coin moves that far without anything having changed, so positions were sold and
@@ -52,42 +51,10 @@ Rules version `guided-start@4`:
 
 ## What was measured
 
-The candidates exactly as the rules now make them, 100,000 to start with, the rupee crypto cost
-model, results after all costs on the part of each test not used for tuning. The lengths and the
-sizing were chosen on the first two periods. The third was looked at once for those numbers; the
-filtered trend's stop then went from 10 to 15 percent to have one stop for every plan, so its
-third row is a second look. The design itself, which rules are on the list and that they trade
-every coin together, was decided after the 20 strategies had been seen to fail on that third
-period, so none of its rows is untouched evidence for the design.
-
-The four coins are ones known today to have lasted and done well enough. Coins that vanished are
-not in the table, so every row, buy and hold included, looks better than it could have been
-known to at the time.
-
-| Period | Loss accepted | Strategy | Result | Buy and hold | Largest fall | Costs |
-|---|---|---|---|---|---|---|
-| 2018 to 2020 | 10% | Slow breakout | +24.3% | +175.5% | 8.9% | 3,272 |
-| 2018 to 2020 | 10% | Filtered trend | +31.0% | +175.5% | 11.3% | 5,706 |
-| 2021 to 2023 | 10% | Slow breakout | +21.1% | +61.6% | 14.2% | 4,212 |
-| 2021 to 2023 | 10% | Filtered trend | +26.9% | +61.6% | 16.1% | 7,401 |
-| 2024 to 2026 | 10% | Slow breakout | +11.1% | -1.8% | 8.1% | 4,625 |
-| 2024 to 2026 | 10% | Filtered trend | +17.0% | -1.8% | 12.8% | 8,174 |
-| 2024 to 2026 | 20% | Slow breakout | +21.0% | -1.8% | 15.0% | 10,135 |
-| 2024 to 2026 | 20% | Filtered trend | +30.4% | -1.8% | 23.1% | 17,572 |
-| 2024 to 2026 | 30% | Slow breakout | +29.4% | -1.8% | 21.2% | 16,499 |
-| 2024 to 2026 | 30% | Filtered trend | +40.2% | -1.8% | 32.0% | 27,735 |
-
-For comparison, the 20 strategies of version 3 on 2024 to 2026 with a stop of 5 percent: none
-passed, 16 lost, the median result was about minus 35 percent, and costs were 18 to 83 percent of
-the money.
-
-**None of the rows passes the research gate.** In every one a loss is among the likely results,
-and in the two earlier periods simply holding did as well or better. In several rows the largest
-fall is above the loss accepted, most clearly in 2021 to 2023. The limits aim at the accepted
-loss; they do not hold it.
-
-The prices were Binance's public daily prices in US dollar stablecoin, not the rupee prices the
-platform reads, and are not in the repository. This is past data in simulation and no forecast.
+The tables that stood here were worked out from Binance's public price files. They were taken
+out on 28 December 2026 at the owner's decision, because those files are licensed for personal
+non-production research only (record 0075). Earlier versions of this file remain in the history
+of the repository. In short, and without figures: nothing passed the research gate.
 
 ## Consequences
 
