@@ -19,6 +19,9 @@ import httpx
 import pytest
 from aadhi_contracts import operations
 from aadhi_evidence import tracker
+from aadhi_sdk import signals
+from aadhi_sdk.ids import new_id
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 pytestmark = [
     pytest.mark.req("V3-05.02"), pytest.mark.at("AT-09"), pytest.mark.scenario("AT-09.15"),
@@ -130,6 +133,23 @@ def test_ordinary_sentences_and_any_password_pass(guarded: Any, client: httpx.Cl
             if client.post(f"{address}/sign-in", json=body).status_code != 200:
                 refused.append(text)
     assert not refused
+
+
+def test_signed_signals_pass_whatever_their_random_parts_are(
+    guarded: Any, client: httpx.Client
+) -> None:
+    """A signature is 64 random bytes and must never look like an attack by chance."""
+    key, address = Ed25519PrivateKey.generate(), f"http://127.0.0.1:{guarded[0].api}"
+    for n in range(60):
+        message = {
+            "provider_id": new_id("signal_source"), "key_id": new_id("signal_key"),
+            "external_id": f"vendor/{n}", "nonce": secrets.token_hex(16),
+            "sent_at": "2026-12-28T09:30:00Z", "expires_at": "2026-12-28T09:40:00Z",
+            "strategy_ref": "trend@1", "account_scope_ref": new_id("account"),
+            "instrument_id": new_id("instrument"), "side": "BUY", "parameters": {"quantity": "2"},
+        }  # fmt: skip
+        answer = client.post(f"{address}/v1/signals", json=signals.sign(message, key))
+        assert answer.status_code == 200, message
 
 
 @pytest.mark.parametrize("kind", ATTACKS)

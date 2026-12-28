@@ -250,6 +250,55 @@ class MarketService:
             **marks(instrument),
         )
 
+    async def list_final_settlements(
+        self, principal: Principal, instrument_ids: Sequence[str]
+    ) -> models.FinalSettlementList:
+        """What each contract asked for ended at. One that has not expired, or has no final
+        price yet, is left out, so a caller closes a position only from a stated fact."""
+        if not instrument_ids:
+            raise ApiError.validation("Give at least one instrument.")
+        if len(instrument_ids) > 100:
+            raise ApiError.validation("At most 100 instruments per request.")
+        instruments = [await self._visible(principal, i) for i in dict.fromkeys(instrument_ids)]
+        now = self._clock()
+        items: list[models.FinalSettlement] = []
+        for instrument in instruments:
+            if instrument.expiry is None or instrument.expiry > now:
+                continue
+            feed = self._feeds.get(instrument.data_source)
+            if feed is None or not hasattr(feed, "get_settlement_prices"):
+                continue
+            # The feed names the session by the exchange's own date; a day either side of
+            # the expiry covers every time zone, and only the FINAL item is taken.
+            day = instrument.expiry.astimezone(UTC).date()
+            try:
+                found = await feed.get_settlement_prices(
+                    instrument.instrument_id, day - timedelta(days=1), day + timedelta(days=1)
+                )
+            except Exception as error:
+                log.warning(
+                    "settlement prices unavailable",
+                    extra={"fields": {"error": type(error).__name__}},
+                )
+                raise ApiError.dependency_unavailable("The settlement price source") from None
+            for row in found:
+                if row.kind.value != "FINAL" or row.settled_at != instrument.expiry:
+                    continue
+                items.append(
+                    models.FinalSettlement(
+                        instrument_id=instrument.instrument_id,
+                        trading_date=row.trading_date,
+                        settled_at=row.settled_at,
+                        price=row.price,
+                        currency=row.currency,
+                        underlying_price=row.underlying_price,
+                        data_source=instrument.data_source,
+                        simulated=instrument.data_source is models.DataSource.SYNTHETIC,
+                        **marks(instrument),
+                    )
+                )
+        return models.FinalSettlementList(items=items)
+
     # -- quotes -----------------------------------------------------------------------
 
     async def refresh(self, instruments: Sequence[models.Instrument]) -> None:

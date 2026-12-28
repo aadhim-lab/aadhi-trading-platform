@@ -231,6 +231,11 @@ class PaperVenue:
                     changed.append(self._view(book))
         return changed
 
+    def forget(self) -> None:
+        """Drop every order, before ``restore``: another order manager acted in the meantime,
+        and what is stored is what counts."""
+        self._books.clear()
+
     def restore(self, orders: list[models.Order]) -> None:
         """Take back orders the order manager still holds as open, after a restart."""
         for order in orders:

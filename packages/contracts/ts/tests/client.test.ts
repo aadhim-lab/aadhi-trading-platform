@@ -60,6 +60,8 @@ describe("generated types", () => {
       "getBetaNotice",
       "getBrand",
       "getJwks",
+      // A signal from outside carries a signature in place of a sign-in (ADR 0067).
+      "ingestSignal",
       "issueServiceToken",
       "listPassportKeys",
       "refreshSession",

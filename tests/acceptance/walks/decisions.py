@@ -39,6 +39,18 @@ async def walk(ws: Workspace) -> None:
     await p.call("getReplay", who, replay_id=replayed["replay_id"])
     report = await p.call("downloadReplayReport", who, replay_id=replayed["replay_id"])
     assert b"HYPOTHETICAL" in report.content and b"ACTUAL" in report.content
+    alternative = {"kind": "NO_TRADE"}
+    what_if = await p.call(
+        "createReplay",
+        who,
+        json={
+            "decision_id": decision,
+            "replay_type": "COUNTERFACTUAL",
+            "alternative": alternative,
+        },
+    )
+    assert what_if["counterfactual"]["simulated"] is True
+    ws.own(what_if["replay_id"])
     # An idea that is dropped at once: both events are recorded in one step.
     first = ws.candidate(await ws.intent())
     first["payload"]["strategy_version"] = "dropped-idea@1"

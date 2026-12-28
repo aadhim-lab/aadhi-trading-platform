@@ -41,6 +41,7 @@ from aadhi_control import security
 from aadhi_data.synthetic.faults import FaultyFeed
 from aadhi_oms.orders import worker as order_worker
 from aadhi_oms.orders.core import Oms
+from aadhi_oms.orders.leader import Leadership
 from aadhi_risk.testing import limits, make_intent
 from aadhi_sdk import canonical, conformance, testing
 from aadhi_sdk.db import Database, migrate
@@ -189,6 +190,7 @@ class Platform:
     passport_keys: dict[str, Any]
     restart_passport: Callable[[dict[str, Any]], Awaitable[None]]
     restart_oms: Callable[[], Awaitable[None]]
+    another_oms: Callable[..., Any]
     restart_assistant: Callable[..., Awaitable[None]]
 
     def __init__(self, database: testing.TestDatabase, wall: list[float]) -> None:
@@ -375,6 +377,24 @@ class Platform:
             await order_worker.pump(self.oms)
         except Exception:
             log.exception("order manager worker pass failed")
+
+    @asynccontextmanager
+    async def oms_running(self) -> AsyncIterator[None]:
+        """The order manager's own background work, as deployed: it takes the lead, makes sure
+        of the orders, and works until the end of the block."""
+        oms, running = self.oms, FastAPI()
+        assert oms.database is not None
+        oms.leader = Leadership(oms.database)
+        order_worker.attach_worker(running, oms)
+        try:
+            async with running.router.lifespan_context(running), asyncio.timeout(None) as limit:
+                limit.reschedule(asyncio.get_running_loop().time() + 30)
+                while not oms.leader.active:
+                    await asyncio.sleep(0.02)
+                limit.reschedule(None)
+                yield
+        finally:
+            oms.leader, oms.database.transaction_settings = None, None
 
     async def deliver(self) -> int:
         """One pass of the order manager's worker and of every relay, as the running

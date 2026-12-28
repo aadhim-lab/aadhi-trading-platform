@@ -86,11 +86,15 @@ def test_contract_conformance_and_closed_by_default() -> None:
         "createUploadSession",
         "getImport",
         "confirmImport",
-    }  # signals are Phase 2
-    assert {op.operation_id for op in operations.owned_by(SERVICE)} - served == {
         "ingestSignal",
+        "listSignals",
         "getSignal",
+        "listSignalSources",
+        "createSignalSource",
+        "addSignalKey",
+        "revokeSignalSource",
     }
+    assert {op.operation_id for op in operations.owned_by(SERVICE)} == served
     client = TestClient(app)
     assert client.get("/healthz").json() == {"status": "ok", "service": SERVICE}
     assert client.get(f"/v1/imports/{new_id('import')}", headers=auth("alice")).status_code == 401

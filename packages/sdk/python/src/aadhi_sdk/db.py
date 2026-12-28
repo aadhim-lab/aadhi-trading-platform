@@ -20,7 +20,7 @@ import hashlib
 import os
 import re
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -81,6 +81,9 @@ class Database:
         if not _SERVICE.match(service):
             raise ValueError("service must be the service's folder name")
         self.service = service
+        self.transaction_settings: Callable[[], Mapping[str, str]] | None = None
+        """Settings that every transaction of a tenant starts with, asked for each time. They
+        end with the transaction. The tenant itself cannot be set this way."""
         self._dsn = dsn
         self._pool: AsyncConnectionPool[Connection] = AsyncConnectionPool(
             dsn,
@@ -140,7 +143,8 @@ class Database:
     async def tenant(self, tenant_id: str) -> AsyncIterator[Connection]:
         """One transaction scoped to ``tenant_id``. Commits on exit, rolls back on error."""
         async with self._transaction() as conn:
-            await set_tenant(conn, tenant_id)
+            more = self.transaction_settings() if self.transaction_settings else {}
+            await set_tenant(conn, tenant_id, more)
             yield conn
 
     @asynccontextmanager
@@ -169,11 +173,19 @@ def _fresh_pool(old: AsyncConnectionPool[Connection], dsn: str) -> AsyncConnecti
     )
 
 
-async def set_tenant(conn: psycopg.AsyncConnection[Any], tenant_id: str) -> None:
-    """Scope the current transaction to ``tenant_id``. The value must be a real tenant ID."""
+async def set_tenant(
+    conn: psycopg.AsyncConnection[Any], tenant_id: str, more: Mapping[str, str] | None = None
+) -> None:
+    """Scope the current transaction to ``tenant_id``. The value must be a real tenant ID.
+    ``more`` are other settings for the same transaction, sent in the same round trip."""
     if not isinstance(tenant_id, str) or not ID_PATTERN.match(tenant_id):
         raise ValueError("tenant_id is not a valid identifier")
-    await conn.execute("SELECT set_config('app.tenant_id', %s, true)", [tenant_id])
+    if more and "app.tenant_id" in more:
+        raise ValueError("the tenant comes from the caller, not from a setting")
+    settings = {**(more or {}), "app.tenant_id": tenant_id}
+    calls = ", ".join(["set_config(%s, %s, true)"] * len(settings))
+    values = [part for item in settings.items() for part in item]
+    await conn.execute(f"SELECT {calls}", values)
 
 
 def database_from_env(service: str) -> Database | None:

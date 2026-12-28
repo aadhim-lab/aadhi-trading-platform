@@ -206,6 +206,120 @@ void main() {
     expect(find.text('It came out the same'), findsNothing);
   });
 
+  group('V3-27.12: what another choice would have decided', () {
+    Map<String, String> inr(String amount) => {'amount': amount, 'currency': 'INR'};
+    Map<String, dynamic> whatIf({bool available = true}) {
+      const common = {'available': true, 'absence_reason': null, 'simulated': true};
+      return {
+        ...job('MATCHED', then: 'PROPOSED', now: 'NO_TRADE'),
+        'replay_type': 'COUNTERFACTUAL',
+        'outcome_kind': 'HYPOTHETICAL',
+        if (!available) ...{'status': 'UNVERIFIABLE', 'detail': 'The record lacks what the estimate needs: quote.'},
+        'results': {
+          'expected': {
+            ...common,
+            'kind': 'EXPECTED',
+            'label': 'Expected when decided: a forecast, not a result',
+            'decision_code': 'PROPOSED',
+            'gross_edge': inr('3000.00'),
+            'net_edge': inr('2650.00'),
+            'conservative_net_edge': inr('900.00'),
+            'statement': 'As recorded.',
+          },
+          'actual': {
+            ...common,
+            'kind': 'ACTUAL',
+            'label': 'Actual, as recorded',
+            'order_refs': <String>[],
+            'order_state': null,
+            'fill_refs': <String>[],
+            'reconciliation_status': null,
+            'outcome_ref': null,
+            'statement': 'No order is recorded.',
+          },
+          'hypothetical': {
+            ...common,
+            'available': available,
+            'kind': 'HYPOTHETICAL',
+            'label': 'Hypothetical: an alternative, not a result',
+            'basis': 'COUNTERFACTUAL',
+            'decision_code': 'NO_TRADE',
+            'gross_edge': inr('60000.00'),
+            'net_edge': inr('41000.00'),
+            'conservative_net_edge': inr('-1200.00'),
+            'statement': 'It did not happen and nothing was traded on it.',
+          },
+        },
+        'counterfactual': {
+          'alternative': {'kind': 'CHANGED_INPUTS', 'quantity': '2000'},
+          'alternative_artifact_hash': 'e' * 64,
+          'changed': ['quantity'],
+          'decision_changed': true,
+          'reason_codes': ['RISK_LIMIT'],
+          'as_of': '2026-12-23T10:00:00Z',
+          'policy_version': 'voro-policy@1',
+          'fee_schedule_version': 'paper-assumed@1',
+          'benchmark_ref': null,
+          'estimated_cost': inr('19000.00'),
+          'fill_estimate': {
+            'model': 'recorded-touch@1',
+            'state': 'FULL',
+            'requested_quantity': '2000',
+            'fillable_quantity': '2000',
+            'share_of_shown_size': '0.4',
+            'statement': '5000 was shown at the best price at that moment.',
+          },
+          'net_edge_low': inr('-29000.00'),
+          'net_edge_high': inr('81000.00'),
+          'limits': ['It does not say what the market did afterwards.'],
+          'label': 'Hypothetical: an alternative, not a result',
+          'simulated': true,
+        },
+      };
+    }
+
+    Future<void> ask(WidgetTester tester) async {
+      await tester.ensureVisible(find.text(Strings.workItOut));
+      await tester.pump();
+      await tester.tap(find.text(Strings.workItOut));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await settle(tester);
+    }
+
+    testWidgets('the recorded and the hypothetical figures stand apart, with what is left out', (tester) async {
+      final server = await open(tester, (s) => s.answers['/v1/replays'] = (_) => whatIf());
+      await tester.ensureVisible(find.text(Strings.doNothing));
+      await tester.tap(find.text(Strings.doNothing));
+      await settle(tester);
+      await tester.tap(find.text(Strings.anotherQuantity).last);
+      await settle(tester);
+      await ask(tester);
+      expect(find.text(Strings.quantityAboveZero), findsOneWidget);
+      expect(server.calls('/v1/replays'), isEmpty);
+
+      await tester.enterText(find.widgetWithText(TextField, Strings.quantityLabel), '2,000');
+      await ask(tester);
+      final sent = jsonDecode(server.calls('/v1/replays').single.body) as Map<String, dynamic>;
+      expect(sent['replay_type'], 'COUNTERFACTUAL');
+      expect((sent['alternative'] as Map<String, dynamic>)['quantity'], '2000');
+      expect(find.text(Strings.wouldDecideOtherwise), findsOneWidget);
+      double top(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(top(Strings.recordedThen), lessThan(top('+2650.00 INR')));
+      expect(top('+2650.00 INR'), lessThan(top(Strings.hypothetical)));
+      expect(top(Strings.hypothetical), lessThan(top('+41000.00 INR')));
+      expect(find.textContaining('Hypothetical: an alternative, not a result.'), findsOneWidget);
+      expect(find.text('It does not say what the market did afterwards.'), findsOneWidget);
+    });
+
+    testWidgets('no figure is given when it cannot be worked out', (tester) async {
+      await open(tester, (s) => s.answers['/v1/replays'] = (_) => whatIf(available: false));
+      await ask(tester);
+      expect(find.text(Strings.whatIfNotWorkedOut), findsOneWidget);
+      expect(find.text('The record lacks what the estimate needs: quote.'), findsOneWidget);
+      expect(find.text(Strings.hypothetical), findsNothing);
+    });
+  });
+
   group('AT-31.03, V3-28.08: a signed copy', () {
     Map<String, dynamic> copy(String status) => {
       'export_id': 'exp_1',

@@ -1,7 +1,6 @@
 import 'package:aadhi_contracts/api.dart' as api;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/foreground_timer.dart';
 import '../api/loader.dart';
 import '../orders/order_flow.dart';
 import '../session/session_controller.dart';
@@ -13,7 +12,9 @@ import '../widgets/loader_card.dart';
 import '../widgets/order_parts.dart';
 import 'assistant.dart';
 import 'emergency_stop.dart';
+import 'replay_run.dart';
 import 'signed_record.dart';
+import 'what_if.dart';
 
 /// Why one order or proposal was accepted or refused, from the signed events and nothing else.
 class DecisionScreen extends StatefulWidget {
@@ -93,6 +94,7 @@ class _DecisionScreenState extends State<DecisionScreen> {
               ),
               SignedRecordCard(session: widget.session, decisionId: widget.decisionId),
               _ReplayCard(session: widget.session, decisionId: widget.decisionId),
+              WhatIfCard(session: widget.session, decisionId: widget.decisionId),
               const SizedBox(height: 16),
               OutlinedButton.icon(
                 onPressed: () => Navigator.of(context).push(
@@ -164,51 +166,13 @@ class _ReplayCard extends StatefulWidget {
   State<_ReplayCard> createState() => _ReplayCardState();
 }
 
-class _ReplayCardState extends State<_ReplayCard> {
-  late final _submission = Submission(widget.session);
-  api.ScenarioJob? _job;
-  Loader<api.ScenarioJob>? _progress;
-  ForegroundTimer? _timer;
-
+class _ReplayCardState extends State<_ReplayCard> with ReplayRun<_ReplayCard> {
   @override
-  void dispose() {
-    _stopFollowing();
-    _submission.dispose();
-    super.dispose();
-  }
+  SessionController get session => widget.session;
 
-  void _stopFollowing() {
-    _timer?.dispose();
-    _timer = null;
-    _progress?.dispose();
-    _progress = null;
-  }
-
-  static bool _running(api.ScenarioJob job) =>
-      job.status == api.ScenarioJobStatusEnum.QUEUED || job.status == api.ScenarioJobStatusEnum.RUNNING;
-
-  Future<void> _check() async {
+  Future<void> _check() {
     final id = widget.decisionId;
-    final job = await _submission.send(id, (key) => widget.session.backend.replayDecision(id, key: key));
-    if (!mounted || job == null) return;
-    setState(() => _job = job);
-    if (_running(job)) _follow(job.replayId);
-  }
-
-  void _follow(String replayId) {
-    _stopFollowing();
-    final progress = _progress = Loader(widget.session, () => widget.session.backend.replay(replayId));
-    progress.addListener(() {
-      if (progress.loading) return;
-      setState(() => _job = progress.value?.$1 ?? _job);
-      if (!_running(_job!)) {
-        _timer?.dispose();
-        _timer = null;
-      }
-    });
-    _timer = ForegroundTimer(const Duration(seconds: 2), () {
-      if (!progress.loading) progress.load();
-    });
+    return run(id, (key) => session.backend.replayDecision(id, key: key));
   }
 
   @override
@@ -219,10 +183,10 @@ class _ReplayCardState extends State<_ReplayCard> {
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: ListenableBuilder(
-          listenable: _submission,
+          listenable: submission,
           builder: (context, _) {
-            final job = _job;
-            final busy = _submission.busy || (job != null && _running(job));
+            final job = this.job;
+            final busy = this.busy;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -230,8 +194,7 @@ class _ReplayCardState extends State<_ReplayCard> {
                 const SizedBox(height: 8),
                 const Text(Strings.checkAgainIntro),
                 if (job != null) ..._result(context, job),
-                if (_submission.failure ?? _progress?.failure case final failure?)
-                  FailureView(failure: failure, compact: true),
+                if (runFailure case final failure?) FailureView(failure: failure, compact: true),
                 const SizedBox(height: 8),
                 OutlinedButton(onPressed: busy ? null : _check, child: const Text(Strings.checkDecision)),
                 if (busy) const LinearProgressIndicator(minHeight: 2),
@@ -254,7 +217,7 @@ class _ReplayCardState extends State<_ReplayCard> {
             ? WarningNote(Strings.replayStatus(job.status))
             : Text(Strings.replayStatus(job.status), style: const TextStyle(fontWeight: FontWeight.w600)),
       ),
-      if (job.detail case final detail? when !_running(job)) Text(detail),
+      if (job.detail case final detail? when !ReplayRun.isRunning(job)) Text(detail),
       if (original != null && replayed != null) ...[
         ValueRow(Strings.originalDecision, Strings.decisionCode(original)),
         ValueRow(Strings.replayedDecision, Strings.decisionCode(replayed)),

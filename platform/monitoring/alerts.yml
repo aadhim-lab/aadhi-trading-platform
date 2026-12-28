@@ -238,6 +238,22 @@ groups:
         annotations:
           summary: "{{ $value }} running bots have a permission that ended or ends within 3 days"
           runbook: docs/runbooks/alerts.md#botpermissionending
+      - alert: AutopilotTestMissed
+        expr: aadhi_autopilot_tests_missed > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} autopilots did not get their daily strategy test"
+          description: "It was due more than an hour ago. Three days after the last completed test an autopilot's bots stop buying."
+          runbook: docs/runbooks/alerts.md#autopilottestmissed
+      - alert: AutopilotTestFailed
+        expr: aadhi_autopilot_tests_failed > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The daily strategy test of {{ $value }} autopilots could not be completed"
+          description: "It is tried again every six hours. A strategy that did not pass is a result, not a failure, and does not raise this."
+          runbook: docs/runbooks/alerts.md#autopilottestfailed
       - alert: PermitEnding
         expr: aadhi_permits_ending > 0
         for: 1h

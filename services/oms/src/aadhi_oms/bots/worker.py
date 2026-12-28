@@ -62,7 +62,10 @@ def attach_scheduler(app: FastAPI, bots: Bots, *, interval_seconds: float = 1.0)
     async def run() -> None:
         while True:
             try:
-                await pump(bots)
+                # The process that looks after the orders runs the bots too, and only once it
+                # has made sure of the orders it took over.
+                if bots.oms.leader is None or bots.oms.leader.active:
+                    await pump(bots)
             except asyncio.CancelledError:
                 raise
             except Exception:

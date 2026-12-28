@@ -10,7 +10,7 @@ separate pull request that touches only that folder.
 |---|---|---|---|
 | `services/control/` | WP-02 | Platform | Sign-in, MFA, tenants, roles, audit, brand endpoint |
 | `services/data/` | WP-04, WP-06 | Data | Instruments, synthetic market, feeds, quality |
-| `services/ingress/` | WP-05 | Data | File imports; signal gateway in Phase 2 |
+| `services/ingress/` | WP-05 | Data | File imports; signal gateway |
 | `services/ledger/` | WP-07 | Money | Ledger, portfolio, P&L, exports |
 | `services/tca/` | WP-08 | Money | Cost analysis |
 | `services/passport/` | WP-09 | Decisions | Signer, verifier, export |

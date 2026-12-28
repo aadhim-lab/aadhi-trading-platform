@@ -177,8 +177,9 @@ def test_requests_it_cannot_serve_are_refused_plainly(client: TestClient, record
     )
     assert (counterfactual.status_code, counterfactual.json()["code"]) == (
         422,
-        "UNSUPPORTED_OPERATION",
+        "VALIDATION_FAILED",
     )
+    assert "needs an alternative" in counterfactual.json()["detail"]
     assert records.calls == 0
     assert (
         post(

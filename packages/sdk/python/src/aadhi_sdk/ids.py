@@ -39,6 +39,7 @@ PREFIXES: dict[str, str] = {
     "fx_rate": "fxr",
     "guided_start": "gst",
     "permit": "prt",
+    "signal_source": "sgs", "signal_key": "sgk",
     "identity_provider": "idp", "organization_sign_in": "osi",
 }  # fmt: skip
 
