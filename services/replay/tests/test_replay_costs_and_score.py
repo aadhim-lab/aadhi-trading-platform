@@ -93,7 +93,11 @@ async def test_a_decision_from_the_first_versions_replays_as_it_was_signed(desk:
     )  # fmt: skip
     quote = {"as_of": stamp(desk.now), "bid": "999.50", "ask": "1000.50", "bid_size": "5000", "ask_size": "5000"}  # fmt: skip
     for fields in ({}, {"side": "SELL", "forecast_range": DOWN}, {"confidence": "0.30"}):
-        candidate = (await desk.decide(desk.market.simulated, quote=quote, **fields))["candidate"]
+        candidate = (
+            await desk.decide(
+                desk.market.simulated, quote=quote, settlement_currency=None, **fields
+            )
+        )["candidate"]
         assert candidate["policy_version"] == "voro-policy@1"
         assert candidate["assumptions_id"] == "paper-assumed@1"
         assert not LATER & set(candidate) and "execution_failure" not in candidate["cost_breakdown"]

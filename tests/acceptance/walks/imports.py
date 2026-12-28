@@ -100,6 +100,12 @@ async def walk(ws: Workspace) -> None:
     )  # fmt: skip
     ws.own(kept["fx_rate_id"])
     await p.call("listFxRates", who, account_id=ws.imported)
+    # What an idea for this account is costed in, which only research asks.
+    settles = await p.call(
+        "getSettlementCurrency", await p.service("research", ws.tenant_id),
+        account_id=ws.imported, params={"currency": "USDT"},
+    )  # fmt: skip
+    assert settles["base_currency"] == "INR" and settles["rate"]["fx_rate_id"] == kept["fx_rate_id"]
     await p.call(
         "getStatementReconciliation", who, account_id=ws.imported,
         statement_reconciliation_id=finding["statement_reconciliation_id"],

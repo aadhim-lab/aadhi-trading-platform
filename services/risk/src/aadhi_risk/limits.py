@@ -7,12 +7,14 @@ leaves out takes the platform default, never "no limit".
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Final
 
 from aadhi_contracts import models
 from aadhi_sdk.errors import ApiError
+
+from aadhi_risk.budgets import Budgets
 
 __all__ = [
     "CEILINGS",
@@ -57,6 +59,15 @@ MAX_UNFILLED_ORDERS_PER_HOUR: Final = 60
 MAX_SPREAD_PCT: Final = Decimal("2")
 MAX_DEPTH_PARTICIPATION_PCT: Final = Decimal("100")
 MAX_VOLUME_PARTICIPATION_PCT: Final = Decimal("10")
+_BUDGET_FIELDS = (
+    "max_venue_exposure_pct",
+    "max_asset_class_exposure_pct",
+    "max_currency_exposure_pct",
+    "max_strategy_exposure_pct",
+    "max_correlated_exposure_pct",
+)
+_ZERO = Decimal(0)
+_HUNDRED = Decimal(100)
 _AMOUNTS = ("max_order_notional", "max_position_notional", "max_gross_exposure", "max_daily_loss")
 
 
@@ -88,6 +99,9 @@ class Limits:
     max_depth_participation_pct: Decimal = MAX_DEPTH_PARTICIPATION_PCT
     max_volume_participation_pct: Decimal = MAX_VOLUME_PARTICIPATION_PCT
     require_liquidity_data: bool = False
+    # How much of the gross limit one venue, kind of market, currency or strategy, and the
+    # positions that move together, may take (V3-11.04). Left out, each is the gross limit.
+    budgets: Budgets = field(default_factory=Budgets)
 
 
 def _invalid(field: str, message: str) -> ApiError:
@@ -128,6 +142,21 @@ def validate(limits: models.RiskLimits) -> None:
         count: int | None = getattr(limits, name)
         if count is not None and not 1 <= count <= COUNT_CEILINGS[name]:
             raise _invalid(name, f"Must be between 1 and {COUNT_CEILINGS[name]}.")
+    if limits.budgets is not None:
+        shares: dict[str, Decimal | None] = {
+            name: getattr(limits.budgets, name) for name in _BUDGET_FIELDS
+        }
+        for group, named in (
+            ("venue_budgets", [(b.venue, b.max_exposure_pct) for b in limits.budgets.venue_budgets or []]),
+            ("strategy_budgets", [(b.strategy_version_id, b.max_exposure_pct) for b in limits.budgets.strategy_budgets or []]),
+        ):  # fmt: skip
+            if len({key for key, _ in named}) != len(named):
+                raise _invalid(f"budgets.{group}", "Each one may be listed once.")
+            for key, own in named:
+                shares[f"{group}.{key}"] = own
+        for name, set_ in shares.items():
+            if set_ is not None and not _ZERO < set_ <= _HUNDRED:
+                raise _invalid(f"budgets.{name}", "Must be above zero and at most 100.")
 
 
 def effective(limits: models.RiskLimits) -> Limits:
@@ -153,4 +182,26 @@ def effective(limits: models.RiskLimits) -> Limits:
         price_collar_pct=capped("price_collar_pct", limits.price_collar_pct),
         max_losing_streak=count("max_losing_streak", limits.max_losing_streak),
         max_volatility_ratio=capped("max_volatility_ratio", limits.max_volatility_ratio),
+        budgets=_budgets(limits.budgets),
+    )
+
+
+def _budgets(set_: models.RiskBudgets | None) -> Budgets:
+    """A share that was left out is the whole gross limit; none is ever above it."""
+    if set_ is None:
+        return Budgets()
+
+    def share(value: Decimal | None) -> Decimal:
+        return _HUNDRED if value is None else min(value, _HUNDRED)
+
+    return Budgets(
+        venue_pct=share(set_.max_venue_exposure_pct),
+        asset_class_pct=share(set_.max_asset_class_exposure_pct),
+        currency_pct=share(set_.max_currency_exposure_pct),
+        strategy_pct=share(set_.max_strategy_exposure_pct),
+        correlated_pct=share(set_.max_correlated_exposure_pct),
+        venues={b.venue: share(b.max_exposure_pct) for b in set_.venue_budgets or []},
+        strategies={
+            b.strategy_version_id: share(b.max_exposure_pct) for b in set_.strategy_budgets or []
+        },
     )

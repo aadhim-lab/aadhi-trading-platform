@@ -88,6 +88,18 @@ paths:
         - { name: instrument_ids, in: query, required: true, style: form, explode: false, schema: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/Id' } } }
       responses:
         '200': { description: Final settlement prices., content: { application/json: { schema: { $ref: '#/components/schemas/FinalSettlementList' } } } }
+  /v1/markets/instruments/{instrument_id}/option-chain:
+    get:
+      operationId: getOptionChain
+      summary: The options on one underlying for one expiry, strike by strike, with their Greeks.
+      description: "Every call and put that is open on the instrument for one expiry, ordered by strike, each with its quote and its Greeks, and the future of the same expiry. Without `expiry` the nearest one is answered; `expiries` lists the others. An instrument with no open options has no rows. On the simulated exchange the prices are generated from the underlying by one formula with one fixed volatility and one fixed interest rate, both stated in the answer. The Greeks are the derivatives of that formula and the implied volatility is the volatility the price was made with: they describe these generated prices and are not a forecast or advice."
+      x-phase: beta
+      x-req: [V3-02.04]
+      parameters:
+        - { name: instrument_id, in: path, required: true, description: The underlying., schema: { $ref: '#/components/schemas/Id' } }
+        - { name: expiry, in: query, required: false, description: "The expiry day: the `day` of one of `expiries`, which is its UTC date.", schema: { type: string, format: date } }
+      responses:
+        '200': { description: The option chain., content: { application/json: { schema: { $ref: '#/components/schemas/OptionChain' } } } }
   /v1/markets/connectors:
     get:
       operationId: listConnectors
@@ -546,6 +558,59 @@ components:
         low: { $ref: '#/components/schemas/DecimalString' }
         close: { $ref: '#/components/schemas/DecimalString' }
         volume: { $ref: '#/components/schemas/DecimalString' }
+    OptionLeg:
+      type: object
+      description: One call or put of the chain. A figure that cannot be worked out is null, never a guess.
+      required: [instrument_id, symbol]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        symbol: { type: string }
+        bid: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        ask: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        last: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        bid_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        ask_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        intrinsic_value: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "What exercising would pay at the underlying's price now, per unit. Never negative." }
+        time_value: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "`last` less `intrinsic_value`. It can be below zero: an option that can only be exercised at expiry pays its strike then and not today, so a put deep in the money is worth less than its strike less the price." }
+        delta: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "Change in the option's value for a rise of 1 in the underlying's price. Between 0 and 1 for a call, between -1 and 0 for a put." }
+        gamma: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "Change in delta for a rise of 1 in the underlying's price." }
+        theta: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "Change in the option's value over one calendar day with everything else unchanged. Usually negative: an option loses value as time passes." }
+        vega: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "Change in the option's value for a rise of one percentage point in volatility." }
+        implied_volatility: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "Yearly volatility as a fraction (0.2 is 20%). On the simulated exchange it is the volatility the price was made with, the same for every strike and expiry." }
+    OptionChainRow:
+      type: object
+      required: [strike]
+      properties:
+        strike: { $ref: '#/components/schemas/DecimalString' }
+        call: { allOf: [{ $ref: '#/components/schemas/OptionLeg' }], nullable: true }
+        put: { allOf: [{ $ref: '#/components/schemas/OptionLeg' }], nullable: true }
+    OptionExpiry:
+      type: object
+      required: [day, expires_at]
+      properties:
+        day: { type: string, format: date, description: The UTC date the contracts end on. It is what the `expiry` parameter takes. }
+        expires_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: The moment they end. }
+    OptionChain:
+      type: object
+      required: [underlying_instrument_id, expiries, rows, data_source, simulated]
+      properties:
+        underlying_instrument_id: { $ref: '#/components/schemas/Id' }
+        underlying_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The price of the underlying that every figure of this answer was worked out from. }
+        currency: { allOf: [{ $ref: '#/components/schemas/Currency' }], nullable: true }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        expiry: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: When the contracts of this answer end. Null when the underlying has no open options. }
+        expiries: { type: array, items: { $ref: '#/components/schemas/OptionExpiry' }, description: 'Every expiry with open options on the underlying, nearest first.' }
+        lot_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Units in one lot of these contracts. }
+        future_instrument_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The future of the same expiry. }
+        future_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        interest_rate: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'The yearly interest rate in the formula, as a fraction. An assumed placeholder, not a market rate.' }
+        volatility: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'The yearly volatility in the formula, as a fraction. One fixed figure for the underlying.' }
+        model: { type: string, nullable: true, description: 'How the prices and Greeks were worked out, for example BLACK_SCHOLES_EUROPEAN@1.' }
+        rows: { type: array, items: { $ref: '#/components/schemas/OptionChainRow' } }
+        price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
     SettlementPrice:
       type: object
       required: [instrument_id, trading_date, settled_at, kind, price, currency, data_source]

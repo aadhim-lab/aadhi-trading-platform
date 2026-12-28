@@ -368,7 +368,11 @@ class Oms:
         """``price_sources`` for an instrument that was read already."""
         if self.market is None or instrument is None:
             return [dict(pricing.UNKNOWN)]
-        return pricing.restricted_sources(instrument, await self.market.quote(tenant_id, instrument_id))  # fmt: skip
+        try:
+            quote = await self.market.quote(tenant_id, instrument_id)
+        except Unavailable:
+            return [dict(pricing.UNKNOWN)]
+        return pricing.restricted_sources(instrument, quote)
 
     async def process(self, tenant_id: str, order_id: str, *, manual: bool, candidate_strategy: str = MANUAL_STRATEGY) -> Row:  # fmt: skip
         """Take a CREATED order through risk, the record and the venue. With ``manual`` the

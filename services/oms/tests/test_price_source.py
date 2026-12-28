@@ -10,6 +10,7 @@ import pytest
 from aadhi_contracts import models
 from aadhi_oms import pricing
 from aadhi_oms.orders.core import _manual_candidate
+from aadhi_oms.orders.ports import Unavailable
 from aadhi_sdk import canonical, sharing
 
 from .conftest import World
@@ -259,3 +260,25 @@ def test_sources_are_merged_without_losing_or_repeating_any() -> None:
     assert pricing.merged(once, [COINDCX]) == once
     assert pricing.notice([]) is None and pricing.notice(None) is None
     assert pricing.notice(once) == "Contains figures derived from CoinDCX and Other prices. Not for sharing."  # fmt: skip
+
+
+def test_an_unreadable_quote_is_recorded_as_an_unknown_source(world: World) -> None:
+    """The instrument is known but its quote cannot be read: the order manager says
+    "unknown, not for sharing" and does not end in an error."""
+    oms = world.h.oms
+    market = oms.market
+    assert market is not None
+
+    class Unreadable:
+        async def instrument(self, tenant_id: str, instrument_id: str) -> Any:
+            return await market.instrument(tenant_id, instrument_id)
+
+        async def quote(self, tenant_id: str, instrument_id: str) -> Any:
+            raise Unavailable("quote: unreadable")
+
+    oms.market = Unreadable()  # type: ignore[assignment]
+    try:
+        found = world.h.run(oms.price_sources(world.tenant, world.instrument))
+    finally:
+        oms.market = market
+    assert found == [pricing.UNKNOWN]

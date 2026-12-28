@@ -35,8 +35,9 @@ def policy_model(row: dict[str, Any]) -> models.RiskPolicy:
             "policy_id": row["policy_id"],
             "account_id": row["account_id"],
             "version": row["version"],
-            "limits": {k: v for k, v in limits.items() if k not in pauses},
+            "limits": {k: v for k, v in limits.items() if k not in pauses and k != "budgets"},
             "pauses": {k: v for k, v in limits.items() if k in pauses},
+            "budgets": limits.get("budgets"),
             "effective_from": row["effective_from"],
             "created_by": row["created_by"],
         }
@@ -117,6 +118,11 @@ async def update_risk_policy(
             currency = current["limits"]["max_order_notional"]["currency"]
             if body.max_order_notional.currency != currency:
                 raise ApiError.validation(f"The limits of this account are in {currency}.")
+            if body.budgets is None and current["limits"].get("budgets") is not None:
+                # An app that does not know budgets sends none. Losing them would loosen the
+                # limits without anyone having asked for it; an empty object clears them.
+                kept = models.RiskBudgets.model_validate(current["limits"]["budgets"])
+                body = body.model_copy(update={"budgets": kept})
         row = await (
             await conn.execute(
                 """

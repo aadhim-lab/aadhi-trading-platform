@@ -57,7 +57,9 @@ from aadhi_research.voro.context_api import EventFeed, HttpEventFeed, MarketCont
 from aadhi_research.voro.context_api import build_router as build_context_router
 from aadhi_research.voro.pgstore import PostgresCandidateStore
 from aadhi_research.voro.ports import (
+    AccountPort,
     CandidateStore,
+    HttpAccountPort,
     HttpMarketPort,
     HttpPassportPort,
     InMemoryCandidateStore,
@@ -79,6 +81,8 @@ _LOCAL_ENVIRONMENTS = {"development", "test"}
 PASSPORT_URL_ENV = "AADHI_PASSPORT_URL"
 DATA_URL_ENV = "AADHI_DATA_SERVICE_URL"
 DEFAULT_DATA_URL = "http://data:8000"
+LEDGER_URL_ENV = "AADHI_LEDGER_URL"
+DEFAULT_LEDGER_URL = "http://ledger:8000"
 
 
 def store_from_env() -> CandidateStore | None:
@@ -130,6 +134,17 @@ def market_from_env() -> tuple[MarketPort | None, httpx.AsyncClient | None]:
     url = os.environ.get(DATA_URL_ENV, "").strip() or DEFAULT_DATA_URL
     client = httpx.AsyncClient(base_url=url, timeout=3.0)
     return HttpMarketPort(client, tokens.token_for), client
+
+
+def accounts_from_env() -> tuple[AccountPort | None, httpx.AsyncClient | None]:
+    """The ledger, asked what an account settles in, at ``AADHI_LEDGER_URL`` or the default
+    address. Connected whenever this service has an identity, like the market data service."""
+    tokens = ServiceTokenClient.from_env(SERVICE)
+    if tokens is None:
+        return None, None
+    url = os.environ.get(LEDGER_URL_ENV, "").strip() or DEFAULT_LEDGER_URL
+    client = httpx.AsyncClient(base_url=url, timeout=3.0)
+    return HttpAccountPort(client, tokens.token_for), client
 
 
 def research_store_from_env(candidate_store: CandidateStore | None = None) -> ResearchStore:
@@ -220,6 +235,7 @@ def create_app(
     ``events``, the view reports both event feeds as unavailable."""
     client: httpx.AsyncClient | None = None
     market_client: httpx.AsyncClient | None = None
+    accounts_client: httpx.AsyncClient | None = None
     candidate_store: CandidateStore | None = None
     voro_market: MarketPort | None = None
     configured = voro is not None
@@ -229,6 +245,7 @@ def create_app(
         if candidate_store is None:
             passport = UnconfiguredPassport()
         voro_market, market_client = market_from_env()
+        accounts, accounts_client = accounts_from_env()
         if releases is None:
             release_store: ReleaseStore | None = None
             calibration_source: CalibrationStore | None = None
@@ -242,7 +259,7 @@ def create_app(
             )
         voro = VoroService(
             candidate_store or InMemoryCandidateStore(), passport, market=voro_market,
-            releases=releases,
+            accounts=accounts, releases=releases,
         )  # fmt: skip
     if releases is None:
         # A VORO given from outside without its registry: nothing can be proposed.
@@ -341,7 +358,7 @@ def create_app(
     if store is None and isinstance(guided_plans, PostgresGuidedStore):
         # Runs whether or not anybody is signed in. A test that gives a store runs its own rounds.
         attach_checker(app, autopilot)
-    for opened in (client, market_client, signer_client):
+    for opened in (client, market_client, accounts_client, signer_client):
         if opened is not None:
             app.router.on_shutdown.append(opened.aclose)
     if isinstance(candidate_store, PostgresCandidateStore):

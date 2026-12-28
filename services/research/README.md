@@ -53,10 +53,19 @@ The simulated venue is priced with `paper-assumed@2`: assumed, deliberately high
 any broker's tariff. A venue's own schedule is added to `ScheduleBook` when that venue is
 connected. @2 adds two assumptions to @1 and changes no rate: an allowance of 5% of the cost
 of one more crossing for an order that has to be sent again, and a conversion fee of 0.1%
-each way when the account settles in another currency. The policy is `voro-policy@2`: the
-thresholds of @1, with the score and the holding a sale has to show. `paper-assumed@1`,
-the first equity version and `voro-policy@1` are kept, so a decision made with them is
-replayed with them and reads exactly as it was signed.
+each way when the account settles in another currency. The policy is `voro-policy@3`: the
+thresholds of @1, the score and the holding a sale has to show from @2, and the currency the
+account settles in, which has to be known. `paper-assumed@1`, the first equity version and
+the earlier policies are kept, so a decision made with them is replayed with them and reads
+exactly as it was signed.
+
+The account's currency is never the sender's word. VORO asks the ledger (`AADHI_LEDGER_URL`,
+`getSettlementCurrency`) for the currency the account was opened in and the rate recorded for
+converting into it, and replaces whatever a submission said of either. The record names the
+rate used (`fx_rate_id`, `origin`, `as_of`). An account the ledger does not know, or a
+currency with no recorded rate, gets no estimate and no proposal; a rate the ledger calls too
+old gets no proposal (`STALE_DATA`); and while the ledger does not answer, nothing is decided
+or recorded (503 `LEDGER_UNAVAILABLE`).
 
 A candidate for venue `NSE` or `BSE` (shares and ETFs, in INR) is costed from the shared
 published schedule in `aadhi_sdk.fees`, the same one cost analysis uses, so both show the

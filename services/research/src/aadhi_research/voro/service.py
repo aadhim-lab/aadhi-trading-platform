@@ -32,6 +32,8 @@ from aadhi_research.voro.intake import DUPLICATE, REPEATED, Intake, Outcome, rec
 from aadhi_research.voro.policy import PolicyBook
 from aadhi_research.voro.ports import (
     SIGNAL_OWNER,
+    AccountPort,
+    AccountsUnavailable,
     CandidateStore,
     IdempotencyMismatch,
     MarketPort,
@@ -170,11 +172,15 @@ class VoroService:
         schedules: ScheduleBook | None = None,
         clock: Callable[[], datetime] = _utc_now,
         market: MarketPort | None = None,
+        accounts: AccountPort | None = None,
         releases: PricingVersions | None = None,
     ) -> None:
         """With ``market``, VORO prices every candidate against the quote the market data
         service serves and ignores any quote the submitter sent. Without it, the
         submitter's quote is used.
+
+        With ``accounts``, the currency an account settles in and the price of converting
+        into it are what the ledger holds, and what the submitter said of them is ignored.
 
         With ``releases``, the cost schedule version that prices a candidate is the one a
         person's signed promotion put in force for its venue; a candidate in a canary's
@@ -183,6 +189,7 @@ class VoroService:
         self._store = store
         self._passport = passport
         self._market = market
+        self._accounts = accounts
         self._policies = policies or PolicyBook()
         self._schedules = schedules or ScheduleBook()
         self._clock = clock
@@ -223,6 +230,38 @@ class VoroService:
             # sizes the venue takes.
             log.warning("market data not available", extra={"fields": {"why": str(exc)}})
             raise away("Market data", "MARKET_DATA_UNAVAILABLE") from None
+
+    async def _settlement(
+        self, tenant_id: str, sub: models.OpportunitySubmission
+    ) -> dict[str, Any]:
+        """The account's own currency and the recorded rate into it. What is not known stays
+        empty, and VORO then has no estimate."""
+        assert self._accounts is not None
+        try:
+            held = await self._accounts.settlement(tenant_id, sub.account_id, sub.currency)
+        except AccountsUnavailable as exc:
+            # Fail closed, and record nothing: the caller may try again.
+            log.warning("ledger not available", extra={"fields": {"why": str(exc)}})
+            raise away("The ledger", "LEDGER_UNAVAILABLE") from None
+        if held is None:
+            return {"settlement_currency": None, "fx_quote": None}
+        rate = held.rate if held.base_currency != sub.currency else None
+        return {
+            "settlement_currency": held.base_currency,
+            "fx_quote": models.FxQuote.model_validate(
+                {
+                    "bid": rate.rate,
+                    "ask": rate.rate,
+                    "as_of": rate.as_of,
+                    "basis": "RECORDED_RATE",
+                    "fx_rate_id": rate.fx_rate_id,
+                    "origin": rate.origin,
+                    "stale": held.rate_stale,
+                }
+            )
+            if rate is not None
+            else None,
+        }
 
     @staticmethod
     def _precision(
@@ -456,6 +495,8 @@ class VoroService:
                     "venue_precision": self._precision(instrument, sub.currency),
                 }
             )
+        if self._accounts is not None:
+            sub = sub.model_copy(update=await self._settlement(tenant_id, sub))
         if prepare is not None:
             sub = prepare(sub)
         schedules = await self._book(tenant_id, sub.venue_id, idempotency_key)

@@ -181,9 +181,10 @@ def test_the_two_pauses_are_answered_beside_the_limits(world: World) -> None:
     assert read == answer
     assert read["pauses"] == {"max_losing_streak": 3, "max_volatility_ratio": "2.5"}
     assert "max_losing_streak" not in read["limits"] and read["limits"]["max_leverage"]
-    # Every limit that can be set is answered in one of the two places.
+    # Every limit that can be set is answered in one of the places beside each other.
     shown = {*models.RiskPolicyLimits.model_fields, *models.RiskPauseLimits.model_fields}
-    assert shown == set(models.RiskLimits.model_fields)
+    assert "budgets" in models.RiskPolicy.model_fields
+    assert shown | {"budgets"} == set(models.RiskLimits.model_fields)
     again = world.set_policy(version=1).json()["pauses"]
     assert set(again.values()) == {None}, "left out, the platform default applies"
 

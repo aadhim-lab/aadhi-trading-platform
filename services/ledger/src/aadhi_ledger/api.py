@@ -186,6 +186,18 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
             principal, account_id, body, idempotency_key=idempotency_key
         )
 
+    @router.get(
+        "/internal/v1/accounts/{account_id}/settlement-currency",
+        response_model=models.SettlementCurrency,
+        operation_id="getSettlementCurrency",
+    )
+    async def get_settlement_currency(
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        currency: Annotated[str, Query(pattern=r"^[A-Z0-9]{3,10}$")],
+    ) -> models.SettlementCurrency:
+        return await service.settlement_currency(principal, account_id, currency)
+
     @router.get("/v1/reports", response_model=models.ReportPage, operation_id="listReports")
     async def list_reports(
         principal: CurrentPrincipal,

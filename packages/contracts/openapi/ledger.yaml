@@ -258,6 +258,22 @@ paths:
         - { $ref: '#/components/parameters/IfMatch' }
       responses:
         '204': { description: Removed. }
+  /internal/v1/accounts/{account_id}/settlement-currency:
+    get:
+      operationId: getSettlementCurrency
+      summary: The currency an account settles in, and the rate recorded for converting into it. The research service only.
+      description: >-
+        For costing an idea in the account's own currency. An account that has not been announced to
+        the ledger is not found, even when trades for it have arrived: its currency is never assumed. `rate` is the rate in force now, and is empty when
+        `currency` is the account's own or when none was recorded.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-09.17]
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { name: currency, in: query, required: true, description: The currency to convert from., schema: { $ref: '#/components/schemas/Currency' } }
+      responses:
+        '200': { description: The currency and the rate., content: { application/json: { schema: { $ref: '#/components/schemas/SettlementCurrency' } } } }
   /internal/v1/ledger/events:
     post:
       operationId: applyLedgerEvents
@@ -703,6 +719,14 @@ components:
         as_of: { $ref: '#/components/schemas/Timestamp' }
         origin: { $ref: '#/components/schemas/FxRateOrigin' }
         recorded_at: { $ref: '#/components/schemas/Timestamp' }
+    SettlementCurrency:
+      type: object
+      required: [account_id, base_currency, rate_stale]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        base_currency: { $ref: '#/components/schemas/Currency' }
+        rate: { allOf: [{ $ref: '#/components/schemas/FxRate' }], nullable: true }
+        rate_stale: { type: boolean, description: True when the rate is more than four days old. False without a rate. }
     FxRatePage:
       type: object
       required: [items]

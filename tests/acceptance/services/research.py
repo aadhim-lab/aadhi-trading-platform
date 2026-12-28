@@ -19,7 +19,7 @@ from aadhi_research.voro.context_api import HttpEventFeed
 from aadhi_research.voro.costs import PAPER_SCHEDULE, SCHEDULES, ScheduleBook
 from aadhi_research.voro.learning import Cohort, Observation
 from aadhi_research.voro.pgstore import PostgresCandidateStore
-from aadhi_research.voro.ports import HttpMarketPort, HttpPassportPort
+from aadhi_research.voro.ports import HttpAccountPort, HttpMarketPort, HttpPassportPort
 from aadhi_research.voro.releases import PostgresReleaseStore, ReleaseService
 from aadhi_research.voro.service import VoroService
 from aadhi_sdk.errors import ApiError
@@ -164,7 +164,8 @@ async def start(kit: Kit) -> None:
         trade_evidence=runs,
         voro=VoroService(
             PostgresCandidateStore(database), passport,
-            market=market, clock=p.market_clock, schedules=book, releases=releases,
+            market=market, accounts=HttpAccountPort(kit.client("ledger"), token),
+            clock=p.market_clock, schedules=book, releases=releases,
         ),
         calibrations=CalibrationService(orders, market, clock=p.market_clock),
         releases=releases,

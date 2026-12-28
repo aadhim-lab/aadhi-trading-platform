@@ -233,12 +233,53 @@ abstract final class Strings {
   static String ideaField(String name) => switch (name) {
     'benchmark_ref' => 'What it is measured against',
     'calibration_ref' => 'Test behind the confidence',
+    'fx_quote' => 'Conversion rate',
+    'settlement_currency' => "The account's own currency",
     'feature_pipeline_hash' => 'Program that prepared the data',
     'model_version' => 'Version of the model',
     'original_model_output_ref' => "The model's own answer",
     'source_signal_id' => 'Number of the signal',
     _ => humanise(name),
   };
+  static String ideaNeedsRate(String from, String to) =>
+      'No rate from $from to $to was entered for this account, so the costs could not be worked out.';
+  static String ideaRateOld(String from, String to) => 'The rate from $from to $to was out of date.';
+  static const ideaRateHelp = 'Enter a rate and the next ideas use it. This one stays as it was recorded.';
+  static const rateSavedOld =
+      'The rate is saved, but the time it applies from is more than four days ago. The next ideas need a newer one.';
+  static const decimalPoint = 'Write the decimals after a point, without commas.';
+  static const rateSaved = 'The rate is saved. The next ideas use it.';
+
+  // Conversion rates people enter for one account.
+
+  static const fxIntro =
+      'There is no currency feed here, so amounts are converted only at rates a person enters. '
+      'A rate is used for this account alone.';
+  static String fxRate(String from, String rate, String to) => '1 $from = $rate $to';
+  static String fxFrom(String time) => 'From $time';
+  static String fxOrigin(api.FxRateOrigin origin) => switch (origin) {
+    api.FxRateOrigin.USER_PROVIDED => 'Entered by hand, not confirmed',
+    api.FxRateOrigin.SIMULATED => 'Made up for simulation',
+  };
+  static String fxOriginChoice(api.FxRateOrigin origin) => switch (origin) {
+    api.FxRateOrigin.USER_PROVIDED => 'My own source, such as my bank',
+    api.FxRateOrigin.SIMULATED => 'Made up, to try things out',
+  };
+  static const fxOutOfDate = 'Out of date';
+  static String fxMissing(String currencies, String base) =>
+      'No rate for $currencies yet, so those amounts are left out of the totals in $base.';
+  static const enterRate = 'Enter a rate';
+  static const everyRate = 'Every rate entered';
+  static const noRates = 'No rate has been entered.';
+  static const onlyNewestRates = 'Only the newest 100 are shown.';
+  static String unitsFor(String base, String from) => '$base for 1 $from';
+  static const appliesFrom = 'Applies from';
+  static const appliesFromHint = 'Enter the time of the oldest trade to convert it too.';
+  static const rateNotYet = 'This time has not come yet.';
+  static const whereItComesFrom = 'Where it comes from';
+  static const rateNeverChanged = 'A rate is never changed. To correct one, enter another for the same time.';
+  static const saveRate = 'Save rate';
+
   static const missingThen = 'Missing when it was decided';
   static const estimateBefore = 'Estimate before the trade';
   static const beforeCosts = 'Expected before costs';

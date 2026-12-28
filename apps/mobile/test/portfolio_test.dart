@@ -47,6 +47,71 @@ void main() {
     expect(find.text('24567.00 INR'), findsWidgets);
   });
 
+  testWidgets('a currency without a rate is named, and entering one reads the portfolio again', (tester) async {
+    tester.view.physicalSize = const Size(400, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const rates = '/v1/accounts/acc_01jg2m4t6y8a0c2e4g6j8m0p2r/fx-rates';
+    final rate = {
+      'from_currency': 'USDT',
+      'to_currency': 'INR',
+      'rate': '83.25',
+      'as_of': '2026-12-23T09:00:00Z',
+      'origin': 'USER_PROVIDED',
+    };
+    final kept = {
+      ...rate,
+      'fx_rate_id': 'fxr_1',
+      'account_id': 'acc_01jg2m4t6y8a0c2e4g6j8m0p2r',
+      'recorded_at': '2026-12-23T09:00:01Z',
+    };
+    final server = await openPortfolio(tester, (s) {
+      s.portfolio = {
+        ...portfolioJson(),
+        'absences': [
+          {'field': 'fx:USDT', 'reason': 'NOT_PROVIDED'},
+        ],
+      };
+      s.answers['POST $rates'] = (_) {
+        s.portfolio = {
+          ...portfolioJson(),
+          'fx_rates': [
+            {...rate, 'stale': true},
+          ],
+        };
+        return kept;
+      };
+      s.answers['GET $rates'] = (_) => {
+        'items': [kept],
+        'next_cursor': 'fxr_1',
+      };
+    });
+    expect(find.text(Strings.fxMissing('USDT', 'INR')), findsOneWidget);
+    expect(find.textContaining('fx:'), findsNothing);
+    await tester.tap(find.text(Strings.enterRate));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'INR for 1 USDT'), '83.25');
+    await tester.pump();
+    await tester.tap(find.text(Strings.saveRate));
+    await settle(tester);
+    await tester.pumpAndSettle();
+    expect(find.text(Strings.fxMissing('USDT', 'INR')), findsNothing);
+    expect(find.text('1 USDT = 83.25 INR'), findsOneWidget);
+    expect(find.text(Strings.fxOutOfDate), findsOneWidget);
+    expect(server.calls(rates), hasLength(1));
+
+    await tester.tap(find.text(Strings.everyRate));
+    await settle(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('1 USDT = 83.25 INR'), findsOneWidget);
+    expect(find.text(Strings.onlyNewestRates), findsOneWidget);
+  });
+
+  testWidgets('an account with only its own currency has no conversion card', (tester) async {
+    await openPortfolio(tester, (_) {});
+    expect(find.text(Strings.currencyConversion), findsNothing);
+  });
+
   testWidgets('imported history without a price shows cost and realised profit only, never equity or a guess', (
     tester,
   ) async {
