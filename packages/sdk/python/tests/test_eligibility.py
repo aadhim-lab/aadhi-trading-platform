@@ -28,10 +28,12 @@ def test_only_markets_the_simulator_models_can_be_traded_in_simulation() -> None
         (A.ETF, P.GENERATED),
         (A.CRYPTO_SPOT, P.GENERATED),
         (A.CRYPTO_SPOT, P.REAL),
+        (A.FUTURE, P.GENERATED),
+        (A.OPTION, P.GENERATED),
     }
 
 
-@pytest.mark.parametrize("asset_class", [A.EQUITY, A.ETF])
+@pytest.mark.parametrize("asset_class", [A.EQUITY, A.ETF, A.FUTURE, A.OPTION])
 def test_simulated_trading_at_real_share_prices_waits_for_a_lawyer(asset_class: A) -> None:
     rule = eligibility.rule(asset_class, M.PAPER, P.REAL)
     assert (rule.allowed, rule.reason_code) == (False, "NOT_CONFIRMED")

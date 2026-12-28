@@ -93,11 +93,12 @@ loss has a limit; that limit is held as margin. The checks are `contract_open`,
 `contract_positions`, `no_short_future`, `option_sale_covered`, `cover_kept` and
 `margin_available`, and `margin_kept` keeps a purchase of shares or coins from spending the
 margin. The margin table (`aadhi_sdk.margin`) is assumed. The preview shows the margin and
-the largest loss of the order (`contract`) before it is placed. No such order can be approved
-yet: the eligibility table still refuses futures and options.
+the largest loss of the order (`contract`) before it is placed. Only a
+person may order one, not a bot (`contract_by_person`), and at generated prices only
+([ADR 0077](../../docs/adr/0077-simulated-futures-and-options-are-open.md)). When the margin
+is no longer covered, the monitor tells the person once (`MARGIN_SHORT`) and closes nothing.
 
-Not built yet: conversion between currencies, a notice when an account's margin is no longer
-covered, short futures, and conduct checks across accounts or against the wider
+Not built yet: conversion between currencies, short futures, and conduct checks across accounts or against the wider
 market (spoofing and manipulation need the order book of a real venue). Conduct checks on
 one account's own orders (self-trades, stacked orders and churn) are built.
 

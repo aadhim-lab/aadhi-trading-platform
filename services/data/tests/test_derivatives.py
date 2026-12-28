@@ -26,6 +26,7 @@ from aadhi_data.quality import QualityMonitor
 from aadhi_data.synthetic import ANCHOR, SyntheticFeed, SyntheticMarket, pricing
 from aadhi_sdk import eligibility
 from aadhi_sdk.calendars import get_calendar
+from aadhi_sdk.safety import is_simulated
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -587,14 +588,13 @@ async def test_an_expired_contract_gives_no_price_to_act_on() -> None:
     assert w.master.get(december.instrument_id).status.value == "DELISTED"
 
 
-def test_futures_and_options_are_still_refused_as_orders() -> None:
-    # Listing and pricing a contract does not make it tradable. The table opens only when
-    # margin, expiry and settlement are simulated and proven.
+def test_futures_and_options_are_ordered_in_simulation_at_generated_prices_only() -> None:
     for asset_class in (A.FUTURE, A.OPTION):
         for mode in eligibility.ORDER_MODES:
             for prices in models.PriceKind:
                 rule = eligibility.rule(asset_class, mode, prices)
-                assert rule.allowed is False and rule.reason_code is not None
+                generated = prices is models.PriceKind.GENERATED
+                assert rule.allowed is (generated and is_simulated(mode))
 
 
 def test_simulated_history_begins_with_three_months_on_the_board() -> None:

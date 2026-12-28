@@ -57,6 +57,9 @@ MAX_UNFILLED_ORDERS_PER_HOUR: Final = 60
 # Liquidity (V3-11.06). Also the platform's. An order that adds exposure must find a market
 # that is tight enough and large enough for it.
 MAX_SPREAD_PCT: Final = Decimal("2")
+# An option costs little, so one step of its price is already a large part of it: 2 percent
+# would measure the step and not the market (ADR 0077).
+MAX_OPTION_SPREAD_PCT: Final = Decimal("10")
 MAX_DEPTH_PARTICIPATION_PCT: Final = Decimal("100")
 MAX_VOLUME_PARTICIPATION_PCT: Final = Decimal("10")
 _BUDGET_FIELDS = (
@@ -96,6 +99,7 @@ class Limits:
     # volume one order may be. With ``require_liquidity_data`` an order is refused when the
     # feed gives no size or volume; without it the gap is recorded and the order goes on.
     max_spread_pct: Decimal = MAX_SPREAD_PCT
+    max_option_spread_pct: Decimal = MAX_OPTION_SPREAD_PCT
     max_depth_participation_pct: Decimal = MAX_DEPTH_PARTICIPATION_PCT
     max_volume_participation_pct: Decimal = MAX_VOLUME_PARTICIPATION_PCT
     require_liquidity_data: bool = False

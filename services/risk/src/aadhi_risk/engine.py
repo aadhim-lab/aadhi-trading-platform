@@ -588,6 +588,13 @@ def evaluate(inputs: Inputs) -> Verdict:
         lines = inputs.contracts.lines
     if instrument.asset_class in CONTRACTS:
         terms = _contract(instrument)
+        # A mandate does not see what a contract realises at its end, so its loss budget
+        # would not hold. Until it does, only a person orders contracts (ADR 0077).
+        # The order manager states the source; a person's request has no field for it.
+        run.add("contract_by_person",
+                intent.source is models.IntentSource.MANUAL and intent.bot_id is None
+                and intent.mandate_id is None and intent.strategy_version_id is None,
+                R.INELIGIBLE, limit="MANUAL", observed=intent.source.value)  # fmt: skip
         demand = contracts.check(
             run.add, buying=buying, quantity=intent.quantity, unit_price=unit_price,
             contract=terms, facts=inputs.contracts, now=now,
@@ -624,7 +631,8 @@ def evaluate(inputs: Inputs) -> Verdict:
     gross_after = gross_before - worst_before + worst_after
 
     if quote is not None:
-        _liquidity(run, intent, quote, limits, adds_exposure)
+        option = instrument.asset_class is models.AssetClass.OPTION
+        _liquidity(run, intent, quote, limits, adds_exposure, option=option)
     if instrument.asset_class in CONTRACTS:
         # A contract is judged on what it is a contract on, never on its own short and
         # leveraged history (ADR 0071). If that cannot be judged, nothing is added.
@@ -784,8 +792,9 @@ def _market_conduct(run: _Run, inputs: Inputs, limits: Limits) -> None:
 
 
 def _liquidity(
-    run: _Run, intent: models.OrderIntent, quote: QuoteFacts, limits: Limits, adds_exposure: bool
-) -> None:
+    run: _Run, intent: models.OrderIntent, quote: QuoteFacts, limits: Limits, adds_exposure: bool,
+    *, option: bool = False,
+) -> None:  # fmt: skip
     """An order that adds exposure needs a market that is tight and large enough for it.
     An order that only reduces a position is never held back here: getting out stays
     possible in a thin market."""
@@ -796,10 +805,12 @@ def _liquidity(
     spread: Decimal | None = None
     if quote.bid is not None and quote.ask is not None and quote.bid > 0 and quote.ask >= quote.bid:
         spread = divide((quote.ask - quote.bid) * 200, quote.ask + quote.bid, 4, Rounding.UP)
+    # An option has a limit of its own, and one that is quoted on one side only is refused.
+    widest = limits.max_option_spread_pct if option else limits.max_spread_pct
     run.add("max_spread_pct",
-            not adds_exposure or (spread <= limits.max_spread_pct if spread is not None else not need),
+            not adds_exposure or (spread <= widest if spread is not None else not (need or option)),
             R.RISK_LIMIT if spread is not None else R.STALE_DATA,
-            limit=limits.max_spread_pct, observed=spread if spread is not None else missing)  # fmt: skip
+            limit=widest, observed=spread if spread is not None else missing)  # fmt: skip
 
     # Only an order that trades at once takes the displayed size: a market order, or a limit
     # at or through the far side of the quote. A limit that rests adds size instead.

@@ -568,12 +568,12 @@ components:
         breach_id: { $ref: '#/components/schemas/Id' }
         tenant_id: { $ref: '#/components/schemas/Id' }
         account_id: { $ref: '#/components/schemas/Id' }
-        limit: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT, MAX_LOSING_STREAK] }
+        limit: { type: string, enum: [MAX_DAILY_LOSS, MAX_DRAWDOWN_PCT, MAX_LOSING_STREAK, MARGIN_SHORT], description: 'MARGIN_SHORT: the futures and options of the account need more margin (limit_value) than its free cash (observed).' }
         state: { type: string, enum: [REACHED, CLEARED] }
         sequence: { type: integer, minimum: 1, description: '1 when reached and 2 when cleared.' }
         limit_value: { $ref: '#/components/schemas/DecimalString' }
         observed: { $ref: '#/components/schemas/DecimalString' }
-        currency: { type: string, nullable: true, description: 'The currency of limit_value and observed for MAX_DAILY_LOSS. Null for MAX_DRAWDOWN_PCT, which is a percentage, and for MAX_LOSING_STREAK, which is a count.' }
+        currency: { type: string, nullable: true, description: 'The currency of limit_value and observed for MAX_DAILY_LOSS and MARGIN_SHORT. Null for MAX_DRAWDOWN_PCT, which is a percentage, and for MAX_LOSING_STREAK, which is a count.' }
         reached_at: { type: string, format: date-time }
         cleared_at: { type: string, format: date-time, nullable: true }
         cleared_reason: { type: string, nullable: true, enum: [NEW_DAY, RECOVERED, LIMIT_CHANGED, null] }

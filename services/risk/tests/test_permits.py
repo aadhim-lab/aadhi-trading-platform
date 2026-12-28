@@ -38,7 +38,7 @@ def register(
     monkeypatch.setenv("AADHI_DATABASE_URL", world.h.database.service_dsn("risk"))
     world.set_policy()
     yield Register(capsys)
-    world.sql("DELETE FROM permits WHERE decided_by <> 'migration 0009'")
+    world.sql("DELETE FROM permits WHERE decided_by NOT LIKE 'migration %'")
 
 
 def confirm(world: World, decision: dict[str, Any]) -> Any:

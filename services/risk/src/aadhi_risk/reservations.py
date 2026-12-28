@@ -238,7 +238,7 @@ async def _exposures(
 _CONTRACTS = frozenset(kind.value for kind in engine.CONTRACTS)
 
 
-async def _contracts(
+async def contract_facts(
     conn: Connection,
     account_id: str,
     ordered: models.Instrument | None,
@@ -301,8 +301,9 @@ async def _contracts(
                 expiry=row["expiry"], option_type=row["option_type"], strike=row["strike"],
             )
         )  # fmt: skip
-        # A future rests on its price now, or on what an open order may pay if that is more.
-        prices = [p for p in (line.price, mark, row["price"]) if p is not None]
+        # A future rests on its price now, or on what an open purchase may pay if that is more.
+        offered = row["price"] if row["buys"] else None
+        prices = [p for p in (line.price, mark, offered) if p is not None]
         priced = mark is not None or not row["held"]
         lines[name] = replace(
             line,
@@ -666,6 +667,7 @@ async def _evaluate(
             max_orders_per_instrument_per_day=settings.max_orders_per_instrument_per_day,
             max_unfilled_orders_per_hour=settings.max_unfilled_orders_per_hour,
             max_spread_pct=settings.max_spread_pct,
+            max_option_spread_pct=settings.max_option_spread_pct,
             max_depth_participation_pct=settings.max_depth_participation_pct,
             max_volume_participation_pct=settings.max_volume_participation_pct,
             require_liquidity_data=settings.require_liquidity_data,
@@ -716,7 +718,7 @@ async def _evaluate(
             exposures=exposures,
             groups=await _groups(conn, intent, exposures, days, history),
             underlying=underlying,
-            contracts=await _contracts(conn, intent.account_id, instrument, value, quotes),
+            contracts=await contract_facts(conn, intent.account_id, instrument, value, quotes),
             halts=await halts.active_halts(conn),
             permits=await permits.current(conn),
             held=held,
