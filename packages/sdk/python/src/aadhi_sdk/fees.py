@@ -27,7 +27,16 @@ from typing import Final
 
 from aadhi_sdk.money import Rounding, quantize_to_step
 
-__all__ = ["COMPONENTS", "SCHEDULES", "ZERODHA_EQUITY", "EquitySchedule", "schedule_for"]
+__all__ = [
+    "COMPONENTS",
+    "CONTRACT_SCHEDULES",
+    "SCHEDULES",
+    "SIM_CONTRACTS",
+    "ZERODHA_EQUITY",
+    "ContractSchedule",
+    "EquitySchedule",
+    "schedule_for",
+]
 
 D = Decimal
 _PAISA: Final = D("0.01")
@@ -127,8 +136,100 @@ ZERODHA_EQUITY: Final = EquitySchedule(
     depository_charge=D("13.00"),
 )
 
+
+@dataclass(frozen=True, slots=True)
+class ContractSchedule:
+    """Charges on futures and options. Rates are fractions (0.0005 is 0.05%) of the traded
+    value: quantity x price x contract multiplier, which for an option is its premium."""
+
+    version: str
+    basis: str
+    source_url: str | None
+    retrieved_on: date | None
+    description: str
+    currency: str
+    future_brokerage_rate: Decimal
+    future_brokerage_cap: Decimal
+    """Per order, however many fills it takes."""
+    option_brokerage: Decimal
+    """Flat, per order."""
+    exchange_rates: dict[str, Decimal]
+    """Exchange transaction charge by asset class."""
+    stt_sell_rates: dict[str, Decimal]
+    """Securities transaction tax on a sale, by asset class."""
+    stt_settlement_rates: dict[str, Decimal]
+    """Securities transaction tax when a bought contract is held to its end and pays
+    something: on the value it is settled at, by asset class."""
+    stamp_buy_rates: dict[str, Decimal]
+    sebi_rate: Decimal
+    gst_rate: Decimal
+    """On brokerage, exchange transaction charges and SEBI charges."""
+
+    def brokerage(self, asset_class: str, order_value: Decimal) -> Decimal:
+        """Brokerage of a whole order with this much traded so far, not rounded. An order
+        that fills in parts is charged the difference each time, so it never pays more
+        than one order's brokerage."""
+        if order_value <= 0:
+            return D(0)
+        if asset_class == "OPTION":
+            return self.option_brokerage
+        return min(order_value * self.future_brokerage_rate, self.future_brokerage_cap)
+
+    def estimate(
+        self, *, asset_class: str, side: str, value: Decimal, brokerage: Decimal
+    ) -> dict[str, Decimal]:
+        """Each charge on one fill of ``value``, rounded half-up to the paisa. ``brokerage``
+        is this fill's share of the order's brokerage. ``taxes`` is STT plus GST."""
+        exchange = value * self.exchange_rates[asset_class]
+        sebi = value * self.sebi_rate
+        stt = value * self.stt_sell_rates[asset_class] if side == "SELL" else D(0)
+        stamp = value * self.stamp_buy_rates[asset_class] if side == "BUY" else D(0)
+        gst = (brokerage + exchange + sebi) * self.gst_rate
+        return {
+            "brokerage": _round(brokerage),
+            "exchange_fees": _round(exchange),
+            "taxes": _round(stt + gst),
+            "stamp_duty": _round(stamp),
+            "regulatory_fees": _round(sebi),
+        }
+
+    def settlement_rates(self, asset_class: str) -> tuple[tuple[str, Decimal, Decimal], ...]:
+        """Charges when a contract ends, as (component, rate for a bought position, rate
+        for a sold one) on the value it is settled at. Nothing is charged on a contract
+        that ends worthless, because its value is then zero."""
+        return (("taxes", self.stt_settlement_rates[asset_class], D(0)),)
+
+
+SIM_CONTRACTS: Final = ContractSchedule(
+    version="sim-contracts@2026-12-24",
+    basis="ASSUMED",
+    source_url="https://zerodha.com/charges",
+    retrieved_on=date(2026, 12, 24),
+    description=(
+        "Charges on the simulated exchange's futures and options. The simulated exchange is "
+        "fictional and has no charges of its own, so these are placeholders with the shape of "
+        "the charges one Indian broker publishes for index futures and options, read from its "
+        "charges page on 24 December 2026. They are not the charges of any real account. "
+        "Brokerage on a contract that expires or is exercised is not charged here."
+    ),
+    currency="INR",
+    future_brokerage_rate=D("0.0003"),
+    future_brokerage_cap=D("20"),
+    option_brokerage=D("20"),
+    exchange_rates={"FUTURE": D("0.0000183"), "OPTION": D("0.0003553")},
+    stt_sell_rates={"FUTURE": D("0.0005"), "OPTION": D("0.0015")},
+    # A bought future that is held to its end is closed by the settlement, which is taken
+    # here as a sale. A bought option that ends in the money pays on what it is worth.
+    stt_settlement_rates={"FUTURE": D("0.0005"), "OPTION": D("0.0015")},
+    stamp_buy_rates={"FUTURE": D("0.00002"), "OPTION": D("0.00003")},
+    sebi_rate=D("0.000001"),
+    gst_rate=D("0.18"),
+)
+
 SCHEDULES: Final = {ZERODHA_EQUITY.version: ZERODHA_EQUITY}
 """Every schedule version ever used. A version is never changed or removed."""
+CONTRACT_SCHEDULES: Final = {SIM_CONTRACTS.version: SIM_CONTRACTS}
+"""Every futures and options schedule version ever used. Never changed or removed."""
 
 
 def schedule_for(

@@ -30,6 +30,7 @@ from typing import Any, Final
 
 from aadhi_contracts import models, topics
 from aadhi_contracts.base import ContractModel
+from aadhi_sdk import fees as fee_schedules
 from aadhi_sdk import sharing
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import sha256_hex
@@ -142,15 +143,21 @@ def _settlement_actions(
     for record in records:
         if record.settled_at > now:
             continue
+        rates: tuple[tuple[str, Decimal, Decimal], ...] = ()
         if record.kind == "FINAL":
             kind = book.ActionType.SETTLEMENT
+            if record.fee_schedule is not None:
+                # A version is never removed, so a recorded one is always found.
+                rates = fee_schedules.CONTRACT_SCHEDULES[record.fee_schedule].settlement_rates(
+                    "FUTURE" if margined else "OPTION"
+                )
         elif margined and record.price > 0:
             kind = book.ActionType.MARK
         else:
             continue
         found.append(
             book.Action(action_id=record.settlement_id, type=kind,
-                        effective_at=record.settled_at, price=record.price)
+                        effective_at=record.settled_at, price=record.price, fee_rates=rates)
         )  # fmt: skip
     return found
 
@@ -1029,6 +1036,10 @@ class LedgerService:
                     settled_at=p.settled_at, kind=p.kind.value, price=p.price,
                     currency=p.currency, underlying_price=p.underlying_price,
                     data_source=p.data_source.value, recorded_at=now,
+                    # Charges of the simulated exchange, for what was traded on it.
+                    fee_schedule=fee_schedules.SIM_CONTRACTS.version
+                    if p.kind.value == "FINAL" and wanted[instrument_id].simulated
+                    else None,
                 )
                 for p in answer
             ]  # fmt: skip

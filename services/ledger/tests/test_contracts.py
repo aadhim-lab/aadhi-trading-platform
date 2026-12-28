@@ -150,7 +150,9 @@ def test_a_future_closed_pays_the_whole_difference_whichever_days_were_settled(
 @pytest.mark.req("V3-12.01", "V3-11.09")
 def test_a_future_held_to_expiry_is_closed_at_the_final_settlement_price(world: World) -> None:
     """Bought 500 at 310, settled at 312 on the first day, ends at 313.37 (the close of
-    what it is written on, not a price on the contract's own tick): 500 x 3.37 = 1,685."""
+    what it is written on, not a price on the contract's own tick): 500 x 3.37 = 1,685.
+    The simulated exchange's charge on a bought contract that ends with a value is 0.05% of
+    the 156,685 it is settled at: 78.34 (78.3425 rounded)."""
     open_account(world)
     world.apply(world.fill(SIMFUT, "BUY", "500", "310"))
     world.market.settle(SIMFUT, DAY1, "312")
@@ -160,10 +162,18 @@ def test_a_future_held_to_expiry_is_closed_at_the_final_settlement_price(world: 
     ended = position(world, SIMFUT)
     assert ended["quantity"] == "0" and money(ended["realized_pnl"]) == D("1685.00")
     assert money(ended["final_settlement_price"]) == D("313.37")
-    assert cash(world) == OPENING + D("1685.00")
+    assert money(ended["fees_paid"]) == D("78.34")
+    assert cash(world) == OPENING + D("1685.00") - D("78.34")
+    charged = [e for e in world.entries() if e["source_type"] == "FEE"]
+    # The charge is its own line; the cash line of the settlement is the net of both.
+    assert [(e["ledger_account"], e["direction"], money(e["amount"])) for e in charged] == [
+        ("fees:taxes:INR", "DEBIT", D("78.34"))
+    ]
+    assert all(e["source_id"] == f"final:{SIMFUT}:2026-12-31" for e in charged)
     portfolio = world.portfolio()
     assert portfolio["open_positions"] == 0 and portfolio["valuation_complete"] is True
-    assert money(portfolio["equity"]) == OPENING + D("1685.00")
+    assert money(portfolio["equity"]) == OPENING + D("1685.00") - D("78.34")
+    assert money(portfolio["net_pnl"]) == D("1685.00") - D("78.34")
     posted = [e for e in world.outbox() if e.event_type == "ledger.posted/v1"]
     assert posted[-1].payload["reason"] == (
         "Final settlement at expiry on 2026-12-31, at 313.37 INR. The contract has ended."
@@ -177,8 +187,9 @@ def test_a_future_held_to_expiry_is_closed_at_the_final_settlement_price(world: 
 @pytest.mark.req("V3-12.01", "V3-11.09")
 def test_a_bought_option_is_paid_in_full_and_pays_its_worth_at_expiry(world: World) -> None:
     """A 310 call bought at 4.20 for 500 units costs 2,100. A day's settlement price moves
-    no money for an option. It ends 3.37 in the money and pays 1,685: a loss of 415. A 310
-    put bought at 2.50 costs 1,250 and ends worthless: all of it is lost, and no more."""
+    no money for an option. It ends 3.37 in the money and pays 1,685: a loss of 415, and a
+    charge of 0.15% of the 1,685, 2.53. A 310 put bought at 2.50 costs 1,250 and ends
+    worthless: all of it is lost, no more, and nothing is charged on nothing."""
     open_account(world)
     world.apply(world.fill(SIMCALL, "BUY", "500", "4.20"), world.fill(SIMPUT, "BUY", "500", "2.50"))
     assert cash(world) == OPENING - 2100 - 1250
@@ -194,8 +205,9 @@ def test_a_bought_option_is_paid_in_full_and_pays_its_worth_at_expiry(world: Wor
     world.market.settle(SIMPUT, LAST, "0", final=True)
     world.clock.now = EXPIRY + timedelta(minutes=5)
     assert world.positions() == []
-    assert cash(world) == OPENING - 3350 + D("1685.00")
+    assert cash(world) == OPENING - 3350 + D("1685.00") - D("2.53")
     call, put = position(world, SIMCALL), position(world, SIMPUT)
+    assert money(call["fees_paid"]) == D("2.53") and money(put["fees_paid"]) == D(0)
     assert money(call["realized_pnl"]) == D("-415.00")
     assert money(put["realized_pnl"]) == D(-1250), "the most a bought option loses is its price"
     assert money(put["final_settlement_price"]) == D(0)
@@ -210,7 +222,7 @@ def test_a_sold_option_keeps_its_price_less_what_it_pays_at_expiry(world: World)
     assert cash(world) == OPENING + 2100
     world.market.settle(SIMCALL, LAST, "3.37", final=True)
     world.clock.now = EXPIRY + timedelta(minutes=5)
-    assert cash(world) == OPENING + 2100 - D("1685.00")
+    assert cash(world) == OPENING + 2100 - D("1685.00"), "the seller pays no charge at the end"
     assert money(position(world, SIMCALL)["realized_pnl"]) == D("415.00")
 
 
@@ -231,7 +243,7 @@ def test_nothing_is_booked_while_the_settlement_prices_cannot_be_read(world: Wor
     assert settlement_entries(world) == []
 
     world.market.down = False
-    assert cash(world) == OPENING + D("1685.00")
+    assert cash(world) == OPENING + D("1685.00") - D("78.34")
     assert position(world, SIMFUT)["quantity"] == "0"
 
 
@@ -395,6 +407,7 @@ def test_settlement_prices_are_kept_for_one_workspace_only(world: World) -> None
     mine = world.client.portal.call(read, TENANT_A)  # type: ignore[union-attr]
     assert [(r.trading_date, r.kind, r.price) for r in mine] == [(DAY1, "DAILY", D(312))]
     assert isinstance(mine[0].recorded_at, datetime) and mine[0].data_source == "SYNTHETIC"
+    assert mine[0].fee_schedule is None, "a day's settlement carries no charge"
     assert world.client.portal.call(read, TENANT_B) == []  # type: ignore[union-attr]
 
 
@@ -429,6 +442,9 @@ def test_late_fills_book_the_earlier_days_of_a_contract_that_is_no_longer_held(
     at 307 on the 24th, +3,500. The older days are asked for although nothing is held any
     more: 500 x 5 = 2,500 on the 22nd and 500 x 1 = 500 on the 23rd. The rest, 500 x 1 =
     500, comes with the sale."""
+    # A bought future that ends with a value pays the simulated exchange's charge on it:
+    # 0.05% of 500 x 312 = 78. One that was sold before the end pays none there.
+    charge = D(78) if ended else D(0)
     open_account(world)
     for day, price in {22: "305", 23: "306", 24: "308", 25: "312"}.items():
         world.market.settle(SIMFUT, date(2026, 12, day), price)
@@ -442,16 +458,16 @@ def test_late_fills_book_the_earlier_days_of_a_contract_that_is_no_longer_held(
         world.apply(closed)
     for _ in range(2):
         world.clock.advance(minutes=2)
-        assert cash(world) == OPENING + 1000
+        assert cash(world) == OPENING + 1000 - charge
     asked = len(world.market.settlement_calls)
     world.clock.advance(minutes=2)
-    assert cash(world) == OPENING + 1000
+    assert cash(world) == OPENING + 1000 - charge
     assert len(world.market.settlement_calls) == asked, "nothing new, so nothing is asked"
 
     world.apply(world.fill(SIMFUT, "BUY", "500", "300", at=T0 - timedelta(days=1)))
     world.apply(world.fill(SIMFUT, "SELL", "500", "307", at=T0 + timedelta(days=1)))
     world.clock.advance(minutes=2)
-    assert cash(world) == OPENING + 4500
+    assert cash(world) == OPENING + 4500 - charge
     by_day: dict[str, Decimal] = {}
     for e in settlement_entries(world):
         if e["ledger_account"] == "cash:INR":
@@ -462,5 +478,28 @@ def test_late_fills_book_the_earlier_days_of_a_contract_that_is_no_longer_held(
     # And then it is quiet again.
     entries, asked = len(world.entries()), len(world.market.settlement_calls)
     world.clock.advance(minutes=5)
-    assert cash(world) == OPENING + 4500 and len(world.entries()) == entries
+    assert cash(world) == OPENING + 4500 - charge and len(world.entries()) == entries
     assert len(world.market.settlement_calls) == asked
+
+
+@pytest.mark.req("V3-13.03", "V3-12.01")
+def test_the_charge_at_the_end_is_fixed_to_the_schedule_in_force_when_it_was_recorded(
+    world: World,
+) -> None:
+    """A schedule version is never changed, and the version is kept with the recorded
+    price, so booking the same contract again later gives the same charge."""
+    from aadhi_sdk import fees
+
+    open_account(world)
+    world.apply(world.fill(SIMFUT, "BUY", "500", "310"))
+    world.market.settle(SIMFUT, LAST, "313.37", final=True)
+    world.clock.now = EXPIRY + timedelta(minutes=5)
+    world.positions()
+
+    async def read() -> list[Any]:
+        async with world.store.transaction(TENANT_A) as tx:
+            return list(await tx.settlement_prices(SIMFUT))
+
+    (final,) = world.client.portal.call(read)  # type: ignore[union-attr]
+    assert final.kind == "FINAL" and final.fee_schedule == fees.SIM_CONTRACTS.version
+    assert fees.SIM_CONTRACTS.basis == "ASSUMED"

@@ -8,7 +8,7 @@ import logging
 from decimal import Decimal
 from typing import Annotated
 
-from aadhi_adapter_paper.venue import estimate_fees
+from aadhi_adapter_paper.venue import estimate_contract_fees, estimate_fees
 from aadhi_contracts import models
 from aadhi_sdk import sharing
 from aadhi_sdk.auth import CurrentPrincipal
@@ -71,10 +71,22 @@ async def preview_order(body: models.OrderRequest, principal: CurrentPrincipal, 
         )
     notional = seen.estimated_notional
     sources = await oms.price_sources(principal.tenant_id, body.instrument_id)
+    costs = estimate_fees(Decimal(notional.amount), notional.currency)
+    if oms.market is not None:
+        # A future or option is charged by its own schedule. If the instrument cannot be
+        # read here, risk has already refused the order above or says so in its checks.
+        try:
+            instrument = await oms.market.instrument(principal.tenant_id, body.instrument_id)
+        except Unavailable as exc:
+            raise ApiError.dependency_unavailable("The market data service") from exc
+        if instrument is not None and instrument.asset_class.value in ("FUTURE", "OPTION"):
+            costs = estimate_contract_fees(
+                instrument.asset_class.value, body.side.value, Decimal(notional.amount)
+            )
     return models.OrderPreview.model_validate(
         {
             "estimated_notional": notional,
-            "estimated_costs": estimate_fees(Decimal(notional.amount), notional.currency),
+            "estimated_costs": costs,
             "margin": seen.margin,
             "risk_checks": seen.checks,
             "would_be_accepted": seen.would_be_accepted,

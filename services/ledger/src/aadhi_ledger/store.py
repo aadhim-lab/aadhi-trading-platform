@@ -107,6 +107,9 @@ class SettlementRecord(BaseModel):
     underlying_price: DecimalStr | None = None
     data_source: str
     recorded_at: datetime
+    fee_schedule: str | None = None
+    """Version of the charges schedule (``aadhi_sdk.fees.CONTRACT_SCHEDULES``) applied when
+    the contract ended, fixed when the price was recorded. None: no charges are booked."""
 
     @property
     def settlement_id(self) -> str:
