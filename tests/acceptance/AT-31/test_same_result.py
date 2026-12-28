@@ -440,11 +440,11 @@ async def test_the_risk_of_an_account_is_watched_from_every_client(
         seen = await phone.reach(words) + await phone.reach("Loss of the day")
         known = await p.call("getRiskStatus", ws.officer, account_id=ws.account)
         lost, most = D(known["daily_loss"]["amount"]), D(limit["amount"])
-        assert held * (1 - D(factor)) <= lost, "at least what the price took"
-        assert lost >= most * D("0.8") and (lost >= most) == (words == "Limit reached")
-        used, of = after(seen, "Loss of the day").split(" of ")
         # The simulated price moves a little by itself between two looks.
         near = most * D("0.05")
+        assert held * (1 - D(factor)) - near < lost, "at least what the price took"
+        assert lost >= most * D("0.8") and (lost >= most) == (words == "Limit reached")
+        used, of = after(seen, "Loss of the day").split(" of ")
         assert abs(plain(used) - lost) < near and plain(of) == most
         shown = await beside(card, "Today's loss").inner_text()
         assert abs(plain(shown.split("Limit")[0]) - lost) < near
