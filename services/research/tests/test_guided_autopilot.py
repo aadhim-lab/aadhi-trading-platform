@@ -202,7 +202,7 @@ def test_a_repeat_of_other_rules_than_the_bot_runs_counts_for_nothing(piloted: P
         ("guided-start@2", True, ""),
         ("guided-start@3", False, "2 strategies were tried and"),
         ("guided-start@4", False, "22 strategies were tried, 20 of them before this list was made"),
-        ("guided-start@5", False, "60 strategies were tried, 58 of them before this list was made"),
+        ("guided-start@5", False, "79 strategies were tried, 77 of them before this list was made"),
     ],
 )
 def test_a_plan_is_checked_by_the_rules_it_was_made_with(piloted: Piloted, version: str, named: bool, counted: str) -> None:  # fmt: skip

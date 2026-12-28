@@ -16,10 +16,13 @@ issues:
   - id: guided-strategy-numbers-source
     kind: legal
     what: >-
-      The numbers of the two guided strategies (ADR 0073, 0074) were chosen on Binance's public
-      price files, whose terms allow personal non-production research and forbid use in
-      commercial products. CoinDCX's API terms forbid passing on works based on its market data.
-      So no source in use clearly covers choosing strategy settings for other people (ADR 0075).
+      The numbers of the two guided strategies of rules version 4 (ADR 0073, 0074) were chosen
+      on Binance's public price files, whose terms allow personal non-production research and
+      forbid use in commercial products. Version 4 stays for the plans and bots that have it,
+      and its two templates stay in the list. New plans use version 5, whose numbers rest on
+      no price file (ADR 0077). CoinDCX's API terms forbid passing on works based on its market
+      data. So no source in use clearly covers choosing strategy settings for other people
+      (ADR 0075).
     remediation: >-
       A person decides the source: a data licence (V3-07.01), an exchange's written permission,
       or data free for this use. The settings are then chosen again on it in a new rules version.

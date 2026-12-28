@@ -311,19 +311,19 @@ def test_a_pass_that_only_luck_explains_among_many_is_no_pass() -> None:
 
 def test_a_list_made_after_others_failed_counts_all_of_them(guided: Guided) -> None:
     """Version 5 tries two to four strategies whose numbers come from no price file, but whoever
-    chose them had seen 58 others tried. Its strategies pass by the margin of all of them,
+    chose them had seen 77 others tried. Its strategies pass by the margin of all of them,
     never by that of two, and the person is told so in words."""
     plan = models.GuidedStartPlan.model_validate(guided.plan("10000", "10"))
     assert plan.rules_version == "guided-start@5" and plan.candidates_tried == 4
-    assert rules.tried_before(plan.rules_version) == 58 and rules.tried_together(plan) == 62
+    assert rules.tried_before(plan.rules_version) == 77 and rules.tried_together(plan) == 81
 
     def made_with(version: str, tried: int) -> models.GuidedStartPlan:
         return models.GuidedStartPlan.model_validate(
             {**plan.model_dump(by_alias=True), "rules_version": version, "candidates_tried": tried}
         )
 
-    assert rules.tried_together(made_with("guided-start@5", 2)) == 60
-    assert rules.tried_together(made_with("guided-start@6", 2)) == 60, "a later list inherits them"
+    assert rules.tried_together(made_with("guided-start@5", 2)) == 79
+    assert rules.tried_together(made_with("guided-start@6", 2)) == 79, "a later list inherits them"
     # Plans of earlier versions keep the margin their person approved.
     assert rules.tried_together(made_with("guided-start@4", 2)) == 22
     assert rules.tried_together(made_with("guided-start@3", 20)) == 20
@@ -331,10 +331,10 @@ def test_a_list_made_after_others_failed_counts_all_of_them(guided: Guided) -> N
     # What only just held among twenty holds no longer, and never the other way round.
     figures = {"return_pct": "40", "return_low_pct": "15"}
     assert rules.checks(candidate(**figures), D(10), 20)[1].passed
-    new = rules.checks(candidate(**figures), D(10), 60, 58)
+    new = rules.checks(candidate(**figures), D(10), 79, 77)
     assert new[1].passed is False
-    assert rules.holds_among(2, D(40), D(10)) and not rules.holds_among(60, D(40), D(10))
-    assert "60 strategies were tried, 58 of them before this list was made" in new[1].plain
+    assert rules.holds_among(2, D(40), D(10)) and not rules.holds_among(79, D(40), D(10))
+    assert "79 strategies were tried, 77 of them before this list was made" in new[1].plain
     assert any("Everything tried before this list was made" in note for note in rules.NOTES)
 
 

@@ -257,7 +257,7 @@ TEMPLATES: Final[tuple[models.StrategyTemplate, ...]] = (
     # The two below take every number from long published conventions and none from a price
     # file (ADR 0077): the 55 and 20 bar channels, the 20 bar range and one percent of the
     # account per usual move are those of the Turtle rules of the 1980s; the 50 and 200 bar
-    # averages are the oldest pair in general use.
+    # averages are the best known pair. Not the whole of those rules is taken: see the record.
     _template(
         "breakout-channel-sized", K.BREAKOUT, "Channel breakout: new high of 55 bars, sized by movement",
         "Buy when the price closes above its highest high of 55 bars, sell when it closes below its lowest low of 20 bars. A purchase is smaller the more the price moves. Meant for several instruments at once. The numbers are long published conventions and were not fitted to prices.",

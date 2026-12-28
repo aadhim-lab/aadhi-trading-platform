@@ -37,12 +37,12 @@ RULES_VERSION: Final = "guided-start@5"
 _NOT_COUNTED: Final = frozenset({"guided-start@1", "guided-start@2"})
 """Versions whose plans are judged without counting how many strategies were tried. A plan
 keeps the rules it was made with, also in its daily checks."""
-TRIED_BEFORE: Final = 58
-"""Everything tried before the list of this version was made: the 20 strategies of version 3,
-8 breakout and trend rules compared when version 4 was made, 22 mixes, 4 runs on currencies
-and 4 more looks at the two of version 4 (ADR 0075). The numbers of this version come from no
-price file, but who chose them had seen those results, so each of its strategies is one of
-those tried as well. A shorter list made after a longer one must not pass more easily."""
+TRIED_BEFORE: Final = 77
+"""Everything tried before the list of this version was made; ADR 0077 names each of them.
+The numbers of this version come from no price file, but who chose them had seen those
+results, so each of its strategies is one of those tried as well. Further looks at the same
+rule are counted too: when unsure, more. A shorter list made after a longer one must not pass
+more easily."""
 _TRIED_BEFORE: Final = {"guided-start@1": 0, "guided-start@2": 0, "guided-start@3": 0, "guided-start@4": 20}  # fmt: skip
 """What a plan of an earlier version counts: it keeps the margin its person approved."""
 LUCK: Final = 0.05
