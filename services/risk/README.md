@@ -33,8 +33,8 @@ Built (WP-12): every contract operation. Decision record:
   [ADR 0069](../../docs/adr/0069-budgets-inside-the-exposure-limit.md)): a policy may give one
   venue, one kind of market, one currency, one strategy version, and the positions that move
   together, a share of `max_gross_exposure` in percent. Left out, a share is 100, the gross
-  limit itself. Pending orders count, and an order that adds no exposure is never refused by a
-  budget. What risk cannot place counts against the order: a position whose venue it does not
+  limit itself. Pending orders count, and an order that only reduces a position is never
+  refused by a budget. One that turns it round is held to the strategy's and the group's. What risk cannot place counts against the order: a position whose venue it does not
   know counts in every venue, and an instrument with too little history to compare counts as
   moving with the order's instrument. Two instruments move together when the correlation of
   their daily returns on the days both traded is 0.7 or more, on at least 15 returns. A
@@ -86,7 +86,7 @@ each round of the monitor asks the market data service for the final settlement 
 it is. A price of zero is a real final price.
 
 Futures and options have rules of their own (`contracts.py`,
-[ADR 0073](../../docs/adr/0073-margin-and-the-largest-loss-of-contracts.md)). A future is
+[ADR 0076](../../docs/adr/0076-margin-and-the-largest-loss-of-contracts.md)). A future is
 bought with margin and never sold short. An option is bought at its full price, and sold only
 against a bought option of the same kind and expiry that the account already holds, so that its
 loss has a limit; that limit is held as margin. The checks are `contract_open`,

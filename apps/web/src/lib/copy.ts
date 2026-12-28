@@ -252,7 +252,7 @@ export const COVERAGE_REASON: Record<Coverage["reason"], string> = {
   FINANCED_POSITION: "The position is financed",
   NOT_FINANCED: "The position is not financed",
   SETTLES_IN_ANOTHER_CURRENCY: "The account settles in another currency",
-  SETTLES_IN_THE_SAME_CURRENCY: "No conversion to another currency was given",
+  SETTLES_IN_THE_SAME_CURRENCY: "There is no conversion to another currency",
   ORDER_MAY_HAVE_TO_BE_SENT_AGAIN: "An order can fail and have to be sent again",
 };
 
@@ -315,8 +315,11 @@ export function reasonText(code: string): string {
 
 const RISK_CHECK: Record<string, string> = {
   account_state: "Account value is known",
+  asset_class_budget: "Share in one kind of market",
   books_reconciled: "The books match statements and fills",
   connector_in_force: "Connection to the market is in force",
+  correlated_budget: "Share of positions that move together",
+  currency_budget: "Share in one currency",
   currency_supported: "Currency matches the account",
   duplicate_order: "Not a repeat of another order",
   external_trades_counted: "Trades made elsewhere are counted",
@@ -339,12 +342,22 @@ const RISK_CHECK: Record<string, string> = {
   price_collar: "Distance from the market price",
   quote_fresh: "Price is current (milliseconds)",
   risk_policy: "Risk limits are set",
+  strategy_budget: "Share of one strategy",
   tick_size: "Price fits the tick size",
   unknown_orders: "No order with an unknown outcome",
+  venue_budget: "Share at one market place",
 };
 
 export function riskCheckText(check: string): string {
   return RISK_CHECK[check] ?? humanize(check);
+}
+
+/** The checks that compare one part of the account with its share of the total exposure. */
+export const isBudgetCheck = (check: string): boolean => check.endsWith("_budget") && check in RISK_CHECK;
+
+/** Which part a budget check was about, such as "EQUITY" in "EQUITY 120000", in words. */
+export function budgetPartText(part: string): string {
+  return part === "UNKNOWN" ? "Not known" : (ASSET_CLASS[part as Schemas["AssetClass"]] ?? part);
 }
 
 export const DECISION: Record<Schemas["DecisionCode"], string> = {
@@ -402,9 +415,13 @@ export const ABSENCE: Record<Schemas["AbsenceReason"], string> = {
 const IDEA_FIELD: Record<string, string> = {
   benchmark_ref: "What it is measured against",
   calibration_ref: "Test behind the confidence",
+  available_quantity: "What the account holds to sell",
   feature_pipeline_hash: "Program that prepared the data",
+  financing: "Cost of borrowing",
+  fx_quote: "Exchange rate of the account",
   model_version: "Version of the model",
   original_model_output_ref: "The model's own answer",
+  settlement_currency: "Currency the account settles in",
   source_signal_id: "Number of the signal",
 };
 export const ideaField = (name: string): string => IDEA_FIELD[name] ?? humanize(name);

@@ -12,6 +12,10 @@ be compared counts as moving with the order's instrument, in the direction that 
 group larger. An order of a strategy whose own positions are not known is held against
 everything the account has.
 
+Getting out is never held back: an order that fits within the position, with what is already
+on its way out, passes every budget. An order that turns the position round does not only get
+out, whatever its size: it is held to the strategy's and the group's budget like a new one.
+
 Pending orders count as in the gross limit: each instrument at the worst case of its
 position with every pending buy, or with every pending sale, filled.
 """
@@ -101,6 +105,8 @@ class Facts:
     strategy: Mapping[str, Exposure] | None = None
     """What the order's own strategy holds and has pending, per instrument, before the
     order. None when that is not known."""
+    strategy_reduces: bool = False
+    """Whether the order is no larger than what its own strategy holds the other way."""
 
 
 class _Day(Protocol):
@@ -197,13 +203,17 @@ def check(
     before: Mapping[str, Exposure],
     after: Exposure,
     adds_exposure: bool,
+    only_reduces: bool,
     facts: Facts | None,
 ) -> None:
     """Record one check for each budget that is set, through ``add`` (the engine's own
     recorder). ``before`` is every instrument of the account before the order, ``after`` the
-    order's instrument with the order pending. An order that adds no exposure passes every
-    one of them. A share of 100 is the gross limit itself, which has its own check, so it is
-    not recorded a second time."""
+    order's instrument with the order pending. ``only_reduces`` says that the order, with what
+    is open on its side, fits within the position: it passes every one of them. A venue, a kind
+    of market and a currency count sizes, which an order that adds none cannot raise. A strategy
+    and a group are nets of their own: such an order can still raise those, by turning the
+    account's position round, so it is judged on their own figures. A share of 100 is the gross
+    limit itself, which has its own check, so it is not recorded a second time."""
     known = facts if facts is not None else Facts()
     reason = models.ReasonCode.RISK_LIMIT
     exposures = {**before, instrument_id: after}
@@ -228,6 +238,7 @@ def check(
         if known.strategy is None:
             # Its own positions are not known: hold it against everything the account has.
             total = sum((worst_case(e) for e in exposures.values()), _ZERO)
+            closes = False
         else:
             own_before = known.strategy.get(instrument_id, Exposure())
             order = Exposure(
@@ -237,7 +248,11 @@ def check(
             )  # fmt: skip
             own = {**known.strategy, instrument_id: order}
             total = sum((worst_case(e) for e in own.values()), _ZERO)
-        add("strategy_budget", not adds_exposure or total <= limit, reason,
+            # Over its share already, a strategy may still close what it holds itself.
+            closes = known.strategy_reduces and total <= sum(
+                (worst_case(e) for e in known.strategy.values()), _ZERO
+            )
+        add("strategy_budget", only_reduces or closes or total <= limit, reason,
             limit=limit, observed=total)  # fmt: skip
 
     if budgets.correlated_pct >= _HUNDRED:
@@ -246,5 +261,5 @@ def check(
     was = _together(before, instrument_id, known.together)
     now = _together(exposures, instrument_id, known.together)
     # An order that makes the group smaller is a hedge, and is never refused for the group.
-    add("correlated_budget", not adds_exposure or now <= limit or now <= was, reason,
+    add("correlated_budget", only_reduces or now <= limit or now <= was, reason,
         limit=limit, observed=now)  # fmt: skip

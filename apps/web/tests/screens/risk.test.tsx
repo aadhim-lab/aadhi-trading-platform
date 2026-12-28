@@ -1,9 +1,11 @@
+import type { Schemas } from "@aadhi/contracts";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { EmergencyStopButton } from "@/features/emergency-stop";
 import { LossLimitsCard } from "@/features/loss-limits";
 import { RiskScreen } from "@/features/risk";
+import { FailedChecks } from "@/features/risk-checks";
 import { createFakeApi, IDS } from "../support/fake-api";
 import { renderScreen } from "../support/render";
 
@@ -220,6 +222,129 @@ describe("risk limits", () => {
     renderScreen(<RiskScreen />, api);
     expect(await screen.findByText("No limits are set.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Set limits" })).not.toBeInTheDocument();
+  });
+});
+
+describe("shares of the total exposure (V3-11.04)", () => {
+  const T0 = "2026-12-24T09:15:00Z";
+  const inr = (amount: string) => ({ amount, currency: "INR" });
+
+  function withPolicy(budgets?: Schemas["RiskBudgets"]) {
+    const api = createFakeApi();
+    api.state.policies[IDS.paper] = {
+      policy_id: "rpl_1", account_id: IDS.paper, version: 1, effective_from: T0, created_by: IDS.user,
+      limits: {
+        max_order_notional: inr("100000"), max_position_notional: inr("300000"), max_gross_exposure: inr("900000"),
+        max_daily_loss: inr("25000"), max_drawdown_pct: "10", max_leverage: "1.5",
+      },
+      ...(budgets ? { budgets } : {}),
+    };
+    const version = (number: number, status: "APPROVED" | "REJECTED"): Schemas["StrategyVersion"] => ({
+      strategy_version_id: `stv_${number}`, strategy_id: "stg_1", version: number, spec: {}, spec_hash: "b".repeat(64), sdk_version: "1", created_by: IDS.user, created_at: T0,
+      review: { status, spec_hash: "b".repeat(64), decided_by: IDS.user, decided_at: T0, independent: false },
+    });
+    api.state.strategies = [
+      { strategy_id: "stg_1", tenant_id: IDS.tenant, name: "Trend one", kind: "TREND_FOLLOWING", status: "DRAFT", created_by: IDS.user, created_at: T0, versions: [version(1, "APPROVED"), version(2, "REJECTED")] },
+    ];
+    return api;
+  }
+  const open = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole("button", { name: "Change limits" }));
+    return within(screen.getByRole("dialog", { name: /^Limits for/ }));
+  };
+  const lastSent = (api: ReturnType<typeof createFakeApi>) => api.requests.filter((item) => item.method === "PUT").at(-1)!.body as Schemas["RiskLimits"];
+
+  it("sets a share for each part and for one approved strategy, exactly as typed", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<RiskScreen />, withPolicy());
+    expect(await screen.findByText(/None set\. One market place, kind of market, currency or strategy may take the whole/)).toBeInTheDocument();
+    const dialog = await open(user);
+    await user.type(dialog.getByLabelText("Any one kind of market (%)"), "33.30");
+    await user.type(dialog.getByLabelText("Positions that move together (%)"), "25");
+    const choose = dialog.getByLabelText("Give one strategy its own share");
+    await within(choose).findByRole("option", { name: "Trend one, version 1" });
+    expect(within(choose).queryByRole("option", { name: /version 2/ })).not.toBeInTheDocument();
+    await user.selectOptions(choose, "stv_1");
+    await user.click(dialog.getByRole("button", { name: "Add this strategy" }));
+    // A strategy that was added needs its share before anything can be saved.
+    expect(dialog.getByRole("button", { name: "Save limits" })).toBeDisabled();
+    await user.type(dialog.getByLabelText("Trend one, version 1 (%)"), "12.5");
+    await user.click(dialog.getByRole("button", { name: "Save limits" }));
+
+    const shares = within(await screen.findByRole("region", { name: "Shares of the total exposure" }));
+    expect(await shares.findByText("33.3%")).toBeInTheDocument();
+    expect(shares.getByText("Trend one, version 1")).toBeInTheDocument();
+    expect(shares.getByText("12.5%")).toBeInTheDocument();
+    expect(lastSent(api).budgets).toEqual({
+      max_asset_class_exposure_pct: "33.30",
+      max_correlated_exposure_pct: "25",
+      strategy_budgets: [{ strategy_version_id: "stv_1", max_exposure_pct: "12.5" }],
+    });
+  });
+
+  it("leaves the shares out when only another limit changed, so the service keeps them", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<RiskScreen />, withPolicy({ max_venue_exposure_pct: "40" }));
+    const dialog = await open(user);
+    await user.clear(dialog.getByLabelText(/Largest leverage/));
+    await user.type(dialog.getByLabelText(/Largest leverage/), "1");
+    await user.click(dialog.getByRole("button", { name: "Save limits" }));
+    await screen.findByText(/^Version 2/);
+    expect(lastSent(api)).not.toHaveProperty("budgets");
+    expect(screen.getByText("40%")).toBeInTheDocument();
+  });
+
+  it("keeps a share of a venue that is named when another one changes", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<RiskScreen />, withPolicy({ venue_budgets: [{ venue: "SIM", max_exposure_pct: "60" }] }));
+    expect(await screen.findByText("Market place SIM")).toBeInTheDocument();
+    const dialog = await open(user);
+    await user.type(dialog.getByLabelText("Any one market place (%)"), "20");
+    await user.click(dialog.getByRole("button", { name: "Save limits" }));
+    await screen.findByText(/^Version 2/);
+    expect(lastSent(api).budgets).toEqual({ max_venue_exposure_pct: "20", venue_budgets: [{ venue: "SIM", max_exposure_pct: "60" }] });
+  });
+
+  it("clears them with an empty answer when the last one is removed", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(<RiskScreen />, withPolicy({ max_currency_exposure_pct: "50", venue_budgets: [{ venue: "SIM", max_exposure_pct: "60" }] }));
+    const dialog = await open(user);
+    await user.clear(dialog.getByLabelText("Any one currency (%)"));
+    await user.click(dialog.getByRole("button", { name: "Remove the share for Market place SIM" }));
+    await user.click(dialog.getByRole("button", { name: "Save limits" }));
+    expect(await screen.findByText(/None set\./)).toBeInTheDocument();
+    expect(lastSent(api).budgets).toEqual({});
+  });
+
+  it.each(["0", "100.01", "1,5", "-5"])("refuses a share of %s", async (typed) => {
+    const user = userEvent.setup();
+    renderScreen(<RiskScreen />, withPolicy());
+    const dialog = await open(user);
+    await user.type(dialog.getByLabelText("Any one market place (%)"), typed);
+    expect(dialog.getByText("Enter a number above zero, up to 100.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Save limits" })).toBeDisabled();
+  });
+
+  it("says in words which share an order went over", () => {
+    renderScreen(
+      <FailedChecks
+        checks={[
+          { check: "venue_budget", passed: false, limit: "225000", observed: "SIM 300000.50" },
+          { check: "asset_class_budget", passed: false, limit: "225000", observed: "CRYPTO_SPOT 300000" },
+          { check: "currency_budget", passed: false, limit: "225000", observed: "UNKNOWN 300000" },
+          { check: "strategy_budget", passed: false, limit: "90000", observed: "100000" },
+          { check: "correlated_budget", passed: false, limit: "90000", observed: "120000" },
+        ]}
+      />,
+    );
+    const said = screen.getAllByRole("listitem").map((item) => item.textContent);
+    expect(said).toEqual([
+      "Share at one market placeLimit 2,25,000, with this order 3,00,000.50 (SIM)",
+      "Share in one kind of marketLimit 2,25,000, with this order 3,00,000 (Crypto)",
+      "Share in one currencyLimit 2,25,000, with this order 3,00,000 (Not known)",
+      "Share of one strategyLimit 90,000, with this order 1,00,000",
+      "Share of positions that move togetherLimit 90,000, with this order 1,20,000",
+    ]);
   });
 });
 
