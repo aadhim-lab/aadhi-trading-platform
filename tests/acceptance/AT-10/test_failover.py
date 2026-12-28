@@ -15,7 +15,8 @@ from aadhi_oms.orders import worker
 from aadhi_sdk.errors import ApiError
 
 pytestmark = [pytest.mark.at("AT-10"), pytest.mark.req("V3-16.04", "V3-17.10")]
-LEAD = 4.0
+LEAD = 8.0
+"""Orders are sent only with three seconds of it left, so this leaves five for the six orders."""
 
 
 class _Exchange(PaperVenue):
@@ -124,9 +125,11 @@ async def test_a_failover_loses_no_order_and_makes_no_second_one(
     assert refused.status_code == 503, refused.text
     _serve(platform, first)
 
-    # The first one is cut off with six orders under way. Their clients get no answer.
-    cut.set()
+    # The first one is cut off with six orders under way. Their clients get no answer. It has
+    # just renewed its lead, as a running one does every two seconds, however slow this machine.
     bodies = [await ws.order() for _ in range(6)]
+    assert await first.leader.hold() == epoch
+    cut.set()
 
     async def send(body: dict[str, Any]) -> Any:
         try:

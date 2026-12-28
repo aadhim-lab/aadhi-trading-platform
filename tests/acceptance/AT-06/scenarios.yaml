@@ -13,7 +13,7 @@ scenarios:
     proves: "Hard limits on order size, position and exposure deny what exceeds them, and the same facts always give the same decision"
     evidence: automated
     due: beta
-    closes: [V3-06.10]
+    closes: [V3-06.10, V3-11.01]
   - id: AT-06.03
     proves: "The leverage limit denies what exceeds it"
     evidence: automated
@@ -37,6 +37,7 @@ scenarios:
     proves: "Risk fails closed: when the risk service cannot answer, the order is refused"
     evidence: automated
     due: beta
+    closes: [V3-11.01]
   - id: AT-06.08
     proves: "No order intent reaches the order manager without a decision from the separately identified risk service"
     evidence: automated
@@ -124,3 +125,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-11.01]
+  - id: AT-06.26
+    proves: "An order that turns a position round is held to every budget like a new one, for a strategy and for positions that move together; one that only reduces is not"
+    evidence: automated
+    due: beta
+    closes: [V3-11.04]

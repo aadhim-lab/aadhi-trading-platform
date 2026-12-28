@@ -136,7 +136,7 @@ async def test_concurrent_reservations_never_overspend(database: testing.TestDat
 
 
 @pytest.mark.scenario("AT-06.02")
-@pytest.mark.req("V3-11.04", "V3-06.10")
+@pytest.mark.req("V3-11.04", "V3-06.10", "V3-11.01")
 @pytest.mark.parametrize(
     "session",
     [{"max_order_notional": "10000", "max_position_notional": "15000", "max_gross_exposure": "20000"}],
@@ -216,7 +216,7 @@ def facts(case: random.Random) -> engine.Inputs:
 
 
 @pytest.mark.scenario("AT-06.02")
-@pytest.mark.req("V3-06.10")
+@pytest.mark.req("V3-06.10", "V3-11.01")
 @given(seed=st.integers(0, 2**32), order=st.randoms(use_true_random=False))
 @settings(max_examples=300, deadline=None)
 def test_the_same_facts_always_give_the_same_decision(seed: int, order: random.Random) -> None:

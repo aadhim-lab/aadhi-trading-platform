@@ -48,7 +48,7 @@ def taken_by_venue(h: OmsHarness, account: str) -> int:
 
 
 @pytest.mark.scenario("AT-06.07")
-@pytest.mark.req("V3-10.01")
+@pytest.mark.req("V3-10.01", "V3-11.01")
 def test_when_risk_cannot_answer_the_order_is_refused(harness: OmsHarness) -> None:
     tenant, account, instrument = harness.open()
     harness.to_risk.down = True  # the risk service cannot be reached
