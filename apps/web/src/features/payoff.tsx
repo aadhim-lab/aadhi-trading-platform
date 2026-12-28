@@ -34,7 +34,7 @@ export function PayoffCard({ instrument }: { instrument: Schemas["Instrument"] }
   if (!data.price || !data.units || !data.largest_loss || !data.underlying_price || data.points.length === 0) {
     return (
       <Card title={title}>
-        <p className="text-sm text-fg-muted">There is no current asking price for this contract or no price of its market, so there is no result to show. It returns with the next prices.</p>
+        <p className="text-sm text-fg-muted">There is no current asking price for this contract or no price of its market, as when the market is closed. So there is no result to show. It returns with the next prices.</p>
       </Card>
     );
   }
@@ -65,7 +65,7 @@ export function PayoffCard({ instrument }: { instrument: Schemas["Instrument"] }
       <div className="space-y-4">
         <p className="text-sm">
           One lot is {formatQuantity(data.units)} units. This is for a lot bought at {formatQuantity(data.price)} per unit, the last price asked ({formatDateTime(data.price_as_of!)}), and held to
-          the end. The market is at <span className="num font-medium">{formatQuantity(now)}</span>. Outside trading hours both prices are from the last session.
+          the end. The market is at <span className="num font-medium">{formatQuantity(now)}</span>.
         </p>
         {payoff.isError ? (
           <p role="status" className="text-sm text-warning">

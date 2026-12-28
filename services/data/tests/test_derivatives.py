@@ -1041,6 +1041,8 @@ def test_the_payoff_over_http_uses_the_asking_price_and_invents_none(
     assert isinstance(body["points"][0]["result"]["amount"], str)
 
     assert nothing(ask(w.under)), "a share has no end"
+    w.now = datetime(2026, 12, 23, 18, 0, tzinfo=UTC)
+    assert nothing(ask(call)), "after the close nobody asks a price"
     w.now = datetime(2027, 1, 28, 10, 0, tzinfo=UTC)
     assert nothing(ask(call)), "it has ended"
     path = f"/v1/markets/instruments/{call.instrument_id}/payoff"

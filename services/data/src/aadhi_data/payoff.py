@@ -19,7 +19,7 @@ __all__ = ["payoff"]
 
 _ZERO: Final = Decimal(0)
 _ONE: Final = Decimal(1)
-_STEPS: Final = tuple(Decimal(x) for x in ("-1", "-0.5", "-0.25", "0", "0.25", "0.5", "1"))
+_STEPS: Final = tuple(Decimal(x) for x in ("-1", "-0.5", "-0.25", "0.25", "0.5", "1"))
 _YEARLY_REACH: Final = Decimal("0.4")
 """How far from the price now the outermost end prices lie with a year left. ASSUMED: it only
 makes the table fit the time left, and says nothing about where the market will go."""
@@ -43,7 +43,8 @@ def payoff(
     contract: models.Instrument, quote: models.Quote, underlying: models.Quote | None, now: datetime
 ) -> models.ContractPayoff:
     """The purchase of one lot at the price asked in ``quote``. Without a current price
-    of it and of what it is written on, or for anything that is not an open cash-settled contract, no figure is given."""
+    of it and of what it is written on, or for anything that is not an open cash-settled
+    contract, no figure is given."""
     currency = contract.quote_currency
     answer = models.ContractPayoff(
         instrument_id=contract.instrument_id, currency=currency, points=[],
