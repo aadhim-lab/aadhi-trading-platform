@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
+from typing import Any
 
 from aadhi_contracts import models
 from aadhi_sdk.adapters import CapabilityManifest
@@ -301,6 +302,88 @@ class SyntheticFeed:
                 )
             )
         return candles, following
+
+    async def get_option_chain(
+        self, underlying_id: str, expiry: date | None
+    ) -> models.OptionChain | None:
+        """The open options on one underlying for one expiry, with the Greeks of the formula
+        their prices come from. None when this feed prices nothing on the underlying."""
+        under = self._master.find(underlying_id)
+        profile = self._master.profile(underlying_id) if under is not None else None
+        if under is None or profile is None or underlying_id in self._with_actions:
+            return None
+        now = self._clock()
+        source = self._market.quote(under, profile, now=now)
+        if source is None or source.last is None:
+            return None
+        open_now = [
+            i
+            for i in self._master.all()
+            if i.underlying_instrument_id == underlying_id
+            and i.expiry is not None
+            and i.listed_at is not None
+            and i.listed_at <= now < i.expiry
+            and self._underlying(i) is not None
+        ]
+        options = [i for i in open_now if i.asset_class is models.AssetClass.OPTION]
+        expiries = sorted({i.expiry for i in options if i.expiry is not None})
+        volatility = pricing.annual_volatility(profile.daily_volatility)
+        answer: dict[str, Any] = {
+            "underlying_instrument_id": underlying_id, "underlying_price": source.last,
+            "currency": under.quote_currency, "as_of": source.as_of, "expiries": expiries,
+            "interest_rate": pricing.RATE, "volatility": volatility.quantize(Decimal("0.000001")),
+            "model": f"BLACK_SCHOLES_EUROPEAN@{PRICING_VERSION}", "rows": [],
+            "data_source": models.DataSource.SYNTHETIC, "simulated": True,
+        }  # fmt: skip
+        chosen = next(
+            (e for e in expiries if expiry is None or e.astimezone(UTC).date() == expiry), None
+        )
+        if chosen is None:
+            return models.OptionChain.model_validate(answer)
+        rows: dict[Decimal, dict[str, Any]] = {}
+        for option in (o for o in options if o.expiry == chosen):
+            assert option.strike is not None and option.option_type is not None
+            quote = self._contract_quote(option, under, profile, now=now)
+            call = option.option_type is models.OptionType.CALL
+            intrinsic = max(
+                source.last - option.strike if call else option.strike - source.last, Decimal(0)
+            )
+            found = pricing.greeks(
+                option, source.last, volatility,
+                pricing.years((chosen - source.as_of).total_seconds()),
+            )  # fmt: skip
+            last = quote.last if quote is not None else None
+            leg = {
+                "instrument_id": option.instrument_id, "symbol": option.symbol,
+                "bid": quote.bid if quote else None, "ask": quote.ask if quote else None,
+                "last": last, "bid_size": quote.bid_size if quote else None,
+                "ask_size": quote.ask_size if quote else None,
+                "intrinsic_value": intrinsic,
+                # A quote is on the contract's tick, so it can sit a fraction under what
+                # exercising would pay; the part that is time is then nothing, not negative.
+                "time_value": None if last is None else max(last - intrinsic, Decimal(0)),
+                "delta": found.delta if found else None, "gamma": found.gamma if found else None,
+                "theta": found.theta if found else None, "vega": found.vega if found else None,
+                "implied_volatility": answer["volatility"] if found else None,
+            }  # fmt: skip
+            row = rows.setdefault(option.strike, {"strike": option.strike})
+            row["call" if call else "put"] = leg
+        future = next(
+            (i for i in open_now
+             if i.asset_class is models.AssetClass.FUTURE and i.expiry == chosen),
+            None,
+        )  # fmt: skip
+        if future is not None:
+            quote = self._contract_quote(future, under, profile, now=now)
+            answer |= {
+                "future_instrument_id": future.instrument_id,
+                "future_price": quote.last if quote else None,
+            }
+        answer |= {
+            "expiry": chosen, "rows": [rows[k] for k in sorted(rows)],
+            "lot_size": next((o.lot_size for o in options if o.expiry == chosen), None),
+        }  # fmt: skip
+        return models.OptionChain.model_validate(answer)
 
     async def get_settlement_prices(
         self, instrument_id: str, first: date, last: date

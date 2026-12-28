@@ -735,3 +735,150 @@ def test_final_settlements_of_many_contracts_in_one_answer(
     many = ",".join([later.instrument_id, *(c.instrument_id for c in w.contracts())][:101])
     assert len(many.split(",")) == 101
     assert client.get(f"{path}?instrument_ids={many}", headers=trader).status_code == 422
+
+
+# -- the option chain and its Greeks ------------------------------------------------------
+
+
+def chain(w: World, expiry: date | None = None) -> models.OptionChain:
+    found = asyncio.run(w.feed.get_option_chain(w.under.instrument_id, expiry))
+    assert found is not None
+    return found
+
+
+def _option(kind: str, strike: str) -> models.Instrument:
+    w = World()
+    template = w.get("SIMINDEX27JAN310CE")
+    return models.Instrument.model_validate(
+        template.model_dump() | {"option_type": kind, "strike": strike}
+    )
+
+
+@given(
+    kind=st.sampled_from(["CALL", "PUT"]),
+    spot=st.decimals("250", "380", places=2),
+    strike=st.sampled_from(["270", "290", "310", "330", "350"]),
+    days=st.integers(3, 120),
+    vol=st.decimals("0.10", "0.45", places=2),
+)
+@settings(max_examples=120, deadline=None)
+def test_the_greeks_are_the_slopes_of_the_price_formula(
+    kind: str, spot: Decimal, strike: str, days: int, vol: Decimal
+) -> None:
+    """Each Greek is checked against the formula itself, moved a little: the price a little
+    higher and lower, an hour earlier and later, a little more and less volatile. So what is
+    shown as a Greek is what the served prices actually do."""
+    option = _option(kind, strike)
+    t = pricing.years(days * 86400)
+    found = pricing.greeks(option, spot, vol, t)
+    assert found is not None
+
+    def price(s: Decimal = spot, v: Decimal = vol, at: Decimal = t) -> Decimal:
+        return pricing.value(option, s, v, at)
+
+    h = D("0.01")
+    slope = (price(spot + h) - price(spot - h)) / (2 * h)
+    curve = (price(spot + h) - 2 * price() + price(spot - h)) / (h * h)
+    # Time is moved an hour each way and stated per day, as theta is: over a whole day the
+    # price of an option near its end does not move in a straight line.
+    hour = 3600
+    a_day = (
+        price(at=pricing.years(days * 86400 - hour)) - price(at=pricing.years(days * 86400 + hour))
+    ) / 2 * 24  # fmt: skip
+    a_point = (price(v=vol + D("0.0001")) - price(v=vol - D("0.0001"))) / 2 * 100
+    assert abs(found.delta - slope) < D("0.0005")
+    assert abs(found.gamma - curve) < D("0.0005")
+    assert abs(found.vega - a_point) < D("0.0005")
+    assert abs(found.theta - a_day) < max(D("0.0005"), abs(a_day) * D("0.01"))
+    # What must hold for any option of this kind.
+    assert (0 <= found.delta <= 1) if kind == "CALL" else (-1 <= found.delta <= 0)
+    assert found.gamma >= 0 and found.vega >= 0
+    other = pricing.greeks(_option("PUT" if kind == "CALL" else "CALL", strike), spot, vol, t)
+    assert other is not None
+    call, put = (found, other) if kind == "CALL" else (other, found)
+    assert abs(call.delta - put.delta - 1) <= D("0.000002"), "a call and a put differ by one"
+    assert call.gamma == put.gamma and call.vega == put.vega
+
+
+def test_there_are_no_greeks_at_expiry_or_for_a_future(world: World) -> None:
+    call, future = world.get("SIMINDEX27JAN310CE"), world.get("SIMINDEX27JANFUT")
+    assert pricing.greeks(call, D(310), D("0.2"), D(0)) is None
+    assert pricing.greeks(future, D(310), D("0.2"), D("0.1")) is None
+
+
+def test_the_chain_lists_every_strike_of_the_nearest_expiry_with_quotes_and_greeks(
+    world: World,
+) -> None:
+    found = chain(world)
+    assert found.simulated is True and found.data_source is models.DataSource.SYNTHETIC
+    assert found.expiries == sorted(found.expiries) and len(found.expiries) == MONTHS_OPEN
+    assert found.expiry == found.expiries[0] == datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
+    assert len(found.rows) == 2 * FAMILY.strikes_each_side + 1
+    assert [r.strike for r in found.rows] == sorted(r.strike for r in found.rows)
+    assert found.lot_size == FAMILY.lot_size and found.currency == "INR"
+    assert found.interest_rate == pricing.RATE and found.model == "BLACK_SCHOLES_EUROPEAN@1"
+    spot = world.quote(world.under)
+    assert spot is not None and found.underlying_price == spot.last
+    future = world.master.find(found.future_instrument_id or "")
+    assert future is not None and future.asset_class is A.FUTURE and future.expiry == found.expiry
+    assert found.future_price == world.quote(future).last  # type: ignore[union-attr]
+    for row in found.rows:
+        call, put = row.call, row.put
+        assert call is not None and put is not None
+        for leg, kind in ((call, "CALL"), (put, "PUT")):
+            listed = world.master.find(leg.instrument_id)
+            assert listed is not None and listed.strike == row.strike
+            assert listed.option_type is not None and listed.option_type.value == kind
+            quote = world.quote(listed)
+            assert quote is not None
+            assert (leg.bid, leg.ask, leg.last) == (quote.bid, quote.ask, quote.last)
+            assert leg.implied_volatility == found.volatility
+            assert leg.intrinsic_value is not None and leg.time_value is not None
+            assert leg.intrinsic_value >= 0 and leg.time_value >= 0
+            assert None not in (leg.delta, leg.gamma, leg.theta, leg.vega)
+        assert call.delta is not None and put.delta is not None
+        assert 0 <= call.delta <= 1 and -1 <= put.delta <= 0
+    # The higher the strike, the less a call moves with the underlying.
+    deltas = [r.call.delta for r in found.rows if r.call and r.call.delta is not None]
+    assert deltas == sorted(deltas, reverse=True)
+    assert chain(World()) == found, "the same moment gives the same chain"
+
+
+def test_the_chain_of_another_expiry_and_of_an_instrument_without_options(world: World) -> None:
+    nearest = chain(world)
+    later = chain(world, nearest.expiries[1].date())
+    assert later.expiry == nearest.expiries[1] and later.expiries == nearest.expiries
+    assert {r.call.instrument_id for r in later.rows if r.call}.isdisjoint(
+        {r.call.instrument_id for r in nearest.rows if r.call}
+    )
+    none = chain(world, date(2026, 12, 24))
+    assert none.expiry is None and none.rows == [] and none.expiries == nearest.expiries
+    share = world.master.by_symbol("SIM", "SIMBANK")
+    assert share is not None
+    # A share has no options. The feed has nothing to say; the service answers no rows.
+    empty = asyncio.run(world.feed.get_option_chain(share.instrument_id, None))
+    assert empty is None or (empty.rows == [] and empty.expiries == [])
+
+
+def test_the_option_chain_over_http(served: dict[str, Any], trader: dict[str, str]) -> None:
+    client, w = served["client"], served["world"]
+    path = f"/v1/markets/instruments/{w.under.instrument_id}/option-chain"
+    answer = client.get(path, headers=trader)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["simulated"] is True and body["data_source"] == "SYNTHETIC"
+    assert body["expiry"] == "2026-12-31T10:00:00Z" and len(body["rows"]) == 17
+    leg = body["rows"][8]["call"]
+    assert isinstance(leg["delta"], str) and 0 < D(leg["delta"]) < 1, "figures are decimal strings"
+    assert D(leg["theta"]) < 0 < D(leg["vega"])
+    month = client.get(f"{path}?expiry=2027-01-28", headers=trader).json()
+    assert month["expiry"] == "2027-01-28T10:00:00Z"
+    assert client.get(f"{path}?expiry=2026-12-24", headers=trader).status_code == 422
+    assert client.get(path).status_code == 401
+    unknown = "/v1/markets/instruments/ins_00000000000000000000000000/option-chain"
+    assert client.get(unknown, headers=trader).status_code == 404
+    share = w.master.by_symbol("SIM", "SIMBANK")
+    flat = client.get(
+        f"/v1/markets/instruments/{share.instrument_id}/option-chain", headers=trader
+    ).json()
+    assert flat["rows"] == [] and flat["expiries"] == [] and flat["simulated"] is True

@@ -221,6 +221,32 @@ class MarketService:
             )
         return models.InstrumentRegistrationResult(items=outcomes)
 
+    async def option_chain(
+        self, principal: Principal, *, instrument_id: str, expiry: date | None
+    ) -> models.OptionChain:
+        """The open options on an underlying for one expiry, with their Greeks. An
+        underlying without options has an answer with no rows."""
+        instrument = await self._visible(principal, instrument_id)
+        feed = self._feeds.get(instrument.data_source)
+        chain: models.OptionChain | None = None
+        if feed is not None and hasattr(feed, "get_option_chain"):
+            try:
+                chain = await feed.get_option_chain(instrument_id, expiry)
+            except Exception as error:
+                log.warning(
+                    "option chain unavailable", extra={"fields": {"error": type(error).__name__}}
+                )
+                raise ApiError.dependency_unavailable("The option price source") from None
+        if chain is None:
+            chain = models.OptionChain(
+                underlying_instrument_id=instrument_id, expiries=[], rows=[],
+                data_source=instrument.data_source,
+                simulated=instrument.data_source is models.DataSource.SYNTHETIC,
+            )  # fmt: skip
+        if expiry is not None and chain.expiry is None and chain.expiries:
+            raise ApiError.validation("No options on this instrument end on that day.")
+        return chain
+
     async def list_settlement_prices(
         self, principal: Principal, *, instrument_id: str, first: date, last: date
     ) -> models.SettlementPriceList:
