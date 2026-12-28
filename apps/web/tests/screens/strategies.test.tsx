@@ -432,6 +432,24 @@ describe("reading a backtest (V3-08.05)", () => {
     expect(screen.getAllByText("₹1,00,000.00").length).toBeGreaterThanOrEqual(2);
   });
 
+  it.each([
+    ["in the unseen period", 0, 1, ["On data it had not seen: 1 time the rules"]],
+    ["only in the tuned period", 4, 0, ["On data it was tuned on: 4 times the rules"]],
+    ["in both", 4, 2, ["On data it had not seen: 2 times the rules", "On data it was tuned on: 4 times the rules"]],
+    ["in neither", 0, 0, []],
+  ])("says when purchases could not be paid %s", async (_, tuned, unseen, said) => {
+    const test = {
+      ...finished,
+      in_sample: { ...finished.in_sample!, unpaid_purchases: tuned },
+      out_of_sample: { ...finished.out_of_sample!, unpaid_purchases: unseen },
+    };
+    renderScreen(<BacktestScreen backtestId="bkt_1" />, api((state) => void (state.backtests = [test])));
+    await screen.findByRole("table", { name: "Results" });
+    const lines = screen.queryAllByText(/did not pay for one lot/);
+    expect(lines).toHaveLength(said.length);
+    said.forEach((text, index) => expect(lines[index]).toHaveTextContent(text));
+  });
+
   it("gives the reason when a test could not finish, and shows no numbers", async () => {
     renderScreen(
       <BacktestScreen backtestId="bkt_1" />,
