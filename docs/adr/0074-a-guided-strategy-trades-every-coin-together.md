@@ -101,5 +101,10 @@ platform reads, and are not in the repository. This is past data in simulation a
   by the margin of all that were ever tried on these prices, so passing is not easier than before.
 - The person approves two to four versions with the one confirmation.
 - The acceptance scenarios AT-17.16 and AT-17.17 now count 4 and 2 strategies.
+- The order manager compares instruments only for a bot of an autopilot. The single start
+  without an autopilot makes its bot without `guided_start_id`, so there the server has nothing
+  to compare with: a phone app from before this record that starts the suggested or practice
+  strategy that way still makes a bot on the first coin alone. Testers update the phone app with
+  the release.
 - The notice about the largest order compares one figure with one limit. It does not look at the
   other limits of the account, and a purchase sized by movement is often smaller than the figure.
