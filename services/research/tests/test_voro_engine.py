@@ -17,6 +17,7 @@ from aadhi_research.voro import validator
 from aadhi_research.voro.costs import (
     COMPONENTS,
     PAPER_SCHEDULE,
+    PAPER_SCHEDULE_V1,
     CostInput,
     FeeSchedule,
     ScheduleBook,
@@ -58,6 +59,9 @@ def submission(**overrides: Any) -> models.OpportunitySubmission:
         "mode": "PAPER",
     }  # fmt: skip
     body.update(overrides)
+    if body["side"] == "SELL" and "short_sale" not in body:
+        # A sale is from a holding that covers it, unless a case says otherwise.
+        body.setdefault("available_quantity", body["quantity"])
     return models.OpportunitySubmission.model_validate(body)
 
 
@@ -97,11 +101,17 @@ def test_every_cost_component_is_worked_out_and_they_add_up() -> None:
         "slippage": "44.00",         # (2 bp + 10 bp x 100/5000) x 2
         "funding": "0.00",
         "fx": "0.00",
+        # 5% of one more purchase: 50.00 spread + 22.00 slippage + 86.98 fees and taxes.
+        "execution_failure": "7.95",
     }  # fmt: skip
-    assert str(estimate.total.amount) == "402.96"
+    assert str(estimate.total.amount) == "410.91"
     wire = estimate.to_wire()
     models.CostBreakdown.model_validate(wire)
-    assert wire["fee_schedule_version"] == "paper-assumed@1" and wire["total"] == "402.96"
+    assert wire["fee_schedule_version"] == "paper-assumed@2" and wire["total"] == "410.91"
+    # The schedule the first records were priced with is still held, and reads as it did.
+    first = estimate_costs(order(), PAPER_SCHEDULE_V1).to_wire()
+    assert first["fee_schedule_version"] == "paper-assumed@1" and first["total"] == "402.96"
+    assert "execution_failure" not in first
     assert (
         estimate.reference().startswith("cost_")
         and estimate.reference() == estimate_costs(order(), PAPER_SCHEDULE).reference()
@@ -214,7 +224,7 @@ def test_costs_are_exact_non_negative_and_never_below_the_spread(
         ),
         PAPER_SCHEDULE,
     )
-    assert set(estimate.components) == set(COMPONENTS)
+    assert set(estimate.components) == {*COMPONENTS, "execution_failure"}
     assert all(
         isinstance(m.amount, Decimal) and m.amount >= 0 for m in estimate.components.values()
     )
@@ -243,13 +253,13 @@ def test_enough_edge_after_costs_is_proposed_and_never_approved() -> None:
     candidate = run(submission())
     models.OpportunityCandidate.model_validate(candidate)
     assert candidate["decision_code"] == "PROPOSED" and candidate["reason_codes"] == ["OK"]
-    # Mid 1000.00, expected 1030: gross 3000.00; costs 402.96; haircut half of (1030-995) x 100.
+    # Mid 1000.00, expected 1030: gross 3000.00; costs 410.91; haircut half of (1030-995) x 100.
     assert candidate["gross_edge"] == {"amount": "3000.00", "currency": "INR"}
-    assert candidate["cost_breakdown"]["total"] == "402.96"
-    assert candidate["net_edge"]["amount"] == "2597.04"
-    assert candidate["conservative_net_edge"]["amount"] == "847.04"
+    assert candidate["cost_breakdown"]["total"] == "410.91"
+    assert candidate["net_edge"]["amount"] == "2589.09"
+    assert candidate["conservative_net_edge"]["amount"] == "839.09"
     assert candidate["threshold"]["amount"] == "50.00"
-    assert candidate["scenario_losses"] == [{"amount": "902.96", "currency": "INR"}]
+    assert candidate["scenario_losses"] == [{"amount": "910.91", "currency": "INR"}]
     assert candidate["reference_price"] == "1000.00" and candidate["absences"] == []
     assert candidate["simulated"] is True and candidate["mode"] == "PAPER"
     assert candidate["candidate_hash"] == candidate_hash(candidate)
@@ -263,8 +273,11 @@ def test_a_short_candidate_measures_its_edge_downwards() -> None:
         )
     )
     assert candidate["gross_edge"]["amount"] == "3000.00"
+    # The costs of the purchase, with the allowance for sending a sale again: 5% of
+    # 50.00 spread + 22.00 slippage + 171.98 fees and taxes.
+    assert candidate["cost_breakdown"]["execution_failure"] == "12.20"
     assert Decimal(candidate["conservative_net_edge"]["amount"]) == Decimal("3000.00") - Decimal(
-        "402.96"
+        "415.16"
     ) - Decimal("1750.00")
 
 

@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 import pytest
-from aadhi_contracts import models
+from aadhi_contracts import format_decimal, models
 from aadhi_data.instruments import load_seed
 from aadhi_data.main import create_app as create_data_app
 from aadhi_data.synthetic import SyntheticFeed
@@ -90,6 +90,9 @@ class MarkedStale:
                 "bid_size": "5000", "ask_size": "5000", "stale": True, "data_source": "SYNTHETIC",
             }
         )  # fmt: skip
+
+    async def instrument(self, tenant_id: str, instrument_id: str) -> None:
+        return None  # not listed: the venue's order sizes are then not known
 
 
 class World:
@@ -224,9 +227,14 @@ def test_a_candidate_is_priced_against_the_quote_the_market_data_service_serves(
     assert candidate["simulated"] is True
 
     # VORO asked with its own service identity, for this instrument only.
-    asked = world.market_requests[-1]
+    asked, listed = world.market_requests[-2:]
     assert asked.headers["Authorization"] == f"Bearer research@{world.tenant}"
     assert asked.url.params["instrument_ids"] == simbank
+    # And for the order sizes the venue takes for it, which the candidate then carries.
+    assert listed.url.path == f"/v1/markets/instruments/{simbank}"
+    assert listed.headers["Authorization"] == asked.headers["Authorization"]
+    master = world.instrument("SIMBANK")
+    assert candidate["venue_precision"]["lot_size"] == format_decimal(master.lot_size)
 
     # The Passport's signed record carries the same candidate, so replay sees the same quote.
     admitted = world.timeline(candidate["decision_id"])[0]

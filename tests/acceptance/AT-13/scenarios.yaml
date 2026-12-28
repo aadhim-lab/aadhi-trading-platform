@@ -65,3 +65,13 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-06.18]
+  - id: AT-13.14
+    proves: "The cost model has every cost on its own line: fees there and back, the spread once and not again in slippage, slippage from the size actually quoted, funding, borrow, carry, currency conversion and an order sent again. A cost that does not arise says why, a missing input means no estimate, and an order the venue would not take as sized is refused"
+    evidence: automated
+    due: beta
+    closes: [V3-09.17]
+  - id: AT-13.15
+    proves: "The opportunity score sets out the edge after every cost under three scenarios with confidence and liquidity; each thing a candidate needs stops it by itself when missing; the best of a poor lot is still declined; and a proposal is a signed, versioned record that becomes an order only through the risk service's own approval"
+    evidence: automated
+    due: beta
+    closes: [V3-09.12]

@@ -187,7 +187,7 @@ def test_a_candidate_with_enough_edge_is_proposed_with_signed_evidence(world: Wo
     candidate = evidence["candidate"]
     assert candidate["decision_code"] == "PROPOSED" and candidate["validator_result"] == "ATTESTED"
     assert candidate["tenant_id"] == world.tenant and candidate["simulated"] is True
-    assert candidate["net_edge"]["amount"] == "2597.04"
+    assert candidate["net_edge"]["amount"] == "2589.09"
     assert evidence["attestation"]["candidate_hash"] == candidate["candidate_hash"]
     assert evidence["risk_decision"] is None, "risk has not decided; VORO does not decide for it"
     assert evidence["plain_reason"].startswith("Proposed to risk.")
@@ -235,7 +235,7 @@ def test_a_declined_candidate_is_signed_evidence_too(
     assert events[-1]["payload"] == {
         "decision_code": code,
         "reason_codes": reasons,
-        "decided_by": "voro-policy@1",
+        "decided_by": "voro-policy@2",
     }
     assert all(e["signature"] for e in events)
     assert verify_manifest(world.manifest(candidate["decision_id"]), world.keys)["valid"]
@@ -455,7 +455,7 @@ def test_an_nse_candidate_is_costed_at_the_published_rates_and_says_so(world: Wo
     evidence = world.submit(world.submission(venue_id="NSE")).json()
     candidate = evidence["candidate"]
     assert candidate["decision_code"] == "PROPOSED", candidate["reason_codes"]
-    assert candidate["assumptions_id"] == "zerodha-equity@2026-12-23+slippage-assumed@1"
+    assert candidate["assumptions_id"] == "zerodha-equity@2026-12-23+execution-assumed@2"
     costs = candidate["cost_breakdown"]
     assert costs["fee_schedule_version"] == candidate["assumptions_id"]
     assert (costs["brokerage"], costs["depository"]) == ("0.00", "13.00")
@@ -467,7 +467,7 @@ def test_an_nse_candidate_is_costed_at_the_published_rates_and_says_so(world: Wo
     assert again["cost_basis"] == evidence["cost_basis"]
 
     paper = world.submit(world.submission()).json()
-    assert paper["candidate"]["assumptions_id"] == "paper-assumed@1"
+    assert paper["candidate"]["assumptions_id"] == "paper-assumed@2"
     assert paper["cost_basis"].startswith("Assumed")
     assert paper["candidate"]["cost_breakdown"].get("depository") is None
 

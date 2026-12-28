@@ -138,6 +138,7 @@ class ChargesView extends StatelessWidget {
       (Strings.slippage, costs.slippage),
       (Strings.funding, costs.funding),
       (Strings.currencyConversion, costs.fx),
+      (Strings.sentAgain, costs.executionFailure),
     ];
     return Column(
       children: [

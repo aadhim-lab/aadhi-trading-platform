@@ -72,7 +72,7 @@ async def test_a_record_that_does_not_follow_from_its_inputs_is_a_mismatch(bench
     await bench.append(wrong_verdict["decision_id"], "CANDIDATE_ADMITTED", wrong_verdict)
     await bench.append(
         wrong_verdict["decision_id"], "DECISION_MADE",
-        {"decision_code": "NO_TRADE", "reason_codes": ["LOW_CONFIDENCE"], "decided_by": "voro-policy@1"},
+        {"decision_code": "NO_TRADE", "reason_codes": ["LOW_CONFIDENCE"], "decided_by": wrong_verdict["policy_version"]},
     )  # fmt: skip
     job = await bench.replay(wrong_verdict["decision_id"])
     assert (job["status"], job["differences"]) == ("MISMATCHED", ["final_decision"])

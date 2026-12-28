@@ -125,7 +125,7 @@ def test_the_copy_holds_what_was_used_and_nothing_else() -> None:
     assert kept["source_snapshot_ref"] == "the-strategys-own-name"
     assert kept["inputs"].get("feature_snapshot_id") is None
     assert kept["policy"] == DEFAULT_POLICY.to_wire()
-    assert kept["cost_schedule_version"] == signed["assumptions_id"] == "paper-assumed@1"
+    assert kept["cost_schedule_version"] == signed["assumptions_id"] == "paper-assumed@2"
     assert kept["forecast_rule"]["version"] == "backtest-evidence@1"
     assert kept["dataset_hash"] == "ab" * 32
     assert (kept["observed_at"], kept["known_at"]) == (
