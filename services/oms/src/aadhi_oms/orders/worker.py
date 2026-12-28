@@ -249,19 +249,33 @@ async def _tenant_pass(oms: Oms, tenant_id: str) -> None:
     await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))
 
 
+async def _risk_is_behind(oms: Oms, tenant_id: str) -> bool:
+    """Whether risk has not been told of everything yet, a fill for example."""
+    async with oms.db.tenant(tenant_id) as conn:
+        cursor = await conn.execute(
+            "SELECT 1 FROM follow_ups WHERE done_at IS NULL AND kind = 'RISK' LIMIT 1"
+        )
+        return await cursor.fetchone() is not None
+
+
 async def _stop_first(oms: Oms) -> None:
     """Cancel what may not fill any more before the venue looks at a price: the orders under
     an active halt, and those whose connector or legal rule is no longer in force. Several
-    tenants are asked at once, so that a slow answer holds up the match as little as possible."""
+    tenants are asked at once, so that a slow answer holds up the match as little as possible.
+
+    Risk names the second kind by what it knows is held. While it has not heard of a fill, it
+    would take the sale of what was bought for one that opens a short, and the way out would be
+    closed by mistake. Such a tenant is left to its own pass, which tells risk first."""
     at_once = asyncio.Semaphore(HALT_CHECKS_AT_ONCE)
+
+    async def end_barred(tenant_id: str) -> None:
+        if not await _risk_is_behind(oms, tenant_id):
+            await enforce_loss_limits(oms, tenant_id, not_in_force_only=True)
 
     async def check(tenant_id: str) -> None:
         async with at_once:
             await _guarded(f"enforcing halts of {tenant_id}", enforce_halts(oms, tenant_id))
-            await _guarded(
-                f"ending what is not in force for {tenant_id}",
-                enforce_loss_limits(oms, tenant_id, not_in_force_only=True),
-            )
+            await _guarded(f"ending what is not in force for {tenant_id}", end_barred(tenant_id))
 
     await asyncio.gather(*(check(t) for t in await _tenants_with_work(oms)))
 

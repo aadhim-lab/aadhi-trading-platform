@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import psycopg
 import pytest
 from aadhi_contracts import models
 from aadhi_oms.orders import core
+from aadhi_oms.orders.ports import Unavailable
+from aadhi_risk import cli
 
 from .conftest import World
 
@@ -522,6 +525,41 @@ def test_the_fall_that_reaches_a_loss_limit_fills_what_it_went_through_first(wor
     assert world.get(below["order_id"])["state"] == "CANCELED"
     world.h.pump()
     assert world.position() == 20 and world.held() == []
+
+
+@pytest.mark.req("V3-11.09", "V3-10.02")
+def test_the_way_out_stays_while_risk_has_not_heard_of_the_purchase(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Risk could not be told of a fill, and the connector is suspended meanwhile. Risk does
+    not know the position yet and would take its sale for one that opens a short."""
+    risk = world.h.oms.risk
+    assert risk is not None
+    real = risk.reservation
+
+    async def not_told(tenant: str, reservation: str, action: str, *more: Any) -> Any:
+        if action == "release":
+            raise Unavailable("risk")
+        return await real(tenant, reservation, action, *more)
+
+    monkeypatch.setattr(risk, "reservation", not_told)
+    assert world.submit(type="MARKET")["state"] == "FILLED"
+    way_out = world.submit(side="SELL", limit_price="101.00")
+    more = world.submit(limit_price="99.00")
+    assert {way_out["state"], more["state"]} == {"WORKING"} and world.position() == 0
+    monkeypatch.setenv("AADHI_DATABASE_URL", world.h.risk.database.service_dsn("risk"))
+    who = ("--connector", "SIM", "--reason", "test", "--by", "test")
+    assert cli.main(["permits", "suspend", *who]) == 0
+    try:
+        monkeypatch.setattr(risk, "reservation", real)  # risk can be told again
+        world.h.pump()
+        assert world.position() == 10
+        assert world.get(way_out["order_id"])["state"] == "WORKING"
+        assert world.get(more["order_id"])["state"] == "CANCELED", "in the same pass"
+    finally:
+        capsys.readouterr()
+        with psycopg.connect(world.h.risk.database.admin_dsn) as conn:
+            conn.execute("DELETE FROM risk.permits WHERE decided_by = 'test'")
 
 
 @pytest.mark.req("V3-11.12")
