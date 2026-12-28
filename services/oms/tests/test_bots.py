@@ -1091,6 +1091,26 @@ def test_research_is_told_what_the_rules_decided_after_the_bot_has_finished(worl
 
 
 @pytest.mark.req("V3-09.16", "V3-05.08")
+@pytest.mark.req("V3-09.12")
+def test_a_sale_tells_research_what_the_bot_held_when_it_decided(world: BotWorld) -> None:
+    world.history("100", "100", "100", "100", "100")
+    bot_id = world.started(TREND)["bot_id"]
+    world.tick(bot_id)
+    assert world.step(bot_id, "104") == "ORDERED"
+    world.step(bot_id, "106")
+    world.step(bot_id, "107")
+    assert world.step(bot_id, "90") == "ORDERED"
+    bought, sold = (signal for signal, _ in world.signals.told)
+    assert (bought["side"], sold["side"]) == ("BUY", "SELL")
+    # The holding as it was before the sale, not what is left once the sale has filled.
+    assert world.get(bot_id)["holdings"] == []
+    assert sold["available_quantity"] == sold["quantity"] == "478"
+    assert "available_quantity" not in bought and "short_sale" not in sold
+    # It goes to research only: the order and its signed candidate are as they were.
+    _, sale = world.orders(bot_id)
+    assert "available_quantity" not in sale["intent"] and "held" not in sale["intent"]
+
+
 def test_telling_research_never_changes_what_the_bot_does(world: BotWorld) -> None:
     world.history("100", "100")
     world.signals.down = True

@@ -1344,6 +1344,12 @@ class Bots:
                     ],
                     # Stored with the plan, so a pass finished later records the same.
                     "price_sources": (sources or {}).get(request.instrument_id, []),
+                    # What the bot held when it decided, whatever its resting stop order has
+                    # reserved. Research is told it with a sale; it is not part of the order
+                    # or of the candidate.
+                    "held": format(book.holdings[request.instrument_id].quantity, "f")
+                    if request.instrument_id in book.holdings
+                    else "0",
                 }
             )  # fmt: skip
         return {"cancel": cancels, "orders": orders, "notes": notes}
@@ -1602,6 +1608,10 @@ class Bots:
                         "expiry_time": (closed + candle).isoformat(),
                         "mode": "PAPER",
                     }
+                    if planned["side"] == "SELL":
+                        # A plan stored before this was kept has none: nothing held is said,
+                        # and research then declines the idea rather than guess.
+                        signal["available_quantity"] = planned.get("held", "0")
                     known = await self.signals.submit(tenant, signal, f"{planned['client_order_id']}-signal")  # fmt: skip
                     if not known:
                         self._untested[(tenant, row["strategy_version_id"])] = self.clock() + ASK_AGAIN_AFTER  # fmt: skip
