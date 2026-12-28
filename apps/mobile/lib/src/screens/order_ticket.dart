@@ -286,9 +286,23 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
           if (preview.simulated) const SimulatedBadge(),
         ],
       ),
+      if (preview.contract case final contract?) ...[
+        Text(Strings.mostItCanLose, style: theme.textTheme.titleSmall),
+        Text(Strings.money(contract.largestLoss), style: theme.textTheme.headlineSmall),
+        Text(Strings.lossNote, style: theme.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        ValueRow(Strings.marginForOrder, Strings.money(contract.margin)),
+        ValueRow(Strings.marginInTotal, Strings.money(contract.marginInTotal)),
+        ValueRow(Strings.freeCash, contract.freeCash == null ? Strings.notKnown : Strings.money(contract.freeCash)),
+        Text(
+          [Strings.marginNote, if (contract.basis == 'ASSUMED') Strings.marginAssumed].join(' '),
+          style: theme.textTheme.bodySmall,
+        ),
+        const Divider(height: 32),
+      ],
       ValueRow(Strings.orderValue, Strings.money(preview.estimatedNotional)),
       ChargesView(preview.estimatedCosts),
-      if (preview.margin case final margin?) ...[
+      if (preview.margin case final margin? when preview.contract == null) ...[
         ValueRow(Strings.ownMoneyTiedUp, Strings.money(margin.requiredByOrder)),
         ValueRow(Strings.ownMoneyLeft, Strings.money(margin.left)),
         Text(Strings.ownMoneyNote(margin.maxLeverage), style: theme.textTheme.bodySmall),
@@ -313,11 +327,10 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
           contentPadding: EdgeInsets.zero,
           leading: Icon(Icons.block, color: colors.negative),
           title: Text(Strings.riskCheck(check.check)),
-          subtitle: check.limit == null
-              ? switch (Strings.riskCheckHelp(check.check)) {
-                  final help? => Text(help),
-                  null => null,
-                }
+          subtitle: Strings.riskCheckHelp(check.check) != null
+              ? Text(Strings.riskCheckHelp(check.check)!)
+              : check.limit == null
+              ? null
               : Text(Strings.checkAgainstLimit(check.limit!, check.observed ?? Strings.notKnown)),
         ),
       if (!preview.wouldBeAccepted && failed.isEmpty) Text(reasons.isEmpty ? Strings.reasonNotReadable : reasons),

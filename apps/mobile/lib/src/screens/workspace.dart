@@ -113,8 +113,15 @@ class _WorkspaceState extends State<Workspace> {
 
   void _openBots() => _open(Strings.bots, BotsSection(session: widget.session));
 
-  Future<void> _openAlerts() =>
-      _open(Strings.alerts, AlertsSection(session: widget.session, onOpenRisk: _openRisk, onOpenBots: _openBots));
+  Future<void> _openAlerts() => _open(
+    Strings.alerts,
+    AlertsSection(
+      session: widget.session,
+      onOpenRisk: _openRisk,
+      onOpenBots: _openBots,
+      onOpenPortfolio: _openPortfolio,
+    ),
+  );
 
   Future<void> _tradeInstrument(api.Instrument instrument) async {
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -127,10 +134,20 @@ class _WorkspaceState extends State<Workspace> {
       _revision++;
       _portfolioAccount = result.accountId;
     });
-    if (result.openPortfolio) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
-      _go(Strings.portfolio);
-    }
+    if (result.openPortfolio) _showPortfolio();
+  }
+
+  void _openPortfolio(String accountId) {
+    setState(() {
+      _revision++;
+      _portfolioAccount = accountId;
+    });
+    _showPortfolio();
+  }
+
+  void _showPortfolio() {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    _go(Strings.portfolio);
   }
 
   @override

@@ -207,6 +207,36 @@ void main() {
     expect(find.byTooltip(Strings.alerts), findsOneWidget);
   });
 
+  testWidgets('V3-02.04: an account short of margin leads to what that account holds', (tester) async {
+    final server = await open(tester, []);
+    const second = 'acc_01jg2m4t6y8a0c2e4g6j8m0p3s';
+    server.accounts = [
+      ...server.accounts,
+      {...server.accounts.single, 'account_id': second, 'name': 'Contracts'},
+    ];
+    server.accountNotices = [
+      {
+        'notice_id': 'ano_2',
+        'account_id': second,
+        'kind': 'MARGIN_SHORT',
+        'status': 'OPEN',
+        'title': 'An account no longer covers its margin',
+        'detail': 'Nothing is closed for you.',
+        'first_at': '2026-12-23T10:00:00Z',
+        'resolved_at': null,
+        'acknowledged_at': null,
+        'simulated': true,
+      },
+    ];
+    await tester.pump(const Duration(seconds: 30));
+    await settle(tester);
+    await tap(tester, find.byTooltip(Strings.alertsUnseen(1)));
+    expect(find.text('Nothing is closed for you.'), findsOneWidget);
+    await tap(tester, find.text(Strings.seePositions));
+    expect(find.widgetWithText(AppBar, Strings.portfolio), findsOneWidget);
+    expect(server.calls('/v1/accounts/$second/positions'), isNotEmpty);
+  });
+
   testWidgets('reached prices that cannot be read do not hide a halt', (tester) async {
     final server = await open(tester, [alertJson('2r')]);
     server.failing = {'/v1/price-notices'};
