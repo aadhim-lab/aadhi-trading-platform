@@ -20,7 +20,7 @@ const SHARES = {
 type Share = keyof typeof SHARES;
 const NAMES = Object.keys(SHARES) as Share[];
 
-const TOGETHER = "Instruments whose daily prices mostly rise and fall together. A holding that offsets another makes the total smaller.";
+const TOGETHER = "Instruments whose daily prices mostly rise and fall together. A holding that offsets another makes the total smaller. One with fewer than 15 days of prices in common with the order counts as moving with it.";
 
 /** The most named shares of each kind that the service keeps. */
 const MOST = 50;
@@ -171,7 +171,7 @@ export function BudgetFields({ draft, onChange }: { draft: BudgetDraft; onChange
       })}
       {free.length > 0 && taken.length < MOST ? (
         <div className="space-y-2">
-          <SelectField label="Give one strategy its own share" value={adding} onChange={(event) => setAdding(event.target.value)}>
+          <SelectField label="Give one strategy its own share" hint="Used for this strategy instead of the share for any one strategy." value={adding} onChange={(event) => setAdding(event.target.value)}>
             <option value="">Choose approved rules</option>
             {free.map((item) => (
               <option key={item.id} value={item.id}>
