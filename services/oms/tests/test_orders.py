@@ -527,6 +527,20 @@ def test_the_fall_that_reaches_a_loss_limit_fills_what_it_went_through_first(wor
     assert world.position() == 20 and world.held() == []
 
 
+@pytest.mark.req("V3-11.07", "V3-10.02")
+def test_what_was_just_bought_can_be_sold_at_once_while_the_account_is_paused(world: World) -> None:
+    """The account reaches its loss limit right after a purchase, before the worker has told
+    risk of the fill. Risk is told before it is asked, so the sale passes, and only as much
+    as was bought."""
+    assert world.submit(type="MARKET")["state"] == "FILLED"
+    world.h.risk.portfolio.set(world.account, "900000")
+    assert world.position() == 0, "risk has not heard of it yet"
+    assert world.submit(side="SELL", quantity="11", type="MARKET")["state"] == "RISK_REJECTED"
+    assert world.position() == 10
+    assert world.submit(type="MARKET")["state"] == "RISK_REJECTED"
+    assert world.submit(side="SELL", quantity="10", type="MARKET")["state"] == "FILLED"
+
+
 @pytest.mark.req("V3-11.09", "V3-10.02")
 @pytest.mark.parametrize("outage", [False, True], ids=["just filled", "risk cannot be told"])
 def test_the_way_out_stays_while_risk_has_not_heard_of_the_purchase(
@@ -548,8 +562,9 @@ def test_the_way_out_stays_while_risk_has_not_heard_of_the_purchase(
             raise Unavailable("risk")
         return await real(tenant, reservation, action, *more)
 
-    assert world.submit(type="MARKET")["state"] == "FILLED"
+    # The sale rests before the purchase, so nothing has told risk of the fill since.
     way_out = world.submit(side="SELL", limit_price="101.00")
+    assert world.submit(type="MARKET")["state"] == "FILLED"
     more = world.submit(limit_price="99.00")
     assert {way_out["state"], more["state"]} == {"WORKING"} and world.position() == 0
     if outage:

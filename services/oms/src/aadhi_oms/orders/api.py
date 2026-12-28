@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from aadhi_oms.orders import worker
 from aadhi_oms.orders.core import OVERSEERS, Oms
+from aadhi_oms.orders.followups import tell_risk_first
 from aadhi_oms.orders.ports import Refused, Unavailable
 
 __all__ = ["router"]
@@ -58,6 +59,7 @@ async def preview_order(body: models.OrderRequest, principal: CurrentPrincipal, 
     if oms.risk is None:
         raise ApiError.dependency_unavailable("The risk service")
     intent = oms._intent(principal.tenant_id, body, source="MANUAL", replaces=None)
+    await tell_risk_first(oms, intent)
     try:
         seen = await oms.risk.preview(intent)
     except (Unavailable, Refused) as exc:
