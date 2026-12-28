@@ -68,6 +68,9 @@ PRODUCER: Final = "ledger"
 DEFAULT_BASE_CURRENCY: Final = "INR"
 READER_SCOPES: Final = frozenset({"service:risk", "service:tca"})
 """Services that may read an account's portfolio and positions. They change nothing."""
+SETTLEMENT_SCOPES: Final = frozenset({"service:research"})
+"""The service that may read an account's currency and its conversion rate, and nothing else
+of the account."""
 STATEMENT_SCOPES: Final = frozenset({"service:ingress", "service:oms"})
 """Services that may hand in a venue statement: the import service, which reads broker
 files, and the order manager, which talks to venues."""
@@ -1767,6 +1770,28 @@ class LedgerService:
                 )
             )
         return rate
+
+    async def settlement_currency(
+        self, principal: Principal, account_id: str, currency: str
+    ) -> models.SettlementCurrency:
+        """The currency the account settles in and the rate in force into it. An account that
+        was not announced is not found: before that its currency is only that of its first
+        trade. Unlike a portfolio, this never falls back to a default."""
+        if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(SETTLEMENT_SCOPES):
+            raise ApiError.forbidden()
+        async with self._store.transaction(principal.tenant_id) as tx:
+            account = await tx.get_account(account_id)
+            if account is None or account.kind is None:
+                raise ApiError.not_found("Account")
+            rates = fx.Rates(await tx.fx_rates(account_id), account.base_currency)
+        now = self._clock()
+        rate = rates.at(currency, now)
+        return models.SettlementCurrency(
+            account_id=account_id,
+            base_currency=account.base_currency,
+            rate=rate,
+            rate_stale=rate is not None and now - rate.as_of > fx.STALE_AFTER,
+        )
 
     async def fx_rates(
         self, principal: Principal, account_id: str, *, cursor: str | None, limit: int

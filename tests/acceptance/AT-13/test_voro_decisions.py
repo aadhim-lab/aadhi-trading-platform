@@ -75,7 +75,7 @@ class Bench:
             "venue_id": "PAPER", "asset_class": "EQUITY", "side": "BUY", "quantity": "100", "currency": "INR",
             "quote": {"as_of": stamp(now), "bid": "999.50", "ask": "1000.50", "bid_size": "5000", "ask_size": "5000"},
             "forecast_range": {"low": "995", "expected": "1030", "high": "1050", "horizon_seconds": 3600},
-            "confidence": "0.70", "eligibility_status": "ELIGIBLE", "observation_time": stamp(now),
+            "confidence": "0.70", "settlement_currency": "INR", "eligibility_status": "ELIGIBLE", "observation_time": stamp(now),
             "expiry_time": stamp(now + timedelta(minutes=5)), "mode": "PAPER",
         }  # fmt: skip
         for name, value in overrides.items():
@@ -384,7 +384,7 @@ async def test_the_cost_model_covers_every_cost_and_says_which_do_not_apply(benc
     financed = await bench.decide(financing=carry)
     assert covered(financed)["CARRY"]["amount"] == financed["cost_breakdown"]["funding"] == "20.00"
     perpetual = await bench.decide(
-        asset_class="CRYPTO_DERIVATIVE", currency="USDT", funding_rate="0.0001", funding_interval_seconds=28800,
+        asset_class="CRYPTO_DERIVATIVE", currency="USDT", settlement_currency="USDT", funding_rate="0.0001", funding_interval_seconds=28800,
     )  # fmt: skip
     assert covered(perpetual)["FUNDING"]["applies"] is True
     assert Decimal(perpetual["cost_breakdown"]["funding"]) == Decimal("10")
@@ -478,8 +478,8 @@ async def test_the_score_counts_every_cost_and_nothing_is_proposed_without_each_
     passport = await bench.passport(good["decision_id"])
     assert passport["signature"] and passport["candidate_hash"] == good["candidate_hash"]
     assert good["candidate_hash"] == candidate_hash(good)
-    assert (good["policy_version"], good["assumptions_id"]) == ("voro-policy@2", "paper-assumed@2")
-    assert proposed["attestation"]["checklist_version"] == "voro-checks@3"
+    assert (good["policy_version"], good["assumptions_id"]) == ("voro-policy@3", "paper-assumed@2")
+    assert proposed["attestation"]["checklist_version"] == "voro-checks@4"
 
 
 @pytest.mark.scenario("AT-13.15")

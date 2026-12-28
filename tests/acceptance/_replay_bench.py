@@ -89,7 +89,7 @@ class Bench:
             "venue_id": "PAPER", "asset_class": "EQUITY", "side": "BUY", "quantity": "100", "currency": "INR",
             "quote": {"as_of": stamp(self.now), "bid": "999.50", "ask": "1000.50", "bid_size": "5000", "ask_size": "5000"},
             "forecast_range": {"low": "995", "expected": "1030", "high": "1050", "horizon_seconds": 3600},
-            "confidence": "0.70", "eligibility_status": "ELIGIBLE", "observation_time": stamp(self.now),
+            "confidence": "0.70", "settlement_currency": "INR", "eligibility_status": "ELIGIBLE", "observation_time": stamp(self.now),
             "expiry_time": stamp(self.now + timedelta(minutes=5)), "mode": "PAPER",
         }  # fmt: skip
         body.update(overrides)

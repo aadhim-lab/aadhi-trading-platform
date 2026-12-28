@@ -192,6 +192,57 @@ class MarketUnavailable(Exception):
     """The market data service could not be asked. Nothing is decided on a guess."""
 
 
+class AccountsUnavailable(Exception):
+    """The ledger could not be asked what an account settles in."""
+
+
+class AccountPort(Protocol):
+    async def settlement(
+        self, tenant_id: str, account_id: str, currency: str
+    ) -> models.SettlementCurrency | None:
+        """The currency the account settles in, with the rate recorded for converting
+        ``currency`` into it. None when the account is not known."""
+        ...
+
+
+class HttpAccountPort:
+    """The ledger: ``GET /internal/v1/accounts/{account_id}/settlement-currency``."""
+
+    def __init__(
+        self, client: httpx.AsyncClient, token_for_tenant: Callable[[str], Awaitable[str]]
+    ) -> None:
+        self._client = client
+        self._token_for_tenant = token_for_tenant
+
+    async def settlement(
+        self, tenant_id: str, account_id: str, currency: str
+    ) -> models.SettlementCurrency | None:
+        try:
+            token = await self._token_for_tenant(tenant_id)
+            response = await self._client.get(
+                f"/internal/v1/accounts/{account_id}/settlement-currency",
+                params={"currency": currency},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        except httpx.HTTPError as exc:
+            raise AccountsUnavailable(type(exc).__name__) from exc
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise AccountsUnavailable(f"the ledger answered {response.status_code}")
+        try:
+            found = models.SettlementCurrency.model_validate(response.json())
+        except ValueError as exc:
+            raise AccountsUnavailable("the ledger sent an unreadable answer") from exc
+        rate = found.rate
+        if found.account_id != account_id or (
+            rate is not None
+            and (rate.from_currency, rate.to_currency) != (currency, found.base_currency)
+        ):
+            raise AccountsUnavailable("the ledger answered for something else")
+        return found
+
+
 class MarketPort(Protocol):
     async def quote(self, tenant_id: str, instrument_id: str) -> models.QuoteSnapshot | None:
         """The current top of the book as the market data service serves it, with its

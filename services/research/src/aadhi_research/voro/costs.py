@@ -324,6 +324,9 @@ class CostInput:
     financing_interval_seconds: int | None = None
     settlement_currency: str | None = None
     """The currency the account settles in. Conversion is costed when it is not ``currency``."""
+    settlement_required: bool = False
+    """Without the settlement currency there is no estimate. Otherwise it is taken to be
+    ``currency``, as every decision before ``voro-policy@3`` did."""
     fx_bid: Decimal | None = None
     fx_ask: Decimal | None = None
 
@@ -401,6 +404,8 @@ def estimate_costs(order: CostInput, schedule: Schedule | None) -> CostEstimate:
         missing.append("financing")  # a short sale without its borrow fee is not costed
     if (perpetual or financed) and order.horizon_seconds is None:
         missing.append("forecast_range.horizon_seconds")
+    if order.settlement_required and order.settlement_currency is None:
+        missing.append("settlement_currency")
     converted = order.settlement_currency not in (None, order.currency)
     if converted and not (
         _positive(order.fx_bid) and _positive(order.fx_ask) and order.fx_ask >= order.fx_bid  # type: ignore[operator]

@@ -21,7 +21,13 @@ from aadhi_passport.main import create_app as create_passport_app
 from aadhi_research.main import create_app
 from aadhi_research.voro import forecast
 from aadhi_research.voro.forecast import NoTestedForecast
-from aadhi_research.voro.ports import HttpPassportPort, InMemoryCandidateStore, MarketUnavailable
+from aadhi_research.voro.ports import (
+    AccountsUnavailable,
+    HttpAccountPort,
+    HttpPassportPort,
+    InMemoryCandidateStore,
+    MarketUnavailable,
+)
 from aadhi_research.voro.service import VoroService
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
@@ -36,6 +42,7 @@ pytestmark = [
 
 T0 = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
 INSTRUMENT, OTHER_INSTRUMENT = new_id("instrument"), new_id("instrument")
+RATE_ID = new_id("fx_rate")
 VERSION = new_id("strategy_version")
 
 
@@ -206,6 +213,38 @@ class Market:
         )  # fmt: skip
 
 
+class Accounts:
+    """Stands in for the ledger: what the account settles in, and the rate recorded for it."""
+
+    def __init__(self) -> None:
+        self.down = False
+        self.known = True
+        self.base = "INR"
+        self.rate: str | None = None
+        self.stale = False
+        self.asked: list[tuple[str, str, str]] = []
+
+    async def settlement(self, tenant_id: str, account_id: str, currency: str) -> models.SettlementCurrency | None:  # fmt: skip
+        self.asked.append((tenant_id, account_id, currency))
+        if self.down:
+            raise AccountsUnavailable("down")
+        if not self.known:
+            return None
+        return models.SettlementCurrency.model_validate(self.wire(account_id, currency))
+
+    def wire(self, account_id: str, currency: str) -> dict[str, Any]:
+        as_of = stamp(T0 - timedelta(hours=6))
+        rate = {
+            "fx_rate_id": RATE_ID, "account_id": account_id, "from_currency": currency,
+            "to_currency": self.base, "rate": self.rate, "as_of": as_of, "origin": "SIMULATED",
+            "recorded_at": as_of,
+        }  # fmt: skip
+        return {
+            "account_id": account_id, "base_currency": self.base,
+            "rate": rate if self.rate else None, "rate_stale": self.stale,
+        }  # fmt: skip
+
+
 class Runs:
     """Stands in for the backtest service's stored, gate-passing runs."""
 
@@ -249,13 +288,15 @@ class World:
             event_hooks={"request": [count]},
         )  # fmt: skip
         self.market = Market()
+        self.accounts = Accounts()
         self.runs = Runs()
         self.run = evidence(winning())
         self.runs.by_version[(self.tenant, VERSION)] = self.run
         self.store = InMemoryCandidateStore()
         voro = VoroService(
-            self.store, HttpPassportPort(http, token_for), clock=lambda: T0, market=self.market
-        )
+            self.store, HttpPassportPort(http, token_for), clock=lambda: T0, market=self.market,
+            accounts=self.accounts,
+        )  # fmt: skip
         self.client = TestClient(
             create_app(voro=voro, trade_evidence=self.runs, token_verifier=tokens)
         )
@@ -446,3 +487,126 @@ def test_a_live_mode_is_refused(world: World) -> None:
     refused = world.send(world.signal(mode="LIVE"))
     assert refused.status_code in (403, 409, 422), refused.text
     assert world.listed() == []
+
+
+# -- the currency the account settles in ----------------------------------------------------
+
+
+def lines(candidate: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {entry["component"]: entry for entry in candidate["cost_coverage"]}
+
+
+@pytest.mark.req("V3-09.17")
+def test_a_signal_is_costed_in_the_currency_the_ledger_says_the_account_settles_in(world: World) -> None:  # fmt: skip
+    same = world.send().json()["candidate"]
+    assert world.accounts.asked == [(world.tenant, world.account, "INR")]
+    assert same["settlement_currency"] == "INR" and same.get("fx_quote") is None
+    assert same["policy_version"] == "voro-policy@3"
+    assert (lines(same)["FX"]["applies"], lines(same)["FX"]["reason"]) == (False, "SETTLES_IN_THE_SAME_CURRENCY")  # fmt: skip
+    # The same trade for an account kept in another currency pays for the conversion.
+    world.accounts.base, world.accounts.rate = "USD", "0.012"
+    abroad = world.send(world.signal(signal_id="abroad")).json()["candidate"]
+    assert abroad["settlement_currency"] == "USD"
+    assert (lines(abroad)["FX"]["applies"], lines(abroad)["FX"]["reason"]) == (True, "SETTLES_IN_ANOTHER_CURRENCY")  # fmt: skip
+    cost, plain = abroad["cost_breakdown"], same["cost_breakdown"]
+    assert Decimal(cost["fx"]) > 0 == Decimal(plain["fx"])
+    assert Decimal(cost["total"]) - Decimal(plain["total"]) == Decimal(cost["fx"])
+    assert Decimal(abroad["net_edge"]["amount"]) == Decimal(same["net_edge"]["amount"]) - Decimal(cost["fx"])  # fmt: skip
+    # The record names the rate that was used, its age and where it came from.
+    used = abroad["fx_quote"]
+    assert (used["basis"], used["fx_rate_id"], used["origin"], used["stale"]) == ("RECORDED_RATE", RATE_ID, "SIMULATED", False)  # fmt: skip
+    assert Decimal(used["bid"]) == Decimal(used["ask"]) == Decimal("0.012")
+    assert datetime.fromisoformat(used["as_of"]) == T0 - timedelta(hours=6)
+    assert [c["result"] for c in world.frozen(abroad["candidate_id"]).json()["checks"]] == ["PASSED"] * 4  # fmt: skip
+
+
+@pytest.mark.req("V3-09.17", "V3-09.23")
+def test_without_the_currency_or_its_price_there_is_no_estimate(world: World) -> None:
+    world.accounts.known = False
+    unknown = world.send().json()["candidate"]
+    world.accounts.known, world.accounts.base = True, "USD"
+    unpriced = world.send(world.signal(signal_id="unpriced")).json()["candidate"]
+    for candidate, missing in ((unknown, "settlement_currency"), (unpriced, "fx_quote")):
+        assert candidate["decision_code"] == "NO_TRADE"
+        assert candidate["reason_codes"] == ["INCOMPLETE_EVIDENCE"]
+        assert candidate.get("cost_breakdown") is None and candidate.get("net_edge") is None
+        assert missing in [a["field"] for a in candidate["absences"]]
+    # A price the ledger calls too old is used for no proposal.
+    world.accounts.rate, world.accounts.stale = "0.012", True
+    old = world.send(world.signal(signal_id="old")).json()["candidate"]
+    assert old["decision_code"] == "NO_TRADE" and "STALE_DATA" in old["reason_codes"]
+    assert old["fx_quote"]["stale"] is True
+
+
+@pytest.mark.req("V3-09.17")
+def test_nothing_is_decided_when_the_ledger_cannot_be_asked(world: World) -> None:
+    world.accounts.down = True
+    away = world.send(key="same-signal-again-01")
+    assert away.status_code == 503 and away.json()["reason_codes"] == ["LEDGER_UNAVAILABLE"]
+    assert world.listed() == [] and world.passport_calls == 0
+    world.accounts.down = False
+    assert world.send(key="same-signal-again-01").json()["duplicate"] is False
+
+
+@pytest.mark.req("V3-09.17")
+def test_what_a_sender_says_of_the_currency_is_not_used(world: World) -> None:
+    refused = world.send(world.signal(settlement_currency="INR"))
+    assert refused.status_code == 422 and world.listed() == []
+    # The other way in has the field, and the ledger's answer takes its place.
+    world.accounts.base, world.accounts.rate = "USD", "0.012"
+    sent = world.client.post(
+        "/internal/v1/opportunities",
+        json={
+            "account_id": world.account, "strategy_version": "momentum@3",
+            "instrument_id": INSTRUMENT, "venue_id": "PAPER", "asset_class": "EQUITY",
+            "side": "BUY", "quantity": "100", "currency": "INR", "settlement_currency": "INR",
+            "fx_quote": {"bid": "9", "ask": "9", "as_of": stamp(T0)},
+            "observation_time": stamp(T0), "expiry_time": stamp(T0 + timedelta(hours=1)),
+            "mode": "PAPER",
+        },
+        headers={"Authorization": "Bearer research", "Idempotency-Key": "sender-says-same-01"},
+    )  # fmt: skip
+    assert sent.status_code == 201, sent.text
+    candidate = sent.json()["candidate"]
+    assert candidate["settlement_currency"] == "USD"
+    assert candidate["fx_quote"]["fx_rate_id"] == RATE_ID
+    assert Decimal(candidate["fx_quote"]["bid"]) == Decimal("0.012")
+
+
+@pytest.mark.req("V3-09.17")
+async def test_an_answer_of_the_ledger_is_checked_before_it_is_used() -> None:
+    account, ledger = new_id("account"), Accounts()
+    ledger.base, ledger.rate = "USD", "0.012"
+    answer: dict[str, Any] = {}
+
+    def ask(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/internal/v1/accounts/{account}/settlement-currency"
+        assert dict(request.url.params) == {"currency": "INR"}
+        assert request.headers["Authorization"] == "Bearer t"
+        if "error" in answer:
+            raise httpx.ConnectError("refused")
+        return httpx.Response(answer["status"], json=answer.get("json", {}))
+
+    async def token(_: str) -> str:
+        return "t"
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(ask), base_url="http://ledger")
+    port = HttpAccountPort(http, token)
+    good = ledger.wire(account, "INR")
+    answer.update(status=200, json=good)
+    found = await port.settlement("t", account, "INR")
+    assert found is not None and found.base_currency == "USD"
+    answer.update(status=404)
+    assert await port.settlement("t", account, "INR") is None
+    wrong: tuple[dict[str, Any], ...] = (
+        {"status": 403}, {"status": 500}, {"status": 200, "json": {}},
+        {"status": 200, "json": ledger.wire(new_id("account"), "INR")},
+        {"status": 200, "json": ledger.wire(account, "USDT")},
+        {"status": 200, "json": {**good, "base_currency": "EUR"}}, {"error": True},
+    )  # fmt: skip
+    for case in wrong:
+        answer.clear()
+        answer.update(case)
+        with pytest.raises(AccountsUnavailable):
+            await port.settlement("t", account, "INR")
+    await http.aclose()

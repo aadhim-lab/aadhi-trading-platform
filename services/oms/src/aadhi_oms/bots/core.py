@@ -1613,7 +1613,9 @@ class Bots:
                         # and research then declines the idea rather than guess.
                         signal["available_quantity"] = planned.get("held", "0")
                     known = await self.signals.submit(tenant, signal, f"{planned['client_order_id']}-signal")  # fmt: skip
-                    if not known:
+                    if not known and planned["side"] == "BUY":
+                        # Only a purchase says it: tested trades are purchases and their
+                        # sales, so a sale has no forecast whatever the version's tests say.
                         self._untested[(tenant, row["strategy_version_id"])] = self.clock() + ASK_AGAIN_AFTER  # fmt: skip
                         return
         except (Unavailable, Refused, TimeoutError) as error:
