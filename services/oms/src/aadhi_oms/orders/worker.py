@@ -172,13 +172,40 @@ async def enforce_halts(oms: Oms, tenant_id: str) -> int:
     return asked
 
 
+async def _ways_out_risk_cannot_see(oms: Oms, tenant_id: str) -> set[tuple[str, str, str]]:
+    """Account, instrument and side of the orders that would close what the fills still to be
+    reported to risk have bought or sold, all of them together."""
+    async with oms.db.tenant(tenant_id) as conn:
+        cursor = await conn.execute(
+            """
+            SELECT o.account_id, o.intent->>'instrument_id' AS instrument_id,
+                   sum((f.payload->>'fill_quantity')::numeric
+                       * CASE o.intent->>'side' WHEN 'BUY' THEN 1 ELSE -1 END) AS net
+            FROM follow_ups f JOIN orders o USING (order_id)
+            WHERE f.done_at IS NULL AND f.kind = 'RISK' AND f.payload ? 'fill_quantity'
+            GROUP BY 1, 2
+            """
+        )
+        return {
+            (r["account_id"], r["instrument_id"], "SELL" if r["net"] > 0 else "BUY")
+            for r in await cursor.fetchall()
+            if r["net"] != 0
+        }
+
+
 async def enforce_loss_limits(oms: Oms, tenant_id: str, *, not_in_force_only: bool = False) -> int:
     """Cancel the resting orders that would add exposure to an account that has reached a
     loss limit, or, on request, only those whose connector or legal rule is no longer in
     force. Risk says which: an order that only reduces a position is left alone, and nothing
-    is halted. Returns how many were asked."""
+    is halted. Returns how many were asked.
+
+    Risk goes by the fills it has heard of, and a fill reaches it a moment later, or much later
+    while it or the Passport cannot be reached. Until then the sale of what was just bought
+    looks to it like a sale that opens a short. Such an order is left alone until risk knows of
+    the fill: nobody loses the way out of a position by mistake."""
     if oms.risk is None:
         return 0
+    ways_out = await _ways_out_risk_cannot_see(oms, tenant_id)
     try:
         ask = oms.risk.not_in_force if not_in_force_only else oms.risk.loss_limits_reached
         reached = await ask(tenant_id)
@@ -187,10 +214,15 @@ async def enforce_loss_limits(oms: Oms, tenant_id: str, *, not_in_force_only: bo
     adding = {intent_id for account in reached for intent_id in account.intent_ids}
     if not adding:
         return 0
+    # Read again: a fill may have come while risk was answering.
+    ways_out |= await _ways_out_risk_cannot_see(oms, tenant_id)
     asked = 0
     for row in await _open_orders(oms, tenant_id):
         waiting = row["state"] == "CANCEL_PENDING" or row["cancel_requested"]
-        if row["state"] in AT_VENUE and not waiting and row["intent"]["intent_id"] in adding:
+        intent = row["intent"]
+        if (row["account_id"], intent["instrument_id"], intent["side"]) in ways_out:
+            continue
+        if row["state"] in AT_VENUE and not waiting and intent["intent_id"] in adding:
             await oms.cancel(tenant_id, row["order_id"])
             asked += 1
     return asked
@@ -249,33 +281,19 @@ async def _tenant_pass(oms: Oms, tenant_id: str) -> None:
     await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))
 
 
-async def _risk_is_behind(oms: Oms, tenant_id: str) -> bool:
-    """Whether risk has not been told of everything yet, a fill for example."""
-    async with oms.db.tenant(tenant_id) as conn:
-        cursor = await conn.execute(
-            "SELECT 1 FROM follow_ups WHERE done_at IS NULL AND kind = 'RISK' LIMIT 1"
-        )
-        return await cursor.fetchone() is not None
-
-
 async def _stop_first(oms: Oms) -> None:
     """Cancel what may not fill any more before the venue looks at a price: the orders under
     an active halt, and those whose connector or legal rule is no longer in force. Several
-    tenants are asked at once, so that a slow answer holds up the match as little as possible.
-
-    Risk names the second kind by what it knows is held. While it has not heard of a fill, it
-    would take the sale of what was bought for one that opens a short, and the way out would be
-    closed by mistake. Such a tenant is left to its own pass, which tells risk first."""
+    tenants are asked at once, so that a slow answer holds up the match as little as possible."""
     at_once = asyncio.Semaphore(HALT_CHECKS_AT_ONCE)
-
-    async def end_barred(tenant_id: str) -> None:
-        if not await _risk_is_behind(oms, tenant_id):
-            await enforce_loss_limits(oms, tenant_id, not_in_force_only=True)
 
     async def check(tenant_id: str) -> None:
         async with at_once:
             await _guarded(f"enforcing halts of {tenant_id}", enforce_halts(oms, tenant_id))
-            await _guarded(f"ending what is not in force for {tenant_id}", end_barred(tenant_id))
+            await _guarded(
+                f"ending what is not in force for {tenant_id}",
+                enforce_loss_limits(oms, tenant_id, not_in_force_only=True),
+            )
 
     await asyncio.gather(*(check(t) for t in await _tenants_with_work(oms)))
 

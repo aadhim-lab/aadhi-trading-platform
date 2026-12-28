@@ -528,11 +528,17 @@ def test_the_fall_that_reaches_a_loss_limit_fills_what_it_went_through_first(wor
 
 
 @pytest.mark.req("V3-11.09", "V3-10.02")
+@pytest.mark.parametrize("outage", [False, True], ids=["just filled", "risk cannot be told"])
 def test_the_way_out_stays_while_risk_has_not_heard_of_the_purchase(
-    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    outage: bool,
 ) -> None:
-    """Risk could not be told of a fill, and the connector is suspended meanwhile. Risk does
-    not know the position yet and would take its sale for one that opens a short."""
+    """The connector is suspended before risk has heard of a fill, as after every purchase, or
+    for longer because it cannot be told. Risk would take the sale of what was bought for one
+    that opens a short. The sale stays, and the order that would buy more is cancelled before
+    the falling price can fill it. Once risk knows of the fill, the sale still stays."""
     risk = world.h.oms.risk
     assert risk is not None
     real = risk.reservation
@@ -542,20 +548,26 @@ def test_the_way_out_stays_while_risk_has_not_heard_of_the_purchase(
             raise Unavailable("risk")
         return await real(tenant, reservation, action, *more)
 
-    monkeypatch.setattr(risk, "reservation", not_told)
     assert world.submit(type="MARKET")["state"] == "FILLED"
     way_out = world.submit(side="SELL", limit_price="101.00")
     more = world.submit(limit_price="99.00")
     assert {way_out["state"], more["state"]} == {"WORKING"} and world.position() == 0
+    if outage:
+        monkeypatch.setattr(risk, "reservation", not_told)
     monkeypatch.setenv("AADHI_DATABASE_URL", world.h.risk.database.service_dsn("risk"))
     who = ("--connector", "SIM", "--reason", "test", "--by", "test")
     assert cli.main(["permits", "suspend", *who]) == 0
     try:
-        monkeypatch.setattr(risk, "reservation", real)  # risk can be told again
+        world.h.market.set_price(world.instrument, "98.90", "98.95")
+        world.h.pump()
+        assert world.get(more["order_id"])["state"] == "CANCELED"
+        assert world.get(way_out["order_id"])["state"] == "WORKING"
+        assert world.position() == (0 if outage else 10)
+        monkeypatch.setattr(risk, "reservation", real)
+        world.h.pump()
         world.h.pump()
         assert world.position() == 10
         assert world.get(way_out["order_id"])["state"] == "WORKING"
-        assert world.get(more["order_id"])["state"] == "CANCELED", "in the same pass"
     finally:
         capsys.readouterr()
         with psycopg.connect(world.h.risk.database.admin_dsn) as conn:
