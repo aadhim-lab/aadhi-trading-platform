@@ -23,17 +23,20 @@ BATCH = 100
 
 
 async def due(bots: Bots) -> list[tuple[str, str]]:
-    """Running bots whose time has come, and stopped bots that still have orders out."""
+    """Running bots whose time has come, and stopped bots that still have orders out or hold
+    a future or option that has ended."""
     async with bots.oms.db.no_tenant() as conn:
         await conn.execute("SELECT set_config('app.oms_worker', 'on', true)")
         cursor = await conn.execute(
             """
             SELECT tenant_id, bot_id FROM bots
             WHERE (next_run_at IS NULL OR next_run_at <= %s)
-              AND (state = 'RUNNING' OR book -> 'working' <> '{}'::jsonb)
+              AND (state = 'RUNNING' OR book -> 'working' <> '{}'::jsonb
+                   OR EXISTS (SELECT 1 FROM jsonb_each(coalesce(book -> 'contracts', '{}'::jsonb)) c
+                               WHERE (c.value ->> 'expiry')::timestamptz <= %s))
             ORDER BY next_run_at NULLS FIRST LIMIT %s
             """,
-            [bots.clock(), BATCH],
+            [bots.clock(), bots.clock(), BATCH],
         )
         return [(r["tenant_id"], r["bot_id"]) for r in await cursor.fetchall()]
 

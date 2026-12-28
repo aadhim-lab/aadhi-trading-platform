@@ -83,6 +83,9 @@ class Book:
     leaving: dict[str, str] = field(default_factory=dict)
     """Instruments whose rules said to sell everything, with the reason, until that is done.
     A rule can say so on one candle only, so a sale that could not go then is asked for again."""
+    contracts: dict[str, dict[str, str]] = field(default_factory=dict)
+    """The futures and options the bot has, or has an order in: the time each ends
+    (``expiry``), its ``asset_class`` and its ``symbol``."""
 
     # -- what the strategy sees ----------------------------------------------------------
 
@@ -176,6 +179,22 @@ class Book:
             del self.holdings[order.instrument_id]
         return result
 
+    def settle(self, instrument_id: str, value: Decimal, tax: Decimal) -> tuple[Decimal, Decimal]:
+        """End a held contract in cash, all of it for ``value``. Returns the units and the net
+        result."""
+        holding = self.holdings.pop(instrument_id)
+        self.fees += tax
+        proceeds = value - tax
+        self.cash += proceeds
+        result = proceeds - holding.cost
+        self.realised += result
+        self.leaving.pop(instrument_id, None)
+        return holding.quantity, result
+
+    def forget_contracts(self) -> None:
+        """Drop the terms of contracts the bot no longer has anything to do with."""
+        self.contracts = {i: terms for i, terms in self.contracts.items() if self.exposed(i)}
+
     # -- storage -------------------------------------------------------------------------
 
     def to_json(self) -> dict[str, Any]:
@@ -202,6 +221,7 @@ class Book:
             "basis": self.basis,
             "withdrawn": self.withdrawn,
             "leaving": self.leaving,
+            "contracts": self.contracts,
         }  # fmt: skip
 
     @classmethod
@@ -228,4 +248,5 @@ class Book:
             basis=dict(data.get("basis", {})),
             withdrawn=bool(data.get("withdrawn", False)),
             leaving=dict(data.get("leaving", {})),
+            contracts=dict(data.get("contracts", {})),
         )  # fmt: skip

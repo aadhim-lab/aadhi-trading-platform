@@ -48,6 +48,18 @@ class PricePort(Protocol):
         data service's hash of the corporate actions that were applied."""
         ...
 
+    async def contracts(
+        self, tenant_id: str, underlying_id: str, asset_class: str
+    ) -> list[models.Instrument]:
+        """The futures or options on an instrument that can be traded now."""
+        ...
+
+    async def final_settlements(
+        self, tenant_id: str, instrument_ids: list[str]
+    ) -> dict[str, models.FinalSettlement]:
+        """What each of the contracts ended at, for those whose final price is stated."""
+        ...
+
 
 class SignalPort(Protocol):
     async def submit(self, tenant_id: str, signal: dict[str, Any], key: str) -> bool:
@@ -114,6 +126,38 @@ class HttpPrices(ServiceClient):
             if quote.instrument_id == instrument_id:
                 return quote
         return None
+
+    async def contracts(
+        self, tenant_id: str, underlying_id: str, asset_class: str
+    ) -> list[models.Instrument]:
+        params = {
+            "underlying_instrument_id": underlying_id, "asset_class": asset_class,
+            "status": "ACTIVE", "limit": str(_PAGE),
+        }  # fmt: skip
+        found: list[models.Instrument] = []
+        for _ in range(_MAX_PAGES):
+            try:
+                body = await self._call(tenant_id, "GET", "/v1/markets/instruments", params=params)
+            except Refused as refused:
+                raise Unavailable(f"contracts: {refused.status}") from refused
+            page = _parse(models.InstrumentPage, body)
+            found.extend(page.items)
+            if not page.next_cursor:
+                return found
+            params["cursor"] = page.next_cursor
+        raise Unavailable("contracts: too many pages")
+
+    async def final_settlements(
+        self, tenant_id: str, instrument_ids: list[str]
+    ) -> dict[str, models.FinalSettlement]:
+        if not instrument_ids:
+            return {}
+        try:
+            body = await self._call(tenant_id, "GET", "/v1/markets/settlement-prices/final", params={"instrument_ids": ",".join(instrument_ids)})  # fmt: skip
+        except Refused as refused:
+            raise Unavailable(f"final settlement prices: {refused.status}") from refused
+        items = _parse(models.FinalSettlementList, body).items
+        return {item.instrument_id: item for item in items if item.instrument_id in instrument_ids}
 
     async def candles(
         self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime

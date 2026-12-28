@@ -723,7 +723,11 @@ async def _evaluate(
             permits=await permits.current(conn),
             held=held,
             closing=closing,
-            mandate=mandates.mandate_facts(mandate_row) if mandate_row else None,
+            mandate=await mandates.with_contracts(
+                conn, mandates.mandate_facts(mandate_row), intent.instrument_id, now
+            )
+            if mandate_row
+            else None,
             orders_last_minute=int(counts["recent"]),
             unknown_orders=int(counts["unknown"]),
             uncounted_external_trades=int(counts["parked"]),
@@ -1035,6 +1039,14 @@ async def _mandate_ended(
         return models.ReasonCode.INELIGIBLE
     facts = mandates.mandate_facts(mandate)
     way_out = now >= facts.expires_at and await _only_reduces(conn, row)
+    if way_out and row["asset_class"] in ("FUTURE", "OPTION"):
+        # As when it was approved: out of what the mandate itself holds.
+        own = (
+            await mandates.with_contracts(
+                conn, facts, row["instrument_id"], now, row["reservation_id"]
+            )
+        ).contracts
+        way_out = own is not None and engine.leaves_own(row["side"], row["remaining_quantity"], own)
     return engine.mandate_ended(facts, now, way_out=way_out)
 
 
@@ -1203,6 +1215,8 @@ async def apply_fill(
             """,
             [row["tenant_id"], row["reservation_id"], row["account_id"], realized, now],
         )
+    if row["mandate_id"] is not None and row.get("asset_class") in ("FUTURE", "OPTION"):
+        realized = await mandates.book_contract(conn, row, signed, price, now)
     if realized != 0 and row["mandate_id"] is not None:
         await conn.execute(
             "UPDATE mandates SET realized_pnl = realized_pnl + %s WHERE mandate_id = %s",

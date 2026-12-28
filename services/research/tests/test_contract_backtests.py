@@ -355,3 +355,22 @@ def test_the_words_say_what_is_bought_and_promise_nothing() -> None:
     notes = " ".join(COST_MODELS["sim-options-v1"].to_contract().assumptions)
     assert "not market prices" in notes and "volatility never moves" in notes
     assert {ROLL, SETTLEMENT} == FORCED
+
+
+def test_a_position_over_several_contracts_is_one_trade() -> None:
+    """What is learned from the tested trades is learned from decisions (ADR 0080)."""
+    outcome = execute(inputs(spec("FUTURE", params={"entry": ONCE, "exit": NEVER}), slowly_down(120)))  # fmt: skip
+    assert sum(1 for f in outcome.fills if f.side.value == "BUY") >= 3
+    (trade,) = outcome.trades
+    first, last = outcome.fills[0], outcome.fills[-1]
+    assert (trade.entry_time, trade.exit_time) == (first.at, last.at)
+    lost = outcome.points[-1].equity - D("1000000")
+    stake = first.quantity * D(300)
+    assert trade.net_return is not None
+    assert abs(trade.net_return - lost / stake) < D("0.001"), "every cost of every move is in it"
+
+
+def test_a_contract_that_was_not_moved_on_ends_its_trade() -> None:
+    worthless = flat(["300"] * 5 + ["250"] * 60)
+    outcome = execute(inputs(spec("CALL", params={"entry": ONCE, "exit": NEVER}), worthless))
+    assert outcome.trades and outcome.trades[-1].net_return < 0

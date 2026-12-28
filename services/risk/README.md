@@ -8,7 +8,7 @@ Independent, deterministic risk engine: limits, atomic reservations, mandates, h
 | Lane | Trading |
 | Contract | [`packages/contracts/openapi/risk.yaml`](../../packages/contracts/openapi/risk.yaml) |
 | Database schema | `risk` (own role `svc_risk`; no other service reads or writes it) |
-| Tables | risk_policies, mandates, account_books, positions, reservations, reservation_fills, risk_decisions, halts, permits, outbox |
+| Tables | risk_policies, mandates, mandate_contracts, account_books, positions, reservations, reservation_fills, risk_decisions, halts, permits, outbox |
 | Events it produces | risk.decision/v1, risk.halt/v1 |
 | Events it consumes | order.state/v1, trade.fill/v1, market.quality/v1, reconcile.exception/v1 |
 
@@ -42,6 +42,9 @@ Built (WP-12): every contract operation. Decision record:
   and is never taken as more than the account holds.
 - **Limits** (`limits.py`, `policies.py`): versioned per account, changed with `If-Match`
   (`"0"` for the first version), under platform ceilings.
+- **Contracts under a mandate** (`mandates.py`, `expiry.py`,
+  [ADR 0080](../../docs/adr/0080-bots-for-futures-and-options.md)): what each mandate holds in
+  futures and options, the result of their end, and every open option counted as lost.
 - **Mandates** (`mandates.py`): proposed, approved by a second person in an organisation,
   revocable at any time, never live.
 - **Kill switch** (`halts.py`, `signing.py`): platform, workspace, account, strategy version
