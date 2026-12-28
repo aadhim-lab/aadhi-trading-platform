@@ -12,7 +12,9 @@ __all__ = [
     "DEFAULT_POLICY",
     "POLICIES",
     "POLICY_V1",
+    "POLICY_V2",
     "SCHEDULED_POLICY",
+    "SCHEDULED_POLICY_V1",
     "PolicyBook",
     "VoroPolicy",
 ]
@@ -39,6 +41,9 @@ class VoroPolicy:
     """Whether a candidate that shows an edge gets an opportunity score with its scenarios."""
     inventory_required: bool = False
     """Whether a sale that is not a short sale has to show what the account holds to sell."""
+    settlement_required: bool = False
+    """Whether the currency the account settles in has to be known. Where it is not required,
+    a candidate that does not state one is costed as if it settled in its own currency."""
 
     def __post_init__(self) -> None:
         if not (0 <= self.min_confidence <= 1 and 0 <= self.uncertainty_weight <= 1):
@@ -53,7 +58,7 @@ class VoroPolicy:
 
     def to_wire(self) -> dict[str, Any]:
         wire = {k: str(v) if isinstance(v, Decimal) else v for k, v in asdict(self).items()}
-        for name in ("scored", "inventory_required"):
+        for name in ("scored", "inventory_required", "settlement_required"):
             if not wire[name]:
                 del wire[name]  # a policy from before these existed reads as it always has
         return wire
@@ -68,12 +73,17 @@ POLICY_V1: Final = VoroPolicy(
     max_cost_rate=Decimal("0.005"),
     max_quote_age_seconds=5,
 )
-DEFAULT_POLICY: Final = replace(
-    POLICY_V1, version="voro-policy@2", scored=True, inventory_required=True
-)
+POLICY_V2: Final = replace(POLICY_V1, version="voro-policy@2", scored=True, inventory_required=True)
 """The thresholds of @1. What @2 adds: every candidate with an edge is scored, and a sale has
 to show the holding it sells from or say that it is a short sale."""
-SCHEDULED_POLICY: Final = VoroPolicy(
+DEFAULT_POLICY: Final = replace(
+    POLICY_V2,
+    version="voro-policy@3",
+    settlement_required=True,
+)
+"""@3 asks for the account's settlement currency: not known means no estimate, never "the
+same"."""
+SCHEDULED_POLICY_V1: Final = VoroPolicy(
     version="voro-scheduled@1",
     edge_required=False,
     min_confidence=Decimal("0"),
@@ -84,8 +94,15 @@ SCHEDULED_POLICY: Final = VoroPolicy(
 )
 
 
+SCHEDULED_POLICY: Final = replace(
+    SCHEDULED_POLICY_V1,
+    version="voro-scheduled@2",
+    settlement_required=True,
+)
+
 POLICIES: Final = {
-    policy.version: policy for policy in (POLICY_V1, DEFAULT_POLICY, SCHEDULED_POLICY)
+    policy.version: policy
+    for policy in (POLICY_V1, POLICY_V2, DEFAULT_POLICY, SCHEDULED_POLICY_V1, SCHEDULED_POLICY)
 }
 """Every policy version that has ever decided, so an old decision can be replayed against
 the policy that made it. A version is never changed or removed; a change is a new version."""

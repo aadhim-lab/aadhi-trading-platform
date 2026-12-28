@@ -23,11 +23,12 @@ from aadhi_research.voro.policy import VoroPolicy
 __all__ = ["CHECKLIST_VERSION", "VALIDATOR_IDENTITY", "attest"]
 
 VALIDATOR_IDENTITY: Final = "voro-validator@1"
-CHECKLIST_VERSION: Final = "voro-checks@3"
+CHECKLIST_VERSION: Final = "voro-checks@4"
 """@2 counts the depository charge, where a venue's schedule has one, in the total. @3 counts
 the allowance for an order sent again the same way, re-derives the opportunity score, checks
 the order size against the venue's and, where the policy asks for it, the holding behind a
-sale. A record without those is checked exactly as before."""
+sale. @4 asks for the account's settlement currency where the policy does, and for a priced
+conversion when it is another one. A record without those is checked exactly as before."""
 ATTESTATION_TTL: Final = timedelta(seconds=60)
 _UNHASHED: Final = frozenset(
     {"candidate_hash", "validator_result", "decision_code", "decision_reason", "reason_codes"}
@@ -205,6 +206,14 @@ def _findings(candidate: Mapping[str, Any], policy: VoroPolicy, now: datetime) -
     ):
         fail("INELIGIBLE")
     if policy.scored and policy.edge_required and scored is None:
+        fail()
+    settles_in = candidate.get("settlement_currency")
+    if settles_in is None:
+        if policy.settlement_required:
+            fail()
+    elif settles_in != currency and (
+        not candidate.get("fx_quote") or cost is None or Decimal(cost.get("fx") or 0) <= 0
+    ):
         fail()
     if _time(candidate["expiry_time"]) <= now:
         fail("EXPIRED")

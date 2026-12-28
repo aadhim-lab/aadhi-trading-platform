@@ -23,7 +23,13 @@ from aadhi_research.voro.engine import (
     evaluate,
     rank,
 )
-from aadhi_research.voro.policy import DEFAULT_POLICY, POLICIES, POLICY_V1, SCHEDULED_POLICY
+from aadhi_research.voro.policy import (
+    DEFAULT_POLICY,
+    POLICIES,
+    POLICY_V1,
+    POLICY_V2,
+    SCHEDULED_POLICY,
+)
 from aadhi_research.voro.service import plain_reason
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
@@ -48,7 +54,7 @@ def decide(policy: Any = DEFAULT_POLICY, **overrides: Any) -> dict[str, Any]:
         "side": "BUY", "quantity": "100", "currency": "INR",
         "quote": {"as_of": stamp(NOW - timedelta(seconds=1)), "bid": "999.50", "ask": "1000.50", "bid_size": "5000", "ask_size": "5000"},
         "forecast_range": {"low": "995", "expected": "1030", "high": "1050", "horizon_seconds": 3600},
-        "confidence": "0.70", "eligibility_status": "ELIGIBLE",
+        "confidence": "0.70", "settlement_currency": "INR", "eligibility_status": "ELIGIBLE",
         "observation_time": stamp(NOW - timedelta(seconds=1)),
         "expiry_time": stamp(NOW + timedelta(minutes=5)), "mode": "PAPER",
     }  # fmt: skip
@@ -238,7 +244,11 @@ def test_a_sale_from_a_holding_that_covers_it_is_proposed() -> None:
 
 
 def test_the_first_policy_is_kept_and_decides_as_it_did() -> None:
-    assert POLICIES["voro-policy@1"] is POLICY_V1 and POLICIES["voro-policy@2"] is DEFAULT_POLICY
+    assert (
+        POLICIES["voro-policy@1"] is POLICY_V1
+        and POLICIES["voro-policy@2"] is POLICY_V2
+        and POLICIES["voro-policy@3"] is DEFAULT_POLICY
+    )
     assert POLICY_V1.to_wire() == {
         "version": "voro-policy@1", "edge_required": True, "min_confidence": "0.55",
         "min_net_edge_rate": "0.0005", "uncertainty_weight": "0.5", "max_cost_rate": "0.005",

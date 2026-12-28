@@ -277,7 +277,7 @@ class World:
                 "side": "BUY", "quantity": "100", "currency": "INR",
                 "quote": {"as_of": stamp(now), "bid": "999.50", "ask": "1000.50", "bid_size": "5000", "ask_size": "5000", "snapshot_id": "q-1"},
                 "forecast_range": {"low": "995", "expected": "1030", "high": "1050", "horizon_seconds": 3600},
-                "confidence": "0.70", "eligibility_status": "ELIGIBLE", "model_version": "trend-model@2",
+                "confidence": "0.70", "settlement_currency": "INR", "eligibility_status": "ELIGIBLE", "model_version": "trend-model@2",
                 "feature_snapshot_id": "snap-7", "observation_time": stamp(now),
                 "expiry_time": stamp(now + timedelta(minutes=5)), "mode": "PAPER",
             }  # fmt: skip
