@@ -505,6 +505,8 @@ class _LimitsCard extends StatelessWidget {
     children: [
       ValueRow(Strings.guidedAmount, Strings.money(limits.capital)),
       ValueRow(Strings.guidedLossAccepted, Strings.money(limits.possibleLoss)),
+      if (limits.inUsePct case final inUse?)
+        ValueRow(Strings.guidedInUse, Strings.guidedOfTheAmount(Strings.percent(inUse))),
       ValueRow(Strings.guidedStop, Strings.guidedBelowCost(Strings.percent(limits.stopLossPct))),
       ValueRow(Strings.guidedLossLimit, Strings.money(limits.lossLimit)),
       const SizedBox(height: 8),

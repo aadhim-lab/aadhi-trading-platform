@@ -1891,7 +1891,7 @@ abstract final class Strings {
   };
   static const guidedLossHint = 'The next page shows this as an amount in rupees before anything starts.';
   static const guidedPromises = [
-    'The system tests a fixed list of strategies on past prices with your amount, after costs, in crypto and in shares.',
+    'The system tests a fixed list of strategies on past prices with your amount, after costs, in crypto and in shares. A strategy trades all the coins together.',
     'It suggests one only if it passed the checks. Often none does, and then it says so.',
     'No bot or strategy can promise a profit. Nothing starts before you confirm.',
   ];
@@ -1903,6 +1903,8 @@ abstract final class Strings {
   static const guidedOnlyRupees = 'A guided start needs a paper account in rupees.';
   static const guidedLimits = 'Your limits';
   static const guidedLossAccepted = 'Loss you accept';
+  static const guidedInUse = 'In holdings at once, at most';
+  static String guidedOfTheAmount(String percent) => '$percent of the amount';
   static const guidedStop = 'Each position is sold at';
   static String guidedBelowCost(String percent) => '$percent below its cost';
   static const guidedLossLimit = 'No more buying after closed losses of';
@@ -2008,6 +2010,11 @@ abstract final class Strings {
   static const autopilotNoLimits =
       'No risk limits are set for this account, so every order would be refused. Set them first; the guided start does '
       'not set them for you.';
+  static String autopilotOrderLimit(String limit, String order) =>
+      'This account allows a single order of at most $limit. A bot of this plan can ask for an order of about $order, '
+      'and the risk check would refuse it. Raise the largest single order to at least that, or make a guided start '
+      'with a smaller amount. The guided start changes no limit for you.';
+  static const guidedChangeLimits = 'Change limits on the Risk screen';
   static const autopilotAgree =
       'I approve these rules as my own review, not an independent one, and let the platform trade simulated money '
       'inside these limits by itself';

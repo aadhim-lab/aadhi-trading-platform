@@ -8,9 +8,14 @@ from typing import Any
 
 import pytest
 from aadhi_research.backtest.engine import RunResult, run
+from aadhi_research.strategy import indicators
 from aadhi_research.strategy.builtin import build_strategy
-from aadhi_research.strategy.sdk import Bar
-from aadhi_research.strategy.spec import parse_spec
+from aadhi_research.strategy.describe import summarise
+from aadhi_research.strategy.sdk import Bar, Context, View
+from aadhi_research.strategy.spec import SpecError, parse_spec, spec_hash
+from aadhi_research.strategy.templates import TEMPLATES
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from .conftest import FREE, T0, D, flat_cost, make_bars, rules_for
 
@@ -139,3 +144,107 @@ def test_a_strategy_continues_from_its_snapshot_exactly() -> None:
     again = DcaStrategy(DcaParams(amount=Decimal(100), every_bars=1, max_buys=3), Risk())
     again.restore(json.loads(json.dumps(dca.snapshot())))
     assert again._buys == {"ins": 2}
+
+
+# -- sizing by how much the price moves ------------------------------------------------
+
+SIZED = {
+    "kind": "CUSTOM_RULES",
+    "params": {
+        "indicators": {"move": {"type": "ATR", "period": 3}},
+        "entry": {"left": {"price": "close"}, "op": "GT", "right": {"value": "0"}},
+        "sizing": {"indicator": "move", "move_pct": "1"},
+    },
+}
+
+
+def swinging(base: str, swing: str, days: int = 8) -> list[Bar]:
+    """Bars that close where they opened and reach ``swing`` above and below it each day."""
+    price, by = D(base), D(swing)
+    return [Bar(T0 + timedelta(days=day), price, price + by, price - by, price, D(1_000_000)) for day in range(days)]  # fmt: skip
+
+
+def asked(spec: dict[str, Any], bars: dict[str, list[Bar]], equity: Decimal) -> dict[str, Decimal]:
+    """What the strategy asks to spend on each instrument after the last bar, holding nothing."""
+    strategy = build_strategy(parse_spec(spec), list(bars))
+    views = {}
+    for instrument_id, series in bars.items():
+        columns = {name: [getattr(b, name) for b in series] for name in ("open", "high", "low", "close")}  # fmt: skip
+        computed = {
+            name: indicators.compute(i.type, i.period, source=columns[i.source], high=columns["high"],
+                                     low=columns["low"], close=columns["close"], width=i.width)
+            for name, i in strategy.indicators.items()
+        }  # fmt: skip
+        views[instrument_id] = View(series, computed, len(series) - 1)
+    context = Context(
+        now=T0, step=0, views=views, cash=equity, equity=equity, positions={}, open_orders=(),
+        rules={i: rules_for(i) for i in bars},
+    )  # fmt: skip
+    return {o.instrument_id: o.quote_amount for o in strategy.on_bar(context).orders if o.quote_amount is not None}  # fmt: skip
+
+
+@pytest.mark.req("V3-09.07")
+def test_a_purchase_is_smaller_the_more_the_price_moves() -> None:
+    """Two instruments at the same price: the one that moves 8 a day gets a quarter of the money of the one that moves 2, so the usual daily move of either changes the account by the same 1 percent."""
+    spent = asked(SIZED, {A: swinging("100", "1"), B: swinging("100", "4")}, D(100_000))
+    assert spent == {A: D(50_000), B: D(12_500)}  # A would be 100,000: held to its equal part
+    wide = SIZED | {"params": SIZED["params"] | {"allocation_pct": "100", "sizing": {"indicator": "move", "move_pct": "0.5"}}}  # fmt: skip
+    assert asked(wide, {A: swinging("100", "1"), B: swinging("100", "4")}, D(100_000)) == {A: D(25_000), B: D(6_250)}  # fmt: skip
+
+
+@pytest.mark.req("V3-09.07")
+def test_nothing_is_bought_while_the_move_is_not_known() -> None:
+    """Before the average true range has a value the purchase cannot be sized, and it is left out and not made at full size."""
+    assert asked(SIZED, {A: swinging("100", "1", days=2)}, D(100_000)) == {}
+    assert asked(SIZED, {A: swinging("100", "0")}, D(100_000)) == {}  # a price that never moved
+
+
+@pytest.mark.req("V3-09.07")
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(st.tuples(st.integers(20, 400), st.integers(0, 60)), min_size=5, max_size=40),
+    st.sampled_from(["0.05", "0.3", "1", "5"]), st.integers(1, 100), st.integers(1_000, 10_000_000),
+)  # fmt: skip
+def test_sizing_only_ever_makes_a_purchase_smaller(
+    days: Any, move_pct: str, allocation: int, equity: int
+) -> None:
+    """Any prices, any setting: a sized purchase is never more than the instrument's equal part, never more than the same rules without sizing ask for, and its usual daily move is at most the stated share of the account."""
+    bars = [Bar(T0 + timedelta(days=n), D(p), D(p + w), D(max(p - w, 1)), D(p), D(1_000_000)) for n, (p, w) in enumerate(days)]  # fmt: skip
+    params = SIZED["params"] | {"allocation_pct": str(allocation), "sizing": {"indicator": "move", "move_pct": move_pct}}  # fmt: skip
+    plain = {k: v for k, v in params.items() if k != "sizing"}
+    sized = asked(SIZED | {"params": params}, {A: bars, B: bars}, D(equity))
+    unsized = asked(SIZED | {"params": plain}, {A: bars, B: bars}, D(equity))
+    part = D(equity) * D(allocation) / 100 / 2
+    assert unsized == {A: part, B: part}
+    for amount in sized.values():
+        assert 0 < amount <= part
+        move = indicators.atr([b.high for b in bars], [b.low for b in bars], [b.close for b in bars], 3)[-1]  # fmt: skip
+        assert move is not None and amount * move / bars[-1].close <= D(equity) * D(move_pct) / 100 * D("1.000001")  # fmt: skip
+
+
+@pytest.mark.req("V3-08.02")
+def test_sizing_is_part_of_the_rules_and_old_rules_keep_their_hash() -> None:
+    """Sizing changes the hash and is read back in words; rules without it are stored as before it existed. It must name an average true range that the rules define."""
+    plain = {"kind": "CUSTOM_RULES", "params": {k: v for k, v in SIZED["params"].items() if k != "sizing"}}  # fmt: skip
+    assert "sizing" not in parse_spec(plain).to_wire()["params"]
+    assert spec_hash(parse_spec(plain)) != spec_hash(parse_spec(SIZED))
+    assert parse_spec(SIZED).to_wire()["params"]["sizing"] == {"indicator": "move", "move_pct": "1"}
+    assert "Buys less of an instrument the more it moves" in summarise(parse_spec(SIZED))
+    for wrong in ({"indicator": "other", "move_pct": "1"}, {"indicator": "move", "move_pct": "0"}):
+        with pytest.raises(SpecError):
+            parse_spec(SIZED | {"params": SIZED["params"] | {"sizing": wrong}})
+    not_a_range = SIZED["params"] | {"indicators": {"move": {"type": "SMA", "period": 3}}}
+    with pytest.raises(SpecError):
+        parse_spec(SIZED | {"params": not_a_range})
+
+
+@pytest.mark.req("V3-02.12", "V3-09.07")
+def test_the_sized_templates_trade_several_instruments_and_put_less_into_the_wilder_one() -> None:
+    """Both templates that size by movement buy a calm and a wild rising instrument, and spend less on the wild one."""
+    calm = make_bars(400, seed=3, drift=260, swing=600)
+    wild = make_bars(400, seed=4, drift=700, swing=3000)
+    for template_id in ("breakout-slow-sized", "trend-filtered-sized"):
+        template = next(t for t in TEMPLATES if t.template_id == template_id)
+        result = play(template.spec, {A: calm, B: wild})
+        first = {i: next(f for f in result.fills if f.instrument_id == i and f.side == "BUY") for i in (A, B)}  # fmt: skip
+        assert first[B].quantity * first[B].price < first[A].quantity * first[A].price

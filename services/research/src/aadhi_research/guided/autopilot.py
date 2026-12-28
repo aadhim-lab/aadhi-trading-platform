@@ -231,6 +231,15 @@ class Autopilot:
             created_by=plan.created_by,
             strategy_version_ids=[c.strategy_version_id for c in plan.candidates],
             strategy_version_id=chosen.strategy_version_id if chosen is not None else None,
+            # A bot of the plan trades what was tested and nothing less: one coin of a test on
+            # four is a strategy nobody tested.
+            tested=[
+                models.GuidedSelectionTested(
+                    strategy_version_id=c.strategy_version_id,
+                    instrument_ids=c.instrument_ids or [c.instrument_id],
+                )
+                for c in plan.candidates
+            ],
             practice=pilot.practice,
             # The permission's own end is an end as well, also if no check comes to say so.
             valid_until=min(pilot.valid_until, pilot.ends_at),

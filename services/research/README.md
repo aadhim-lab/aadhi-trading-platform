@@ -365,19 +365,24 @@ order; bots keep to the bot-rules route. What a backtest showed is not a promise
 ## Guided start
 
 `POST /v1/guided-start/plans` takes an amount and the loss a person accepts, and optionally
-one market (`guided/`, rules `guided-start@3`,
-[ADR 0047](../../docs/adr/0047-guided-start-by-fixed-rules.md) and
-[ADR 0056](../../docs/adr/0056-a-guided-start-counts-how-many-strategies-it-tried.md), and
+one market (`guided/`, rules `guided-start@4`,
+[ADR 0047](../../docs/adr/0047-guided-start-by-fixed-rules.md),
+[ADR 0056](../../docs/adr/0056-a-guided-start-counts-how-many-strategies-it-tried.md) and
+[ADR 0074](../../docs/adr/0074-a-guided-strategy-trades-every-coin-together.md), and
 [ADR 0053](../../docs/adr/0053-a-guided-start-on-a-real-exchanges-prices.md) for the few who have
 a real exchange's prices). It answers at once with the
 limits and the candidates, and tests them afterwards; `GET /v1/guided-start/plans/{id}`
 shows the state and, once every test has run, the outcome.
 
-- **Limits**: the accepted loss in money; half of it as the stop of each position and half
-  as the mandate's limit on closed losses. An aim, never a guarantee, and the answer says so.
-- **Candidates**: fast trend, breakout, mean reversion, pullback and price band from the
-  templates, with only the stop changed, each on BTC, ETH, SOL and XRP in rupees and on the
-  broad market ETF of the simulated venue, as far as the caller may see them. Each gets one walk-forward test with the person's amount.
+- **Limits**: the accepted loss in money. A stop of 15 percent on every position, and a share
+  of the money in holdings at once (`in_use_pct`) such that all of them sold at their stops lose
+  half of it; the other half is the mandate's limit on closed losses. An aim, never a guarantee,
+  and the answer says so.
+- **Candidates**: the slow breakout and the filtered trend from the templates, both sized by how
+  much a price moves, with only the stop and the share in use changed. Each trades BTC, ETH, SOL
+  and XRP in rupees together, and separately the broad market ETF of the simulated venue, as far
+  as the caller may see them. Each gets one walk-forward test with the person's amount, and
+  carries about the largest order its bot asks for (`largest_order`).
 - **How many were tried** counts: the low end of a candidate's likely results is moved out to
   where one in twenty times the number tried falls, and must still be above zero. A plan made
   under an earlier version is checked by the rules it was made with.

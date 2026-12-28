@@ -279,6 +279,31 @@ void main() {
     expect(find.text(Strings.autopilotOffer), findsNothing);
   });
 
+  testWidgets('a strategy that trades several coins gets all of them in the permission and in its bot', (tester) async {
+    const other = 'ins_01jg2m4t6y8a0c2e4g6j8m0p2s';
+    plan = {
+      ...plan,
+      'rules_version': 'guided-start@4',
+      'candidates': [
+        for (final c in plan['candidates'] as List)
+          {
+            ...c as Map<String, dynamic>,
+            'symbol': 'BTCINR, ETHINR',
+            'instrument_ids': [relianceId, other],
+          },
+      ],
+    };
+    final server = await ask(tester);
+    await turnOn(tester);
+    expect(body(posts(server, '/v1/mandates').single)['instrument_ids'], unorderedEquals([relianceId, other]));
+    final asked = [for (final r in posts(server, '/v1/bots')) body(r)];
+    expect(asked, hasLength(2));
+    for (final bot in asked) {
+      expect(bot['instrument_ids'], [relianceId, other]);
+      expect(bot['name'], endsWith('on BTCINR, ETHINR'));
+    }
+  });
+
   testWidgets('practice is a choice of its own and shows in the approvals and names', (tester) async {
     plan = planWith('NONE_SUITABLE', market: 'CRYPTO_SPOT');
     final server = await ask(tester);
@@ -329,6 +354,34 @@ void main() {
     expect(server.requests.where((r) => r.url.path.contains('/decision')), isEmpty);
     await tap(tester, find.text(Strings.guidedToRisk));
     expect(find.text(Strings.risk), findsWidgets);
+  });
+
+  testWidgets('a limit on one order below what a bot can ask for is said before turning on', (tester) async {
+    plan = {
+      ...plan,
+      'candidates': [
+        for (final c in plan['candidates'] as List) {...c as Map<String, dynamic>, 'largest_order': inr('60000.00')},
+      ],
+    };
+    final server = await ask(tester);
+    // The account allows 50000 for one order, and a bot of this plan can ask for 60000.
+    expect(find.textContaining('the risk check would refuse it'), findsOneWidget);
+    expect(find.textContaining('The guided start changes no limit for you.'), findsOneWidget);
+    expect(server.requests.where((r) => r.url.path.contains('/v1/risk') && r.method != 'GET'), isEmpty);
+    await tap(tester, find.text(Strings.guidedChangeLimits));
+    expect(find.text(Strings.risk), findsWidgets);
+  });
+
+  testWidgets('a limit on one order that fits the bots is not mentioned', (tester) async {
+    plan = {
+      ...plan,
+      'candidates': [
+        for (final c in plan['candidates'] as List) {...c as Map<String, dynamic>, 'largest_order': inr('50000.00')},
+      ],
+    };
+    await ask(tester);
+    expect(find.text(Strings.autopilotOffer), findsOneWidget);
+    expect(find.textContaining('the risk check would refuse it'), findsNothing);
   });
 
   testWidgets('a refusal before the first bot takes the permission back', (tester) async {

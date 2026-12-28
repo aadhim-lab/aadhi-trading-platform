@@ -95,6 +95,13 @@ def summarise(spec: StrategySpec) -> str:
         if params.exit is not None:
             parts.append(f"Sell when {_condition(params.exit, params)}.")
         parts.append(f"Uses up to {_n(params.allocation_pct)}% of the account, split equally between the instruments.")  # fmt: skip
+        if params.sizing is not None:
+            sized_by = params.indicators[params.sizing.indicator]
+            parts.append(
+                "Buys less of an instrument the more it moves: a purchase is sized so that the usual "
+                f"move of one bar (its {sized_by.period}-bar average true range) changes the account by "
+                f"about {_n(params.sizing.move_pct)}%, and never uses more than the instrument's equal part."
+            )
         parts += _risk(spec.risk)
         if params.exit is None and not _risk(spec.risk):
             parts.append("There is no exit rule and no stop: a position is held to the end.")

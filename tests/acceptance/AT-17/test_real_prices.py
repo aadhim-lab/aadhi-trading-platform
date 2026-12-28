@@ -39,7 +39,7 @@ async def test_a_guided_start_runs_by_itself_on_real_prices_and_nobody_else_sees
     monkeypatch.setattr(_guided, "newcomer", allowed)
     away = await _autopilot.Away.start(p)
     plan = away.plan
-    assert {c["instrument_id"] for c in plan["candidates"]} == coins
+    assert {i for c in plan["candidates"] for i in c["instrument_ids"]} == coins
     assert {c["status"] for c in plan["candidates"]} == {"TESTED"}
     assert {c["data_source"] for c in plan["candidates"]} == {"EXCHANGE_PUBLIC_INTERNAL"}
     assert plan["sharing_notice"] == LINE and plan["simulated"] is True
@@ -50,7 +50,7 @@ async def test_a_guided_start_runs_by_itself_on_real_prices_and_nobody_else_sees
 
     await away.day()
     pilot = await away.pilot()
-    assert pilot["checks_made"] == 1 and len(pilot["results"]) == 20, pilot
+    assert pilot["checks_made"] == 1 and len(pilot["results"]) == 2, pilot
     assert await away.may_buy() == []
     named = next(iter(away.bots))
     tests.passing = {named}

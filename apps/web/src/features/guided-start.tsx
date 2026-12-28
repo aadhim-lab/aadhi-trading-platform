@@ -19,7 +19,7 @@ import { formatDay, formatPercent, isPositiveDecimal, plainDecimal } from "@/lib
 import { useCreateGuidedStart, useGuidedStart, useMe, useRiskPolicy, useStartGuidedBot, useStrategy, useStrategyVersion } from "@/lib/queries";
 import { canTrade } from "@/lib/roles";
 import { EvidenceCard } from "./evidence-card";
-import { Autopilot, daysAhead, mayBeNamed } from "./guided-autopilot";
+import { aboveOrderLimit, Autopilot, daysAhead, mayBeNamed, OrderLimitNotice, traded } from "./guided-autopilot";
 import { Notice } from "./trade";
 
 type Plan = Schemas["GuidedStartPlan"];
@@ -155,6 +155,7 @@ function PlanView({ planId, account, personal }: { planId: string; account: Acco
           <Row label="Loss you accept">
             <MoneyText value={data.limits.possible_loss} /> <span className="text-fg-muted">({formatPercent(data.request.max_loss_pct)})</span>
           </Row>
+          {data.limits.in_use_pct != null && <Row label="In holdings at once, at most">{formatPercent(data.limits.in_use_pct)} of the amount</Row>}
           <Row label="Each position is sold at">{formatPercent(data.limits.stop_loss_pct)} below its cost</Row>
           <Row label="No more buying after closed losses of">
             <MoneyText value={data.limits.loss_limit} />
@@ -355,6 +356,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
   const run = useIdempotencyKey();
   const version = strategy.data?.versions.find((item) => item.strategy_version_id === candidate.strategy_version_id);
   const noLimits = policy.isSuccess && policy.data === null;
+  const tooLarge = aboveOrderLimit([candidate], policy.data?.limits.max_order_notional);
   const made = start.data;
   // The person agrees to rules and evidence they can read, inside limits that are known. Until all three have loaded there is nothing to agree to.
   const needed = [
@@ -371,7 +373,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
     const mandate: Schemas["MandateCreate"] = {
       account_id: account.account_id,
       strategy_version_ids: [candidate.strategy_version_id],
-      instrument_ids: [candidate.instrument_id],
+      instrument_ids: traded(candidate),
       mode: "PAPER",
       max_capital: plan.limits.capital,
       max_loss: plan.limits.loss_limit,
@@ -381,7 +383,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
       name: `${practice ? "Practice" : "Guided"}: ${candidate.title.split(":")[0]} on ${candidate.symbol}`.slice(0, 80),
       account_id: account.account_id,
       strategy_version_id: candidate.strategy_version_id,
-      instrument_ids: [candidate.instrument_id],
+      instrument_ids: traded(candidate),
       schedule: { kind: candidate.market === "SHARES" ? ("MARKET_HOURS" as const) : ("CONTINUOUS" as const), timezone: "Asia/Kolkata" },
       // The bot's own budget, set by the service a little below the permission so that its first full buy passes the risk check.
       parameters: { capital: plan.limits.bot_capital },
@@ -481,6 +483,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
                 </Link>
               </Notice>
             ) : null}
+            {tooLarge ? <OrderLimitNotice order={tooLarge} limit={policy.data!.limits.max_order_notional} /> : null}
             <CheckboxField
               label={practice ? "I understand this is practice with rules that did not pass, and allow the bot to trade simulated money inside these limits" : "I have read the rules and the evidence, and allow the bot to trade simulated money inside these limits"}
               hint="It does not ask before each order. It can lose money, up to and beyond the loss you accept if a price jumps."

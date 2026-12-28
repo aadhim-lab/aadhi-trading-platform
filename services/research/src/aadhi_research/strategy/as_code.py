@@ -151,6 +151,18 @@ def _rules(params: RulesParams, risk: Risk) -> tuple[list[str], list[str]]:
             *(["else:", *_indent(held, 4)] if protect else []),
         ]
         held = [line for line in leave if line]
+    amount = ["amount = context.equity * self.share"]
+    if params.sizing is not None:
+        amount = [
+            f"# Less, the more it moves: one bar's usual move is to change the account by about {format_decimal(params.sizing.move_pct)}%.",
+            f'usual_move = view.indicator("{params.sizing.indicator}")',
+            "if usual_move is None or usual_move <= 0 or view.close <= 0:",
+            "    continue  # it cannot be sized yet, so nothing is bought",
+            f"sized = CONTEXT.divide({_dec(fraction(params.sizing.move_pct))} * view.close, usual_move)",
+            "if sized > self.share:",
+            "    sized = self.share  # never more than its equal part",
+            "amount = context.equity * sized",
+        ]
     return before, [
         "# Worked out for every instrument, from closed bars only.",
         "indicators = {" + ("" if indicators else "}"),
@@ -168,7 +180,7 @@ def _rules(params: RulesParams, risk: Risk) -> tuple[list[str], list[str]]:
         "        if position is not None:",
         *_indent(held, 12),
         "        elif entry(view):",
-        "            amount = context.equity * self.share",
+        *_indent(amount, 12),
         '            orders.append(OrderRequest(instrument_id, "BUY", quote_amount=amount, reason="entry rule"))',
         "    return Decision(orders, cancel)",
     ]
