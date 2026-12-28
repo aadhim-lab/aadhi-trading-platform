@@ -27,7 +27,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
@@ -553,7 +553,8 @@ class Bots:
             ).fetchone()  # fmt: skip
             if row is None:  # the same key arrived twice at once
                 raise ApiError.conflict("This request is already being handled. Try again.")
-            await self._note(conn, row, "CONTROL", "The bot was created. It does nothing until it is started.")  # fmt: skip
+            less = contracts.MAY_HOLD_LESS if spec.contracts is not None else ""
+            await self._note(conn, row, "CONTROL", f"The bot was created. It does nothing until it is started.{less}")  # fmt: skip
             await self._publish(conn, row)
         return bot_model(row), True
 
@@ -1332,6 +1333,13 @@ class Bots:
                 continue
             closes[order.instrument_id] = max(close, quote.ask)
             notes.append(f"Chosen: {order.reason}.")
+            offered = quote.ask_size
+            if offered and order.quote_amount is not None:
+                # Few lots of a contract are on offer at a time, and risk refuses an order for
+                # more than that. The size is the smaller of this and what the money buys.
+                if order.quote_amount > offered * closes[order.instrument_id] * BUY_BUFFER:
+                    notes.append(f"Only {offered:f} units were on offer, so no more are bought.")
+                order = replace(order, quantity=offered)
             kept.append(order)
         return kept, notes
 

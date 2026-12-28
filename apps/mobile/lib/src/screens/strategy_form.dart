@@ -351,8 +351,10 @@ class _RulesFormState extends State<_RulesForm> {
   ApiFailure? _failure;
   bool _checking = false;
 
-  api.StrategyObjective? get _usualObjective =>
-      widget.template == null ? null : usualObjective(widget.template!.kind, widget.options);
+  api.StrategyObjective? get _usualObjective => switch (widget.template) {
+    null => null,
+    final template => template.objective ?? usualObjective(template.kind, widget.options),
+  };
 
   @override
   void initState() {

@@ -830,6 +830,7 @@ components:
         spec: { type: object, additionalProperties: true }
         parameters: { type: array, items: { $ref: '#/components/schemas/StrategyParameter' } }
         risks: { type: array, items: { type: string }, description: When this kind of strategy loses money. Shown before a user starts. }
+        objective: { allOf: [{ $ref: '#/components/schemas/StrategyObjective' }], nullable: true, description: 'What these rules are for, where it is not what their kind usually is for. The goal of a form starts from it.' }
     StrategyTemplateList:
       type: object
       required: [items]

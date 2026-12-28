@@ -21,6 +21,8 @@ from aadhi_sdk.sandbox import Limits, Sandbox, SandboxError
 from fastapi.testclient import TestClient
 
 from .conftest import D, make_bars, rules_for
+from .test_contract_backtests import flat
+from .test_contract_backtests import inputs as on_contracts
 
 FIRST, SECOND = "ins_" + "0" * 26, "ins_" + "0" * 25 + "1"
 pytestmark = [pytest.mark.req("V3-08.03"), pytest.mark.at("AT-04")]
@@ -45,6 +47,10 @@ def test_a_result_is_the_same_to_the_last_digit_in_the_sandbox(
     bars = {FIRST: make_bars(400, seed=3, price="100")}
     changes = {"rules": {FIRST: rules_for(FIRST)}, "bars": bars} if alone else {}
     asked = inputs(template.kind, template.spec, **changes)
+    if asked.spec.contracts is not None:
+        # The rise and fall of the prices in "waves" make each of the three buy.
+        waves = flat([str(300 + abs(n % 160 - 80) // 2) for n in range(400)])
+        asked = on_contracts(dict(template.spec), waves, mode="WALK_FORWARD", folds=3)
     here, there = execute(asked), confined.run_backtest(asked)
     assert here.fills, "a run that trades"
     assert there == here

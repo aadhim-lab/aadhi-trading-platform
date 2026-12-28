@@ -14,7 +14,7 @@ from aadhi_contracts import models
 from aadhi_oms.bots import contracts, worker
 from aadhi_oms.orders.ports import Unavailable
 from aadhi_oms.testing import OmsHarness
-from aadhi_risk import engine, expiry
+from aadhi_risk import expiry
 from aadhi_risk.triggers import Day
 from aadhi_sdk import testing
 
@@ -122,10 +122,7 @@ class ContractWorld(BotWorld):
 
 
 @pytest.fixture
-def world(database: testing.TestDatabase, monkeypatch: pytest.MonkeyPatch) -> Iterator[ContractWorld]:  # fmt: skip
-    monkeypatch.setattr(contracts, "BOTS_MAY_TRADE_CONTRACTS", True)
-    both = frozenset({models.IntentSource.MANUAL, models.IntentSource.BOT})
-    monkeypatch.setattr(engine, "CONTRACT_SOURCES", both)
+def world(database: testing.TestDatabase) -> Iterator[ContractWorld]:  # fmt: skip
     harness = OmsHarness(database)
     _early_in_the_minute(harness)
     made = ContractWorld(harness)
@@ -337,3 +334,32 @@ def test_a_future_is_bought_too(world: ContractWorld) -> None:
     world.minute(bot_id)
     world.minute(bot_id)
     assert world.held(bot_id) == {future: "100"}
+
+
+@pytest.mark.parametrize("kind", ["FUTURE", "CALL"])
+def test_the_switch_ends_new_bots_for_contracts(
+    world: ContractWorld, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    monkeypatch.setattr(contracts, "BOTS_MAY_TRADE_CONTRACTS", False)
+    assert contracts.NOT_YET in str(world.create(rules(kind), expect=422))
+
+
+def test_an_instrument_without_contracts_is_refused(world: ContractWorld) -> None:
+    for made in world.calls.values():
+        del world.h.market.instruments[made]
+    assert "no simulated futures or options" in str(world.create(rules(), expect=422))
+
+
+def test_a_new_bot_says_it_can_hold_less_than_its_test(world: ContractWorld) -> None:
+    bot_id = str(world.create(rules())["bot_id"])
+    assert any("far less than its test" in s for s in world.said(bot_id))
+
+
+def test_no_more_is_bought_than_is_on_offer(world: ContractWorld) -> None:
+    """Risk refuses an order for more than the quote shows, so a richer bot would buy nothing."""
+    world.h.market.liquidity[world.calls[world.near]] = {"bid_size": "300", "ask_size": "300"}
+    bot_id = str(world.started(rules())["bot_id"])
+    world.minute(bot_id)
+    world.minute(bot_id)
+    assert world.held(bot_id) == {world.calls[world.near]: "300"}
+    assert any("Only 300 units were on offer" in s for s in world.said(bot_id))

@@ -75,9 +75,7 @@ class BotDesk(Desk):
 
 
 @pytest.fixture
-def desk(world: World, monkeypatch: pytest.MonkeyPatch) -> BotDesk:
-    both = frozenset({models.IntentSource.MANUAL, models.IntentSource.BOT})
-    monkeypatch.setattr(engine, "CONTRACT_SOURCES", both)
+def desk(world: World) -> BotDesk:
     return BotDesk(world)
 
 
@@ -167,19 +165,16 @@ def test_a_bot_never_sells_an_option_it_did_not_buy(desk: BotDesk) -> None:
     assert "mandate_only_buys" in failed(sold), "a person may, against the cover; a bot may not"
 
 
-def test_contracts_on_an_instrument_share_the_capital_of_the_permission(world: World, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
-    both = frozenset({models.IntentSource.MANUAL, models.IntentSource.BOT})
-    monkeypatch.setattr(engine, "CONTRACT_SOURCES", both)
+def test_contracts_on_an_instrument_share_the_capital_of_the_permission(world: World) -> None:  # fmt: skip
     desk = BotDesk(world, capital="160000", loss="50000")
     desk.fill(desk.by_bot("BUY", desk.future, "310.00"), "310.00")
     assert "mandate_max_capital" in failed(desk.by_bot("BUY", desk.call("310", "20.00", "20.10"), "20.05"))  # fmt: skip
 
 
-def test_bots_are_still_kept_out(world: World) -> None:
-    assert frozenset({models.IntentSource.MANUAL}) == engine.CONTRACT_SOURCES
-    assert "contract_by_person" in failed(
-        BotDesk(world).by_bot("BUY", Desk(world).future, "310.00")
-    )
+def test_only_a_person_and_a_bot_may_order_a_contract(world: World) -> None:
+    assert frozenset({models.IntentSource.MANUAL, models.IntentSource.BOT}) == engine.CONTRACT_SOURCES  # fmt: skip
+    desk = BotDesk(world)
+    assert desk.by_bot("BUY", desk.call("310", "7.95", "8.05"), "8.00")["outcome"] == "APPROVED"
 
 
 def test_a_bot_does_not_sell_what_only_a_person_holds(desk: BotDesk) -> None:
@@ -215,9 +210,7 @@ def test_past_its_end_a_permission_still_covers_the_sale_of_its_own_contract(des
     assert confirmed.status_code == 200, confirmed.text
 
 
-def test_shares_and_contracts_use_the_same_capital_in_any_order(world: World, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
-    both = frozenset({models.IntentSource.MANUAL, models.IntentSource.BOT})
-    monkeypatch.setattr(engine, "CONTRACT_SOURCES", both)
+def test_shares_and_contracts_use_the_same_capital_in_any_order(world: World) -> None:  # fmt: skip
     desk = BotDesk(world, capital="160000", loss="50000")
     desk.fill(desk.by_bot("BUY", desk.future, "310.00"), "310.00")
     assert "mandate_max_capital" in failed(desk.by_bot("BUY", desk.under, "310.00", "100"))
@@ -232,9 +225,7 @@ def test_nothing_at_all_is_opened_while_an_end_is_not_counted(desk: BotDesk) -> 
     assert desk.by_bot("BUY", desk.under, "310.00", "10")["outcome"] == "APPROVED"
 
 
-def test_an_open_option_leaves_less_to_lose_for_everything_else(world: World, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
-    both = frozenset({models.IntentSource.MANUAL, models.IntentSource.BOT})
-    monkeypatch.setattr(engine, "CONTRACT_SOURCES", both)
+def test_an_open_option_leaves_less_to_lose_for_everything_else(world: World) -> None:  # fmt: skip
     desk = BotDesk(world, loss="4000")
     desk.fill(desk.by_bot("BUY", desk.call("310", "7.95", "8.05"), "8.00"), "8.00")
     assert "mandate_max_loss" in failed(desk.by_bot("BUY", desk.under, "310.00", "10"))
@@ -269,3 +260,16 @@ def test_a_sale_reported_after_the_end_was_counted_corrects_the_result(desk: Bot
     desk.fill(late, "10.00")
     desk.settle()
     assert desk.result() == 1000
+
+
+def test_switched_off_a_bot_may_still_sell_what_it_holds_and_nothing_else(
+    desk: BotDesk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    call = desk.call("310", "7.95", "8.05")
+    desk.fill(desk.by_bot("BUY", call, "8.00"), "8.00")
+    desk.fill(desk.order("BUY", call, "8.00"), "8.00")
+    monkeypatch.setattr(engine, "CONTRACT_SOURCES", frozenset({models.IntentSource.MANUAL}))
+    assert "contract_by_person" in failed(desk.by_bot("BUY", call, "8.00"))
+    assert "contract_by_person" in failed(desk.by_bot("SELL", call, "8.00", "1000")), "500 are a person's"  # fmt: skip
+    assert "contract_by_person" in failed(desk.by_bot("SELL", call, "8.00", source="AI_ASSISTED"))
+    assert desk.by_bot("SELL", call, "8.00")["outcome"] == "APPROVED"

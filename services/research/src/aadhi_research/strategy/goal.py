@@ -165,6 +165,8 @@ def cautions(spec: StrategySpec) -> list[str]:
     option = _OBJECTIVE[goal.objective]
     if spec.kind not in option.kinds:
         found.append(f"You chose: {option.title.lower()}. These rules do something else. Check that they are the ones you want.")  # fmt: skip
+    if spec.contracts is not None and spec.contracts.kind == "PUT" and goal.objective is Aim.FOLLOW_RISES:  # fmt: skip
+        found.append(f"You chose: {option.title.lower()}. These rules buy a put, which gains when the price falls. Check that they are the ones you want.")  # fmt: skip
     limit = _money(goal.max_loss.amount, goal.max_loss.currency)
     choices = [spec, *(with_parameters(spec, each) for each in tuning_combinations(spec))]
     losses = [_at_risk(each, goal.capital.amount) for each in choices]

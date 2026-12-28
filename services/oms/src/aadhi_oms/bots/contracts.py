@@ -28,6 +28,7 @@ from aadhi_oms.bots.book import Book
 
 __all__ = [
     "BOTS_MAY_TRADE_CONTRACTS",
+    "MAY_HOLD_LESS",
     "NOT_YET",
     "WAITS_FOR_THE_END",
     "asset_class_of",
@@ -39,9 +40,14 @@ __all__ = [
     "with_still_held",
 ]
 
-BOTS_MAY_TRADE_CONTRACTS: Final = False
-"""Opened together with ``CONTRACT_SOURCES`` of the risk service, when the tests of both hold."""
-NOT_YET: Final = "Bots cannot trade futures and options yet. This strategy can be tested, not run."
+BOTS_MAY_TRADE_CONTRACTS: Final = True
+"""Goes together with ``CONTRACT_SOURCES`` of the risk service. Turned off, a bot for these is
+no longer created, and risk lets one that runs only sell what it holds."""
+NOT_YET: Final = "Bots cannot trade futures and options now. This strategy can be tested, not run."
+MAY_HOLD_LESS: Final = (
+    " It buys no more of a future or option than is on offer at that moment and does not add to "
+    "it later, so it can hold far less than its test did, and get another result."
+)
 WAITS_FOR_THE_END: Final = (
     "A future or option of this bot has ended and its result is not known yet: its final price "
     "or the end of its last order is missing. Nothing was decided."
