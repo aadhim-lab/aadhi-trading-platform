@@ -27,7 +27,7 @@ issues:
     owner: Master
     found: 2026-12-28
     review_by: 2027-01-11
-    requirements: [V3-09.07]
+    requirements: [V3-08.01, V3-09.07]
 approvals: []
 exceptions: []
 decisions: []

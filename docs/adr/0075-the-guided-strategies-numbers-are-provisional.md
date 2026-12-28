@@ -19,13 +19,15 @@ on" it to any third party. Record 0044 reads this as allowing one person's own u
 workspace and nothing more.
 
 No price file of either exchange is or was in the repository or in the product. What the
-product carries are the two templates and their numbers.
+product carries are the two templates and their numbers. The repository is public, and records
+0073 and 0074 hold tables of results worked out from Binance's files. Whether those tables stay
+is the owner's decision. A removal would not take them out of the history of the repository.
 
 ## Decision
 
-- **The numbers count as provisional.** The tables of records 0073 and 0074 stay as a note of
-  what was measured and on what. They are not evidence anybody outside may be shown, and
-  nothing new is measured on Binance's files. The copies used for the measurements are deleted.
+- **The numbers count as provisional.** The tables of records 0073 and 0074 are no evidence to
+  put before testers or customers, and nothing new is measured on Binance's files. The copies
+  used for the measurements are deleted.
 - **The owner's own guided start is the measurement on rupee prices.** In the owner's personal
   workspace it tests the same strategies on CoinDCX prices (record 0053). Its results stay in
   that workspace and are not copied into a record, a test or a default.
@@ -36,20 +38,19 @@ product carries are the two templates and their numbers.
   rules version.
 - **It is on the release register** (`docs/tracker/release.yaml`) as an open legal issue, to be
   settled by a person before anyone outside the owner's workspace relies on these strategies.
-- **Until then nothing changes for other people.** They get generated prices only (record
-  0015), on which the research check lets no strategy through.
+- **Until then other people get generated prices only** (record 0015), on which the research
+  check lets no strategy through. A practice bot, where a person asks for one, still runs the
+  provisional numbers, which is why the issue names a requirement of the beta.
+- **A way that needs no licence** is open: numbers taken from long published conventions or
+  chosen on generated prices, in a new rules version, with everything tried still counted.
 
 ## What else was measured, and failed
 
 For the record of what was tried, with the caution above for everything on coins:
 
-- **Longer history.** On three, six and nine years neither strategy holds once the strategies
-  tried are counted. On nine years the filtered trend passes the gate alone, with years in the
-  test that its numbers were chosen on.
-- **Combining.** 22 equal mixes of the two with the three rules that buy a falling price, on
-  prices to the end of 2023. None was steadier than the filtered trend alone. The two move
-  together, and the others add no gain.
-- **Lower fees.** With a fee of 0.05 percent and no tax at source, still nothing holds.
+- **Longer history, mixes of strategies and lower fees**, on the coin prices named above. None
+  held once the strategies tried are counted. Their figures are left out of this record on
+  purpose.
 - **Currencies.** Both strategies, unchanged, on seven currencies against the rupee, 2000 to
   2023, from the European Central Bank's reference rates (free reuse with the source named;
   Source: ECB statistics). Both lost after costs: about 8 to 9 percent with the cost model for
