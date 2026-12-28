@@ -67,7 +67,7 @@ components:
         funding: { $ref: '#/components/schemas/DecimalString' }
         fx: { $ref: '#/components/schemas/DecimalString' }
         depository: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: Depository charge on a delivery sale. }
-        execution_failure: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'Pre-trade allowance for an order that has to be sent again. Only in estimates from schedules that have it.' }
+        execution_failure: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'An assumed allowance for an order that has to be sent again. Set in pre-trade estimates only, from schedules that have it; never an observed cost. Where it is set, `total` includes it, so take it out before comparing an estimated total with an observed one.' }
         total: { $ref: '#/components/schemas/DecimalString' }
         fee_schedule_version: { type: string }
     TcaStage:
