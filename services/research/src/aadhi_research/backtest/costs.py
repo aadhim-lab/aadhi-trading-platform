@@ -63,6 +63,12 @@ class CostModel:
     assumptions: tuple[str, ...]
     source_note: str = ""
     checked_on: str = ""
+    settlement_tax_pct: Decimal = Decimal(0)
+    """On the value a bought future or option is settled at when it reaches its end."""
+
+    def settlement_tax(self, notional: Decimal, currency: str) -> Decimal:
+        step = Decimal(1).scaleb(-currency_exponent(currency))
+        return quantize_to_step(notional * self.settlement_tax_pct / _HUNDRED, step, Rounding.UP)
 
     def explicit(self, side: str, notional: Decimal, currency: str) -> dict[str, Decimal]:
         """Fees and taxes of one fill by bucket, each rounded up to the smallest money unit."""
@@ -110,6 +116,7 @@ class CostModel:
             half_spread_pct=self.half_spread_pct * factor,
             slippage_pct=self.slippage_pct * factor,
             impact_pct=self.impact_pct * factor,
+            settlement_tax_pct=self.settlement_tax_pct * factor,
         )
 
     def accepts(self, asset_class: models.AssetClass, currency: str) -> bool:
@@ -140,6 +147,13 @@ class CostModel:
             components=components,
             assumptions=[
                 *self.assumptions,
+                *(
+                    [
+                        f"A contract held to its end is charged {self.settlement_tax_pct}% of what it is settled at."
+                    ]
+                    if self.settlement_tax_pct
+                    else []
+                ),
                 f"An order takes at most {self.participation_cap_pct}% of a bar's volume; the rest is not filled.",
                 f"Slippage grows by {self.impact_pct}% of price for an order the size of the whole bar's volume, in proportion to the share taken.",
                 "Limit orders fill at their price only when the market trades through it, and pay fees but no spread.",
@@ -226,7 +240,71 @@ _MODELS: Final = (
     ),
 )
 
-COST_MODELS: Final[dict[str, CostModel]] = {model.version: model for model in _MODELS}
+_CONTRACT_NOTES: Final = (
+    "The simulated exchange is fictional. Its charges are placeholders with the shape of what one Indian broker publishes for index futures and options.",
+    "Contract prices are worked out from the underlying by a formula with one fixed volatility and one fixed interest rate, both assumed. They are not market prices, also when the underlying's candles are real.",
+    "This tests when the rules buy and sell. It says nothing about whether an option was cheap or dear, because volatility never moves here.",
+    "The result to beat is buying and holding the underlying with the same money, at the costs of sim-conservative-v1.",
+)
+_CONTRACT_SOURCE: Final = (
+    "The platform's own schedule sim-contracts@2026-12-24, which is marked as assumed."
+)
+_MODELS_FOR_CONTRACTS: Final = (
+    CostModel(
+        version="sim-futures-v1",
+        title="Simulated index futures",
+        currency="INR",
+        asset_classes=(A.FUTURE,),
+        components=(
+            Component("Brokerage", "BROKERAGE", "BOTH", _d("0.03"), cap_per_order=_d("20")),
+            Component("Exchange transaction charge", "EXCHANGE_FEES", "BOTH", _d("0.00183")),
+            Component("Regulator turnover fee", "REGULATORY_FEES", "BOTH", _d("0.0001")),
+            Component("Securities transaction tax", "TAXES", "SELL", _d("0.05")),
+            Component("Stamp duty", "STAMP_DUTY", "BUY", _d("0.002")),
+            Component("GST on fees", "TAXES", "BOTH", _d("18"), on_fees_only=True),
+        ),
+        half_spread_pct=_d("0.05"),
+        slippage_pct=_d("0.05"),
+        impact_pct=_d("1"),
+        participation_cap_pct=_d("10"),
+        settlement_tax_pct=_d("0.05"),
+        assumptions=(
+            "A future is bought with its full value set aside, so nothing is borrowed.",
+            *_CONTRACT_NOTES,
+        ),
+        source_note=_CONTRACT_SOURCE,
+        checked_on="2026-12-24",
+    ),
+    CostModel(
+        version="sim-options-v1",
+        title="Simulated index options, bought only",
+        currency="INR",
+        asset_classes=(A.OPTION,),
+        components=(
+            Component("Brokerage", "BROKERAGE", "BOTH", flat_per_order=_d("20")),
+            Component("Exchange transaction charge", "EXCHANGE_FEES", "BOTH", _d("0.03553")),
+            Component("Regulator turnover fee", "REGULATORY_FEES", "BOTH", _d("0.0001")),
+            Component("Securities transaction tax", "TAXES", "SELL", _d("0.15")),
+            Component("Stamp duty", "STAMP_DUTY", "BUY", _d("0.003")),
+            Component("GST on fees", "TAXES", "BOTH", _d("18"), on_fees_only=True),
+        ),
+        half_spread_pct=_d("0.5"),
+        slippage_pct=_d("0.5"),
+        impact_pct=_d("5"),
+        participation_cap_pct=_d("10"),
+        settlement_tax_pct=_d("0.15"),
+        assumptions=(
+            "A bought option can end worthless. All that was paid for it is then lost.",
+            *_CONTRACT_NOTES,
+        ),
+        source_note=_CONTRACT_SOURCE,
+        checked_on="2026-12-24",
+    ),
+)
+
+COST_MODELS: Final[dict[str, CostModel]] = {
+    model.version: model for model in (*_MODELS, *_MODELS_FOR_CONTRACTS)
+}
 
 
 def get_cost_model(version: str) -> CostModel | None:

@@ -9,25 +9,19 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 
 from aadhi_contracts import models
+from aadhi_sdk import contract_prices as pricing
 from aadhi_sdk.adapters import CapabilityManifest
 from aadhi_sdk.calendars import get_calendar
+from aadhi_sdk.contract_prices import PRICING_VERSION
 
 from aadhi_data.adjustment import ShareChanges, share_changes
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.corporate_actions import load_schedule
 from aadhi_data.instruments import InstrumentMaster, SyntheticProfile
-from aadhi_data.synthetic import pricing
 from aadhi_data.synthetic.model import GENERATOR_VERSION, INTERVAL_MINUTES, SyntheticMarket
-from aadhi_data.synthetic.pricing import PRICING_VERSION
 
 __all__ = ["SyntheticFeed"]
 
-_OPTION_SPREAD_BPS = Decimal(100)
-"""Options are quoted wider than what they are written on: one per cent of the premium."""
-_FUTURE_TURNOVER = 5
-_OPTION_TURNOVER = 2
-"""A contract trades this many times the underlying's volume, in whole lots. The same for
-every strike: how busy a strike is on a real exchange is not modelled."""
 _DEPTH_STEPS = 8
 
 
@@ -180,13 +174,6 @@ class SyntheticFeed:
 
     # -- futures and options: priced from the underlying ---------------------------------
 
-    @staticmethod
-    def _to_tick(instrument: models.Instrument, raw: Decimal) -> Decimal:
-        """A whole number of ticks and never below one: an option far from its strike is
-        still quoted at the smallest price, not at nothing."""
-        tick = instrument.tick_size
-        return max(tick, (raw / tick).to_integral_value(ROUND_HALF_EVEN) * tick)
-
     def _price(
         self,
         contract: models.Instrument,
@@ -194,10 +181,9 @@ class SyntheticFeed:
         spot: Decimal,
         at: datetime,
     ) -> Decimal:
-        assert contract.expiry is not None
-        t = pricing.years((contract.expiry - at).total_seconds())
-        volatility = pricing.annual_volatility(profile.daily_volatility)
-        return self._to_tick(contract, pricing.value(contract, spot, volatility, t))
+        return pricing.price(
+            contract, spot, pricing.annual_volatility(profile.daily_volatility), at
+        )
 
     def _contract_quote(
         self,
@@ -223,7 +209,7 @@ class SyntheticFeed:
         if not expired and source.bid is not None and source.ask is not None:
             tick = contract.tick_size
             if contract.asset_class is models.AssetClass.OPTION:
-                width = last * _OPTION_SPREAD_BPS / 10000
+                width = last * pricing.OPTION_SPREAD_BPS / 10000
             else:
                 width = source.ask - source.bid
             half = max(1, int((width / (2 * tick)).to_integral_value(ROUND_HALF_EVEN))) * tick
@@ -239,7 +225,7 @@ class SyntheticFeed:
             last=last,
             bid_size=bid_size,
             ask_size=ask_size,
-            volume=self._contract_volume(contract, source.volume),
+            volume=pricing.volume(contract, source.volume),
             currency=contract.quote_currency,
             as_of=as_of,
             received_at=now.replace(microsecond=0),
@@ -247,13 +233,6 @@ class SyntheticFeed:
             data_source=models.DataSource.SYNTHETIC,
             sequence=int(as_of.timestamp()),
         )
-
-    @staticmethod
-    def _contract_volume(contract: models.Instrument, underlying: Decimal | None) -> Decimal:
-        option = contract.asset_class is models.AssetClass.OPTION
-        times = _OPTION_TURNOVER if option else _FUTURE_TURNOVER
-        lots = int((underlying or Decimal(0)) * times / contract.lot_size)
-        return contract.lot_size * lots
 
     def _contract_candles(
         self,
@@ -276,7 +255,7 @@ class SyntheticFeed:
         )
         calendar = get_calendar(under.calendar or "24x7")
         minutes = INTERVAL_MINUTES[interval]
-        rising = pricing.rises_with_underlying(contract)
+        volatility = pricing.annual_volatility(profile.daily_volatility)
         candles = []
         for bar in source:
             session = calendar.session_at(bar.start)
@@ -285,22 +264,17 @@ class SyntheticFeed:
                 closes = session.close
             if closes is None:  # pragma: no cover - a candle starts inside a session
                 continue
-            opened = self._price(contract, profile, bar.open, bar.start)
-            closed = self._price(contract, profile, bar.close, closes)
-            # Time only takes value away, so the dearest moment of the bar is priced at its
-            # start and the cheapest at its end.
-            top = self._price(contract, profile, bar.high if rising else bar.low, bar.start)
-            bottom = self._price(contract, profile, bar.low if rising else bar.high, closes)
+            made = pricing.bar(
+                contract, volatility,
+                pricing.ContractBar(bar.open, bar.high, bar.low, bar.close, bar.volume),
+                starts=bar.start, closes=closes,
+            )  # fmt: skip
             candles.append(
                 models.Candle(
-                    start=bar.start,
-                    open=opened,
-                    high=max(top, opened, closed),
-                    low=min(bottom, opened, closed),
-                    close=closed,
-                    volume=self._contract_volume(contract, bar.volume),
+                    start=bar.start, open=made.open, high=made.high, low=made.low,
+                    close=made.close, volume=made.volume,
                 )
-            )
+            )  # fmt: skip
         return candles, following
 
     async def get_option_chain(

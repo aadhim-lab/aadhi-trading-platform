@@ -248,7 +248,7 @@ def test_a_backtest_is_queued_then_finishes_with_a_labelled_result(world: World)
     done = world.backtest(world.ready())
     assert done["status"] == "SUCCEEDED" and done["simulated"] is True
     assert done["finished_at"] and done["failure_reason"] is None
-    assert done["attempts_before_this"] == 0 and done["engine_version"] == "backtest-engine@1.2.0"
+    assert done["attempts_before_this"] == 0 and done["engine_version"] == "backtest-engine@1.3.0"
     assert done["data_source"] == "SYNTHETIC" and done["interval"] == "1d"
     result = done["in_sample"]
     assert result["net_pnl"]["currency"] == "INR" and result["benchmark_return_pct"] is not None
@@ -404,7 +404,7 @@ def test_the_held_out_period_is_locked_for_this_and_every_later_backtest(world: 
 
 def test_cost_models_are_published_with_every_assumption(world: World) -> None:
     items = world.client.get("/v1/cost-models", headers=world.headers(key=None)).json()["items"]
-    assert {item["version"] for item in items} == {"in-equity-delivery-v1", "in-crypto-spot-v1", "sim-conservative-v1"}  # fmt: skip
+    assert {item["version"] for item in items} == {"in-equity-delivery-v1", "in-crypto-spot-v1", "sim-conservative-v1", "sim-futures-v1", "sim-options-v1"}  # fmt: skip
     for item in items:
         assert item["assumptions"] and len(item["model_hash"]) == 64
         assert all("rate_pct" in component for component in item["components"])

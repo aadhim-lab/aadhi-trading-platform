@@ -25,6 +25,7 @@ from typing import Any, Final
 from aadhi_contracts import models
 from aadhi_sdk.sandbox import Limits, Sandbox, SandboxError
 
+from aadhi_research.backtest.contracts import ContractMarket
 from aadhi_research.backtest.costs import get_cost_model
 from aadhi_research.backtest.runner import BacktestError, Inputs, Outcome, evaluate, execute
 from aadhi_research.strategy.sdk import Bar, InstrumentRules
@@ -56,6 +57,28 @@ def _rules(rules: InstrumentRules) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _contracts(market: ContractMarket | None) -> dict[str, Any] | None:
+    if market is None:
+        return None
+    return {
+        "listed": [c.to_wire() for c in market.listed], "volatility": str(market.volatility),
+        "ends": [[start.isoformat(), end.isoformat()] for start, end in market.ends.items()],
+        "baseline_cost": market.baseline_cost.version,
+    }  # fmt: skip
+
+
+def _market(said: Mapping[str, Any] | None) -> ContractMarket | None:
+    if said is None:
+        return None
+    baseline = get_cost_model(said["baseline_cost"])
+    assert baseline is not None
+    return ContractMarket(
+        listed=tuple(models.Instrument.model_validate(c) for c in said["listed"]),
+        volatility=Decimal(said["volatility"]), ends={_time(start): _time(end) for start, end in said["ends"]},
+        baseline_cost=baseline,
+    )  # fmt: skip
+
+
 def pack(inputs: Inputs, trade_from: datetime | None = None, *, buy_and_hold: bool = False) -> bytes:  # fmt: skip
     """One job. With ``trade_from`` it is an evaluation on held-out data, else a backtest."""
     job = {
@@ -77,6 +100,7 @@ def pack(inputs: Inputs, trade_from: datetime | None = None, *, buy_and_hold: bo
         ],
         "trade_from": trade_from.isoformat() if trade_from is not None else None,
         "buy_and_hold": buy_and_hold,
+        "contracts": _contracts(inputs.contracts),
     }  # fmt: skip
     return json.dumps(job, separators=(",", ":")).encode()
 
@@ -109,6 +133,7 @@ def _unpack(job: Mapping[str, Any]) -> Inputs:
         spec=parse_spec(job["spec"]), rules=rules, bars=bars, currency=job["currency"],
         initial_capital=Decimal(job["initial_capital"]), cost=cost, mode=job["mode"],
         folds=job["folds"], seed=job["seed"], start=_time(job["start"]), end=_time(job["end"]),
+        contracts=_market(job["contracts"]),
     )  # fmt: skip
 
 

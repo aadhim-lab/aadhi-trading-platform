@@ -454,6 +454,9 @@ class Bots:
             raise ApiError.validation(f"The strategy version cannot be run: {error}") from None
         except ValueError as error:
             raise ApiError.validation(f"{str(error)[:1].upper()}{str(error)[1:]}.") from None
+        if spec.contracts is not None:
+            # A bot's book does not hear of a contract's end yet (ADR 0079).
+            raise ApiError.validation("Bots cannot trade futures and options yet. This strategy can be tested, not run.")  # fmt: skip
 
         for instrument_id in instrument_ids:
             try:

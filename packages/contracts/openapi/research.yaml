@@ -669,6 +669,7 @@ components:
         benchmark_excess_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: return_pct less benchmark_return_pct. }
         peak_participation_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The largest share of a bar's volume that one simulated fill took. }
         capacity_estimate: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'Rough capital at which the largest order would reach the cost model''s share-of-volume limit, if order sizes grew with capital. An estimate from the tested period only, not a promise of what the market will absorb.' }
+        unpaid_purchases: { type: integer, nullable: true, description: How often the rules wanted to buy a future or an option and the money left did not pay for one lot. Empty when it never happened. The result then says little about the rules. }
     BacktestFold:
       type: object
       description: One walk-forward step. Parameters are chosen on the training window only and then run once on the test window that follows it.

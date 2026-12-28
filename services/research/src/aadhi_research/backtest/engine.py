@@ -39,8 +39,9 @@ from aadhi_research.strategy.sdk import (
     Strategy,
     View,
 )
+from aadhi_research.strategy.spec import IndicatorSpec
 
-__all__ = ["BUCKETS", "RunResult", "run"]
+__all__ = ["BUCKETS", "RunResult", "compute_indicators", "run"]
 
 BUCKETS = ("BROKERAGE", "EXCHANGE_FEES", "TAXES", "STAMP_DUTY", "REGULATORY_FEES", "SPREAD", "SLIPPAGE")  # fmt: skip
 _ZERO = Decimal(0)
@@ -68,6 +69,8 @@ class RunResult:
     bars_exposed: int = 0
     peak_participation: Decimal = _ZERO
     """Largest share of one bar's volume that a single fill took, as a fraction."""
+    too_small: int = 0
+    """Purchases of a contract that the money did not pay one lot for."""
 
     @property
     def net_pnl(self) -> Decimal:
@@ -300,6 +303,21 @@ def _with_price(order: OrderRequest, price: Decimal) -> OrderRequest:
                         order.quote_amount, order.sell_all, price, order.tag, order.reason)  # fmt: skip
 
 
+def compute_indicators(
+    series: Sequence[Bar], specs: Mapping[str, IndicatorSpec]
+) -> dict[str, list[Decimal | None]]:
+    columns = {
+        name: [getattr(b, name) for b in series] for name in ("open", "high", "low", "close")
+    }
+    return {
+        name: indicators.compute(
+            spec.type, spec.period, source=columns[spec.source], high=columns["high"],
+            low=columns["low"], close=columns["close"], width=spec.width,
+        )
+        for name, spec in specs.items()
+    }  # fmt: skip
+
+
 def run(
     strategy: Strategy,
     bars: Mapping[str, Sequence[Bar]],
@@ -334,18 +352,7 @@ def _run(
         instrument_id: [b for b in series if end is None or b.start < end]
         for instrument_id, series in all_bars.items()
     }
-    computed: dict[str, dict[str, list[Decimal | None]]] = {}
-    for instrument_id, series in bars.items():
-        columns = {
-            name: [getattr(b, name) for b in series] for name in ("open", "high", "low", "close")
-        }
-        computed[instrument_id] = {
-            name: indicators.compute(
-                spec.type, spec.period, source=columns[spec.source], high=columns["high"],
-                low=columns["low"], close=columns["close"], width=spec.width,
-            )
-            for name, spec in strategy.indicators.items()
-        }  # fmt: skip
+    computed = {i: compute_indicators(series, strategy.indicators) for i, series in bars.items()}
     timeline = sorted({b.start for series in bars.values() for b in series})
     position_of = {i: {b.start: n for n, b in enumerate(series)} for i, series in bars.items()}
     result = RunResult(initial_cash=initial_cash, final_equity=initial_cash)
