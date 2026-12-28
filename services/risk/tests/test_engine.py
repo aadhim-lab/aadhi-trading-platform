@@ -640,8 +640,10 @@ def test_a_market_that_is_not_eligible_is_refused_whatever_else_is_right() -> No
         rule = eligibility.rule(asset_class, models.ExecutionMode.PAPER, price)
         assert verdict.approved is rule.allowed
         if not rule.allowed:
-            assert failed(verdict) == {"market_eligible"}
-            assert verdict.reason_codes == (models.ReasonCode.INELIGIBLE,)
+            # A future or option without terms is refused by its own rules as well (ADR 0076).
+            own = {"contract_open", "contract_positions"} if asset_class in engine.CONTRACTS else set()  # fmt: skip
+            assert failed(verdict) == {"market_eligible"} | own
+            assert verdict.reason_codes[0] == models.ReasonCode.INELIGIBLE
             assert verdict.reserve is None
 
 

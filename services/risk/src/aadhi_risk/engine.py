@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Final
@@ -26,7 +26,7 @@ from aadhi_sdk import canonical, eligibility
 from aadhi_sdk.money import Money, Rounding, divide
 from aadhi_sdk.safety import is_simulated
 
-from aadhi_risk import budgets
+from aadhi_risk import budgets, contracts
 from aadhi_risk.budgets import Exposure, worst_case
 from aadhi_risk.limits import Limits
 from aadhi_risk.triggers import NO_STREAK, Day, Streak, movement_ratio
@@ -83,6 +83,8 @@ class InstrumentFacts:
     """When a future or option ends. None for anything else."""
     underlying_instrument_id: str | None = None
     """What a future or option is a contract on."""
+    option_type: str | None = None
+    strike: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +209,9 @@ class Inputs:
     known, and everything the account has counts against each budget."""
     underlying: Underlying | None = None
     """For a future or option: what is known of what it is a contract on."""
+    contracts: contracts.Facts | None = None
+    """What the account has in futures and options, and its free cash. Left out for an
+    account without any that does not order one."""
     halts: Sequence[HaltFacts] = ()
     permits: Sequence[PermitFacts] = ()
     """Every connector and legal rule on record. What is not on record permits nothing."""
@@ -273,6 +278,8 @@ class Verdict:
     """What the order would hold, worked out even when it is refused. For previews only."""
     margin: Margin | None = None
     """What the order would tie up of the account's own money. For previews only."""
+    contract: contracts.Demand | None = None
+    """For a future or option: its margin and the most the order can lose. For previews."""
 
 
 def intent_hash(intent: models.OrderIntent) -> str:
@@ -575,6 +582,25 @@ def evaluate(inputs: Inputs) -> Verdict:
         run.add("min_notional", notional >= instrument.min_notional, R.INELIGIBLE,
                 limit=instrument.min_notional, observed=notional)  # fmt: skip
 
+    demand: contracts.Demand | None = None
+    lines: Sequence[contracts.Line] = ()
+    if inputs.contracts is not None and inputs.contracts.lines is not None:
+        lines = inputs.contracts.lines
+    if instrument.asset_class in CONTRACTS:
+        terms = _contract(instrument)
+        demand = contracts.check(
+            run.add, buying=buying, quantity=intent.quantity, unit_price=unit_price,
+            contract=terms, facts=inputs.contracts, now=now,
+        )  # fmt: skip
+        near = contracts.sold_loss(lines, terms)
+    else:
+        near = _ZERO
+        if buying and inputs.contracts is not None:
+            contracts.cash_kept(run.add, cost=notional, facts=inputs.contracts)
+    # What a sold option can lose counts as exposure beside the value of the position, which
+    # is only its premium. A covered sale that brings in little can still lose a lot.
+    at_risk = demand.margin if demand and instrument.asset_class is models.AssetClass.OPTION else _ZERO  # fmt: skip
+
     # Exposure ------------------------------------------------------------------------
     before = inputs.exposures.get(intent.instrument_id, Exposure())
     after = Exposure(
@@ -582,13 +608,19 @@ def evaluate(inputs: Inputs) -> Verdict:
         pending_buys=before.pending_buys + (notional if buying else _ZERO),
         pending_sells=before.pending_sells + (_ZERO if buying else notional),
     )
-    worst_before, worst_after = worst_case(before), worst_case(after)
+    worst_before = worst_case(before) + near
+    worst_after = worst_case(after) + near + at_risk
     # An order that is larger than what it goes against opens a position on the other side.
     # That is new exposure, also when the account is no larger after it than before.
     adds_exposure = worst_after > worst_before or not only_reduces(
         intent.side.value, intent.quantity, inputs.held, _ZERO
     )
-    gross_before = sum((worst_case(e) for e in inputs.exposures.values()), _ZERO)
+    way_out = only_reduces(intent.side.value, intent.quantity, inputs.held, inputs.closing)
+    if instrument.asset_class in CONTRACTS and way_out and at_risk == 0:
+        # Buying back a cheap option can cost more than twice what it is marked at, and still
+        # only closes it.
+        adds_exposure = False
+    gross_before = sum((worst_case(e) for e in inputs.exposures.values()), contracts.sold_loss(lines))  # fmt: skip
     gross_after = gross_before - worst_before + worst_after
 
     if quote is not None:
@@ -614,7 +646,6 @@ def evaluate(inputs: Inputs) -> Verdict:
                 not adds_exposure or moving is None or moving < limits.max_volatility_ratio,
                 R.RISK_LIMIT, limit=limits.max_volatility_ratio,
                 observed=moving if moving is not None else "too few days")  # fmt: skip
-    way_out = only_reduces(intent.side.value, intent.quantity, inputs.held, inputs.closing)
     connected, seen = permit_state(inputs.permits, "CONNECTOR", (instrument.venue, VENUE), now)
     run.add("connector_in_force", way_out or connected, R.INELIGIBLE, observed=seen)
     legal = legal_subject(instrument.asset_class, instrument.prices)
@@ -628,8 +659,9 @@ def evaluate(inputs: Inputs) -> Verdict:
             limit=0, observed=inputs.open_reconciliation_cases)  # fmt: skip
     run.add("unknown_orders", not adds_exposure or inputs.unknown_orders == 0, R.UNKNOWN_ORDER,
             limit=0, observed=inputs.unknown_orders)  # fmt: skip
-    run.add("max_order_notional", notional <= limits.max_order_notional, R.RISK_LIMIT,
-            limit=limits.max_order_notional, observed=notional)  # fmt: skip
+    order_size = max(notional, at_risk)
+    run.add("max_order_notional", order_size <= limits.max_order_notional, R.RISK_LIMIT,
+            limit=limits.max_order_notional, observed=order_size)  # fmt: skip
     run.add("max_position_notional",
             not adds_exposure or worst_after <= limits.max_position_notional, R.RISK_LIMIT,
             limit=limits.max_position_notional, observed=worst_after)  # fmt: skip
@@ -697,7 +729,20 @@ def evaluate(inputs: Inputs) -> Verdict:
             _mandate_limits(run, inputs, inputs.mandate, after, adds_exposure, gross_after, equity)
 
     _mandate_scope(run, inputs)
-    return _verdict(run, reserve, margin)
+    return replace(_verdict(run, reserve, margin), contract=demand)
+
+
+def _contract(instrument: InstrumentFacts) -> contracts.Contract:
+    return contracts.Contract(
+        instrument_id=instrument.instrument_id,
+        asset_class=instrument.asset_class.value,
+        multiplier=instrument.multiplier,
+        currency=instrument.quote_currency,
+        underlying_id=instrument.underlying_instrument_id,
+        expiry=instrument.expiry,
+        option_type=instrument.option_type,
+        strike=instrument.strike,
+    )
 
 
 def crossing(intent: models.OrderIntent, quote: QuoteFacts | None, resting: Sequence[RestingOrder]) -> RestingOrder | None:  # fmt: skip

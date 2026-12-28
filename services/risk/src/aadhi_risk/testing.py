@@ -66,7 +66,8 @@ class FakeMarket:
         self.disputed: set[str] = set()
         self.liquidity: dict[str, dict[str, str]] = {}
         """Per instrument, any of ``bid_size``, ``ask_size`` and ``volume``. A feed that
-        gives none of them is the default."""
+        gives none of them is the default. ``last`` replaces the last trade, which is the
+        middle of bid and ask unless it is given."""
         self.history: dict[str, list[Day]] = {}
         """Finished trading days per instrument. None are the default."""
         self.finals: dict[str, models.FinalSettlement] = {}
@@ -167,8 +168,8 @@ class FakePortfolio:
         self.values: dict[str, AccountValue] = {}
         self.down = False
 
-    def set(self, account_id: str, equity: str, currency: str = "INR") -> None:
-        self.values[account_id] = AccountValue(currency=currency, equity=Decimal(equity))
+    def set(self, account_id: str, equity: str, currency: str = "INR", *, complete: bool = True) -> None:  # fmt: skip
+        self.values[account_id] = AccountValue(currency=currency, equity=Decimal(equity), complete=complete)  # fmt: skip
 
     async def account_value(self, tenant_id: str, account_id: str) -> AccountValue | None:
         if self.down:

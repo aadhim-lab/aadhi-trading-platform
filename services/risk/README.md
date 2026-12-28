@@ -83,12 +83,21 @@ on a guess. A contract's end is kept with its position (`expiry.py`). Once it ha
 each round of the monitor asks the market data service for the final settlement price
 (`listFinalSettlements`) and closes the position at it, once, with a row in
 `contract_settlements`. Without a final price, or without an answer, the position stays as
-it is. A price of zero is a real final price. No such order can be approved yet: the
-eligibility table still refuses futures and options, and margin and the options checks are
-the remaining work.
+it is. A price of zero is a real final price.
 
-Not built yet: conversion between currencies, margin and options risk (later phase), and conduct
-checks across accounts or against the wider
+Futures and options have rules of their own (`contracts.py`,
+[ADR 0076](../../docs/adr/0076-margin-and-the-largest-loss-of-contracts.md)). A future is
+bought with margin and never sold short. An option is bought at its full price, and sold only
+against a bought option of the same kind and expiry that the account already holds, so that its
+loss has a limit; that limit is held as margin. The checks are `contract_open`,
+`contract_positions`, `no_short_future`, `option_sale_covered`, `cover_kept` and
+`margin_available`, and `margin_kept` keeps a purchase of shares or coins from spending the
+margin. The margin table (`aadhi_sdk.margin`) is assumed. The preview shows the margin and
+the largest loss of the order (`contract`) before it is placed. No such order can be approved
+yet: the eligibility table still refuses futures and options.
+
+Not built yet: conversion between currencies, a notice when an account's margin is no longer
+covered, short futures, and conduct checks across accounts or against the wider
 market (spoofing and manipulation need the order book of a real venue). Conduct checks on
 one account's own orders (self-trades, stacked orders and churn) are built.
 

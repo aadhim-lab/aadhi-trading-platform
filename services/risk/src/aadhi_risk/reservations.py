@@ -39,7 +39,7 @@ from aadhi_sdk.tokens import require_service
 from fastapi import APIRouter, Depends, Query, Request, Response
 from psycopg.types.json import Jsonb
 
-from aadhi_risk import budgets, engine, halts, mandates, permits, policies, shares
+from aadhi_risk import budgets, contracts, engine, halts, mandates, permits, policies, shares
 from aadhi_risk.context import (
     OVERSEERS,
     RISK_DAY_ZONE,
@@ -170,6 +170,8 @@ def _instrument_facts(instrument: models.Instrument) -> engine.InstrumentFacts:
         venue=instrument.venue,
         expiry=instrument.expiry,
         underlying_instrument_id=instrument.underlying_instrument_id,
+        option_type=instrument.option_type.value if instrument.option_type else None,
+        strike=instrument.strike,
     )  # fmt: skip
 
 
@@ -231,6 +233,87 @@ async def _exposures(
         )
         for key in {*held, *buys, *sells}
     }
+
+
+_CONTRACTS = frozenset(kind.value for kind in engine.CONTRACTS)
+
+
+async def _contracts(
+    conn: Connection,
+    account_id: str,
+    ordered: models.Instrument | None,
+    value: AccountValue | None,
+    quotes: Mapping[str, models.Quote],
+) -> contracts.Facts | None:
+    """What the account has in futures and options, and the cash that is free. None for an
+    account without any that does not order one, which costs such a decision one query.
+
+    The cash is worked out from the equity and what risk itself holds, not read from the
+    ledger: a fill turns cash into a position without changing the equity, so the figure is
+    right from the moment risk hears of the fill, before the ledger has booked it."""
+    rows = await (
+        await conn.execute(
+            """
+            SELECT instrument_id, asset_class, multiplier, currency, underlying_instrument_id,
+                   expiry, option_type, strike, quantity AS held, 0 AS buys, 0 AS sells,
+                   0 AS cost, NULL::numeric AS price
+              FROM positions WHERE account_id = %(a)s AND quantity <> 0
+            UNION ALL
+            SELECT instrument_id, asset_class, multiplier, currency, underlying_instrument_id,
+                   expiry, option_type, strike, 0,
+                   CASE side WHEN 'BUY' THEN remaining_quantity ELSE 0 END,
+                   CASE side WHEN 'SELL' THEN remaining_quantity ELSE 0 END,
+                   CASE side WHEN 'BUY' THEN remaining_notional ELSE 0 END, unit_price
+              FROM reservations
+             WHERE account_id = %(a)s AND status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')
+            """,
+            {"a": account_id},
+        )
+    ).fetchall()
+    ordering = ordered is not None and ordered.asset_class in engine.CONTRACTS
+    if not ordering and all(row["asset_class"] not in _CONTRACTS for row in rows):
+        return None
+    lines: dict[str, contracts.Line] = {}
+    # The ledger leaves out what it has no price for. A loss that is missing from the sum
+    # would look like cash.
+    cash = value.equity if value is not None and value.complete else None
+    for row in rows:
+        name, kind = row["instrument_id"], row["asset_class"]
+        quote = quotes.get(name)
+        mark = _quote_facts(quote).mark if quote is not None and not quote.stale and not quote.disputed else None  # fmt: skip
+        if cash is not None and kind != "FUTURE":
+            if kind is None or (row["held"] and (mark is None or mark <= 0)):
+                cash = None  # what is held, or what it is worth now, is not known
+            else:
+                cash -= row["cost"]
+                if row["held"] and mark is not None:
+                    # The ledger marks at the last trade and risk at the middle. Of the two,
+                    # the one that leaves less cash.
+                    last = quote.last if quote is not None and quote.last else mark
+                    worth = max(mark, last) if row["held"] > 0 else min(mark, last)
+                    cash -= row["held"] * worth * row["multiplier"]
+        if kind not in _CONTRACTS:
+            continue
+        line = lines.get(name) or contracts.Line(
+            contracts.Contract(
+                instrument_id=name, asset_class=kind, multiplier=row["multiplier"],
+                currency=row["currency"], underlying_id=row["underlying_instrument_id"],
+                expiry=row["expiry"], option_type=row["option_type"], strike=row["strike"],
+            )
+        )  # fmt: skip
+        # A future rests on its price now, or on what an open order may pay if that is more.
+        prices = [p for p in (line.price, mark, row["price"]) if p is not None]
+        priced = mark is not None or not row["held"]
+        lines[name] = replace(
+            line,
+            held=line.held + row["held"],
+            pending_buys=line.pending_buys + row["buys"],
+            pending_sells=line.pending_sells + row["sells"],
+            price=max(prices) if prices and priced else None,
+        )
+    if value is not None and any(row["currency"] != value.currency for row in rows):
+        cash = None  # conversion between currencies is not built
+    return contracts.Facts(lines=tuple(lines.values()), free_cash=cash)
 
 
 async def _groups(
@@ -633,6 +716,7 @@ async def _evaluate(
             exposures=exposures,
             groups=await _groups(conn, intent, exposures, days, history),
             underlying=underlying,
+            contracts=await _contracts(conn, intent.account_id, instrument, value, quotes),
             halts=await halts.active_halts(conn),
             permits=await permits.current(conn),
             held=held,
@@ -692,6 +776,24 @@ def _margin(margin: engine.Margin | None) -> dict[str, Any] | None:
     }
 
 
+def _contract_risk(demand: contracts.Demand | None) -> dict[str, Any] | None:
+    if demand is None:
+        return None
+
+    def money(amount: Decimal | None) -> dict[str, Any] | None:
+        return None if amount is None else {"amount": amount, "currency": demand.currency}
+
+    return {
+        "largest_loss": money(demand.largest_loss),
+        "margin": money(demand.margin),
+        "margin_in_total": money(demand.margin_in_total),
+        "free_cash": money(demand.free_cash),
+        "basis": demand.basis,
+        "version": demand.version,
+        "simulated": True,
+    }
+
+
 @router.post("/internal/v1/risk/preview", response_model=models.RiskPreview)
 async def preview_risk(
     intent: models.OrderIntent, principal: OrderManager, risk: RiskDep
@@ -721,6 +823,7 @@ async def preview_risk(
                 {"amount": reserve.notional, "currency": reserve.currency} if reserve else None
             ),
             "margin": _margin(verdict.margin),
+            "contract": _contract_risk(verdict.contract),
             "policy_version": int(policy["version"]) if policy else 0,
             "quote_stale": quote is None or quote.stale,
             "mode": intent.mode,
@@ -774,9 +877,9 @@ async def reserve_risk(
                       reserved_notional, remaining_notional, status, mandate_id,
                       strategy_version_id, bot_id, expires_at, created_at, updated_at,
                       resting_price, venue, legal_subject, asset_class, expiry,
-                      underlying_instrument_id)
+                      underlying_instrument_id, option_type, strike)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'HELD', %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING *
                     """,
                     [
@@ -806,6 +909,8 @@ async def reserve_risk(
                         terms.asset_class.value,
                         terms.expiry,
                         terms.underlying_instrument_id,
+                        terms.option_type,
+                        terms.strike,
                     ],
                 )
             ).fetchone()
@@ -1048,19 +1153,25 @@ async def apply_fill(
         """
         INSERT INTO positions (tenant_id, account_id, instrument_id, currency, quantity,
                                average_cost, multiplier, mark_price, realized_pnl, updated_at,
-                               venue, asset_class, expiry)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                               venue, asset_class, expiry, underlying_instrument_id,
+                               option_type, strike)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (tenant_id, account_id, instrument_id) DO UPDATE
         SET quantity = EXCLUDED.quantity, average_cost = EXCLUDED.average_cost,
             mark_price = EXCLUDED.mark_price, updated_at = EXCLUDED.updated_at,
             realized_pnl = positions.realized_pnl + EXCLUDED.realized_pnl,
             venue = COALESCE(EXCLUDED.venue, positions.venue),
             asset_class = COALESCE(EXCLUDED.asset_class, positions.asset_class),
-            expiry = COALESCE(EXCLUDED.expiry, positions.expiry)
+            expiry = COALESCE(EXCLUDED.expiry, positions.expiry),
+            underlying_instrument_id = COALESCE(EXCLUDED.underlying_instrument_id,
+                                                positions.underlying_instrument_id),
+            option_type = COALESCE(EXCLUDED.option_type, positions.option_type),
+            strike = COALESCE(EXCLUDED.strike, positions.strike)
         """,
         [row["tenant_id"], row["account_id"], row["instrument_id"], row["currency"],
          after, cost, row["multiplier"], price, realized, now,
-         row.get("venue"), row.get("asset_class"), row.get("expiry")],
+         row.get("venue"), row.get("asset_class"), row.get("expiry"),
+         row.get("underlying_instrument_id"), row.get("option_type"), row.get("strike")],
     )  # fmt: skip
     if row.get("strategy_version_id") is not None:
         # What the strategy itself holds, for its budget (V3-11.04).

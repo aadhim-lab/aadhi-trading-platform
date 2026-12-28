@@ -62,6 +62,8 @@ class AccountValue:
 
     currency: str
     equity: Decimal
+    complete: bool = True
+    """False when the ledger left something out of the sum for want of a price or a rate."""
 
 
 class MarketView(Protocol):
@@ -237,7 +239,12 @@ class HttpPortfolioView(ServiceClient):
             raise Unavailable("portfolio") from exc
         if portfolio.equity.currency != portfolio.base_currency:
             raise Unavailable("portfolio equity is not in the account's currency")
-        return AccountValue(currency=portfolio.base_currency, equity=portfolio.equity.amount)
+        return AccountValue(
+            currency=portfolio.base_currency,
+            equity=portfolio.equity.amount,
+            complete=portfolio.valuation_complete is not False
+            and all(a.field != "equity" for a in portfolio.absences or []),
+        )
 
 
 class HttpDecisionRecord(ServiceClient):

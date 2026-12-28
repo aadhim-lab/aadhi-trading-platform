@@ -85,6 +85,9 @@ async def _move(
             "venue": instrument.venue if instrument else None,
             "asset_class": instrument.asset_class.value if instrument else None,
             "expiry": instrument.expiry if instrument else None,
+            "underlying_instrument_id": instrument.underlying_instrument_id if instrument else None,
+            "option_type": instrument.option_type.value if instrument and instrument.option_type else None,
+            "strike": instrument.strike if instrument else None,
         },
         trade["quantity"], trade["price"], now,
     )  # fmt: skip
