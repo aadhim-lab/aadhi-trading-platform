@@ -342,11 +342,12 @@ class Oms:
             return [dict(pricing.UNKNOWN)]
         try:
             instrument = await self.market.instrument(tenant_id, instrument_id)
+            quote = None if instrument is None else await self.market.quote(tenant_id, instrument_id)  # fmt: skip
         except Unavailable:
             instrument = None
         if instrument is None:
             return [dict(pricing.UNKNOWN)]
-        return pricing.restricted_sources(instrument, await self.market.quote(tenant_id, instrument_id))  # fmt: skip
+        return pricing.restricted_sources(instrument, quote)
 
     async def process(self, tenant_id: str, order_id: str, *, manual: bool, candidate_strategy: str = MANUAL_STRATEGY) -> Row:  # fmt: skip
         """Take a CREATED order through risk, the record and the venue. With ``manual`` the
