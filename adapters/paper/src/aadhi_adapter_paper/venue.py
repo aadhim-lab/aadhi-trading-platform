@@ -19,6 +19,16 @@ How an order fills (schedule ``paper-v1``):
   traded by then is EXPIRED, before anything else is matched.
 - A stale or missing quote never fills anything.
 
+Futures and options (when the venue is given the instruments' terms):
+
+- An order in a contract that has ended is rejected, and an order still open when its
+  contract ends is expired by the next ``advance()``. Nothing fills so late that the fill
+  would be timed at or after the end.
+- If the terms of an instrument cannot be read, its orders are rejected: the venue does not
+  guess whether something is a contract or when it ends.
+- Charges follow ``aadhi_sdk.fees.SIM_CONTRACTS`` on quantity x price x contract
+  multiplier. Brokerage is per order: an order that fills in parts pays it once.
+
 The same orders against the same quotes always give the same fills and the same
 execution identifiers, so a run can be replayed.
 """
@@ -35,6 +45,7 @@ from typing import Any, Literal
 
 from aadhi_contracts import models
 from aadhi_sdk import calendars
+from aadhi_sdk import fees as fee_schedules
 from aadhi_sdk.adapters import CapabilityManifest, ExecutionVenue
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
@@ -43,20 +54,53 @@ from aadhi_sdk.safety import assert_simulated_mode
 from . import ADAPTER, KIND, __version__
 
 __all__ = [
-    "FEE_SCHEDULE", "VENUE", "CalendarSource", "PaperConfig", "PaperVenue", "QuoteSource",
+    "CONTRACT_FEE_SCHEDULE",
+    "FEE_SCHEDULE",
+    "VENUE",
+    "CalendarSource",
+    "ContractTerms",
+    "PaperConfig",
+    "PaperVenue",
+    "QuoteSource",
+    "TermsSource",
+    "estimate_contract_fees",
     "estimate_fees",
-]  # fmt: skip
+]
 
 log = logging.getLogger("aadhi.paper")
 
 VENUE = "PAPER"
 FEE_SCHEDULE = "paper-v1"
 
+CONTRACT_FEE_SCHEDULE = fee_schedules.SIM_CONTRACTS.version
+
 QuoteSource = Callable[[str, str], Awaitable[models.Quote | None]]
 """``(tenant_id, instrument_id) -> latest quote``. Returns None when there is none."""
 
 CalendarSource = Callable[[str, str], Awaitable[str | None]]
 """``(tenant_id, instrument_id) -> trading calendar ID``. None means the market never closes."""
+_CONTRACTS = ("FUTURE", "OPTION")
+
+
+@dataclass(frozen=True, slots=True)
+class ContractTerms:
+    """What the venue needs to know about an instrument, as the instrument list states it."""
+
+    asset_class: str
+    multiplier: Decimal = Decimal(1)
+    expiry: datetime | None = None
+    """When a future or option ends. None for anything else."""
+    currency: str | None = None
+    """The currency the instrument is quoted in. A contract needs it: its charges are set
+    in one currency, and a contract quoted in another is not taken."""
+
+    @property
+    def contract(self) -> bool:
+        return self.asset_class in _CONTRACTS
+
+
+TermsSource = Callable[[str, str], Awaitable[ContractTerms | None]]
+"""``(tenant_id, instrument_id) -> terms``. Returns None when the instrument is not known."""
 
 _OPEN = {"ACKNOWLEDGED", "WORKING", "PARTIALLY_FILLED"}
 _ZERO = Decimal(0)
@@ -90,6 +134,35 @@ def estimate_fees(notional: Decimal, currency: str, config: PaperConfig | None =
     )
 
 
+def estimate_contract_fees(
+    asset_class: str,
+    side: str,
+    value: Decimal,
+    currency: str,
+    *,
+    order_value_before: Decimal = _ZERO,
+) -> models.CostBreakdown:
+    """Explicit charges on one fill of a future or option worth ``value`` (quantity x price
+    x contract multiplier), in an order of which ``order_value_before`` had traded already.
+    Brokerage is the order's, so a later fill pays only what the order has not yet paid.
+    The schedule is in one currency; a value in another has no charges here (ValueError)."""
+    schedule = fee_schedules.SIM_CONTRACTS
+    if currency != schedule.currency:
+        raise ValueError(f"contract charges are set in {schedule.currency}, not {currency}")
+    brokerage = schedule.brokerage(asset_class, order_value_before + value) - schedule.brokerage(
+        asset_class, order_value_before
+    )
+    parts = schedule.estimate(asset_class=asset_class, side=side, value=value, brokerage=brokerage)
+    return models.CostBreakdown.model_validate(
+        {
+            "currency": schedule.currency,
+            **parts,
+            "total": sum(parts.values(), _ZERO),
+            "fee_schedule_version": schedule.version,
+        }
+    )
+
+
 @dataclass(slots=True)
 class _Book:
     """One order as the venue sees it."""
@@ -108,6 +181,7 @@ class _Book:
     reason: str | None = None
     day_ends: datetime | None = None
     """When a resting DAY order ends. Looked up once, when it is first needed."""
+    terms: ContractTerms | None = None
 
 
 class PaperVenue:
@@ -120,9 +194,11 @@ class PaperVenue:
         calendar_of: CalendarSource | None = None,
         config: PaperConfig | None = None,
         clock: Callable[[], datetime] | None = None,
+        terms: TermsSource | None = None,
     ) -> None:
         self._quotes = quotes
         self._calendar_of = calendar_of
+        self._terms = terms
         self._config = config or PaperConfig()
         self._clock = clock or (lambda: datetime.now(UTC))
         self._books: dict[tuple[str, str], _Book] = {}
@@ -143,7 +219,7 @@ class PaperVenue:
             time_in_force=frozenset(models.TimeInForce),
             simulated=True,
             notes="Simulated fills from platform quotes. No order leaves the server.",
-            extra={"fee_schedule": FEE_SCHEDULE},
+            extra={"fee_schedule": FEE_SCHEDULE, "contract_fee_schedule": CONTRACT_FEE_SCHEDULE},
         )
 
     async def health(self) -> bool:
@@ -166,7 +242,7 @@ class PaperVenue:
                 stop_price=intent.stop_price,
             )
             self._books[key] = book
-            problem = self._terms_problem(book)
+            problem = self._terms_problem(book) or await self._contract_problem(book)
             if problem:
                 book.state, book.reason = "REJECTED", problem
             else:
@@ -286,7 +362,50 @@ class PaperVenue:
             return "stop price required"
         return None
 
+    async def _contract_problem(self, book: _Book) -> str | None:
+        """Read the instrument's terms once, when the order arrives. Without a terms source
+        the venue fills from quotes alone, as it always has."""
+        if self._terms is None:
+            return None
+        await self._load_terms(book)
+        if book.terms is None:
+            return "the instrument's terms cannot be read"
+        if not book.terms.contract:
+            return None
+        if book.terms.expiry is None or book.terms.multiplier <= 0:
+            return "the contract's terms are incomplete"
+        if book.terms.currency != fee_schedules.SIM_CONTRACTS.currency:
+            # Charges worked out on an amount in another currency would be wrong figures
+            # under the wrong label. Such a contract is not traded here.
+            return "the contract is not quoted in the currency of the venue's charges"
+        if self._ended(book):
+            return "the contract has ended"
+        return None
+
+    async def _load_terms(self, book: _Book) -> None:
+        assert self._terms is not None
+        try:
+            book.terms = await self._terms(book.tenant_id, book.order.intent.instrument_id)
+        except Exception:  # terms out of reach are no terms
+            book.terms = None
+
+    def _ended(self, book: _Book) -> bool:
+        """True from the moment a fill could no longer be timed before the contract's end."""
+        terms = book.terms
+        if terms is None or not terms.contract or terms.expiry is None:
+            return False
+        return self._clock() + self._config.latency >= terms.expiry
+
     async def _match(self, book: _Book, *, first: bool) -> None:
+        if self._terms is not None and book.terms is None:
+            # An order taken back after a restart: its terms are read again before anything
+            # fills. While they cannot be read the order waits.
+            await self._load_terms(book)
+            if book.terms is None:
+                return
+        if self._ended(book):
+            book.state, book.reason = "EXPIRED", "the contract has ended"
+            return
         intent = book.order.intent
         kind, tif, buy = intent.type.value, intent.time_in_force.value, intent.side.value == "BUY"
         try:
@@ -296,6 +415,10 @@ class PaperVenue:
         if book.state not in _OPEN:
             return  # cancelled while the prices were asked for: nothing trades after that
         usable = quote is not None and not quote.stale
+        if usable and book.terms is not None and book.terms.contract:
+            assert quote is not None
+            # A contract fills only on a price in the currency its terms state.
+            usable = (quote.currency or book.terms.currency) == book.terms.currency
         slices: list[tuple[Decimal, Decimal]] = []
         if usable and quote is not None:
             if kind in ("STOP", "STOP_LIMIT") and not book.triggered and quote.last is not None:
@@ -370,7 +493,7 @@ class PaperVenue:
                     "side": intent.side.value,
                     "quantity": quantity,
                     "price": {"amount": price, "currency": currency},
-                    "fees": estimate_fees(quantity * price, currency, self._config),
+                    "fees": self._fees(book, quantity, price, currency),
                     "liquidity": "TAKER",
                     "executed_at": self._clock() + self._config.latency,
                     "simulated": True,
@@ -380,6 +503,18 @@ class PaperVenue:
         book.filled += quantity
         book.value += quantity * price
         book.currency = currency
+
+    def _fees(
+        self, book: _Book, quantity: Decimal, price: Decimal, currency: str
+    ) -> models.CostBreakdown:
+        terms = book.terms
+        if terms is None or not terms.contract:
+            return estimate_fees(quantity * price, currency, self._config)
+        return estimate_contract_fees(
+            terms.asset_class, book.order.intent.side.value,
+            quantity * price * terms.multiplier, currency,
+            order_value_before=book.value * terms.multiplier,
+        )  # fmt: skip
 
     # Views ---------------------------------------------------------------------------
 

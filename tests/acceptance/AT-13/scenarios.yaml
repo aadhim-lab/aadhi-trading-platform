@@ -75,3 +75,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-09.12]
+  - id: AT-13.16
+    proves: "A signal is costed in the currency the account settles in, taken from the account and not from the sender: a conversion is charged, and when the currency or its price is not known there is no estimate"
+    evidence: automated
+    due: beta
+    closes: [V3-09.17]

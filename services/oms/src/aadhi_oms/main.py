@@ -55,7 +55,9 @@ def _from_env() -> tuple[Oms, HttpMarket | None]:
     state = Oms(
         database=database,
         leader=Leadership(database) if database else None,
-        venue=PaperVenue(market.quote, calendar_of=market.calendar) if market else None,
+        venue=PaperVenue(market.quote, calendar_of=market.calendar, terms=market.terms)
+        if market
+        else None,
         risk=HttpRisk(risk_url, tokens) if risk_url and tokens else None,
         passport=HttpPassport(passport_url, tokens) if passport_url and tokens else None,
         verifier=verifier_from_env(),

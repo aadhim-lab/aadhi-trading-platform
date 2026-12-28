@@ -349,13 +349,24 @@ class Oms:
         states them. When the service cannot say, the answer is "unknown, not for sharing":
         the order still gets its record, risk still decides it, and no copy of that record
         is taken to be free to share."""
+        instrument = await self.known_instrument(tenant_id, instrument_id)
+        return await self.sources_of(tenant_id, instrument_id, instrument)
+
+    async def known_instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:  # fmt: skip
+        """The instrument as the market data service states it. None when it is not known
+        or the service cannot say."""
         if self.market is None:
-            return [dict(pricing.UNKNOWN)]
+            return None
         try:
-            instrument = await self.market.instrument(tenant_id, instrument_id)
+            return await self.market.instrument(tenant_id, instrument_id)
         except Unavailable:
-            instrument = None
-        if instrument is None:
+            return None
+
+    async def sources_of(
+        self, tenant_id: str, instrument_id: str, instrument: models.Instrument | None
+    ) -> list[dict[str, Any]]:
+        """``price_sources`` for an instrument that was read already."""
+        if self.market is None or instrument is None:
             return [dict(pricing.UNKNOWN)]
         return pricing.restricted_sources(instrument, await self.market.quote(tenant_id, instrument_id))  # fmt: skip
 

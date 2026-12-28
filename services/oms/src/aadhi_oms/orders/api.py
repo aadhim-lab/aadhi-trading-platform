@@ -8,7 +8,7 @@ import logging
 from decimal import Decimal
 from typing import Annotated
 
-from aadhi_adapter_paper.venue import estimate_fees
+from aadhi_adapter_paper.venue import estimate_contract_fees, estimate_fees
 from aadhi_contracts import models
 from aadhi_sdk import sharing
 from aadhi_sdk.auth import CurrentPrincipal
@@ -70,11 +70,27 @@ async def preview_order(body: models.OrderRequest, principal: CurrentPrincipal, 
             "The risk service cannot assess this order, so no estimate can be given.",
         )
     notional = seen.estimated_notional
-    sources = await oms.price_sources(principal.tenant_id, body.instrument_id)
+    # One read of the instrument serves both the costs and the sharing notice. If it cannot
+    # be read here, risk has already refused the order above or says so in its checks.
+    instrument = await oms.known_instrument(principal.tenant_id, body.instrument_id)
+    sources = await oms.sources_of(principal.tenant_id, body.instrument_id, instrument)
+    costs = estimate_fees(Decimal(notional.amount), notional.currency)
+    if instrument is not None and instrument.asset_class.value in ("FUTURE", "OPTION"):
+        # A future or option is charged by its own schedule, which is in one currency.
+        try:
+            costs = estimate_contract_fees(
+                instrument.asset_class.value, body.side.value, Decimal(notional.amount),
+                notional.currency,
+            )  # fmt: skip
+        except ValueError as exc:
+            raise ApiError.unsupported(
+                "This contract is not quoted in the currency of the simulated venue's charges, "
+                "so it cannot be traded here."
+            ) from exc
     return models.OrderPreview.model_validate(
         {
             "estimated_notional": notional,
-            "estimated_costs": estimate_fees(Decimal(notional.amount), notional.currency),
+            "estimated_costs": costs,
             "margin": seen.margin,
             "risk_checks": seen.checks,
             "would_be_accepted": seen.would_be_accepted,

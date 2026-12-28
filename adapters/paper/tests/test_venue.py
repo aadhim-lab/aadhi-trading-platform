@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 from aadhi_adapter_paper import KIND
-from aadhi_adapter_paper.venue import FEE_SCHEDULE, PaperVenue, estimate_fees
+from aadhi_adapter_paper.venue import (
+    CONTRACT_FEE_SCHEDULE,
+    FEE_SCHEDULE,
+    ContractTerms,
+    PaperVenue,
+    estimate_contract_fees,
+    estimate_fees,
+)
 from aadhi_contracts import models
 from aadhi_sdk.adapters import ExecutionVenue
 from aadhi_sdk.ids import new_id
@@ -356,3 +363,201 @@ def test_fills_never_exceed_the_order_and_replay_exactly(quantity: int, size: in
     ]
     for fill in one.fills:
         assert fill.fees == estimate_fees(fill.quantity * fill.price.amount, "INR")
+
+
+# -- futures and options ------------------------------------------------------------------
+
+EXPIRY = NOW + timedelta(hours=6)
+
+
+class Terms:
+    """Stands in for the instrument list."""
+
+    def __init__(self, terms: ContractTerms | None) -> None:
+        self.terms, self.down, self.calls = terms, False, 0
+
+    async def __call__(self, tenant_id: str, instrument_id: str) -> ContractTerms | None:
+        assert tenant_id == TENANT and instrument_id == INSTRUMENT
+        self.calls += 1
+        if self.down:
+            raise ConnectionError("instrument list out of reach")
+        return self.terms
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = NOW
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+FUTURE = ContractTerms("FUTURE", Decimal(1), EXPIRY, "INR")
+OPTION = ContractTerms("OPTION", Decimal(1), EXPIRY, "INR")
+
+
+def contract_venue(market: Market, terms: ContractTerms | None) -> tuple[PaperVenue, Terms, Clock]:
+    source, clock = Terms(terms), Clock()
+    return PaperVenue(market, clock=clock, terms=source), source, clock
+
+
+@pytest.mark.req("V3-10.02", "V3-13.03")
+def test_a_future_is_charged_on_its_contract_value_by_the_contract_schedule(market: Market) -> None:
+    """500 units at 310 is 155,000: brokerage 20, exchange 2.84, SEBI 0.16, GST 4.14 and
+    stamp duty 3.10 on the buy; 77.50 of transaction tax on the sell instead of stamp duty."""
+    market.set("309.95", "310.00", size="500")
+    venue, _, _ = contract_venue(market, FUTURE)
+    bought = run(venue.submit(order("client-fut1", quantity="500")))
+    assert bought.state.value == "FILLED" and bought.simulated
+    fees = bought.fills[0].fees
+    assert fees.fee_schedule_version == CONTRACT_FEE_SCHEDULE == venue.manifest.extra["contract_fee_schedule"]  # fmt: skip
+    assert (fees.brokerage, fees.exchange_fees, fees.regulatory_fees) == (Decimal("20.00"), Decimal("2.84"), Decimal("0.16"))  # fmt: skip
+    assert (fees.taxes, fees.stamp_duty, fees.total) == (Decimal("4.14"), Decimal("3.10"), Decimal("30.24"))  # fmt: skip
+    market.set("310.00", "310.05", size="500")
+    sold = run(venue.submit(order("client-fut2", side="SELL", quantity="500")))
+    assert sold.fills[0].fees.taxes == Decimal("81.64") and sold.fills[0].fees.stamp_duty == 0
+
+
+@pytest.mark.req("V3-13.03")
+def test_the_contract_multiplier_is_part_of_the_value_charged(market: Market) -> None:
+    market.set("21999", "22000", size="2")
+    venue, _, _ = contract_venue(market, ContractTerms("FUTURE", Decimal(50), EXPIRY, "INR"))
+    done = run(venue.submit(order(quantity="2")))
+    # 2 x 22,000 x 50 = 2,200,000: stamp duty of 0.002% is 44.
+    assert done.fills[0].fees.stamp_duty == Decimal("44.00")
+
+
+@pytest.mark.req("V3-13.03")
+def test_an_order_filled_in_parts_pays_its_brokerage_once(market: Market) -> None:
+    """A limit order for 1,500 option units fills 500 at a time. The flat 20 is charged
+    on the first fill and not again."""
+    market.set("4.15", "4.20", size="500")
+    venue, _, _ = contract_venue(market, OPTION)
+    resting = run(venue.submit(order(type="LIMIT", limit_price="4.20", quantity="1500", time_in_force="GTC")))  # fmt: skip
+    assert resting.state.value == "PARTIALLY_FILLED"
+    run(venue.advance())
+    done = run(venue.advance())[0]
+    assert done.state.value == "FILLED"
+    assert [f.fees.brokerage for f in done.fills] == [Decimal("20.00"), Decimal("0.00"), Decimal("0.00")]  # fmt: skip
+    assert sum(f.fees.brokerage or 0 for f in done.fills) == Decimal("20.00")
+
+
+@pytest.mark.req("V3-10.02")
+def test_an_order_in_a_contract_that_has_ended_is_rejected(market: Market) -> None:
+    venue, _, clock = contract_venue(market, FUTURE)
+    clock.now = EXPIRY
+    late = run(venue.submit(order()))
+    assert late.state.value == "REJECTED" and late.fills == [] and late.filled_quantity == 0
+
+
+@pytest.mark.req("V3-10.02")
+def test_an_order_still_open_when_its_contract_ends_is_expired(market: Market) -> None:
+    """The order manager hears of it from ``advance`` like any other change, and releases
+    what it had set aside for the order."""
+    market.set("99.95", "100.00")
+    venue, _, clock = contract_venue(market, OPTION)
+    resting = run(venue.submit(order(type="LIMIT", limit_price="90", time_in_force="GTC")))
+    assert resting.state.value == "WORKING" and run(venue.advance()) == []
+    clock.now = EXPIRY
+    market.set("80", "85")  # the price now crosses, but the contract is over
+    (ended,) = run(venue.advance())
+    assert ended.state.value == "EXPIRED" and ended.fills == [] and ended.remaining_quantity == 0
+    assert run(venue.advance()) == []
+
+
+@pytest.mark.req("V3-10.02")
+def test_nothing_fills_so_late_that_the_fill_would_be_timed_after_the_end(market: Market) -> None:
+    """A fill is timed 120 ms after the match. One matched inside the last 120 ms would
+    carry a time at or after the end, which no book could take."""
+    venue, _, clock = contract_venue(market, FUTURE)
+    clock.now = EXPIRY - timedelta(milliseconds=121)
+    in_time = run(venue.submit(order("client-in-time")))
+    assert in_time.state.value == "FILLED" and in_time.fills[0].executed_at < EXPIRY
+    clock.now = EXPIRY - timedelta(milliseconds=120)
+    assert run(venue.submit(order("client-too-late"))).state.value == "REJECTED"
+
+
+@pytest.mark.req("V3-10.02", "V3-11.09")
+def test_without_terms_nothing_is_guessed(market: Market) -> None:
+    venue, source, _ = contract_venue(market, FUTURE)
+    source.down = True
+    assert run(venue.submit(order("client-down"))).state.value == "REJECTED"
+    source.down, source.terms = False, None
+    assert run(venue.submit(order("client-unknown"))).state.value == "REJECTED"
+    source.terms = ContractTerms("OPTION", Decimal(1), None, "INR")
+    assert run(venue.submit(order("client-no-end"))).state.value == "REJECTED"
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_share_fills_as_before_when_the_venue_knows_terms(market: Market) -> None:
+    venue, _, clock = contract_venue(market, ContractTerms("EQUITY"))
+    clock.now = EXPIRY + timedelta(days=30)
+    done = run(venue.submit(order()))
+    assert done.state.value == "FILLED" and done.fills[0].fees.fee_schedule_version == FEE_SCHEDULE
+    assert done.fills[0].fees.total == Decimal("0.33")
+
+
+@pytest.mark.req("V3-10.02")
+def test_an_order_taken_back_after_a_restart_reads_its_terms_again(market: Market) -> None:
+    market.set("99.95", "100.00")
+    venue, _, _ = contract_venue(market, OPTION)
+    resting = run(venue.submit(order(type="LIMIT", limit_price="90", time_in_force="GTC")))
+    fresh, source, clock = contract_venue(market, OPTION)
+    fresh.restore([resting])
+    source.down = True
+    market.set("80", "85")
+    assert run(fresh.advance()) == [], "while the terms cannot be read the order waits"
+    source.down = False
+    clock.now = EXPIRY
+    assert run(fresh.advance())[0].state.value == "EXPIRED"
+
+
+@pytest.mark.req("V3-13.03")
+def test_contract_charges_are_never_negative_and_add_up() -> None:
+    for kind in ("FUTURE", "OPTION"):
+        for side in ("BUY", "SELL"):
+            fees = estimate_contract_fees(
+                kind, side, Decimal("2100"), "INR", order_value_before=Decimal("500")
+            )
+            parts = [
+                fees.brokerage,
+                fees.exchange_fees,
+                fees.taxes,
+                fees.stamp_duty,
+                fees.regulatory_fees,
+            ]
+            assert all(p is not None and p >= 0 for p in parts)
+            assert fees.total == sum(p for p in parts if p is not None)
+
+
+@pytest.mark.req("V3-10.02", "V3-13.03")
+def test_a_contract_quoted_in_another_currency_is_not_taken(market: Market) -> None:
+    """The contract charges are set in INR. A contract quoted in anything else, or in
+    nothing stated, is refused when it arrives: no fill, so no charge under a wrong label."""
+    market.set("309.95", "310.00", size="500")
+    for currency in ("USD", None):
+        venue, _, _ = contract_venue(market, ContractTerms("FUTURE", Decimal(1), EXPIRY, currency))
+        refused = run(venue.submit(order(f"client-cur{currency}", quantity="500")))
+        assert refused.state.value == "REJECTED" and not refused.fills
+    with pytest.raises(ValueError, match="INR"):
+        estimate_contract_fees("FUTURE", "BUY", Decimal("155000"), "USD")
+
+
+@pytest.mark.req("V3-10.02")
+def test_a_day_order_in_a_contract_ends_with_its_day_while_the_terms_cannot_be_read(
+    market: Market,
+) -> None:
+    """An order taken back after a restart has no terms until they are read again. While
+    they cannot be read it does not trade, and a DAY order still ends with its day."""
+    market.set("309.95", "310.00", size="500")
+    venue, source, clock = contract_venue(market, FUTURE)
+    resting = run(venue.submit(order("client-day1", quantity="500", type="LIMIT", limit_price="300", time_in_force="DAY")))  # fmt: skip
+    assert resting.state.value == "WORKING"
+    venue = PaperVenue(market, clock=clock, terms=source)  # a new process
+    venue.restore([resting])
+    source.down = True
+    market.set("299.95", "300.00", size="500")
+    assert run(venue.advance()) == []  # it would cross now, and waits for its terms
+    clock.now = NOW + timedelta(days=1)
+    (ended,) = run(venue.advance())
+    assert ended.state.value == "EXPIRED" and not ended.fills
