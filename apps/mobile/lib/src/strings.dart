@@ -500,6 +500,13 @@ abstract final class Strings {
   static const limitsIntro =
       'The risk service refuses any order that would break one of these. A change applies to the next order at once and is kept as a new version.';
   static const optionalLimits = 'Optional. Left empty, the platform default applies, never no limit.';
+  static const sharesOfLimit = 'Shares of the largest total exposure';
+  static const sharesIntro =
+      'How much of the largest total exposure one part of the account may take. Left empty, only the total limit applies.';
+  static const onlyTotalLimit = 'Only the total limit';
+  static const shareNumber = 'Enter a number above zero, up to 100.';
+  static String shareForOnly(String name) => 'Only $name (%)';
+  static const namedSharesKept = 'Shares set for one market place or strategy stay as they are.';
   static const platformDefault = 'Platform default';
   static const wholeNumber = 'Enter a whole number above zero.';
   static const positiveNumber = 'Enter a number above zero.';
@@ -1347,7 +1354,10 @@ abstract final class Strings {
   /// What a risk check looked at. The set is the risk service's, so an unknown one is shown as is.
   static String riskCheck(String check) => switch (check) {
     'account_state' => 'Account value is known',
+    'asset_class_budget' => 'Share in one kind of market',
     'connector_in_force' => 'Connection to the market is in force',
+    'correlated_budget' => 'Share of positions that move together',
+    'currency_budget' => 'Share in one currency',
     'currency_supported' => 'Currency matches the account',
     'duplicate_order' => 'Not a repeat of another order',
     'instrument_active' => 'Instrument can be traded',
@@ -1369,8 +1379,10 @@ abstract final class Strings {
     'price_collar' => 'Distance from the market price',
     'quote_fresh' => 'Price is current (milliseconds)',
     'risk_policy' => 'Risk limits are set',
+    'strategy_budget' => 'Share of one strategy',
     'tick_size' => 'Price fits the tick size',
     'unknown_orders' => 'No order with an unknown outcome',
+    'venue_budget' => 'Share at one market place',
     _ => humanise(check),
   };
 

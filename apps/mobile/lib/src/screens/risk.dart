@@ -350,13 +350,33 @@ class _AccountRiskState extends State<_AccountRisk> {
     );
   }
 
+  /// The parts of the total limit that are set. One line says so when there are none.
+  List<Widget> _shares(api.RiskPolicy policy) {
+    final rows = [
+      for (final field in LimitField.values)
+        if (field.kind == LimitKind.share && field.wire(policy) != null) ValueRow(field.label, field.shown(policy)),
+      for (final b in policy.budgets?.venueBudgets ?? const <api.VenueBudget>[])
+        ValueRow(Strings.shareForOnly(b.venue), Strings.amount(b.maxExposurePct)),
+      for (final b in policy.budgets?.strategyBudgets ?? const <api.StrategyBudget>[])
+        ValueRow(Strings.shareForOnly(b.strategyVersionId), Strings.amount(b.maxExposurePct)),
+    ];
+    if (rows.isEmpty) return const [ValueRow(Strings.sharesOfLimit, Strings.onlyTotalLimit)];
+    return [
+      const SizedBox(height: 8),
+      const Text(Strings.sharesOfLimit, style: TextStyle(fontWeight: FontWeight.w600)),
+      ...rows,
+    ];
+  }
+
   Widget _limits(BuildContext context, api.RiskPolicy? policy) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (policy == null)
         const WarningNote('${Strings.noLimits} ${Strings.noLimitsDetail}')
       else ...[
-        for (final field in LimitField.values) ValueRow(field.label, field.shown(policy)),
+        for (final field in LimitField.values.where((f) => f.kind != LimitKind.share))
+          ValueRow(field.label, field.shown(policy)),
+        ..._shares(policy),
         const SizedBox(height: 4),
         Text(Strings.policyVersion(policy.version, policy.effectiveFrom), style: Theme.of(context).textTheme.bodySmall),
       ],
