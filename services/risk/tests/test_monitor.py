@@ -25,6 +25,12 @@ def check(world: World, headers: dict[str, str] | None = None) -> Any:
 
 
 def reached(world: World) -> list[dict[str, Any]]:
+    # Every connector and rule is in force here, so the short question names nothing.
+    short = world.client.post(
+        "/internal/v1/risk/limit-checks", params={"not_in_force_only": "true"},
+        headers=world.oms | world.key(),
+    )  # fmt: skip
+    assert short.status_code == 200 and short.json() == {"items": [], "simulated": True}
     response = check(world)
     assert response.status_code == 200, response.text
     body = response.json()

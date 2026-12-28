@@ -214,8 +214,11 @@ def test_a_halt_refuses_new_orders_and_cancels_resting_ones(world: World) -> Non
     assert halt.status_code in (200, 201), halt.text
     refused = world.submit(type="MARKET")
     assert refused["state"] == "RISK_REJECTED" and "HALTED" in refused["reason_codes"]
+    # The price reaches the order before the next pass: the halt comes first.
+    world.h.market.set_price(world.instrument, "98.90", "98.95")
     world.h.pump()
     assert world.get(resting["order_id"])["state"] == "CANCELED"
+    assert world.position() == 0
     world.h.pump()
     assert world.held() == []
 
@@ -532,6 +535,22 @@ def test_at_a_loss_limit_resting_orders_that_add_exposure_are_cancelled_and_the_
     assert "HALTED" not in refused["reason_codes"]
     closing = world.submit(side="SELL", quantity="6", type="MARKET")
     assert closing["state"] == "FILLED", "getting out is still possible"
+
+
+@pytest.mark.req("V3-11.07", "V3-10.02")
+def test_the_fall_that_reaches_a_loss_limit_fills_what_it_went_through_first(world: World) -> None:
+    """A real venue would have filled the purchase as the price went through it. The
+    simulation does the same and does not take it back; the next purchase is cancelled."""
+    assert world.submit(type="MARKET")["state"] == "FILLED"
+    reached = world.submit(limit_price="99.00")
+    below = world.submit(limit_price="98.00")
+    world.h.risk.portfolio.set(world.account, "900000")
+    world.h.market.set_price(world.instrument, "98.90", "98.95")
+    world.h.pump()
+    assert world.get(reached["order_id"])["state"] == "FILLED"
+    assert world.get(below["order_id"])["state"] == "CANCELED"
+    world.h.pump()
+    assert world.position() == 20 and world.held() == []
 
 
 @pytest.mark.req("V3-11.12")

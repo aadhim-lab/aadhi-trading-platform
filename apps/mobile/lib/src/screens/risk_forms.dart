@@ -33,6 +33,11 @@ class _LimitsScreenState extends State<LimitsScreen> {
   };
   late final _currency = widget.policy?.limits.maxOrderNotional.currency ?? widget.account.baseCurrency;
 
+  bool get _namedShares {
+    final budgets = widget.policy?.budgets;
+    return budgets != null && (budgets.venueBudgets.isNotEmpty || budgets.strategyBudgets.isNotEmpty);
+  }
+
   Map<LimitField, String> get _typed => {for (final e in _controllers.entries) e.key: e.value.text};
 
   @override
@@ -45,7 +50,7 @@ class _LimitsScreenState extends State<LimitsScreen> {
   }
 
   Future<void> _save() async {
-    final limits = LimitField.toWire(_typed, _currency);
+    final limits = LimitField.toWire(_typed, _currency, budgets: widget.policy?.budgets);
     final saved = await _submission.send(
       limits,
       (key) => widget.session.backend.updateRiskPolicy(
@@ -91,7 +96,13 @@ class _LimitsScreenState extends State<LimitsScreen> {
               const SizedBox(height: 16),
               for (final field in LimitField.values.where((f) => !f.optional)) _field(field),
               const Padding(padding: EdgeInsets.only(bottom: 16), child: Text(Strings.optionalLimits)),
-              for (final field in LimitField.values.where((f) => f.optional)) _field(field),
+              for (final field in LimitField.values.where((f) => f.optional && f.kind != LimitKind.share))
+                _field(field),
+              Text(Strings.sharesOfLimit, style: Theme.of(context).textTheme.titleMedium),
+              const Padding(padding: EdgeInsets.only(bottom: 16), child: Text(Strings.sharesIntro)),
+              for (final field in LimitField.values.where((f) => f.kind == LimitKind.share)) _field(field),
+              if (_namedShares)
+                const Padding(padding: EdgeInsets.only(bottom: 16), child: Text(Strings.namedSharesKept)),
               if (_submission.failure != null) FailureView(failure: _submission.failure!, compact: true),
               FilledButton(
                 onPressed: _submission.busy || !LimitField.complete(_typed) ? null : _save,

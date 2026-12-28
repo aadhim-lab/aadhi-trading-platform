@@ -83,6 +83,8 @@ async def stopped_and_ended(
     assert early["outcome"] == "APPROVED"
 
     await operator("suspend", *which)
+    # The price falls through the resting order in the same moment: it must not fill.
+    p.feed.move(ws.instrument, D("0.97"))
     # An approval obtained before is not a way round it.
     late = await p.ask(
         "confirmRiskReservation", await p.service("oms", ws.tenant_id),
@@ -90,6 +92,7 @@ async def stopped_and_ended(
     )  # fmt: skip
     assert late.status_code == 409 and late.json()["reason_codes"] == ["INELIGIBLE"]
     await p.deliver()
+    p.feed.moved.clear()
     assert await state(ws, resting) == "CANCELED", "it would have added exposure"
     await only_the_way_out_is_open(ws, bought, (check, f"{name} SUSPENDED"))
 
@@ -99,7 +102,9 @@ async def stopped_and_ended(
     assert again["state"] == "FILLED", again["reason_codes"]
     resting = await ws.resting_order()
     p.advance(minutes=61)  # nobody does anything: the date passes
+    p.feed.move(ws.instrument, D("0.97"))  # whatever the price did by itself in that hour
     await p.deliver()
+    p.feed.moved.clear()
     assert await state(ws, resting) == "CANCELED"
     await only_the_way_out_is_open(ws, again, (check, f"{name} EXPIRED"))
 

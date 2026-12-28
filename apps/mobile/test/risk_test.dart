@@ -208,6 +208,7 @@ void main() {
     expect(find.text('50000.00 INR'), findsOneWidget);
     expect(find.text('12.5'), findsOneWidget);
     expect(find.text(Strings.platformDefault), findsNWidgets(5));
+    expect(find.text(Strings.onlyTotalLimit), findsOneWidget);
   });
 
   testWidgets('no limits means every order is refused, and the screen says so', (tester) async {
@@ -244,6 +245,61 @@ void main() {
     expect(body['max_losing_streak'], 3, reason: 'answered beside the other limits, and kept');
     expect(find.byType(LimitsScreen), findsNothing);
     expect(find.text('9007199254740993.10 INR'), findsOneWidget);
+  });
+
+  testWidgets('V3-11.04: shares of the total limit are shown, changed as typed, and a named one is kept', (
+    tester,
+  ) async {
+    final server = await open(
+      tester,
+      arrange: (s) => s.riskPolicy = {
+        ...riskPolicyJson(),
+        'budgets': {
+          'max_venue_exposure_pct': '60',
+          'max_currency_exposure_pct': '75.5',
+          'venue_budgets': [
+            {'venue': 'SIM', 'max_exposure_pct': '40'},
+          ],
+        },
+      },
+    );
+    await openRisk(tester);
+    expect(find.text('75.5'), findsOneWidget);
+    expect(find.text(Strings.shareForOnly('SIM')), findsOneWidget);
+    expect(find.text(LimitField.strategyShare.label), findsNothing);
+    await tap(tester, find.text(Strings.changeLimits));
+    expect(find.text(Strings.namedSharesKept), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, LimitField.venueShare.label), '');
+    final together = find.widgetWithText(TextField, LimitField.togetherShare.label);
+    await tester.enterText(together, '100.01');
+    await tester.pump();
+    expect(find.text(Strings.shareNumber), findsOneWidget);
+    expect(enabled(tester, Strings.saveLimits), isFalse);
+    await tester.enterText(together, '33.3333333333333333');
+    await tester.pump();
+    await tap(tester, find.text(Strings.saveLimits));
+    final body = jsonDecode(server.requests.lastWhere((r) => r.method == 'PUT').body) as Map<String, dynamic>;
+    final budgets = body['budgets'] as Map<String, dynamic>;
+    expect(budgets['max_venue_exposure_pct'], isNull);
+    expect(budgets['max_currency_exposure_pct'], '75.5');
+    expect(budgets['max_correlated_exposure_pct'], '33.3333333333333333');
+    expect(budgets['venue_budgets'], [
+      {'venue': 'SIM', 'max_exposure_pct': '40'},
+    ]);
+  });
+
+  test('V3-11.04: a share is above zero and at most 100; without one nothing about shares is sent', () {
+    for (final bad in ['0', '0.0', '101', '100.5', '-1', '1e1', '.5']) {
+      expect(LimitField.venueShare.problemWith(bad), Strings.shareNumber, reason: bad);
+    }
+    for (final good in ['100', '100.00', '0.5', '9', '99.99']) {
+      expect(LimitField.venueShare.problemWith(good), isNull, reason: good);
+    }
+    expect(LimitField.toWire(const {}, 'INR').budgets, isNull);
+    expect(LimitField.toWire(const {}, 'INR', budgets: api.RiskBudgets(maxVenueExposurePct: '5')).budgets, isNotNull);
+    for (final check in ['venue', 'asset_class', 'currency', 'strategy', 'correlated']) {
+      expect(Strings.riskCheck('${check}_budget'), startsWith('Share '));
+    }
   });
 
   testWidgets('a refused limit names the field and what the server said about it', (tester) async {

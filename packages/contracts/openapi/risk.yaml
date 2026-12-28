@@ -163,6 +163,8 @@ paths:
       x-phase: beta
       x-internal: true
       x-req: [V3-06.10, V3-11.07]
+      parameters:
+        - { name: not_in_force_only, in: query, required: false, description: 'Name only the orders whose connector or legal rule is no longer in force, and look at nothing else. The order manager asks this before it lets the venue match, because those orders must not fill any more whatever the price does.', schema: { type: boolean, default: false } }
       responses:
         '200': { description: Accounts at a loss limit now., content: { application/json: { schema: { $ref: '#/components/schemas/LossLimitCheck' } } } }
   /internal/v1/risk/preview:
