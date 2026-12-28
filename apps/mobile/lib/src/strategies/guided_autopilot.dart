@@ -5,6 +5,13 @@ import '../api/loader.dart';
 import '../session/session_controller.dart';
 import '../strings.dart';
 
+/// Everything a strategy trades together. A plan from before rules version 4 names one
+/// instrument only.
+List<String> traded(api.GuidedStartCandidate candidate) {
+  final together = candidate.instrumentIds;
+  return together == null || together.isEmpty ? [candidate.instrumentId] : together.toList();
+}
+
 /// Only a strategy whose test ran can ever be named, so only those get a bot.
 List<api.GuidedStartCandidate> mayBeNamed(api.GuidedStartPlan plan) => [
   for (final candidate in plan.candidates)
@@ -160,7 +167,7 @@ class AutopilotSteps {
   late final api.MandateCreate _terms = api.MandateCreate(
     accountId: account.accountId,
     strategyVersionIds: [for (final candidate in mayBeNamed(plan)) candidate.strategyVersionId],
-    instrumentIds: {for (final candidate in mayBeNamed(plan)) candidate.instrumentId}.toList(),
+    instrumentIds: {for (final candidate in mayBeNamed(plan)) ...traded(candidate)}.toList(),
     mode: api.ExecutionMode.PAPER,
     maxCapital: plan.limits.capital,
     maxLoss: plan.limits.lossLimit,
@@ -186,7 +193,7 @@ class AutopilotSteps {
         accountId: account.accountId,
         strategyVersionId: candidate.strategyVersionId,
         mandateId: mandateId,
-        instrumentIds: [candidate.instrumentId],
+        instrumentIds: traded(candidate),
         guidedStartId: plan.guidedStartId,
         schedule: api.BotSchedule(
           kind: candidate.market == api.GuidedMarket.SHARES

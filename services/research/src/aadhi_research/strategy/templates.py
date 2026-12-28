@@ -214,7 +214,7 @@ TEMPLATES: Final[tuple[models.StrategyTemplate, ...]] = (
          "A price that leaves its usual range often keeps going the same way."],
     ),
     _template(
-        "breakout-slow-sized", K.BREAKOUT, "Slow breakout, sized by how much the price moves",
+        "breakout-slow-sized", K.BREAKOUT, "Slow breakout: new high of two months, sized by movement",
         "Buy when the price closes above its highest high of about two months, sell when it closes below its lowest low of about three weeks. A purchase is smaller the more the price moves. Meant for several instruments at once.",
         {
             "params": {
@@ -234,7 +234,7 @@ TEMPLATES: Final[tuple[models.StrategyTemplate, ...]] = (
          "Instruments that rise and fall together are bought together, so their losses come together too."],
     ),
     _template(
-        "trend-filtered-sized", K.TREND_FOLLOWING, "Trend following with a long-term filter, sized by how much the price moves",
+        "trend-filtered-sized", K.TREND_FOLLOWING, "Filtered trend: rising averages above a long-term one, sized by movement",
         "Buy when a short average of the price is above a longer one and the price is above its average of 100 bars, sell when the short average falls below the longer one. A purchase is smaller the more the price moves. Meant for several instruments at once.",
         {
             "params": {

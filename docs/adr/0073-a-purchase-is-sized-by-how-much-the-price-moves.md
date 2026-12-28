@@ -11,7 +11,7 @@ on one coin at a time with stops of a few percent.
 
 The 20 strategies of a guided start (record 0056) were measured with the platform's own engine,
 cost model and gate on three years of daily prices to 28 December 2026. None passed. 16 of the 20
-ended with a loss, 11 of them lost more than half, and the costs of a test were 18 to 84 percent
+ended with a loss, 8 of them lost more than half, and the costs of a test were 18 to 83 percent
 of the money it started with. The three rules that buy a falling price lost on every coin except
 one, and also when they were run on all coins together and on two earlier periods.
 
@@ -60,8 +60,7 @@ with each other. It is past data in simulation and says nothing about what any r
 
 - Neither template passes the research gate on any of the three periods. Three years are too
   short to tell a result of this size from luck, and the gate says so.
-- A guided start does not use these templates yet. That needs a new rules version that tests a
-  rule on all coins together, which is a change of the contract and of both apps.
+- A guided start uses these templates from rules version 4 on (record 0074).
 - A release from before this record cannot read rules that have sizing. After going back to one,
   such strategies cannot be tested or run until the newer release returns.
 - The goal's caution about what is lost at the stops still counts the whole allocation, so for

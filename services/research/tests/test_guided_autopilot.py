@@ -126,7 +126,7 @@ def test_with_nothing_passing_it_waits_in_cash_and_names_a_strategy_the_day_one_
     assert piloted.day() == ["CHECKED"]
     waiting = piloted.state()
     assert waiting["selected_candidate_id"] is None and waiting["checks_made"] == 1
-    assert [r["suitable"] for r in waiting["results"]] == [False] * 5
+    assert [r["suitable"] for r in waiting["results"]] == [False] * 2
     assert len(waiting["changes"]) == 1, "a day without a change is no change"
 
     piloted.repeats.passes = {piloted.version(1): "4"}
@@ -162,11 +162,12 @@ def test_practice_runs_only_when_allowed_is_labelled_and_gives_way_to_one_that_p
     assert first["practice"] is True and "did not pass" in first["plain"]
     piloted.day()
     assert piloted.state()["selected_candidate_id"] == first["selected_candidate_id"]
-    piloted.repeats.passes = {piloted.version(2): "3"}
+    other = next(n for n, c in enumerate(piloted.candidates) if c["candidate_id"] != first["selected_candidate_id"])  # fmt: skip
+    piloted.repeats.passes = {piloted.version(other): "3"}
     piloted.day()
     after = piloted.state()
     assert after["practice"] is False
-    assert after["selected_candidate_id"] == piloted.candidates[2]["candidate_id"]
+    assert after["selected_candidate_id"] == piloted.candidates[other]["candidate_id"]
 
 
 def test_a_check_that_cannot_be_made_is_no_verdict_and_the_name_lapses(piloted: Piloted) -> None:
@@ -196,7 +197,8 @@ def test_a_repeat_of_other_rules_than_the_bot_runs_counts_for_nothing(piloted: P
 
 
 @pytest.mark.parametrize(
-    ("version", "named"), [("guided-start@2", True), ("guided-start@3", False)]
+    ("version", "named"),
+    [("guided-start@2", True), ("guided-start@3", False), ("guided-start@4", False)],
 )
 def test_a_plan_is_checked_by_the_rules_it_was_made_with(piloted: Piloted, version: str, named: bool) -> None:  # fmt: skip
     """An autopilot from before the number of strategies was counted goes on as the person
@@ -214,7 +216,7 @@ def test_a_plan_is_checked_by_the_rules_it_was_made_with(piloted: Piloted, versi
     state = piloted.state()
     assert (state["selected_candidate_id"] is not None) is named
     assert state["results"][1]["suitable"] is named
-    assert named or "5 strategies were tried" in state["results"][1]["plain"]
+    assert named or "2 strategies were tried" in state["results"][1]["plain"]
 
 
 def test_turning_it_off_is_final_and_wins_over_a_check_under_way(piloted: Piloted) -> None:
@@ -254,7 +256,7 @@ def test_only_the_author_turns_it_on_and_only_the_order_manager_reads_the_choice
     path = f"/internal/v1/guided-start/plans/{piloted.id}/selection"
     assert piloted.guided.client.get(path, headers=piloted.guided.headers()).status_code == 403
     found = piloted.selection().json()
-    assert found["created_by"] == piloted.guided.user and len(found["strategy_version_ids"]) == 5
+    assert found["created_by"] == piloted.guided.user and len(found["strategy_version_ids"]) == 2
     # An overseer may always stop it.
     assert piloted.ask("/off", subject=new_id("user"), role=R.TENANT_ADMIN).status_code == 200
 

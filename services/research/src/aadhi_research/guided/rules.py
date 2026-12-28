@@ -6,6 +6,9 @@ a model, and nothing ranks by return: a candidate is suitable only when it passe
 research gate by a margin that counts how many strategies were tried with it and fell no
 further in its test than the person accepts, and among suitable candidates the one that fell
 least is named.
+
+Since version 4 a strategy trades all the instruments of its market together, and the loss
+the person accepts decides how much of the money it may have in holdings at once.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import ROUND_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from statistics import NormalDist
 from typing import Any, Final
 
@@ -24,11 +27,12 @@ from aadhi_research.strategy.templates import TEMPLATES
 
 __all__ = [
     "CURRENCY", "FOLDS", "LOOKBACK_DAYS", "MARKETS", "MAX_AMOUNT", "MAX_LOSS_PCT", "MIN_LOSS_PCT",
-    "NOTES", "PERMISSION_DAYS", "REAL_PRICES", "RULES_VERSION", "TEMPLATE_IDS", "MarketRule", "candidate_spec",
-    "checks", "choose", "holds_among", "keep_or_choose", "limits", "share_of", "template", "tried_together",
+    "NOTES", "PERMISSION_DAYS", "REAL_PRICES", "RULES_VERSION", "STOP_LOSS_PCT", "TEMPLATE_IDS",
+    "MarketRule", "candidate_spec", "checks", "choose", "holds_among", "keep_or_choose",
+    "largest_order", "limits", "share_of", "template", "tried_together",
 ]  # fmt: skip
 
-RULES_VERSION: Final = "guided-start@3"
+RULES_VERSION: Final = "guided-start@4"
 _NOT_COUNTED: Final = frozenset({"guided-start@1", "guided-start@2"})
 """Versions whose plans are judged without counting how many strategies were tried. A plan
 keeps the rules it was made with, also in its daily checks."""
@@ -43,6 +47,10 @@ LOOKBACK_DAYS: Final = 1095
 FOLDS: Final = 5
 PERMISSION_DAYS: Final = 30
 _HALF: Final = Decimal(2)
+STOP_LOSS_PCT: Final = Decimal(15)
+"""The stop of every candidate since version 4. Wide, because a coin moves several percent on
+an ordinary day and a stop inside that range is reached without anything having changed. What
+the person accepts to lose sets how much is held, not how close the stop is."""
 RISK_COLLAR_PCT: Final = Decimal(5)
 """Risk counts a market order at the worst price its collar allows, and 5 percent is the
 collar of a policy that sets none. The bot's own budget is the amount less that margin, so a
@@ -53,39 +61,40 @@ G = models.GuidedMarket
 
 @dataclass(frozen=True, slots=True)
 class MarketRule:
-    """One instrument of a market of the guided start, named beforehand. Its prices come from
-    the first of ``places`` (venue, symbol) that has prices the person may see."""
+    """The instruments of a market of the guided start, named beforehand. A strategy trades
+    all of them together. The prices of each come from the first of its places (venue,
+    symbol) that has prices the person may see."""
 
     market: models.GuidedMarket
-    places: tuple[tuple[str, str], ...]
+    instruments: tuple[tuple[tuple[str, str], ...], ...]
     cost_model: str
 
 
-# Named before any test, and few: every one more widens the margin each has to pass by. The
-# coins are those the platform has rupee prices for. Crypto first: it is where the person
-# starts. A real exchange's prices come before generated ones, for the few who may use them (ADR 0044).
-# Whatever the prices, the simulated venue is the only one that takes orders.
+# Named before any test. The coins are those the platform has rupee prices for. Crypto first:
+# it is where the person starts. A real exchange's prices come before generated ones, for the
+# few who may use them (ADR 0044). Whatever the prices, the simulated venue is the only one
+# that takes orders.
 MARKETS: Final[tuple[MarketRule, ...]] = (
-    *(
-        MarketRule(G.CRYPTO_SPOT, (("COINDCX", coin), ("SIM", coin)), "in-crypto-spot-v1")
-        for coin in ("BTCINR", "ETHINR", "SOLINR", "XRPINR")
+    MarketRule(
+        G.CRYPTO_SPOT,
+        tuple((("COINDCX", coin), ("SIM", coin)) for coin in ("BTCINR", "ETHINR", "SOLINR", "XRPINR")),
+        "in-crypto-spot-v1",
     ),
-    MarketRule(G.SHARES, (("SIM", "SIMINDEXETF"),), "in-equity-delivery-v1"),
-)
-# Templates that sell at a stop below the cost of the position. Regular buying, grids and
-# rebalancing have no such stop, so the accepted loss could not be turned into their rules.
-# The slow average cross is left out since version 3: on daily candles it trades too rarely to
-# reach the trades the gate asks for, and would only widen the margin of the others.
-TEMPLATE_IDS: Final = (
-    "trend-fast-average-cross", "breakout-channel", "mean-reversion-rsi", "pullback-in-uptrend",
-    "price-band-return",
+    MarketRule(G.SHARES, ((("SIM", "SIMINDEXETF"),),), "in-equity-delivery-v1"),
 )  # fmt: skip
+# Two templates that follow a rise, sell at a stop and buy less of what moves more. Few, because
+# every one more widens the margin each has to pass by. Their numbers were chosen on prices up to
+# the end of 2023 (ADR 0073). The rules that buy a falling price are left out since version 4:
+# they lost after costs on every period looked at, with one coin and with all (ADR 0074).
+TEMPLATE_IDS: Final = ("breakout-slow-sized", "trend-filtered-sized")
 
 NOTES: Final = (
     "Every figure is from a test on past prices in simulation, after the costs of the cost model. "
     "It is not a forecast, and passing the test does not mean a strategy will make money.",
     "Several strategies were tried and at most one is named. The one picked from several looks "
     "better than it is. So the more are tried, the wider the margin each has to pass by.",
+    "A strategy trades all the instruments of its market together and buys less of one that moves "
+    "more. Coins mostly rise and fall together, so this spreads the money less than it seems.",
     "The fall seen in a test can be exceeded. A stop sells after the price has passed it, so a "
     "price that jumps loses more than the stop.",
 )
@@ -99,34 +108,48 @@ _TEMPLATES: Final = {template.template_id: template for template in TEMPLATES}
 
 
 def limits(amount: models.Money, max_loss_pct: Decimal) -> models.GuidedStartLimits:
-    """The accepted loss in money, and the two limits that aim at it.
+    """The accepted loss in money, and the limits that aim at it.
 
-    Half of it is the stop of one position and half is the mandate's limit on closed
-    losses: when closed trades have lost the second half the bot can buy no more, and the
-    position it may still hold is stopped a further half below its cost.
+    Half of it is what the holdings lose when all of them are sold at their stops: the stop is
+    the same for everybody, so the accepted loss sets the share of the money that may be in
+    holdings at once. The other half is the mandate's limit on closed losses: when closed
+    trades have lost it the bot can buy no more.
     """
     step = Decimal(1).scaleb(-currency_exponent(amount.currency))
     possible = quantize_to_step(amount.amount * max_loss_pct / 100, step, Rounding.DOWN)
     loss_limit = quantize_to_step(possible / _HALF, step, Rounding.DOWN)
-    stop = max_loss_pct / _HALF
+    in_use = min(Decimal(100), max_loss_pct / _HALF / STOP_LOSS_PCT * 100).quantize(
+        Decimal("0.01"), rounding=ROUND_DOWN
+    )
     budget = quantize_to_step(amount.amount * 100 / (100 + RISK_COLLAR_PCT), step, Rounding.DOWN)
     return models.GuidedStartLimits(
         capital=amount,
         bot_capital=models.Money(amount=budget, currency=amount.currency),
         possible_loss=models.Money(amount=possible, currency=amount.currency),
         loss_limit=models.Money(amount=loss_limit, currency=amount.currency),
-        stop_loss_pct=stop,
+        stop_loss_pct=STOP_LOSS_PCT,
+        in_use_pct=in_use,
         permission_days=PERMISSION_DAYS,
         statement=(
             f"The bot can use at most {amount.amount} {amount.currency} and cannot spend more. "
             f"It sizes its orders with {budget} {amount.currency}; the rest is a margin, because "
             "the risk check counts an order at the worst price it allows. "
-            f"Each position is sold when its price is {stop.normalize():f}% below what it cost. "
+            f"It has at most {in_use.normalize():f}% of that in holdings at once and keeps the rest "
+            f"in cash. Each holding is sold when its price is {STOP_LOSS_PCT.normalize():f}% below "
+            "what it cost, so all of them sold at their stops lose about half of what you accept. "
             f"Once closed trades have lost {loss_limit} {amount.currency} the bot can buy no more. "
             f"Together they aim at a loss of at most {possible} {amount.currency}. That is an aim, "
             "not a guarantee: a price that jumps past a stop loses more."
         ),
     )
+
+
+def largest_order(limits: models.GuidedStartLimits, instruments: int) -> models.Money:
+    """About the largest single order of a strategy that trades ``instruments`` together: one
+    instrument's equal part of what may be held. It is counted on the whole amount, as the
+    risk check counts a market order at the worst price its collar allows."""
+    share = limits.in_use_pct if limits.in_use_pct is not None else Decimal(100)
+    return share_of(limits.capital, share / max(1, instruments))
 
 
 def share_of(amount: models.Money, pct: Decimal) -> models.Money:
@@ -142,10 +165,18 @@ def template(template_id: str) -> models.StrategyTemplate:
     return _TEMPLATES[template_id]
 
 
-def candidate_spec(template_id: str, stop_loss_pct: Decimal) -> dict[str, Any]:
-    """The template as it stands, with the stop of this guided start and nothing else changed."""
+def candidate_spec(template_id: str, limits: models.GuidedStartLimits) -> dict[str, Any]:
+    """The template with the stop and the share in use of this guided start, and nothing else
+    changed. A template that sizes by movement is scaled by the same share, so that somebody
+    who accepts a third of the loss holds a third as much of everything."""
     spec: dict[str, Any] = copy.deepcopy(_TEMPLATES[template_id].spec)
-    spec["risk"] = {**(spec.get("risk") or {}), "stop_loss_pct": f"{stop_loss_pct.normalize():f}"}
+    share = limits.in_use_pct if limits.in_use_pct is not None else Decimal(100)
+    spec["risk"] = {**(spec.get("risk") or {}), "stop_loss_pct": f"{limits.stop_loss_pct.normalize():f}"}  # fmt: skip
+    params = spec["params"]
+    params["allocation_pct"] = f"{share.normalize():f}"
+    if params.get("sizing"):
+        move = (Decimal(params["sizing"]["move_pct"]) * share / 100).quantize(Decimal("0.0001"), rounding=ROUND_DOWN)  # fmt: skip
+        params["sizing"] = {**params["sizing"], "move_pct": f"{move.normalize():f}"}
     return spec
 
 

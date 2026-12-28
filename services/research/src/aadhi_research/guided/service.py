@@ -136,11 +136,15 @@ class GuidedStartService:
         if not offered:
             raise ApiError.unsupported("No market of the guided start is available to you now.")
         candidates = [
-            await self._candidate(principal, key, market, instrument, template_id, limits)
-            for market, instrument in offered
+            await self._candidate(principal, key, market, instruments, template_id, limits)
+            for market, instruments in offered
             for template_id in rules.TEMPLATE_IDS
         ]
-        restricted = [sharing.restricted_source(i.data_source.value, i.venue) for _, i in offered]
+        restricted = [
+            sharing.restricted_source(i.data_source.value, i.venue)
+            for _, instruments in offered
+            for i in instruments
+        ]
         real = [rules.REAL_PRICES.format(provider=_provider(code)) for code in sharing.sources(restricted)]  # fmt: skip
         plan = models.GuidedStartPlan.model_validate(
             {
@@ -165,20 +169,30 @@ class GuidedStartService:
 
     async def _offered(
         self, token: str, body: models.GuidedStartRequest
-    ) -> list[tuple[rules.MarketRule, models.Instrument]]:
-        """The instruments this person can start in, each with its market."""
-        offered: list[tuple[rules.MarketRule, models.Instrument]] = []
+    ) -> list[tuple[rules.MarketRule, list[models.Instrument]]]:
+        """The markets this person can start in, each with the instruments a strategy trades
+        together there."""
+        offered: list[tuple[rules.MarketRule, list[models.Instrument]]] = []
         for market in rules.MARKETS:
             if body.market is not None and body.market is not market.market:
                 continue
-            for venue, symbol in market.places:
-                instrument = await self._instruments.find(token, venue, symbol)
-                if instrument is not None and instrument.quote_currency == body.amount.currency:
-                    offered.append((market, instrument))
-                    break
+            found: list[models.Instrument] = []
+            for places in market.instruments:
+                for venue, symbol in places:
+                    instrument = await self._instruments.find(token, venue, symbol)
+                    if instrument is not None and instrument.quote_currency == body.amount.currency:  # fmt: skip
+                        found.append(instrument)
+                        break
+            if found:
+                offered.append((market, found))
         # A strategy tested on real prices is never held against one tested on generated
-        # prices. Whoever names the market gets it, whatever its prices, but never both kinds.
-        real = [o for o in offered if o[1].data_source is not models.DataSource.SYNTHETIC]
+        # prices, and never trades both kinds together. Whoever names the market gets it,
+        # whatever its prices, but never both kinds.
+        real = [
+            (market, [i for i in found if i.data_source is not models.DataSource.SYNTHETIC])
+            for market, found in offered
+        ]
+        real = [(market, found) for market, found in real if found]
         return real or offered
 
     async def _candidate(
@@ -186,24 +200,25 @@ class GuidedStartService:
         principal: Principal,
         key: str,
         market: rules.MarketRule,
-        instrument: models.Instrument,
+        instruments: list[models.Instrument],
         template_id: str,
         limits: models.GuidedStartLimits,
     ) -> models.GuidedStartCandidate:
         """Save the candidate's rules as a strategy version through the registry.
 
-        A person's guided starts share one strategy per template and instrument. Rules that
-        differ from its latest version are a new version; equal rules are that version, so
+        A person's guided starts share one strategy per template and set of instruments. Rules
+        that differ from its latest version are a new version; equal rules are that version, so
         every test of the same rules counts as a further attempt at them.
         """
         template = rules.template(template_id)
-        raw = rules.candidate_spec(template_id, limits.stop_loss_pct)
+        raw = rules.candidate_spec(template_id, limits)
         digest = spec_hash(parse_spec(raw, kind=template.kind))
+        symbols = ", ".join(i.symbol for i in instruments)
         # Rules tried on real prices and on generated ones are counted as different attempts.
-        source = sharing.restricted_source(instrument.data_source.value, instrument.venue)
-        where = f"{instrument.symbol}, {_provider(source)}" if source else instrument.symbol
+        source = sharing.restricted_source(instruments[0].data_source.value, instruments[0].venue)
+        where = f"{symbols}, {_provider(source)}" if source else symbols
         name = f"Guided start: {template.title.split(':')[0]} on {where}"[:80]
-        candidate_id = f"{market.market.value}:{instrument.symbol}:{template_id}"
+        candidate_id = f"{market.market.value}:{'+'.join(i.symbol for i in instruments)}:{template_id}"  # fmt: skip
         mine = [
             s for s in await self._all_strategies(principal)
             if s.name == name and s.created_by == principal.subject and s.kind is template.kind
@@ -225,7 +240,7 @@ class GuidedStartService:
         else:
             version = await self._strategies.create_version(
                 principal, strategy.strategy_id,
-                models.StrategyVersionCreate(spec=raw, change_note=f"Guided start, stop {limits.stop_loss_pct}%"),
+                models.StrategyVersionCreate(spec=raw, change_note=f"Guided start, {limits.in_use_pct}% in use, stop {limits.stop_loss_pct}%"),
                 _sub_key(key, candidate_id, "version"),
             )  # fmt: skip
         return models.GuidedStartCandidate.model_validate(
@@ -236,8 +251,10 @@ class GuidedStartService:
                 "title": template.title,
                 "description": template.description,
                 "risks": list(template.risks),
-                "instrument_id": instrument.instrument_id,
-                "symbol": instrument.symbol,
+                "instrument_id": instruments[0].instrument_id,
+                "symbol": symbols,
+                "instrument_ids": [i.instrument_id for i in instruments],
+                "largest_order": rules.largest_order(limits, len(instruments)),
                 "strategy_id": strategy.strategy_id,
                 "strategy_version_id": version.strategy_version_id,
                 "spec_hash": version.spec_hash,
@@ -289,7 +306,7 @@ class GuidedStartService:
         request = models.BacktestRequest.model_validate(
             {
                 "strategy_version_id": candidate.strategy_version_id,
-                "instrument_ids": [candidate.instrument_id],
+                "instrument_ids": candidate.instrument_ids or [candidate.instrument_id],
                 "from": end - timedelta(days=rules.LOOKBACK_DAYS),
                 "to": end,
                 "initial_capital": plan.request.amount,
