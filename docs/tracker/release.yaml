@@ -12,7 +12,22 @@
 #             reason, accepted_by, date, review_by
 # decisions   gate, outcome (go, narrow, stop), date, vote, dissent, evidence_hash, constraints,
 #             remediation, review_by, rollback_owner; the hash is the one the command prints
-issues: []
+issues:
+  - id: guided-strategy-numbers-source
+    kind: legal
+    what: >-
+      The numbers of the two guided strategies (ADR 0073, 0074) were chosen on Binance's public
+      price files, whose terms allow personal non-production research and forbid use in
+      commercial products. CoinDCX's API terms forbid passing on works based on its market data.
+      So no source in use clearly covers choosing strategy settings for other people (ADR 0075).
+    remediation: >-
+      A person decides the source: a data licence (V3-07.01), an exchange's written permission,
+      or data free for this use. The settings are then chosen again on it in a new rules version.
+      Until then the figures of ADR 0073 and 0074 are not shown to anyone outside.
+    owner: Master
+    found: 2026-12-28
+    review_by: 2027-01-11
+    requirements: [V3-09.07]
 approvals: []
 exceptions: []
 decisions: []
