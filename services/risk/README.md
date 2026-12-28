@@ -72,13 +72,20 @@ Built (WP-12): every contract operation. Decision record:
 - **What it asks others** (`ports.py`): prices, daily candles and instrument terms from the data service,
   the account's equity from the ledger.
 
-**To decide before futures and options may trade** (open item of
-[ADR 0052](../../docs/adr/0052-pauses-after-losses-in-a-row-and-when-prices-jump.md), part of the
-futures and options risk work): their own trigger for a price that jumps. `movement_ratio` compares a
-contract with its own usual day, and an option moves many times more than its underlying, more so
-near expiry and far from the strike, while a new contract has too few days to be judged at all.
-Judging the underlying's movement is the likely start. Until then no such order may be approved on
-the strength of this check.
+**Futures and options** ([ADR 0071](../../docs/adr/0071-contracts-that-end-and-their-price-jumps.md)).
+A price that jumps is judged on what the contract is a contract on, never on the contract's
+own days: an option moves many times more than its underlying, and a new contract has too
+few days to be judged at all. `max_volatility_ratio` therefore reads the underlying's days
+and price, at a decision and for resting orders alike. If the contract names no underlying,
+or the underlying has too little history or no usable price, an order that adds exposure is
+refused with `STALE_DATA`; an order that reduces passes, and no resting order is cancelled
+on a guess. A contract's end is kept with its position (`expiry.py`). Once it has passed,
+each round of the monitor asks the market data service for the final settlement price
+(`listFinalSettlements`) and closes the position at it, once, with a row in
+`contract_settlements`. Without a final price, or without an answer, the position stays as
+it is. A price of zero is a real final price. No such order can be approved yet: the
+eligibility table still refuses futures and options, and margin and the options checks are
+the remaining work.
 
 Not built yet: conversion between currencies, margin and options risk (later phase), and conduct
 checks across accounts or against the wider

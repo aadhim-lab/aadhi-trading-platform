@@ -55,7 +55,7 @@ instruments that are in effect one position.
   account holds, but only when the policy has a budget for positions that move together. They
   are kept for five minutes in the risk service, as before.
 - Positions opened before this change do not know their venue until an order in them is
-  decided or filled. Until then they count in every venue, which only matters to an account
+  decided or filled, or the monitor has looked it up (ADR 0071). Until then they count in every venue, which only matters to an account
   whose policy sets a budget.
 - Conversion between currencies is still not built, so every position of an account is in
   the account's currency and the currency budget only matters once it is.
