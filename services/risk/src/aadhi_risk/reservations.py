@@ -626,8 +626,9 @@ async def _held_instruments(conn: Connection, account_id: str) -> tuple[list[str
         )
     ).fetchall()
     policy = await policies.latest_policy(conn, account_id)
-    share = policy and (policy["limits"].get("budgets") or {}).get("max_correlated_exposure_pct")
-    return [row["instrument_id"] for row in rows], bool(share) and Decimal(share) < 100
+    set_ = (policy["limits"].get("budgets") if policy else None) or {}
+    share = Decimal(set_.get("max_correlated_exposure_pct") or 100)
+    return [row["instrument_id"] for row in rows], share < 100
 
 
 def _checks(verdict: engine.Verdict) -> list[dict[str, Any]]:
