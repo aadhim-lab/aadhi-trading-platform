@@ -164,19 +164,19 @@ def test_a_price_two_sources_disagree_about_is_refused_and_the_cause_is_named() 
 def test_unreconciled_books_refuse_exactly_the_orders_that_add_exposure(
     cases: int, held: int, side: str, quantity: int
 ) -> None:
-    """With an open case, an order passes this check only if it leaves the position no
-    larger; with none, the check never refuses. It is never the way out that is closed."""
+    """With an open case, an order passes this check only if it goes against the position and
+    is no larger than it; with none, the check never refuses. It is never the way out that is
+    closed, and turning a position round is no way out."""
     position = engine.Exposure(position=D(held) * 100)
     verdict = engine.evaluate(
         inputs(intent(side=side, quantity=str(quantity)), open_reconciliation_cases=cases,
-               exposures={INSTRUMENT: position})
+               exposures={INSTRUMENT: position}, held=D(held))
     )  # fmt: skip
-    after = held + (quantity if side == "BUY" else -quantity)
+    gets_out = (held < 0 if side == "BUY" else held > 0) and quantity <= abs(held)
     refused = "books_reconciled" in failed(verdict)
-    if cases == 0 or abs(after) <= abs(held):
-        assert not refused or (cases > 0 and abs(after) == abs(held) and after != held)
-    if cases > 0 and abs(after) > abs(held):
-        assert refused and models.ReasonCode.INCOMPLETE_EVIDENCE in verdict.reason_codes
+    assert refused is (cases > 0 and not gets_out)
+    if refused:
+        assert models.ReasonCode.INCOMPLETE_EVIDENCE in verdict.reason_codes
 
 
 @pytest.mark.req("V3-11.01")
@@ -234,13 +234,13 @@ def test_the_margin_a_person_is_shown_is_the_one_that_is_enforced(
             intent(side=side, quantity=str(quantity)), account=facts,
             limits=replace(LIMITS, max_leverage=leverage),
             exposures={INSTRUMENT: engine.Exposure(position=D(held), pending_buys=D(waiting))},
+            held=D(held) / 100,
         )
     )  # fmt: skip
     margin = seen.margin
     assert margin is not None and seen.estimate is not None
     fits = margin.required_in_total <= margin.equity
-    adds = margin.required_by_order > 0
-    if adds:
+    if side == "BUY" or quantity > D(held) / 100:
         assert fits is ("max_leverage" not in failed(seen))
     else:
         assert "max_leverage" not in failed(seen)
@@ -267,8 +267,25 @@ def test_loss_and_drawdown_block_new_exposure_but_not_a_reduction() -> None:
     # Selling part of a long position adds no exposure: the account is never trapped.
     long_position = {INSTRUMENT: engine.Exposure(position=D("50000"))}
     closing = intent(side="SELL", quantity="100")
-    verdict = engine.evaluate(inputs(closing, account=lost_today, exposures=long_position))
+    verdict = engine.evaluate(inputs(closing, account=lost_today, exposures=long_position, held=D(500)))  # fmt: skip
     assert verdict.approved
+
+
+@pytest.mark.req("V3-11.07", "V3-11.08")
+@pytest.mark.parametrize(("side", "held"), [("SELL", D(300)), ("BUY", D(-300))])
+def test_turning_a_position_round_is_new_exposure_at_every_pause(side: str, held: Decimal) -> None:
+    """From 300 long to 250 short, or the other way: the account ends smaller, but with a new
+    position that it may not open while it is paused. Closing all 300 is allowed."""
+    paused: dict[str, Any] = {
+        "account": replace(ACCOUNT_FACTS, equity=D("800000")), "unknown_orders": 1,
+        "open_reconciliation_cases": 1, "held": held,
+        "exposures": {INSTRUMENT: engine.Exposure(position=held * 100)},
+    }  # fmt: skip
+    price = "100.00"
+    turned = engine.evaluate(inputs(intent(side=side, quantity="550", limit_price=price), **paused))
+    assert {"max_daily_loss", "max_drawdown_pct", "unknown_orders", "books_reconciled"} <= failed(turned)  # fmt: skip
+    closed = engine.evaluate(inputs(intent(side=side, quantity="300", limit_price=price), **paused))
+    assert closed.approved, failed(closed)
 
 
 @pytest.mark.req("V3-11.10")
@@ -566,7 +583,9 @@ def test_a_thin_market_never_stops_an_order_that_only_reduces_a_position() -> No
     awful = market(bid=D("90.00"), ask=D("110.00"), bid_size=D("1"), volume=D("1"))
     out = intent(side="SELL", type="MARKET", quantity="10")
     relaxed = replace(LIMITS, price_collar_pct=D("20"))
-    verdict = engine.evaluate(inputs(out, quote=awful, exposures=held, limits=relaxed))
+    verdict = engine.evaluate(
+        inputs(out, quote=awful, exposures=held, held=D(1000), limits=relaxed)
+    )
     assert verdict.approved, failed(verdict)
     recorded = {c.name: c for c in verdict.checks}
     assert recorded["max_spread_pct"].observed == "20.0000"

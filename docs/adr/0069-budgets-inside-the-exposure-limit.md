@@ -29,6 +29,12 @@ instruments that are in effect one position.
   to the strategy's and the group's budget on their own figures, like a new one. A strategy
   that is over its share may still close what it holds itself. At first every order that left
   the size alone was let through.
+- **The same holds at every limit that pauses an account**: the daily loss, the drawdown, a
+  losing streak, a price jump, a thin market, an unknown order and books that differ. A new
+  order that would open a position on the other side adds exposure there, however small the
+  account ends. An order that already rests is judged by size alone, as before: a stop that
+  has become too large, because part of the position was sold, is protection and is not
+  cancelled at a loss limit.
 - **What is not known counts against the order.** A position whose venue or kind of market
   risk does not know counts in every venue and every kind. An instrument that cannot be
   compared with the order's counts as moving with it, in the direction that makes the group
