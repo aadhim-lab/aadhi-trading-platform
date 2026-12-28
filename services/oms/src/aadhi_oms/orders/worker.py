@@ -284,8 +284,8 @@ async def watch_halts(oms: Oms) -> None:
 async def take_over(oms: Oms) -> None:
     """The first thing a new leader does, before it takes any order. What this process knew is
     dropped, because another one may have acted since. What is stored counts: submissions of
-    unknown outcome are marked, the venue gets the resting orders back, then one pass tells
-    risk, enforces the halts and asks the venue about every unknown order."""
+    unknown outcome are marked, the venue gets the resting orders back, then one pass
+    enforces the halts, tells risk and asks the venue about every unknown order."""
     if oms.venue is not None:
         oms.venue.forget()
     oms.reported.clear()
