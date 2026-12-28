@@ -12,6 +12,7 @@ import '../widgets/loader_card.dart';
 import '../widgets/order_parts.dart';
 import 'decision.dart';
 import 'emergency_stop.dart';
+import 'fx_rates.dart';
 
 /// Every trade a strategy put forward and what the checks decided, declined ones included.
 class OpportunitiesSection extends StatelessWidget {
@@ -201,6 +202,8 @@ class OpportunityScreen extends StatefulWidget {
 }
 
 class _OpportunityScreenState extends State<OpportunityScreen> {
+  /// A rate was entered from this page. The idea itself never changes.
+  api.FxRate? _rateSaved;
   late final _evidence = Loader(widget.session, () => widget.session.backend.opportunity(widget.candidateId));
 
   @override
@@ -245,6 +248,17 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
     ),
   );
 
+  Future<void> _enterRate(String accountId, String from, String to) async {
+    final made = await FxRateFormScreen.open(
+      context,
+      session: widget.session,
+      accountId: accountId,
+      currencies: [from],
+      base: to,
+    );
+    if (mounted && made != null) setState(() => _rateSaved = made);
+  }
+
   List<Widget> _detail(BuildContext context, api.DecisionEvidence evidence) {
     final theme = Theme.of(context);
     final c = evidence.candidate;
@@ -255,6 +269,11 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
     final breaches = c.sizeBreaches ?? const [];
     final coverage = c.costCoverage ?? const [];
     final score = c.opportunityScore;
+    final fx = c.fxQuote;
+    final (from, to) = (c.currency, c.settlementCurrency);
+    final saved = _rateSaved;
+    final savedOld = saved != null && FxRateFormScreen.tooOldForIdeas(saved);
+    final noRate = fx == null && c.absences.any((a) => a.field == 'fx_quote');
     Widget title(String text) => Padding(
       padding: const EdgeInsets.only(top: 24, bottom: 8),
       child: Text(text, style: theme.textTheme.titleMedium),
@@ -286,6 +305,20 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
             for (final a in c.absences) '${Strings.ideaField(a.field)}: ${Strings.absence(a.reason)}',
           ].join('\n'),
         ),
+      if (from != null && to != null && from != to && (noRate || (fx?.stale ?? false))) ...[
+        WarningNote(
+          '${noRate ? Strings.ideaNeedsRate(from, to) : Strings.ideaRateOld(from, to)} ${Strings.ideaRateHelp}',
+        ),
+        if (saved != null) Text(savedOld ? Strings.rateSavedOld : Strings.rateSaved),
+        if (saved == null || savedOld)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton(
+              onPressed: () => _enterRate(c.accountScope, from, to),
+              child: const Text(Strings.enterRate),
+            ),
+          ),
+      ],
       if (breaches.isNotEmpty)
         WarningNote([Strings.sizeNotPlaceable, for (final b in breaches) Strings.sizeBreach(b)].join('\n')),
       Align(
@@ -306,6 +339,11 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
       ValueRow(Strings.afterUncertainty, _estimate(c.conservativeNetEdge)),
       ValueRow(Strings.leastAccepted, _estimate(c.threshold)),
       Text([Strings.estimatesNote, ?evidence.costBasis].join(' '), style: theme.textTheme.bodySmall),
+      if (fx != null && fx.basis == api.FxQuoteBasisEnum.RECORDED_RATE && from != null && to != null) ...[
+        const SizedBox(height: 8),
+        const Text(Strings.currencyConversion),
+        FxRateView(from: from, to: to, rate: fx.bid, asOf: fx.asOf, origin: fx.origin, stale: fx.stale ?? false),
+      ],
       if (coverage.isNotEmpty)
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
