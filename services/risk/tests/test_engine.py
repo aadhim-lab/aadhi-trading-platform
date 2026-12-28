@@ -13,6 +13,7 @@ from aadhi_risk import engine
 from aadhi_risk.limits import Limits, effective, validate
 from aadhi_risk.testing import limits as limit_wire
 from aadhi_risk.testing import make_intent
+from aadhi_risk.triggers import Day
 from aadhi_sdk import eligibility
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
@@ -614,7 +615,9 @@ def test_a_market_that_is_not_eligible_is_refused_whatever_else_is_right() -> No
         facts = replace(INSTRUMENT_FACTS, asset_class=asset_class, prices=price)
         # Even with its legal rule in force on the register, the table has the last word.
         legal = engine.PermitFacts("LEGAL_RULE", engine.legal_subject(asset_class, price), False, None)  # fmt: skip
-        verdict = engine.evaluate(inputs(instrument=facts, permits=(*PERMITS, legal)))
+        # A future or option is judged on what it is a contract on, which here is calm.
+        calm = engine.Underlying(days=[Day(D(101), D(99), D(100))] * 21, mark=D(100))
+        verdict = engine.evaluate(inputs(instrument=facts, permits=(*PERMITS, legal), underlying=calm))  # fmt: skip
         rule = eligibility.rule(asset_class, models.ExecutionMode.PAPER, price)
         assert verdict.approved is rule.allowed
         if not rule.allowed:

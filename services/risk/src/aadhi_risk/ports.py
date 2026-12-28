@@ -80,6 +80,13 @@ class MarketView(Protocol):
         shares. Empty when the instrument has none."""
         ...
 
+    async def final_settlements(
+        self, tenant_id: str, instrument_ids: Sequence[str]
+    ) -> dict[str, models.FinalSettlement] | None:
+        """The final settlement of each of the contracts that has one. None when the data
+        service refuses the whole request because one of them is not there to be seen."""
+        ...
+
 
 class PortfolioView(Protocol):
     async def account_value(self, tenant_id: str, account_id: str) -> AccountValue | None:
@@ -177,6 +184,23 @@ class HttpMarketView(ServiceClient):
         except (ValidationError, ValueError) as exc:
             raise Unavailable("quotes") from exc
         return {quote.instrument_id: quote for quote in items}
+
+    async def final_settlements(
+        self, tenant_id: str, instrument_ids: Sequence[str]
+    ) -> dict[str, models.FinalSettlement] | None:
+        if not instrument_ids:
+            return {}
+        response = await self._get(
+            tenant_id, "/v1/markets/settlement-prices/final",
+            {"instrument_ids": ",".join(instrument_ids)},
+        )  # fmt: skip
+        if response is None:
+            return None
+        try:
+            items = models.FinalSettlementList.model_validate(response.json()).items
+        except (ValidationError, ValueError) as exc:
+            raise Unavailable("final settlement prices") from exc
+        return {item.instrument_id: item for item in items if item.instrument_id in instrument_ids}
 
     async def days(self, tenant_id: str, instrument_id: str, now: datetime) -> list[Day]:
         kept = self._days.get((tenant_id, instrument_id))

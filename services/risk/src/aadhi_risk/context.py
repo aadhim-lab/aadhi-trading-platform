@@ -125,6 +125,9 @@ class Risk:
         self.audit = audit
         self.clock = clock
         self.settings = settings or Settings()
+        self.placed_up_to: dict[str, str] = {}
+        """For each tenant, the last instrument the monitor looked up to place a position
+        (``expiry.place``), so that ones nobody knows do not hold up the others."""
 
     @classmethod
     def from_env(cls) -> Risk:
