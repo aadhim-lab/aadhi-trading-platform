@@ -17,7 +17,10 @@ ADR 0052 left that open and said no such order may be approved on the strength o
   contract's end with its position and with each reservation. Each round of the monitor
   finds positions whose end has passed and asks `listFinalSettlements` for them. Where there
   is a final price, the position is closed at it under the account's lock, what it realised
-  is booked, and one row is written to `contract_settlements`. A position is settled once.
+  is booked, and one row is written to `contract_settlements`. All of
+  a position is closed at that one price: a fill that risk hears of after the close-out opens
+  the position again, and the next round closes that part at the same price, as a row of its
+  own. A position that cannot be closed never holds back the others.
 - **No event.** A final settlement price has no tenant, is the same on every call and is
   never corrected, so the data service does not publish it and risk does not listen for it.
   Asking cannot lose a message or take one twice. Risk does not read the ledger's postings:

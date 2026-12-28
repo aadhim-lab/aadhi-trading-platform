@@ -11,8 +11,9 @@ from typing import Any
 
 import pytest
 from aadhi_contracts import models
-from aadhi_risk import engine
+from aadhi_risk import engine, expiry
 from aadhi_risk.triggers import Day
+from aadhi_sdk.ids import new_id
 
 from .conftest import World
 from .test_engine import INSTRUMENT, INSTRUMENT_FACTS, inputs, intent
@@ -270,3 +271,63 @@ def test_a_position_from_before_risk_kept_an_end_is_placed_and_then_closed(world
     world.h.clock.advance(days=3)
     final(world, "110.00")
     assert settle(world) == 1 and held(world)[0] == 0
+
+
+def test_a_fill_that_arrives_after_the_close_out_is_closed_at_the_same_price(world: World) -> None:
+    contract(world)
+    hold(world)  # 4 contracts of 50 at 100
+    world.h.clock.advance(days=3)
+    final(world, "103.50")
+    assert settle(world) == 1 and held(world) == (D(0), D(700))
+    hold(world, quantity="2", price="101.00")  # traded before the end, told after it
+    assert held(world)[0] == 2
+    assert settle(world) == 1 and held(world) == (D(0), D(950))
+    assert settle(world) == 0
+    kept = world.sql("SELECT part, quantity, price, realized FROM risk.contract_settlements WHERE account_id = %s ORDER BY part", [world.account])  # fmt: skip
+    assert kept == [(1, D(4), D("103.50"), D(700)), (2, D(2), D("103.50"), D(250))]
+
+
+def test_a_position_that_cannot_be_closed_holds_back_no_other(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contract(world)
+    hold(world)
+    broken, first = world.account, world.instrument
+    second = max(new_id("account") for _ in range(50))  # looked at after the other
+    assert second > broken
+    trade_ = trade(world, quantity="3", price={"amount": "100.00", "currency": "INR"}, account_id=second)  # fmt: skip
+    assert deliver(world, envelope(world, trade_)).status_code == 200
+    world.h.clock.advance(days=3)
+    final(world, "110.00")
+    real = expiry.apply_fill
+
+    async def fails_for_one(conn: Any, row: Any, *more: Any) -> None:
+        if row["account_id"] == broken:
+            raise RuntimeError("cannot be booked")
+        await real(conn, row, *more)
+
+    monkeypatch.setattr(expiry, "apply_fill", fails_for_one)
+    assert settle(world) == 1
+    left = world.sql("SELECT account_id FROM risk.positions WHERE instrument_id = %s AND quantity <> 0", [first])  # fmt: skip
+    assert left == [(broken,)]
+
+
+def test_instruments_nobody_knows_do_not_hold_up_placing_the_others(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contract(world)
+    hold(world)
+    # A contract whose kind is known and whose end is not is placed as well.
+    world.sql("UPDATE risk.positions SET expiry = NULL")
+    unknown = [f"ins_{'0' * 24}{n:02d}" for n in range(3)]  # these come first
+    for instrument_id in unknown:
+        world.sql(
+            "INSERT INTO risk.positions (tenant_id, account_id, instrument_id, currency, quantity, mark_price) "
+            "VALUES (%s, %s, %s, 'INR', 1, 100)", [world.tenant, world.account, instrument_id],
+        )  # fmt: skip
+    monkeypatch.setattr(expiry, "AT_ONCE", 2)
+    where = "SELECT expiry IS NOT NULL FROM risk.positions WHERE instrument_id = %s"
+    settle(world)
+    assert world.sql(where, [world.instrument]) == [(False,)]
+    settle(world)
+    assert world.sql(where, [world.instrument]) == [(True,)]

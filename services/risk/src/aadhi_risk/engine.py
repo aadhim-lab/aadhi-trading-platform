@@ -203,10 +203,10 @@ class Inputs:
     """False when the data service did not say whether the instrument exists."""
     exposures: Mapping[str, Exposure] = field(default_factory=dict)
     groups: budgets.Facts | None = None
-    underlying: Underlying | None = None
-    """For a future or option: what is known of what it is a contract on."""
     """Where the account's other instruments belong, for the budgets. None: nothing is
     known, and everything the account has counts against each budget."""
+    underlying: Underlying | None = None
+    """For a future or option: what is known of what it is a contract on."""
     halts: Sequence[HaltFacts] = ()
     permits: Sequence[PermitFacts] = ()
     """Every connector and legal rule on record. What is not on record permits nothing."""

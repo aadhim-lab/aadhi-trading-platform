@@ -53,17 +53,21 @@ async def _finals(risk: Risk, tenant: str, ids: list[str]) -> dict[str, models.F
 async def place(risk: Risk, tenant: str) -> int:
     """Look up where the tenant's positions belong and when they end, for those that do not
     say: they were opened before risk kept it, or while the data service did not answer.
-    Returns how many were filled in. What the data service does not know stays unknown."""
+    Returns how many were filled in. What the data service does not know stays unknown. A
+    round goes on where the last one ended, so what nobody knows never holds up the rest."""
     if risk.market is None:
         return 0
     async with risk.db.tenant(tenant) as conn:
         rows = await (
             await conn.execute(
-                "SELECT DISTINCT instrument_id FROM positions "
-                "WHERE quantity <> 0 AND asset_class IS NULL ORDER BY instrument_id LIMIT %s",
-                [AT_ONCE],
+                "SELECT DISTINCT instrument_id FROM positions WHERE quantity <> 0 "
+                "AND (asset_class IS NULL OR (asset_class IN ('FUTURE', 'OPTION') AND expiry IS NULL)) "
+                "AND instrument_id > %s ORDER BY instrument_id LIMIT %s",
+                [risk.placed_up_to.get(tenant, ""), AT_ONCE],
             )
         ).fetchall()
+    if len(rows) < AT_ONCE:
+        risk.placed_up_to.pop(tenant, None)  # the last of them: the next round starts over
     placed = 0
     for row in rows:
         try:
@@ -71,12 +75,15 @@ async def place(risk: Risk, tenant: str) -> int:
         except Unavailable:
             log.warning("instruments unavailable: positions stay unplaced until the next round")
             break
+        if len(rows) == AT_ONCE:
+            risk.placed_up_to[tenant] = row["instrument_id"]
         if instrument is None:
             continue
         async with risk.db.tenant(tenant) as conn:
             done = await conn.execute(
                 "UPDATE positions SET venue = COALESCE(venue, %s), asset_class = %s, "
-                "expiry = COALESCE(expiry, %s) WHERE instrument_id = %s AND asset_class IS NULL",
+                "expiry = COALESCE(expiry, %s) WHERE instrument_id = %s "
+                "AND (asset_class IS NULL OR (asset_class IN ('FUTURE', 'OPTION') AND expiry IS NULL))",
                 [instrument.venue, instrument.asset_class.value, instrument.expiry,
                  row["instrument_id"]],
             )  # fmt: skip
@@ -86,7 +93,8 @@ async def place(risk: Risk, tenant: str) -> int:
 
 async def settle(risk: Risk, tenant: str, now: datetime | None = None) -> int:
     """Close the tenant's positions in contracts that have ended and have a final
-    settlement price. Returns how many positions were closed."""
+    settlement price. Returns how many positions were closed. One that cannot be closed is
+    logged and never holds back the others."""
     if risk.market is None:
         return 0
     now = now or risk.clock()
@@ -107,8 +115,11 @@ async def settle(risk: Risk, tenant: str, now: datetime | None = None) -> int:
         final = finals.get(row["instrument_id"])
         if final is None or final.settled_at > now or final.price < 0 or not final.simulated:
             continue
-        async with risk.db.tenant(tenant) as conn:
-            closed += await _close(conn, tenant, row["account_id"], final, now)
+        try:
+            async with risk.db.tenant(tenant) as conn:
+                closed += await _close(conn, tenant, row["account_id"], final, now)
+        except Exception:
+            log.exception("a position in an ended contract could not be closed")
     return closed
 
 
@@ -161,12 +172,16 @@ async def _close(
     )
     await conn.execute(
         """
-        INSERT INTO contract_settlements (tenant_id, account_id, instrument_id, settled_at,
+        INSERT INTO contract_settlements (tenant_id, account_id, instrument_id, settled_at, part,
                                           quantity, price, currency, realized, data_source,
                                           applied_at, simulated)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true)
+        SELECT %s, %s, %s, %s,
+               1 + (SELECT count(*) FROM contract_settlements
+                     WHERE account_id = %s AND instrument_id = %s AND settled_at = %s),
+               %s, %s, %s, %s, %s, %s, true
         """,
-        [tenant, account_id, final.instrument_id, final.settled_at, held, final.price,
+        [tenant, account_id, final.instrument_id, final.settled_at,
+         account_id, final.instrument_id, final.settled_at, held, final.price,
          final.currency, after["realized_pnl"] - before, final.data_source.value, now],
     )  # fmt: skip
     return 1
