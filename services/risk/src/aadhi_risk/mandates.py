@@ -7,7 +7,10 @@ from the proposer. Revoking is always possible and takes effect on the next deci
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Annotated, Any
 
 from aadhi_contracts import models
@@ -20,7 +23,7 @@ from aadhi_sdk.safety import assert_execution_venue_allowed, assert_simulated_mo
 from fastapi import APIRouter, Query, Request, Response
 from psycopg.types.json import Jsonb
 
-from aadhi_risk import audit, engine
+from aadhi_risk import audit, engine, shares
 from aadhi_risk.context import (
     LIMIT_SETTERS,
     OVERSEERS,
@@ -57,6 +60,72 @@ def mandate_model(row: dict[str, Any], now: datetime) -> models.Mandate:
             "revoked_at": row["revoked_at"],
         }
     )
+
+
+async def book_contract(
+    conn: Connection, row: Mapping[str, Any], signed: Decimal, price: Decimal, now: datetime
+) -> Decimal:
+    """Move a fill of an order in a future or option into what its mandate holds, and return
+    what that realised. It is worked out from what the mandate itself paid: a person may hold
+    the same contract in the same account at another price. ``row`` is the reservation."""
+    held = await (
+        await conn.execute(
+            "SELECT quantity, average_cost FROM mandate_contracts "
+            "WHERE mandate_id = %s AND instrument_id = %s FOR UPDATE",
+            [row["mandate_id"], row["instrument_id"]],
+        )
+    ).fetchone()
+    before: Decimal = held["quantity"] if held else Decimal(0)
+    cost: Decimal = held["average_cost"] if held else Decimal(0)
+    after, cost, per_unit = shares.move(before, cost, signed, price)
+    await conn.execute(
+        """
+        INSERT INTO mandate_contracts (tenant_id, account_id, mandate_id, instrument_id,
+                                       asset_class, expiry, currency, multiplier, quantity,
+                                       average_cost, updated_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (tenant_id, mandate_id, instrument_id) DO UPDATE
+        SET quantity = EXCLUDED.quantity, average_cost = EXCLUDED.average_cost,
+            updated_at = EXCLUDED.updated_at
+        """,
+        [row["tenant_id"], row["account_id"], row["mandate_id"], row["instrument_id"],
+         row["asset_class"], row["expiry"], row["currency"], row["multiplier"], after, cost, now],
+    )  # fmt: skip
+    return per_unit * Decimal(row["multiplier"])
+
+
+async def with_contracts(
+    conn: Connection, facts: engine.MandateFacts, instrument_id: str, now: datetime,
+    without: str = "",
+) -> engine.MandateFacts:  # fmt: skip
+    """The same facts with what the mandate has in futures and options, and in the contract
+    ``instrument_id`` itself, not counting the reservation ``without``."""
+    row = await (
+        await conn.execute(
+            """
+            SELECT
+              coalesce((SELECT sum(quantity * average_cost * multiplier) FROM mandate_contracts
+                WHERE mandate_id = %(m)s AND asset_class = 'OPTION' AND quantity > 0), 0)
+              + coalesce((SELECT sum(remaining_notional) FROM reservations
+                WHERE mandate_id = %(m)s AND asset_class = 'OPTION' AND side = 'BUY'
+                  AND status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')), 0) AS premiums,
+              (SELECT count(*) FROM mandate_contracts
+                WHERE mandate_id = %(m)s AND quantity <> 0 AND expiry <= %(now)s) AS unsettled,
+              coalesce((SELECT quantity FROM mandate_contracts
+                WHERE mandate_id = %(m)s AND instrument_id = %(i)s), 0) AS held,
+              coalesce((SELECT sum(remaining_quantity) FROM reservations
+                WHERE mandate_id = %(m)s AND instrument_id = %(i)s AND side = 'SELL'
+                  AND reservation_id <> %(w)s
+                  AND status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')), 0) AS closing
+            """,
+            {"m": facts.mandate_id, "now": now, "i": instrument_id, "w": without},
+        )
+    ).fetchone()
+    assert row is not None
+    own = engine.MandateContracts(
+        row["premiums"], int(row["unsettled"]), row["held"], row["closing"]
+    )
+    return replace(facts, contracts=own)
 
 
 def mandate_facts(row: dict[str, Any]) -> engine.MandateFacts:

@@ -129,6 +129,8 @@ class Underlying:
 
 
 CONTRACTS: Final = frozenset({models.AssetClass.FUTURE, models.AssetClass.OPTION})
+CONTRACT_SOURCES: Final = frozenset({models.IntentSource.MANUAL})
+"""Where an order in a future or option may come from: today only from a person."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +158,21 @@ class PermitFacts:
 
 
 @dataclass(frozen=True, slots=True)
+class MandateContracts:
+    """What a mandate has in futures and options, from its own orders (ADR 0080)."""
+
+    premiums: Decimal = _ZERO
+    """What its open options cost, and what its waiting purchases of options may cost. All
+    of it is lost when they end worthless."""
+    unsettled: int = 0
+    """Contracts of it that have ended and whose result is not counted yet."""
+    held: Decimal = _ZERO
+    closing: Decimal = _ZERO
+    """What it holds itself of the contract of the intent, and what its own waiting sales
+    there could still sell."""
+
+
+@dataclass(frozen=True, slots=True)
 class MandateFacts:
     mandate_id: str
     account_id: str
@@ -171,6 +188,8 @@ class MandateFacts:
     max_leverage: Decimal | None
     time_windows: tuple[str, ...]
     realized_pnl: Decimal
+    contracts: MandateContracts | None = None
+    """What it has in futures and options. Needed for an order in one."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -588,13 +607,11 @@ def evaluate(inputs: Inputs) -> Verdict:
         lines = inputs.contracts.lines
     if instrument.asset_class in CONTRACTS:
         terms = _contract(instrument)
-        # A mandate does not see what a contract realises at its end, so its loss budget
-        # would not hold. Until it does, only a person orders contracts (ADR 0078).
-        # The order manager states the source; a person's request has no field for it.
-        run.add("contract_by_person",
-                intent.source is models.IntentSource.MANUAL and intent.bot_id is None
-                and intent.mandate_id is None and intent.strategy_version_id is None,
-                R.INELIGIBLE, limit="MANUAL", observed=intent.source.value)  # fmt: skip
+        # Who may order contracts (ADR 0078, ADR 0080). The order manager states the source;
+        # a person's request has no field for it.
+        run.add("contract_by_person", _may_order_contracts(intent), R.INELIGIBLE,
+                limit=", ".join(sorted(s.value for s in CONTRACT_SOURCES)),
+                observed=intent.source.value)  # fmt: skip
         demand = contracts.check(
             run.add, buying=buying, quantity=intent.quantity, unit_price=unit_price,
             contract=terms, facts=inputs.contracts, now=now,
@@ -734,10 +751,23 @@ def evaluate(inputs: Inputs) -> Verdict:
                 not adds_exposure or not inputs.streak.pauses(limits.max_losing_streak, now),
                 R.RISK_LIMIT, limit=limits.max_losing_streak, observed=inputs.streak.losses)  # fmt: skip
         if inputs.mandate is not None:
-            _mandate_limits(run, inputs, inputs.mandate, after, adds_exposure, gross_after, equity)
+            leaves = _leaves(inputs, inputs.mandate)
+            more = adds_exposure or (instrument.asset_class in CONTRACTS and not leaves)
+            _mandate_limits(run, inputs, inputs.mandate, after, more, gross_after, equity)
+            _mandate_contracts(run, inputs.mandate, instrument, notional, buying, more, leaves)
 
     _mandate_scope(run, inputs)
     return replace(_verdict(run, reserve, margin), contract=demand)
+
+
+def _may_order_contracts(intent: models.OrderIntent) -> bool:
+    """A person's order names nothing that acts for them. A bot's names all of it."""
+    names = (intent.bot_id, intent.mandate_id, intent.strategy_version_id)
+    if intent.source not in CONTRACT_SOURCES:
+        return False
+    if intent.source is models.IntentSource.MANUAL:
+        return not any(names)
+    return all(names)
 
 
 def _contract(instrument: InstrumentFacts) -> contracts.Contract:
@@ -874,13 +904,13 @@ def _mandate_scope(run: _Run, inputs: Inputs) -> None:
             mandate.status == "APPROVED" and mandate.mandate_id == intent.mandate_id,
             R.INELIGIBLE, limit="APPROVED", observed=mandate.status)  # fmt: skip
     ended = inputs.now >= mandate.expires_at
-    way_out = only_reduces(intent.side.value, intent.quantity, inputs.held, inputs.closing)
+    way_out = _leaves(inputs, mandate)
     run.add("mandate_not_expired", way_out or not ended, R.EXPIRED,
             limit=mandate.expires_at.isoformat(),
             observed=ENDED_ONLY_REDUCES if ended and way_out else None)  # fmt: skip
     in_scope = (
         mandate.account_id == intent.account_id
-        and intent.instrument_id in mandate.instrument_ids
+        and _covers(mandate, inputs)
         and intent.strategy_version_id in mandate.strategy_version_ids
         and mandate.mode == intent.mode.value
         and (not mandate.venue_ids or VENUE in mandate.venue_ids)
@@ -889,6 +919,66 @@ def _mandate_scope(run: _Run, inputs: Inputs) -> None:
     run.add("mandate_time_window",
             not mandate.time_windows or any(_in_window(w, inputs.now) for w in mandate.time_windows),
             R.INELIGIBLE, limit="; ".join(mandate.time_windows) or None)  # fmt: skip
+
+
+def _covers(mandate: MandateFacts, inputs: Inputs) -> bool:
+    """A mandate for an instrument covers the futures and options on it as well. Whether a
+    strategy trades those is part of the strategy version, and the mandate names that too."""
+    listed = inputs.instrument
+    return inputs.intent.instrument_id in mandate.instrument_ids or (
+        listed is not None
+        and listed.asset_class in CONTRACTS
+        and listed.underlying_instrument_id in mandate.instrument_ids
+    )
+
+
+def leaves_own(side: str, quantity: Decimal, own: MandateContracts) -> bool:
+    """Whether an order sells no more of a contract than the mandate has left to sell. It only
+    ever buys to open, so a purchase is never a way out."""
+    return side == "SELL" and only_reduces(side, quantity, own.held, own.closing)
+
+
+def _leaves(inputs: Inputs, mandate: MandateFacts) -> bool:
+    """Whether an order under a mandate only takes it out of a position. In a contract that is
+    judged on what the mandate itself holds: a person may hold or have sold the same contract
+    in the same account, and an order that closes theirs is no way out for the mandate."""
+    intent, listed = inputs.intent, inputs.instrument
+    if listed is None or listed.asset_class not in CONTRACTS:
+        return only_reduces(intent.side.value, intent.quantity, inputs.held, inputs.closing)
+    own = mandate.contracts
+    return (
+        own is not None
+        and leaves_own(intent.side.value, intent.quantity, own)
+        and only_reduces("SELL", intent.quantity, inputs.held, inputs.closing)
+    )
+
+
+def _mandate_contracts(
+    run: _Run, mandate: MandateFacts, instrument: InstrumentFacts, notional: Decimal,
+    buying: bool, adds: bool, leaves: bool,
+) -> None:  # fmt: skip
+    """What a mandate that has futures or options, or orders one, is asked beyond its usual
+    limits.
+
+    An option often ends worthless, so its whole price counts as lost from the moment it is
+    ordered: with every option the mandate has open at zero, no purchase of an option takes it
+    past its largest loss. A future moves like the instrument itself and counts by what it has
+    realised, as shares do.
+    """
+    known = mandate.contracts
+    in_contract = instrument.asset_class in CONTRACTS
+    if in_contract or (known is not None and known.unsettled):
+        run.add("mandate_contracts_settled",
+                not adds or (known is not None and known.unsettled == 0), R.INCOMPLETE_EVIDENCE,
+                limit=0, observed=known.unsettled if known is not None else "not known")  # fmt: skip
+    if not in_contract:
+        return
+    run.add("mandate_only_buys", buying or leaves, R.INELIGIBLE)
+    if buying and instrument.asset_class is models.AssetClass.OPTION:
+        most = None if known is None else notional + known.premiums - mandate.realized_pnl
+        run.add("mandate_options_at_zero",
+                most is not None and most <= mandate.max_loss, R.RISK_LIMIT,
+                limit=mandate.max_loss, observed=most if most is not None else "not known")  # fmt: skip
 
 
 def _mandate_limits(
@@ -902,16 +992,23 @@ def _mandate_limits(
 ) -> None:
     """Capital in the mandate's instruments, its own loss budget and its leverage cap."""
     target = inputs.intent.instrument_id
+    lines = inputs.contracts.lines if inputs.contracts is not None else None
+    # Futures and options on its instruments use the same capital, whatever is ordered first.
+    covered = mandate.instrument_ids | {
+        line.contract.instrument_id for line in lines or ()
+        if line.contract.underlying_id in mandate.instrument_ids
+    }  # fmt: skip
     used = worst_case(after) + sum(
         (worst_case(exposure) for key, exposure in inputs.exposures.items()
-         if key in mandate.instrument_ids and key != target),
+         if key in covered and key != target),
         _ZERO,
     )  # fmt: skip
     currency = inputs.limits.currency if inputs.limits else ""
     run.add("mandate_max_capital",
             not adds_exposure or (mandate.currency == currency and used <= mandate.max_capital),
             R.RISK_LIMIT, limit=mandate.max_capital, observed=used)  # fmt: skip
-    loss = -mandate.realized_pnl
+    # An open option counts as lost, so that nothing is bought on money it may still lose.
+    loss = -mandate.realized_pnl + (mandate.contracts.premiums if mandate.contracts else _ZERO)
     run.add("mandate_max_loss", not adds_exposure or loss < mandate.max_loss, R.RISK_LIMIT,
             limit=mandate.max_loss, observed=loss)  # fmt: skip
     if mandate.max_leverage is not None:

@@ -17,8 +17,9 @@ from aadhi_contracts import models
 from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
 
 from aadhi_research.backtest.engine import RunResult
-from aadhi_research.strategy.contracts import FORCED
+from aadhi_research.strategy.contracts import FORCED, ROLL
 from aadhi_research.strategy.indicators import CONTEXT, exact
+from aadhi_research.strategy.sdk import Fill
 
 __all__ = ["MIN_DAYS_FOR_STATISTICS", "Segment", "build_metrics", "daily_returns", "round_trips"]
 
@@ -154,7 +155,11 @@ def round_trips(run: RunResult, *, fold: int | None, sample: str) -> list[models
     A purchase sold in two parts gives two trades. Units still held when the run ends give
     none. The gross return compares the prices before spread and slippage; the net return
     uses the prices paid and received and takes off each side's share of the fees.
+
+    In futures and options one position is one trade, over all the contracts it was held in.
     """
+    if any(fill.tag in FORCED for fill in run.fills):
+        return _moved_positions(run, fold=fold, sample=sample)
     lots: dict[str, list[list[Decimal | datetime]]] = {}
     trades: list[models.BacktestTrade] = []
     with exact():
@@ -200,6 +205,58 @@ def round_trips(run: RunResult, *, fold: int | None, sample: str) -> list[models
                     held.pop(0)
                 else:
                     lot[0] = size - quantity
+    return trades
+
+
+def _moved_positions(
+    run: RunResult, *, fold: int | None, sample: str
+) -> list[models.BacktestTrade]:
+    """The positions of a run that holds one contract at a time and moves on to the next. A
+    move is no trade of its own: its costs and results belong to the position. The returns are
+    on the value of the first contract; the contract and the last price are those of the last."""
+    trades: list[models.BacktestTrade] = []
+    first: Fill | None = None
+    last: Fill | None = None
+    entered = held = gross = net = _ZERO
+
+    def finish() -> None:
+        nonlocal first
+        if first is not None and last is not None:
+            trades.append(
+                models.BacktestTrade.model_validate(
+                    {
+                        "instrument_id": last.instrument_id, "side": "BUY",
+                        "entry_time": first.at, "exit_time": last.at,
+                        "entry_price": first.price, "exit_price": last.price, "quantity": first.quantity,
+                        "net_return": (net / entered).quantize(_RETURN_STEP),
+                        "gross_return": (gross / entered).quantize(_RETURN_STEP),
+                        "fold": fold, "sample": sample,
+                    }
+                )
+            )  # fmt: skip
+        first = None
+
+    with exact():
+        for fill in run.fills:
+            buys = fill.side == "BUY"
+            if buys and held == 0 and fill.tag != ROLL:
+                finish()  # one that ended with its contract and was not moved on
+            if first is None:
+                first, last = fill, None
+                entered = gross = net = _ZERO
+            if buys and fill.tag != ROLL:
+                entered += fill.quantity * fill.reference_price
+            sign = -1 if buys else 1
+            fees = fill.costs - abs(fill.price - fill.reference_price) * fill.quantity
+            gross += sign * fill.quantity * fill.reference_price
+            net += sign * fill.quantity * fill.price - fees
+            held -= sign * fill.quantity
+            if not buys:
+                last = fill
+                if held == 0 and fill.tag not in FORCED:
+                    finish()
+        if held == 0:
+            finish()
     return trades
 
 
