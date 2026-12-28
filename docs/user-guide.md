@@ -89,7 +89,7 @@ A bot of your own is not tested again each day. You decide when it stops.
 
 These are contracts on the simulated broad market fund, SIMINDEXETF. They end on a fixed day and are then settled in cash. Everything about them is simulated, and the prices are made up by this platform.
 
-- **By hand**: open **Markets**, choose SIMINDEXETF and look at its option chain. On the web, open one contract to see what one lot gains or loses at its end, at several end prices. Before you confirm an order you see the most it can lose.
+- **By hand**: open **Markets**, choose SIMINDEXETF and look at its option chain. Open one contract to see what one lot gains or loses at its end, at several end prices. Before you confirm an order you see the most it can lose.
 - **With a bot**: under **New strategy**, start from one of the templates for futures or options. One buys the future, one buys calls while the trend is up, one buys puts while the trend is down. Then go on as for any strategy of your own. A test needs SIMINDEXETF as its instrument.
 
 A bot only buys and later sells what it bought. It moves to the next contract before one ends. An option can end worth nothing, and then all that was paid for it is lost, so the permission of an options bot must allow a loss of at least one purchase. Several in a row can end that way. The guided start does not use futures or options.

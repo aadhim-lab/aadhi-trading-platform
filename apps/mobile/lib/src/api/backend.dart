@@ -523,6 +523,17 @@ class Backend {
     }
   }
 
+  /// What one bought lot of a future or an option comes to at its end. Null from a server that
+  /// does not work it out.
+  Future<api.ContractPayoff?> contractPayoff(String instrumentId) async {
+    try {
+      return await _signedIn(() => _data.getContractPayoff(instrumentId));
+    } on ApiFailure catch (failure) {
+      if (failure.status == HttpStatus.notFound) return null;
+      rethrow;
+    }
+  }
+
   // Splits, bonus issues and dividends: the simulated schedule, or a person's own records.
 
   Future<List<api.CorporateAction>> corporateActions(String instrumentId) async =>

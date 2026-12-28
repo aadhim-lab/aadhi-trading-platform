@@ -184,6 +184,7 @@ class EvidenceCardState extends State<EvidenceCard> {
         if (!evidence.unseen) Strings.judgedOnTuned,
         if (evidence.before > 0) Strings.triedBefore(evidence.before, check: evidence.isCheck),
         if (metrics.capacityEstimate != null) Strings.tooLargeBeyond(Strings.money(metrics.capacityEstimate)),
+        if ((metrics.unpaidPurchases ?? 0) > 0) Strings.unpaidPurchases(metrics.unpaidPurchases!),
         Strings.pastIsPast,
       ])
         Padding(
