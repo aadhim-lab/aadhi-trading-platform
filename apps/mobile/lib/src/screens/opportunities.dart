@@ -252,6 +252,9 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
     final check = evidence.attestation;
     final range = c.forecastRange;
     final costs = c.costBreakdown;
+    final breaches = c.sizeBreaches ?? const [];
+    final coverage = c.costCoverage ?? const [];
+    final score = c.opportunityScore;
     Widget title(String text) => Padding(
       padding: const EdgeInsets.only(top: 24, bottom: 8),
       child: Text(text, style: theme.textTheme.titleMedium),
@@ -283,6 +286,8 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
             for (final a in c.absences) '${Strings.ideaField(a.field)}: ${Strings.absence(a.reason)}',
           ].join('\n'),
         ),
+      if (breaches.isNotEmpty)
+        WarningNote([Strings.sizeNotPlaceable, for (final b in breaches) Strings.sizeBreach(b)].join('\n')),
       Align(
         alignment: AlignmentDirectional.centerStart,
         child: TextButton(
@@ -301,6 +306,27 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
       ValueRow(Strings.afterUncertainty, _estimate(c.conservativeNetEdge)),
       ValueRow(Strings.leastAccepted, _estimate(c.threshold)),
       Text([Strings.estimatesNote, ?evidence.costBasis].join(' '), style: theme.textTheme.bodySmall),
+      if (coverage.isNotEmpty)
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text(Strings.dependingCosts),
+          children: [
+            for (final cost in coverage)
+              ValueRow(
+                Strings.costComponent(cost.component),
+                cost.applies ? Strings.amount(cost.amount, costs?.currency) : Strings.doesNotApply(cost.reason),
+              ),
+          ],
+        ),
+      if (score != null) ...[
+        title(Strings.comparedWithOthers),
+        for (final s in score.scenarios)
+          ValueRow(Strings.scenario(s.name, Strings.amount(s.price)), Strings.signedMoney(s.netEdge).$1),
+        ValueRow(Strings.score, Strings.signedFraction(score.score)),
+        ValueRow(Strings.confidence, Strings.amount(score.confidence)),
+        ValueRow(Strings.liquidityHeadroom, Strings.amount(score.liquidityHeadroom)),
+        Text(score.statement, style: theme.textTheme.bodySmall),
+      ],
       title(Strings.basedOn),
       ValueRow(Strings.sideLabel, c.side == null ? Strings.notGiven : Strings.side(c.side!)),
       ValueRow(Strings.quantityLabel, c.quantity == null ? Strings.notGiven : Strings.amount(c.quantity)),
