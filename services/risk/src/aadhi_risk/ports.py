@@ -193,7 +193,7 @@ class HttpMarketView(ServiceClient):
             page = models.CandlePage.model_validate(response.json())
         except (ValidationError, ValueError) as exc:
             raise Unavailable("candles") from exc
-        found = [Day(high=c.high, low=c.low, close=c.close) for c in page.items]
+        found = [Day(high=c.high, low=c.low, close=c.close, on=c.start.date()) for c in page.items]  # fmt: skip
         if len(self._days) >= 2_000:
             self._days.clear()
         self._days[(tenant_id, instrument_id)] = (monotonic(), found)

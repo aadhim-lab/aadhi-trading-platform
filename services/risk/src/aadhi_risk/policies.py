@@ -35,8 +35,9 @@ def policy_model(row: dict[str, Any]) -> models.RiskPolicy:
             "policy_id": row["policy_id"],
             "account_id": row["account_id"],
             "version": row["version"],
-            "limits": {k: v for k, v in limits.items() if k not in pauses},
+            "limits": {k: v for k, v in limits.items() if k not in pauses and k != "budgets"},
             "pauses": {k: v for k, v in limits.items() if k in pauses},
+            "budgets": limits.get("budgets"),
             "effective_from": row["effective_from"],
             "created_by": row["created_by"],
         }

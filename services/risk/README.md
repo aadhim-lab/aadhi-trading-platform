@@ -29,6 +29,17 @@ Built (WP-12): every contract operation. Decision record:
   A preview also says what the order ties up of the account's own money: everything held and
   ordered, divided by the leverage limit. It is this platform's rule, and it agrees with the
   leverage check; it is not a broker's margin.
+- **Budgets inside the exposure limit** (`budgets.py`, V3-11.04,
+  [ADR 0069](../../docs/adr/0069-budgets-inside-the-exposure-limit.md)): a policy may give one
+  venue, one kind of market, one currency, one strategy version, and the positions that move
+  together, a share of `max_gross_exposure` in percent. Left out, a share is 100, the gross
+  limit itself. Pending orders count, and an order that adds no exposure is never refused by a
+  budget. What risk cannot place counts against the order: a position whose venue it does not
+  know counts in every venue, and an instrument with too little history to compare counts as
+  moving with the order's instrument. Two instruments move together when the correlation of
+  their daily returns on the days both traded is 0.7 or more, on at least 15 returns. A
+  strategy's part of a position comes from the fills of its own orders (`strategy_positions`)
+  and is never taken as more than the account holds.
 - **Limits** (`limits.py`, `policies.py`): versioned per account, changed with `If-Match`
   (`"0"` for the first version), under platform ceilings.
 - **Mandates** (`mandates.py`): proposed, approved by a second person in an organisation,

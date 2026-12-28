@@ -9,8 +9,8 @@ reduces a position.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from typing import Final
@@ -77,6 +77,8 @@ class Day:
     high: Decimal
     low: Decimal
     close: Decimal
+    on: date | None = field(default=None, compare=False)
+    """The day it was, where the source says. Needed only to compare two instruments."""
 
 
 def movement_ratio(days: Sequence[Day], mark: Decimal) -> Decimal | None:

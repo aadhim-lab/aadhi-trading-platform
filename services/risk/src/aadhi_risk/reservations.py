@@ -39,7 +39,7 @@ from aadhi_sdk.tokens import require_service
 from fastapi import APIRouter, Depends, Query, Request, Response
 from psycopg.types.json import Jsonb
 
-from aadhi_risk import engine, halts, mandates, permits, policies, shares
+from aadhi_risk import budgets, engine, halts, mandates, permits, policies, shares
 from aadhi_risk.context import (
     OVERSEERS,
     RISK_DAY_ZONE,
@@ -231,6 +231,86 @@ async def _exposures(
     }
 
 
+async def _groups(
+    conn: Connection,
+    intent: models.OrderIntent,
+    exposures: Mapping[str, engine.Exposure],
+    days: list[Day] | None,
+    history: Mapping[str, list[Day] | None],
+) -> budgets.Facts:
+    """Where the account's instruments belong, which of them move with the order's, and
+    what the order's own strategy holds. Called under the account's lock."""
+    rows = await (
+        await conn.execute(
+            """
+            SELECT instrument_id, venue, asset_class, currency FROM positions
+             WHERE account_id = %(a)s AND quantity <> 0
+            UNION ALL
+            SELECT instrument_id, venue, asset_class, currency FROM reservations
+             WHERE account_id = %(a)s AND status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')
+            """,
+            {"a": intent.account_id},
+        )
+    ).fetchall()
+    members: dict[str, budgets.Member] = {}
+    for row in rows:
+        known = members.get(row["instrument_id"], budgets.Member())
+        members[row["instrument_id"]] = budgets.Member(
+            venue=known.venue or row["venue"],
+            asset_class=known.asset_class or row["asset_class"],
+            currency=known.currency or row["currency"],
+        )
+    together = {
+        other: budgets.moves_with(days, history.get(other))
+        for other in exposures
+        if other != intent.instrument_id
+    }
+    strategy: dict[str, engine.Exposure] | None = None
+    if intent.strategy_version_id is not None:
+        held = await (
+            await conn.execute(
+                """
+                SELECT s.instrument_id, s.quantity AS own, p.quantity AS held
+                  FROM strategy_positions s JOIN positions p USING (tenant_id, account_id, instrument_id)
+                 WHERE s.account_id = %s AND s.strategy_version_id = %s AND s.quantity <> 0
+                """,
+                [intent.account_id, intent.strategy_version_id],
+            )
+        ).fetchall()
+        pending = await (
+            await conn.execute(
+                """
+                SELECT instrument_id, side, sum(remaining_notional) AS notional
+                  FROM reservations
+                 WHERE account_id = %s AND strategy_version_id = %s
+                   AND status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')
+                 GROUP BY instrument_id, side
+                """,
+                [intent.account_id, intent.strategy_version_id],
+            )
+        ).fetchall()
+        values: dict[str, Decimal] = {}
+        for row in held:
+            own, whole = row["own"], row["held"]
+            if whole == 0 or (own > 0) != (whole > 0):
+                continue  # the account no longer holds anything on that side
+            # Never more than the account holds: orders by hand may have sold part of it.
+            part = min(abs(own), abs(whole))
+            account = exposures.get(row["instrument_id"], engine.Exposure()).position
+            values[row["instrument_id"]] = account * part / abs(whole)
+        buys = {r["instrument_id"]: r["notional"] for r in pending if r["side"] == "BUY"}
+        sells = {r["instrument_id"]: r["notional"] for r in pending if r["side"] == "SELL"}
+        strategy = {
+            key: engine.Exposure(
+                position=values.get(key, _ZERO),
+                pending_buys=buys.get(key, _ZERO),
+                pending_sells=sells.get(key, _ZERO),
+            )
+            for key in {*values, *buys, *sells}
+        }
+    return budgets.Facts(members=members, together=together, strategy=strategy)
+
+
 def account_marks(
     book: Mapping[str, Any], value: AccountValue, now: datetime
 ) -> tuple[date, Decimal, Decimal]:
@@ -273,8 +353,15 @@ async def _account_facts(
 # The instrument, the quotes, what the account is worth, whether the data service said
 # anything about the instrument (it may have said that there is none), and its finished days.
 _Facts = tuple[
-    models.Instrument | None, dict[str, models.Quote], AccountValue | None, bool, list[Day] | None
+    models.Instrument | None,
+    dict[str, models.Quote],
+    AccountValue | None,
+    bool,
+    list[Day] | None,
+    dict[str, list[Day] | None],
 ]
+"""The last is the finished days of every other instrument the account holds, to tell which
+of them move together with the order's. None where the data service did not answer."""
 
 
 async def _outside_facts(risk: Risk, intent: models.OrderIntent, held: list[str]) -> _Facts:
@@ -299,21 +386,40 @@ async def _outside_facts(risk: Risk, intent: models.OrderIntent, held: list[str]
             return None
         return await risk.market.days(tenant, intent.instrument_id, risk.clock())
 
-    results = await asyncio.gather(instrument(), quotes(), value(), days(), return_exceptions=True)
+    async def history() -> dict[str, list[Day] | None]:
+        others = sorted({*held} - {intent.instrument_id})
+        if risk.market is None or not others:
+            return dict.fromkeys(others)
+        market, now = risk.market, risk.clock()
+        found = await asyncio.gather(
+            *(market.days(tenant, other, now) for other in others), return_exceptions=True
+        )
+        for answer in found:
+            if isinstance(answer, BaseException) and not isinstance(answer, Exception):
+                raise answer
+        return {
+            other: answer if isinstance(answer, list) else None
+            for other, answer in zip(others, found, strict=True)
+        }
+
+    results = await asyncio.gather(
+        instrument(), quotes(), value(), days(), history(), return_exceptions=True
+    )
     for name, result in zip(
-        ("instrument", "quotes", "account value", "days"), results, strict=True
+        ("instrument", "quotes", "account value", "days", "history"), results, strict=True
     ):
         if isinstance(result, BaseException):
             if not isinstance(result, Exception):
                 raise result
             log.warning("risk input unavailable", extra={"fields": {"input": name, "error": type(result).__name__}})  # fmt: skip
-    found, prices, worth, before = results
+    found, prices, worth, before, others = results
     return (
         found if isinstance(found, models.Instrument) else None,
         prices if isinstance(prices, dict) else {},
         worth if isinstance(worth, AccountValue) else None,
         risk.market is not None and not isinstance(found, BaseException),
         before if isinstance(before, list) else None,
+        others if isinstance(others, dict) else {},
     )
 
 
@@ -429,7 +535,7 @@ async def _evaluate(
 ) -> tuple[engine.Verdict, dict[str, Any] | None]:
     """Load everything risk holds about the account and run the rules. Called under the
     account's lock. Returns the verdict and the policy it was checked against."""
-    instrument, quotes, value, instrument_answered, days = facts
+    instrument, quotes, value, instrument_answered, days, history = facts
     policy = await policies.latest_policy(conn, intent.account_id)
     limits = effective(models.RiskLimits.model_validate(policy["limits"])) if policy else None
     if limits is not None:
@@ -476,6 +582,7 @@ async def _evaluate(
     quote = quotes.get(intent.instrument_id)
     conduct = await _conduct(conn, intent.account_id, intent.instrument_id, now)
     held, closing = await _way_out(conn, intent.account_id, intent.instrument_id, intent.side.value)
+    exposures = await _exposures(conn, intent.account_id, quotes, now)
     verdict = engine.evaluate(
         engine.Inputs(
             intent=intent,
@@ -485,7 +592,8 @@ async def _evaluate(
             instrument_answered=instrument_answered,
             quote=_quote_facts(quote) if quote else None,
             account=await _account_facts(conn, book, value, now),
-            exposures=await _exposures(conn, intent.account_id, quotes, now),
+            exposures=exposures,
+            groups=await _groups(conn, intent, exposures, days, history),
             halts=await halts.active_halts(conn),
             permits=await permits.current(conn),
             held=held,
@@ -620,9 +728,9 @@ async def reserve_risk(
                       side, currency, unit_price, multiplier, reserved_quantity, remaining_quantity,
                       reserved_notional, remaining_notional, status, mandate_id,
                       strategy_version_id, bot_id, expires_at, created_at, updated_at,
-                      resting_price, venue, legal_subject)
+                      resting_price, venue, legal_subject, asset_class)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'HELD', %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s)
+                            %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING *
                     """,
                     [
@@ -649,6 +757,7 @@ async def reserve_risk(
                         intent.limit_price,
                         terms.venue,
                         engine.legal_subject(terms.asset_class, terms.prices),
+                        terms.asset_class.value,
                     ],
                 )
             ).fetchone()
@@ -890,16 +999,34 @@ async def apply_fill(
     await conn.execute(
         """
         INSERT INTO positions (tenant_id, account_id, instrument_id, currency, quantity,
-                               average_cost, multiplier, mark_price, realized_pnl, updated_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                               average_cost, multiplier, mark_price, realized_pnl, updated_at,
+                               venue, asset_class)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (tenant_id, account_id, instrument_id) DO UPDATE
         SET quantity = EXCLUDED.quantity, average_cost = EXCLUDED.average_cost,
             mark_price = EXCLUDED.mark_price, updated_at = EXCLUDED.updated_at,
-            realized_pnl = positions.realized_pnl + EXCLUDED.realized_pnl
+            realized_pnl = positions.realized_pnl + EXCLUDED.realized_pnl,
+            venue = COALESCE(EXCLUDED.venue, positions.venue),
+            asset_class = COALESCE(EXCLUDED.asset_class, positions.asset_class)
         """,
         [row["tenant_id"], row["account_id"], row["instrument_id"], row["currency"],
-         after, cost, row["multiplier"], price, realized, now],
+         after, cost, row["multiplier"], price, realized, now,
+         row.get("venue"), row.get("asset_class")],
     )  # fmt: skip
+    if row.get("strategy_version_id") is not None:
+        # What the strategy itself holds, for its budget (V3-11.04).
+        await conn.execute(
+            """
+            INSERT INTO strategy_positions (tenant_id, account_id, strategy_version_id,
+                                            instrument_id, quantity, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, account_id, strategy_version_id, instrument_id) DO UPDATE
+            SET quantity = strategy_positions.quantity + EXCLUDED.quantity,
+                updated_at = EXCLUDED.updated_at
+            """,
+            [row["tenant_id"], row["account_id"], row["strategy_version_id"],
+             row["instrument_id"], signed, now],
+        )  # fmt: skip
     closes = held != 0 and (held > 0) != (signed > 0)
     if closes and row.get("reservation_id") is not None:
         # One order is one trade, in however many parts it filled. Trades imported from

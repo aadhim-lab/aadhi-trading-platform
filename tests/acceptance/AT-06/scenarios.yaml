@@ -99,3 +99,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-11.07]
+  - id: AT-06.21
+    proves: "A venue is held to its share of the account's exposure limit across instruments, pending and filled orders alike; selling is never held back, and the share is whatever the latest policy says"
+    evidence: automated
+    due: beta
+    closes: [V3-11.04]

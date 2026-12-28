@@ -68,9 +68,11 @@ async def _terms(
 
 
 async def _move(
-    conn: Connection, tenant: str, trade: dict[str, Any], multiplier: Decimal, now: datetime, *, undo: bool = False
+    conn: Connection, tenant: str, trade: dict[str, Any], multiplier: Decimal, now: datetime, *,
+    undo: bool = False, instrument: models.Instrument | None = None,
 ) -> None:  # fmt: skip
-    """Put a trade into the position, or with ``undo`` take it out again."""
+    """Put a trade into the position, or with ``undo`` take it out again. With the
+    ``instrument``, the position also learns its venue and kind of market."""
     side = trade["side"]
     if undo:
         side = "SELL" if side == "BUY" else "BUY"
@@ -80,6 +82,8 @@ async def _move(
             "tenant_id": tenant, "account_id": trade["account_id"],
             "instrument_id": trade["instrument_id"], "side": side,
             "currency": trade["currency"], "multiplier": multiplier, "mandate_id": None,
+            "venue": instrument.venue if instrument else None,
+            "asset_class": instrument.asset_class.value if instrument else None,
         },
         trade["quantity"], trade["price"], now,
     )  # fmt: skip
@@ -102,7 +106,7 @@ async def _count(
     if held is not None and held["currency"] != trade["currency"]:
         return "PARKED", None, _OTHER_CURRENCY
     multiplier = instrument.contract_multiplier if instrument.contract_multiplier is not None else Decimal(1)  # fmt: skip
-    await _move(conn, tenant, trade, multiplier, now)
+    await _move(conn, tenant, trade, multiplier, now, instrument=instrument)
     return "COUNTED", multiplier, None
 
 

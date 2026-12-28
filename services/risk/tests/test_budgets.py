@@ -1,0 +1,481 @@
+"""Budgets for parts of an account's exposure: one venue, one kind of market, one currency,
+one strategy, and the positions that move together (V3-11.04)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from aadhi_contracts import models
+from aadhi_risk import budgets, engine
+from aadhi_risk.budgets import Budgets, Exposure, Facts, Member, moves_with
+from aadhi_risk.limits import effective, validate
+from aadhi_risk.testing import limits as limit_wire
+from aadhi_risk.triggers import Day
+from aadhi_sdk.errors import ApiError
+from aadhi_sdk.ids import new_id
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from .conftest import World
+from .test_engine import INSTRUMENT, LIMITS, failed, inputs, intent
+
+pytestmark = pytest.mark.req("V3-11.04")
+
+D = Decimal
+START = date(2026, 11, 2)
+# Daily moves in parts of a thousand. The second is unlike the first.
+MOVES = [4, -3, 5, -2, 3, -5, 2, 4, -4, 1, -2, 5, -3, 2, -1, 3, -4, 2, 1, -3, 4, -2]
+OTHER = [1, 2, -1, -2, 1, 2, -1, -2, 1, 2, -1, -2, 1, 2, -1, -2, 1, 2, -1, -2, 1, 2]
+
+
+def days(moves: list[int], *, sign: int = 1, start: date = START, dated: bool = True) -> list[Day]:
+    """A month of days around 100 that ends at 100, so today's price is no jump."""
+    closes, price = [], D(100)
+    for move in moves:
+        price = price * (1 + D(sign * move) / 1000)
+        closes.append(price)
+    scale = D(100) / closes[-1]
+    return [
+        Day(high=c * scale * D("1.004"), low=c * scale * D("0.996"), close=c * scale,
+            on=start + timedelta(days=n) if dated else None)
+        for n, c in enumerate(closes)
+    ]  # fmt: skip
+
+
+# -- which instruments move together ---------------------------------------------------------
+
+
+def test_instruments_are_compared_on_the_days_both_traded() -> None:
+    assert moves_with(days(MOVES), days(MOVES)) == 1
+    assert moves_with(days(MOVES), days(MOVES, sign=-1)) == -1
+    assert moves_with(days(MOVES), days(OTHER)) == 0
+    # The same movements a week apart are not the same days.
+    assert moves_with(days(MOVES), days(MOVES, start=START + timedelta(days=7))) != 1
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        None,
+        [],
+        days(MOVES)[:10],  # too few days in common
+        days(MOVES, dated=False),  # days that cannot be matched
+        [Day(D(100), D(100), D(100), on=START + timedelta(days=n)) for n in range(22)],  # never moved
+        days(MOVES, start=START + timedelta(days=60)),  # no day in common
+    ],
+)  # fmt: skip
+def test_what_cannot_be_compared_is_not_called_unrelated(other: list[Day] | None) -> None:
+    assert moves_with(days(MOVES), other) is None
+    assert moves_with(other, days(MOVES)) is None
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    st.lists(st.integers(-40, 40), min_size=16, max_size=30),
+    st.lists(st.integers(-40, 40), min_size=16, max_size=30),
+)
+def test_the_comparison_is_the_same_both_ways_and_every_time(a: list[int], b: list[int]) -> None:
+    first, second = days(a), days(b)
+    assert moves_with(first, second) == moves_with(second, first) == moves_with(first, second)
+    if len(set(a[1:])) > 1:
+        assert moves_with(first, first) == 1
+
+
+# -- the arithmetic --------------------------------------------------------------------------
+
+
+def run(**given_: Any) -> dict[str, tuple[bool, str | None, str | None]]:
+    seen: dict[str, tuple[bool, str | None, str | None]] = {}
+
+    def add(name: str, passed: bool, reason: Any, *, limit: Any = None, observed: Any = None) -> bool:  # fmt: skip
+        assert reason is models.ReasonCode.RISK_LIMIT
+        seen[name] = (passed, str(limit), str(observed))
+        return passed
+
+    base: dict[str, Any] = {
+        "budgets": Budgets(),
+        "gross_limit": D(1000),
+        "instrument_id": "a",
+        "member": Member("SIM", "EQUITY", "INR"),
+        "strategy_id": None,
+        "before": {},
+        "after": Exposure(pending_buys=D(100)),
+        "adds_exposure": True,
+        "facts": None,
+    }
+    budgets.check(add, **(base | given_))
+    return seen
+
+
+def refused(**given_: Any) -> set[str]:
+    return {name for name, (passed, _, _) in run(**given_).items() if not passed}
+
+
+def test_left_out_every_budget_is_the_gross_limit_itself() -> None:
+    held = {"b": Exposure(position=D(900))}
+    assert refused(before=held) == set()
+    # Nothing is known about "b", so it counts in every part; past the gross limit all fail.
+    assert refused(before={"b": Exposure(position=D(901))}) == {
+        "venue_budget", "asset_class_budget", "currency_budget", "correlated_budget",
+    }  # fmt: skip
+
+
+def test_a_venue_takes_no_more_than_its_share_and_pending_orders_count() -> None:
+    facts = Facts(members={"b": Member("SIM", "EQUITY", "INR"), "c": Member("OTHER", "CRYPTO_SPOT", "INR")})  # fmt: skip
+    held = {"b": Exposure(position=D(100), pending_buys=D(150)), "c": Exposure(position=D(600))}
+    seen = run(budgets=Budgets(venue_pct=D(40)), before=held, facts=facts)
+    assert seen["venue_budget"] == (True, "400", "SIM 350")  # 250 held and pending, 100 new
+    seen = run(budgets=Budgets(venue_pct=D(30)), before=held, facts=facts)
+    assert seen["venue_budget"] == (False, "300", "SIM 350")
+    # A venue's own share stands in place of the general one, for that venue only.
+    own = Budgets(venue_pct=D(30), venues={"SIM": D(35)})
+    assert run(budgets=own, before=held, facts=facts)["venue_budget"][0] is True
+    other = Budgets(venue_pct=D(40), venues={"OTHER": D(1)})
+    assert run(budgets=other, before=held, facts=facts)["venue_budget"][0] is True
+    # The kind of market and the currency are counted the same way.
+    seen = run(budgets=Budgets(asset_class_pct=D(30), currency_pct=D(90)), before=held, facts=facts)
+    assert seen["asset_class_budget"] == (False, "300", "EQUITY 350")
+    assert seen["currency_budget"] == (False, "900", "INR 950")
+
+
+def test_a_position_risk_cannot_place_counts_in_every_part() -> None:
+    held = {"b": Exposure(position=D(250)), "c": Exposure(position=D(-100))}
+    facts = Facts(members={"b": Member(None, None, None)})  # "c" is not listed at all
+    seen = run(budgets=Budgets(venue_pct=D(40), asset_class_pct=D(50)), before=held, facts=facts)
+    assert seen["venue_budget"] == (False, "400", "SIM 450")
+    assert seen["asset_class_budget"] == (True, "500", "EQUITY 450")
+    # An order whose own venue is not known is held against everything.
+    seen = run(budgets=Budgets(venue_pct=D(40)), before=held, member=Member(None, "EQUITY", "INR"),
+               facts=Facts(members={"b": Member("X", "EQUITY", "INR"), "c": Member("Y", "EQUITY", "INR")}))  # fmt: skip
+    assert seen["venue_budget"] == (False, "400", "UNKNOWN 450")
+
+
+def test_an_order_that_adds_no_exposure_passes_every_budget() -> None:
+    held = {"a": Exposure(position=D(5000)), "b": Exposure(position=D(5000))}
+    tight = Budgets(D(1), D(1), D(1), D(1), D(1))
+    selling = Exposure(position=D(5000), pending_sells=D(100))
+    assert refused(budgets=tight, before=held, after=selling, adds_exposure=False, strategy_id="s") == set()  # fmt: skip
+    assert len(run(budgets=tight, before=held, after=selling, adds_exposure=False, strategy_id="s")) == 5  # fmt: skip
+
+
+def test_a_strategy_takes_no_more_than_its_share() -> None:
+    held = {"a": Exposure(position=D(300)), "b": Exposure(position=D(400))}
+    own = {"a": Exposure(position=D(100)), "b": Exposure(position=D(50), pending_buys=D(20))}
+    after = Exposure(position=D(300), pending_buys=D(100))
+    ten, thirty = Budgets(strategy_pct=D(10)), Budgets(strategy_pct=D(30))
+    facts = Facts(strategy=own)
+    assert "strategy_budget" not in run(
+        budgets=ten, before=held, after=after, facts=facts
+    )  # by hand
+    seen = run(budgets=thirty, before=held, after=after, facts=facts, strategy_id="s")
+    assert seen["strategy_budget"] == (True, "300", "270")  # 100 + 100 new, and 70
+    seen = run(budgets=ten, before=held, after=after, facts=facts, strategy_id="s")
+    assert seen["strategy_budget"] == (False, "100", "270")
+    named = Budgets(strategy_pct=D(10), strategies={"s": D(27)})
+    assert run(budgets=named, before=held, after=after, facts=facts, strategy_id="s")["strategy_budget"][0]  # fmt: skip
+    assert not run(budgets=named, before=held, after=after, facts=facts, strategy_id="t")["strategy_budget"][0]  # fmt: skip
+    # What the strategy holds is not known: everything the account has counts as its own.
+    seen = run(budgets=thirty, before=held, after=after, facts=Facts(), strategy_id="s")
+    assert seen["strategy_budget"] == (False, "300", "800")
+
+
+def test_positions_that_move_together_share_one_budget() -> None:
+    held = {"b": Exposure(position=D(300)), "c": Exposure(position=D(300)), "d": Exposure(position=D(-200))}  # fmt: skip
+    half = Budgets(correlated_pct=D(35))
+    # With "b" only: 300 and the 100 of the order.
+    seen = run(budgets=half, before=held, facts=Facts(together={"b": 1, "c": 0, "d": 0}))
+    assert seen["correlated_budget"] == (False, "350", "400")
+    assert run(budgets=half, before=held, facts=Facts(together={"b": 0, "c": 0, "d": 0}))["correlated_budget"] == (True, "350", "100")  # fmt: skip
+    # Short what moves with it, or long what moves against it: the two offset each other.
+    assert run(budgets=half, before=held, facts=Facts(together={"b": 0, "c": 0, "d": 1}))["correlated_budget"] == (True, "350", "200")  # fmt: skip
+    assert run(budgets=half, before=held, facts=Facts(together={"b": -1, "c": 0, "d": 0}))["correlated_budget"] == (True, "350", "300")  # fmt: skip
+    # Short what moves against it adds to it.
+    assert run(budgets=half, before=held, facts=Facts(together={"b": 1, "c": 0, "d": -1}))["correlated_budget"] == (False, "350", "600")  # fmt: skip
+    # What cannot be compared counts with it, whichever way is worse.
+    seen = run(budgets=half, before=held, facts=Facts(together={"b": 0, "c": None, "d": 0}))
+    assert seen["correlated_budget"] == (False, "350", "400")
+    assert run(budgets=half, before=held, facts=None)["correlated_budget"] == (False, "350", "900")
+
+
+def test_a_hedge_is_never_refused_for_the_group_it_makes_smaller() -> None:
+    held = {"b": Exposure(position=D(-900))}
+    tight = Budgets(correlated_pct=D(10))
+    seen = run(budgets=tight, before=held, facts=Facts(together={"b": 1}))
+    assert seen["correlated_budget"] == (True, "100", "900")  # was 900 short, is 800 to 900 net
+    seen = run(budgets=tight, before={"b": Exposure(position=D(900))}, facts=Facts(together={"b": 1}))  # fmt: skip
+    assert seen["correlated_budget"] == (False, "100", "1000")
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(
+        st.tuples(st.sampled_from("abcd"), st.booleans(), st.integers(1, 400), st.booleans()),
+        min_size=1, max_size=25,
+    ),
+    st.integers(1, 100), st.integers(1, 100), st.integers(1, 100),
+)  # fmt: skip
+def test_no_stream_of_approved_orders_takes_a_part_past_its_budget(
+    orders: list[tuple[str, bool, int, bool]], venue_pct: int, strategy_pct: int, together_pct: int
+) -> None:
+    """Whatever is asked in whatever order, with every approved order left pending or
+    filled: no venue, no strategy and no group of positions that move together is ever
+    larger than its share, unless the order made it smaller."""
+    members = {"a": Member("X", "EQUITY", "INR"), "b": Member("X", "EQUITY", "INR"),
+               "c": Member("Y", "CRYPTO_SPOT", "INR"), "d": Member(None, None, None)}  # fmt: skip
+    together = {"a": {"b": 1, "c": -1, "d": None}, "b": {"a": 1, "c": 0, "d": None},
+                "c": {"a": -1, "b": 0, "d": None}, "d": {"a": None, "b": None, "c": None}}  # fmt: skip
+    set_ = Budgets(venue_pct=D(venue_pct), strategy_pct=D(strategy_pct), correlated_pct=D(together_pct))  # fmt: skip
+    gross = D(1000)
+    book: dict[str, Exposure] = {}
+    own: dict[str, Exposure] = {}
+    for instrument_id, buying, size, fills in orders:
+        before = book.get(instrument_id, Exposure())
+        after = replace(before, pending_buys=before.pending_buys + size) if buying else replace(before, pending_sells=before.pending_sells + size)  # fmt: skip
+        adds = budgets.worst_case(after) > budgets.worst_case(before)
+        facts = Facts(members=members, together=together[instrument_id], strategy=own)
+        seen = run(budgets=set_, gross_limit=gross, instrument_id=instrument_id,
+                   member=members[instrument_id], strategy_id="s", before=book, after=after,
+                   adds_exposure=adds, facts=facts)  # fmt: skip
+        if not all(passed for passed, _, _ in seen.values()):
+            continue
+        was = budgets._together(book, instrument_id, together[instrument_id])
+        signed = D(size if buying else -size)
+        mine = own.get(instrument_id, Exposure())
+        if fills:
+            book[instrument_id] = replace(before, position=before.position + signed)
+            own[instrument_id] = replace(mine, position=mine.position + signed)
+        else:
+            book[instrument_id] = after
+            own[instrument_id] = replace(mine, pending_buys=mine.pending_buys + size) if buying else replace(mine, pending_sells=mine.pending_sells + size)  # fmt: skip
+        if not adds:
+            continue
+        venue = members[instrument_id].venue
+        assert budgets._part(book, members, "venue", venue) <= gross * venue_pct / 100
+        assert (
+            sum((budgets.worst_case(e) for e in own.values()), D(0)) <= gross * strategy_pct / 100
+        )
+        now = budgets._together(book, instrument_id, together[instrument_id])
+        assert now <= gross * together_pct / 100 or now <= was
+
+
+# -- in the engine ---------------------------------------------------------------------------
+
+
+def test_the_engine_records_every_budget_and_refuses_on_any() -> None:
+    clean = engine.evaluate(inputs())
+    names = {check.name for check in clean.checks}
+    assert clean.approved
+    assert {"venue_budget", "asset_class_budget", "currency_budget", "correlated_budget"} <= names
+    assert "strategy_budget" not in names  # an order by hand belongs to no strategy
+    other = new_id("instrument")
+    held = {other: Exposure(position=D("200000"))}
+    tight = replace(LIMITS, budgets=Budgets(venue_pct=D(40)))  # 200,000 of 500,000
+    facts = Facts(members={other: Member("SIM", "EQUITY", "INR")}, together={other: 0})
+    verdict = engine.evaluate(inputs(limits=tight, exposures=held, groups=facts))
+    assert not verdict.approved and failed(verdict) == {"venue_budget"}
+    assert list(verdict.reason_codes) == [models.ReasonCode.RISK_LIMIT]
+    elsewhere = Facts(members={other: Member("OTHER", "EQUITY", "INR")}, together={other: 0})
+    assert engine.evaluate(inputs(limits=tight, exposures=held, groups=elsewhere)).approved
+    # Nothing known about the other position: it counts, and the order is refused.
+    assert failed(engine.evaluate(inputs(limits=tight, exposures=held))) == {"venue_budget"}
+    # Selling what is held is never refused by a budget.
+    own = {INSTRUMENT: Exposure(position=D("200000")), **held}
+    sale = engine.evaluate(
+        inputs(intent(side="SELL", quantity="100"), limits=replace(LIMITS, budgets=Budgets(D(1), D(1), D(1), D(1), D(1))),
+               exposures=own, held=D(2000))
+    )  # fmt: skip
+    assert sale.approved, failed(sale)
+
+
+# -- setting them ----------------------------------------------------------------------------
+
+
+def wire(**set_: Any) -> models.RiskLimits:
+    return models.RiskLimits.model_validate(limit_wire(budgets=set_))
+
+
+def test_a_budget_is_a_share_of_the_gross_limit_and_never_more() -> None:
+    assert effective(models.RiskLimits.model_validate(limit_wire())).budgets == Budgets()
+    strategy = new_id("strategy_version")
+    set_ = wire(
+        max_venue_exposure_pct="40", max_correlated_exposure_pct="35.5",
+        venue_budgets=[{"venue": "SIM", "max_exposure_pct": "25"}],
+        strategy_budgets=[{"strategy_version_id": strategy, "max_exposure_pct": "10"}],
+    )  # fmt: skip
+    validate(set_)
+    assert effective(set_).budgets == Budgets(
+        venue_pct=D(40), correlated_pct=D("35.5"), venues={"SIM": D(25)}, strategies={strategy: D(10)}
+    )  # fmt: skip
+    for bad in (
+        {"max_venue_exposure_pct": "100.01"},
+        {"max_strategy_exposure_pct": "0"},
+        {"max_correlated_exposure_pct": "-5"},
+        {"venue_budgets": [{"venue": "SIM", "max_exposure_pct": "101"}]},
+        {"venue_budgets": [{"venue": "SIM", "max_exposure_pct": "10"}, {"venue": "SIM", "max_exposure_pct": "20"}]},
+        {"strategy_budgets": [{"strategy_version_id": strategy, "max_exposure_pct": "0"}]},
+    ):  # fmt: skip
+        with pytest.raises(ApiError):
+            validate(wire(**bad))
+    # A stored share above 100 could only come from outside the service: it is still capped.
+    stored = wire(max_venue_exposure_pct="250")
+    assert effective(stored).budgets.venue_pct == D(100)
+
+
+# -- through the service ---------------------------------------------------------------------
+
+
+def fill(world: World, decision: dict[str, Any], price: str = "100.00") -> None:
+    assert decision["outcome"] == "APPROVED", failed_checks(decision)
+    reservation = decision["reservation"]
+    rid = reservation["reservation_id"]
+    assert world.step(rid, "confirm", intent_hash=decision["intent_hash"]).status_code == 200
+    done = world.step(rid, "release", reason="FILLED", fill_quantity=reservation["reserved_quantity"],
+                      fill_price=price, venue_execution_id=new_id("fill"))  # fmt: skip
+    assert done.status_code == 200, done.text
+
+
+def failed_checks(decision: dict[str, Any]) -> set[str]:
+    return {check["check"] for check in decision["checks"] if not check["passed"]}
+
+
+def test_a_venue_budget_is_set_answered_and_enforced(world: World) -> None:
+    answer = world.set_policy(budgets={"max_venue_exposure_pct": "40"})
+    assert answer.status_code in (200, 201), answer.text
+    assert {k: v for k, v in answer.json()["budgets"].items() if v is not None} == {"max_venue_exposure_pct": "40"}  # fmt: skip
+    assert "budgets" not in answer.json()["limits"]
+    read = world.client.get(f"/v1/risk/policies/{world.account}", headers=world.trader).json()
+    assert read == answer.json()
+    second = world.h.market.add("SECOND")
+    # 40 percent of 500,000 is 200,000 on the one venue, pending orders included.
+    fill(world, world.reserve(quantity="1000", limit_price="100.00"))
+    assert world.reserve(quantity="900", limit_price="100.00", client_order_id="rests")["outcome"] == "APPROVED"  # fmt: skip
+    refused = world.reserve(instrument_id=second, quantity="200", limit_price="100.00")
+    assert refused["outcome"] == "REJECTED" and failed_checks(refused) == {"venue_budget"}
+    assert refused["reason_codes"] == ["RISK_LIMIT"]
+    shown = next(c for c in refused["checks"] if c["check"] == "venue_budget")
+    venue, total = shown["observed"].split()
+    assert (D(shown["limit"]), venue, D(total)) == (D(200000), "SIM", D(210000))
+    assert world.reserve(instrument_id=second, quantity="100", limit_price="100.00", client_order_id="fits")["outcome"] == "APPROVED"  # fmt: skip
+    # Selling is never refused by a budget.
+    assert world.reserve(side="SELL", quantity="500", limit_price="100.10", client_order_id="out")["outcome"] == "APPROVED"  # fmt: skip
+    # The position knows where it belongs.
+    assert world.sql("SELECT venue, asset_class FROM risk.positions WHERE account_id = %s", [world.account]) == [("SIM", "EQUITY")]  # fmt: skip
+
+
+def test_a_share_above_the_gross_limit_is_refused_when_it_is_set(world: World) -> None:
+    answer = world.set_policy(budgets={"max_strategy_exposure_pct": "120"})
+    assert answer.status_code == 422, answer.text
+    assert world.set_policy(budgets={"no_such_budget": "10"}).status_code == 422
+
+
+def mandate(world: World, strategy: str, instruments: list[str]) -> str:
+    terms = {
+        "account_id": world.account, "strategy_version_ids": [strategy],
+        "instrument_ids": instruments, "mode": "PAPER",
+        "max_capital": {"amount": "400000", "currency": "INR"},
+        "max_loss": {"amount": "50000", "currency": "INR"},
+        "expires_at": (world.h.clock() + timedelta(days=30)).isoformat(),
+    }  # fmt: skip
+    proposed = world.client.post("/v1/mandates", headers=world.trader | world.key(), json=terms)
+    assert proposed.status_code == 201, proposed.text
+    mandate_id: str = proposed.json()["mandate_id"]
+    approved = world.client.post(f"/v1/mandates/{mandate_id}/approve", headers=world.officer | world.key())  # fmt: skip
+    assert approved.status_code == 200, approved.text
+    return mandate_id
+
+
+def test_a_strategy_is_held_to_its_own_share_of_the_account(world: World) -> None:
+    first, second = new_id("strategy_version"), new_id("strategy_version")
+    answer = world.set_policy(budgets={
+        "max_strategy_exposure_pct": "10",
+        "strategy_budgets": [{"strategy_version_id": second, "max_exposure_pct": "20"}],
+    })  # fmt: skip
+    assert answer.status_code in (200, 201), answer.text
+    other = world.h.market.add("SECOND")
+
+    def bot(strategy: str, **fields: Any) -> dict[str, Any]:
+        return world.reserve(source="BOT", bot_id=bots[strategy], strategy_version_id=strategy,
+                             mandate_id=mandates[strategy], limit_price="100.00", **fields)  # fmt: skip
+
+    bots = {first: new_id("bot"), second: new_id("bot")}
+    mandates = {s: mandate(world, s, [world.instrument, other]) for s in (first, second)}
+    # 10 percent of 500,000 is 50,000 for the first strategy: 30,000 filled, 15,000 resting.
+    fill(world, bot(first, quantity="300"))
+    assert bot(first, instrument_id=other, quantity="150", client_order_id="rests")["outcome"] == "APPROVED"  # fmt: skip
+    refused = bot(first, quantity="100", client_order_id="more")
+    assert failed_checks(refused) == {"strategy_budget"}
+    shown = next(c for c in refused["checks"] if c["check"] == "strategy_budget")
+    assert (D(shown["limit"]), D(shown["observed"])) == (D(50000), D(55000))
+    assert bot(first, quantity="50", client_order_id="fits")["outcome"] == "APPROVED"
+    # The second strategy has its own, larger share, and the first one's positions are not its own.
+    fill(world, bot(second, quantity="900", client_order_id="s1"))
+    assert failed_checks(bot(second, quantity="200", client_order_id="s2")) == {"strategy_budget"}
+    # An order by hand belongs to no strategy.
+    by_hand = world.reserve(quantity="500", limit_price="100.00", client_order_id="hand")
+    assert by_hand["outcome"] == "APPROVED"
+    assert "strategy_budget" not in {c["check"] for c in by_hand["checks"]}
+    held = dict(world.sql(
+        "SELECT strategy_version_id, quantity FROM risk.strategy_positions "
+        "WHERE account_id = %s AND instrument_id = %s", [world.account, world.instrument],
+    ))  # fmt: skip
+    assert held == {first: D(300), second: D(900)}
+
+
+def test_what_a_strategy_holds_is_never_more_than_the_account_does(world: World) -> None:
+    strategy, bot_id = new_id("strategy_version"), new_id("bot")
+    assert world.set_policy(budgets={"max_strategy_exposure_pct": "10"}).status_code in (200, 201)
+    mandate_id = mandate(world, strategy, [world.instrument])
+    order = {"source": "BOT", "bot_id": bot_id, "strategy_version_id": strategy, "mandate_id": mandate_id, "limit_price": "100.00"}  # fmt: skip
+    fill(world, world.reserve(**order, quantity="500"))
+    assert failed_checks(world.reserve(**order, quantity="100", client_order_id="full")) == {"strategy_budget"}  # fmt: skip
+    # The person sells 300 of them by hand. The strategy's 500 are now at most the 200 left.
+    fill(world, world.reserve(side="SELL", quantity="300", limit_price="100.00", client_order_id="hand"))  # fmt: skip
+    again = world.reserve(**order, quantity="100", client_order_id="room")
+    assert again["outcome"] == "APPROVED", failed_checks(again)
+    shown = next(c for c in again["checks"] if c["check"] == "strategy_budget")
+    assert D(shown["observed"]) == D(30000)
+
+
+def test_positions_that_move_together_are_held_to_one_share(world: World) -> None:
+    assert world.set_policy(budgets={"max_correlated_exposure_pct": "30"}).status_code in (200, 201)
+    market = world.h.market
+    twin, apart, unknown = market.add("TWIN"), market.add("APART"), market.add("NEW")
+    market.history[world.instrument] = days(MOVES)
+    market.history[twin] = days(MOVES)
+    market.history[apart] = days(OTHER)
+    fill(world, world.reserve(quantity="1000", limit_price="100.00"))
+    # 30 percent of 500,000 is 150,000 for what moves together: 100,000 are held.
+    refused = world.reserve(instrument_id=twin, quantity="600", limit_price="100.00")
+    assert failed_checks(refused) == {"correlated_budget"}
+    shown = next(c for c in refused["checks"] if c["check"] == "correlated_budget")
+    assert (D(shown["limit"]), D(shown["observed"])) == (D(150000), D(160000))
+    assert world.reserve(instrument_id=twin, quantity="400", limit_price="100.00", client_order_id="fits")["outcome"] == "APPROVED"  # fmt: skip
+    # An instrument that goes its own way has the whole share to itself.
+    assert world.reserve(instrument_id=apart, quantity="900", limit_price="100.00", client_order_id="own")["outcome"] == "APPROVED"  # fmt: skip
+    # One with no history cannot be compared, so it is counted with everything held.
+    new = world.reserve(instrument_id=unknown, quantity="600", limit_price="100.00", client_order_id="new")  # fmt: skip
+    assert failed_checks(new) == {"correlated_budget"}
+
+
+def test_a_split_moves_what_a_strategy_holds_with_the_position(world: World) -> None:
+    from .test_shares import action, event, told
+
+    strategy, bot_id = new_id("strategy_version"), new_id("bot")
+    assert world.set_policy(budgets={"max_strategy_exposure_pct": "10"}).status_code in (200, 201)
+    mandate_id = mandate(world, strategy, [world.instrument])
+    order = {"source": "BOT", "bot_id": bot_id, "strategy_version_id": strategy, "mandate_id": mandate_id}  # fmt: skip
+    fill(world, world.reserve(**order, quantity="300", limit_price="100.00"))
+    world.h.clock.advance(days=1)
+    assert told(world, event(world, action(world)))["applied"] == 1
+    world.h.market.set_price(world.instrument, "49.95", "50.05")
+    # 600 new shares at 50 are the same 30,000; 20,000 more is the strategy's whole share.
+    again = world.reserve(**order, quantity="400", limit_price="50.00", client_order_id="after")
+    assert again["outcome"] == "APPROVED", failed_checks(again)
+    shown = next(c for c in again["checks"] if c["check"] == "strategy_budget")
+    assert D(shown["observed"]) == D(50000)
+    held = world.sql("SELECT quantity FROM risk.strategy_positions WHERE account_id = %s", [world.account])  # fmt: skip
+    assert held == [(D(600),)]
