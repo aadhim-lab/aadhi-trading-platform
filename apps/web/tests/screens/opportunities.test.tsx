@@ -134,7 +134,7 @@ describe("opportunities (V3-13.16)", () => {
     expect(screen.getByRole("link", { name: "See the signed decision record" })).toHaveAttribute("href", "/decisions/dec_1");
   });
 
-  it("shows every line of the total, and which costs only some trades have (V3-09.12)", async () => {
+  it("shows every line of the total, and which costs only some trades have (V3-09.17)", async () => {
     const user = userEvent.setup();
     const fake = api();
     fake.state.opportunities = [
@@ -157,7 +157,7 @@ describe("opportunities (V3-13.16)", () => {
     expect(screen.getByText("The account settles in the same currency").closest("div")).toHaveTextContent("Does not apply");
   });
 
-  it("shows the three scenarios only together with the statement that they are no forecast of profit (V3-09.17)", async () => {
+  it("shows the three scenarios only together with the statement that they are no forecast of profit (V3-09.12)", async () => {
     const fake = api();
     const statement = "A measure for comparing candidates. It is not a forecast of profit, not a guarantee and not an approval.";
     const scenario = (name: Schemas["OpportunityScenario"]["name"], price: string, amount: string) => ({ name, price, net_edge: money(amount), net_edge_rate: "0" });
