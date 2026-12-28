@@ -50,7 +50,7 @@ For the record of what was tried, with the caution above for everything on coins
 
 - **Longer history, mixes of strategies and lower fees**, on the coin prices named above. None
   held once the strategies tried are counted. Their figures are left out of this record on
-  purpose.
+  purpose. For the count of attempts: 22 mixes, three lengths of history and one lower fee.
 - **Currencies.** Both strategies, unchanged, on seven currencies against the rupee, 2000 to
   2023, from the European Central Bank's reference rates (free reuse with the source named;
   Source: ECB statistics). Both lost after costs: about 8 to 9 percent with the cost model for
