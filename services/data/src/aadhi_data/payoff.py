@@ -80,7 +80,7 @@ def payoff(
             "price": price,
             "price_as_of": quote.as_of,
             "largest_loss": money(price * units),
-            "break_even": even,
+            "break_even": even if even > 0 else None,
             "points": [
                 models.PayoffPoint(
                     underlying_price=end,

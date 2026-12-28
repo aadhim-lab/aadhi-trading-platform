@@ -31,7 +31,7 @@ export function PayoffCard({ instrument }: { instrument: Schemas["Instrument"] }
     );
   }
   if (!data) return null;
-  if (!data.price || !data.units || !data.largest_loss || !data.break_even || data.points.length === 0) {
+  if (!data.price || !data.units || !data.largest_loss || data.points.length === 0) {
     return (
       <Card title={title}>
         <p className="text-sm text-fg-muted">Nobody asks a current price for this contract, so there is no result to show. It returns with the next price.</p>
@@ -66,8 +66,8 @@ export function PayoffCard({ instrument }: { instrument: Schemas["Instrument"] }
           <Stat label="Largest loss" hint={instrument.asset_class === "FUTURE" ? "If the market falls to zero." : "All that was paid, if it ends worth nothing."}>
             <span className="num">{formatMoney(data.largest_loss)}</span>
           </Stat>
-          <Stat label="Comes out even at">
-            <span className="num">{formatQuantity(even)}</span>
+          <Stat label="Comes out even at" hint={even ? undefined : "It costs more than it can ever pay."}>
+            <span className="num">{even ? formatQuantity(even) : "No end price"}</span>
           </Stat>
         </dl>
         <PayoffChart points={data.points} even={even} symbol={instrument.symbol} />
@@ -82,7 +82,7 @@ export function PayoffCard({ instrument }: { instrument: Schemas["Instrument"] }
 }
 
 /** The table as a line. As in the other charts, amounts become ordinary numbers only to find a screen position. */
-function PayoffChart({ points, even, symbol }: { points: readonly Point[]; even: string; symbol: string }) {
+function PayoffChart({ points, even, symbol }: { points: readonly Point[]; even: string | null | undefined; symbol: string }) {
   if (points.length < 2) return null;
   const across = points.map((point) => Number(point.underlying_price));
   const up = points.map((point) => Number(point.result.amount));
@@ -91,7 +91,7 @@ function PayoffChart({ points, even, symbol }: { points: readonly Point[]; even:
   const x = (end: number) => PAD + ((end - left) / (right - left || 1)) * (WIDTH - PAD * 2);
   const y = (result: number) => PAD + ((high - result) / (high - low || 1)) * (HEIGHT - PAD * 2);
   const zero = y(0);
-  const marked = points.some((point) => point.underlying_price === even) ? x(Number(even)) : null;
+  const marked = even ? x(Number(even)) : null;
   const ends = [points[0]!, points[points.length - 1]!].map((point) => formatQuantity(point.underlying_price));
   return (
     <figure>
@@ -107,7 +107,7 @@ function PayoffChart({ points, even, symbol }: { points: readonly Point[]; even:
       </svg>
       <figcaption className="num mt-2 flex flex-wrap justify-between gap-x-4 text-xs text-fg-muted">
         <span>{ends[0]}</span>
-        <span>Dashed line: no gain and no loss. Dot: comes out even at {formatQuantity(even)}.</span>
+        <span>Dashed line: no gain and no loss.{even ? ` Dot: comes out even at ${formatQuantity(even)}.` : ""}</span>
         <span>{ends[1]}</span>
       </figcaption>
     </figure>

@@ -58,6 +58,13 @@ describe("what one lot comes to at its end (V3-29.03)", () => {
     expect(screen.queryByRole("img", { name: /Gain or loss/ })).not.toBeInTheDocument();
   });
 
+  it("says so when no end price comes out even", async () => {
+    page({ ...PAYOFF, break_even: null, points: PAYOFF.points.slice(0, 2) });
+    expect(await screen.findByText("No end price")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: TABLE })).toBeInTheDocument();
+    expect(screen.queryByText(/comes out even/)).not.toBeInTheDocument();
+  });
+
   it("says when it could not be loaded", async () => {
     page(PAYOFF, {}, (api) => api.failNext("GET", `/v1/markets/instruments/${IDS.instrument}/payoff`, { status: 400, code: "VALIDATION_FAILED" }));
     expect(await screen.findByText(/Could not load the result at the end/)).toBeInTheDocument();

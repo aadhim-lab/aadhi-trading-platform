@@ -994,7 +994,7 @@ def test_a_bought_lot_comes_to_what_was_worked_out_by_hand(
 
 
 @pytest.mark.req("V3-29.03")
-@given(ask=st.integers(min_value=1, max_value=6000), pick=st.integers(min_value=0, max_value=PER_MONTH - 1))  # fmt: skip
+@given(ask=st.integers(min_value=1, max_value=8000), pick=st.integers(min_value=0, max_value=PER_MONTH - 1))  # fmt: skip
 @settings(max_examples=150, deadline=None)
 def test_no_end_price_loses_more_than_the_largest_loss(world: World, ask: int, pick: int) -> None:
     contract = world.contracts(active=True)[pick]
@@ -1002,8 +1002,11 @@ def test_no_end_price_loses_more_than_the_largest_loss(world: World, ask: int, p
     assert found.largest_loss is not None and found.points
     assert all(p.result.amount >= -found.largest_loss.amount for p in found.points)
     assert all(p.underlying_price > 0 for p in found.points)
-    even = [p for p in found.points if p.underlying_price == found.break_even]
-    assert [p.result.amount for p in even] == ([0] if (found.break_even or 0) > 0 else [])
+    if found.break_even is None:  # a put that costs more than its strike never comes out even
+        assert contract.option_type is models.OptionType.PUT and D(ask) * contract.tick_size >= (contract.strike or 0)  # fmt: skip
+        assert all(p.result.amount < 0 for p in found.points)
+    else:
+        assert [p.result.amount for p in found.points if p.underlying_price == found.break_even] == [0]  # fmt: skip
 
 
 @pytest.mark.req("V3-29.03")

@@ -104,7 +104,7 @@ paths:
     get:
       operationId: getContractPayoff
       summary: What one bought lot of a future or option comes to at its end, for several end prices.
-      description: "The result of buying one lot at the price asked now and holding it to expiry, with the largest loss and the price of the underlying at which it comes out even. It is before charges and tax, which make every result worse. The end prices are examples around the strike, or around the price of a future; they are not a forecast and none is more likely than another. Only a purchase is worked out, because its largest loss is limited to what is paid; the preview of an order gives the figures of a sale. An instrument that is not an open future or option, or one without a current asking price, has no figures and no points."
+      description: "The result of buying one lot at the price asked now, which outside trading hours is the last one asked, and holding it to expiry, with the largest loss and the price of the underlying at which it comes out even. It is before charges and tax, which make every result worse. The end prices are examples around the strike, or around the price of a future; they are not a forecast and none is more likely than another. Only a purchase is worked out, because its largest loss is limited to what is paid; the preview of an order gives the figures of a sale. An instrument that is not an open future or option, or one without a current asking price, has no figures and no points."
       x-phase: beta
       x-req: [V3-29.03]
       parameters:
@@ -640,8 +640,8 @@ components:
         price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The asking price for one unit that every figure was worked out from. Null when there is no current one. }
         price_as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The time of that price. }
         largest_loss: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'The most the lot can lose, as a positive amount: an option that ends worth nothing, or a future whose underlying falls to zero.' }
-        break_even: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The price of the underlying at the end where nothing is gained or lost. }
-        points: { type: array, items: { $ref: '#/components/schemas/PayoffPoint' }, description: 'Lowest end price first. The strike and the point of no gain and no loss are among them, so a straight line between the points is exact.' }
+        break_even: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The price of the underlying at the end where nothing is gained or lost. Null when no price above zero does that. }
+        points: { type: array, items: { $ref: '#/components/schemas/PayoffPoint' }, description: 'Lowest end price first. The strike and `break_even`, where there is one, are among them, so a straight line between the points is exact.' }
         price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
         sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
         data_source: { $ref: '#/components/schemas/DataSource' }
