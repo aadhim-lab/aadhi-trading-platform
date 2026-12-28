@@ -14,9 +14,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Protocol
 
 import httpx
+from aadhi_adapter_paper.venue import ContractTerms
 from aadhi_contracts import ContractModel, models
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
@@ -218,6 +220,12 @@ class HttpMarket(ServiceClient):
             raise Unavailable("the instrument is not known")
         return found.calendar
 
+    async def terms(self, tenant_id: str, instrument_id: str) -> ContractTerms | None:
+        """What the simulated venue needs to know of the instrument: whether it is a
+        future or option, what one unit stands for, and when it ends. None: not known."""
+        found = await self.instrument(tenant_id, instrument_id)
+        return None if found is None else contract_terms(found)
+
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
         try:
             data = await self._call(tenant_id, "GET", "/v1/markets/quotes", params={"instrument_ids": instrument_id})  # fmt: skip
@@ -229,6 +237,16 @@ class HttpMarket(ServiceClient):
             if quote.instrument_id == instrument_id:
                 return quote
         return None
+
+
+def contract_terms(found: models.Instrument) -> ContractTerms:
+    """The venue's view of an instrument from the instrument list."""
+    return ContractTerms(
+        found.asset_class.value,
+        found.contract_multiplier or Decimal(1),
+        found.expiry,
+        found.quote_currency,
+    )
 
 
 def _parse[T: ContractModel](model: type[T], data: Any) -> T:

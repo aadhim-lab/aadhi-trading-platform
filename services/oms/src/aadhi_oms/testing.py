@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Any
 
 import httpx
-from aadhi_adapter_paper.venue import PaperVenue
+from aadhi_adapter_paper.venue import ContractTerms, PaperVenue
 from aadhi_contracts import models
 from aadhi_passport.keys import KeyRing, generate_signing_key
 from aadhi_passport.main import create_app as create_passport
@@ -32,7 +32,7 @@ from fastapi.testclient import TestClient
 from aadhi_oms.main import create_app, migrations_directory
 from aadhi_oms.orders import worker
 from aadhi_oms.orders.core import Oms
-from aadhi_oms.orders.ports import HttpPassport, HttpRisk, Unavailable
+from aadhi_oms.orders.ports import HttpPassport, HttpRisk, Unavailable, contract_terms
 from aadhi_oms.rebalance.core import Rebalancer
 from aadhi_oms.rebalance.ports import HttpMandates
 
@@ -128,7 +128,7 @@ class OmsHarness:
         self.depth: str | None = None
         self.to_risk = _Switch(self.risk.app)
         oms_tokens = _Tokens(self._factory, "oms")
-        self.venue = PaperVenue(self._quote, clock=self.clock)
+        self.venue = PaperVenue(self._quote, clock=self.clock, terms=self._terms)
         self.db = Database(database.service_dsn("oms"), service="oms", max_size=10)
         self.oms = Oms(
             database=self.db,
@@ -163,6 +163,11 @@ class OmsHarness:
         if quote is not None and self.depth is not None:
             quote = models.Quote.model_validate({**quote.to_wire(), "bid_size": self.depth, "ask_size": self.depth})  # fmt: skip
         return quote
+
+    async def _terms(self, tenant_id: str, instrument_id: str) -> ContractTerms | None:
+        """As main.py wires it: the venue reads the instrument's terms from the market."""
+        found = await self.market.instrument(tenant_id, instrument_id)
+        return None if found is None else contract_terms(found)
 
     # Setting up ------------------------------------------------------------------------
 
