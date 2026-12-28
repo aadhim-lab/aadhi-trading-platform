@@ -552,6 +552,11 @@ class Bots:
             raise ApiError.conflict("The autopilot of this guided start is off.")
         if body.strategy_version_id not in selection.strategy_version_ids:
             raise ApiError.validation("This strategy version is not one of the guided start.")
+        # The plan's test covered a set of instruments together. A bot that trades fewer, more
+        # or others runs something that was never tested, whatever sent the request.
+        tested = next((t for t in selection.tested or [] if t.strategy_version_id == body.strategy_version_id), None)  # fmt: skip
+        if tested is not None and set(body.instrument_ids) != set(tested.instrument_ids):
+            raise ApiError.validation("A bot of a guided start trades exactly the instruments its strategy was tested on. Start it from the guided start again.")  # fmt: skip
 
     @staticmethod
     async def _check_siblings(conn: Connection, body: models.BotCreate, plan_id: str) -> None:

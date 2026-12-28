@@ -197,10 +197,14 @@ def test_a_repeat_of_other_rules_than_the_bot_runs_counts_for_nothing(piloted: P
 
 
 @pytest.mark.parametrize(
-    ("version", "named"),
-    [("guided-start@2", True), ("guided-start@3", False), ("guided-start@4", False)],
+    ("version", "named", "counted"),
+    [
+        ("guided-start@2", True, ""),
+        ("guided-start@3", False, "2 strategies were tried and"),
+        ("guided-start@4", False, "22 strategies were tried, 20 of them on the earlier list"),
+    ],
 )
-def test_a_plan_is_checked_by_the_rules_it_was_made_with(piloted: Piloted, version: str, named: bool) -> None:  # fmt: skip
+def test_a_plan_is_checked_by_the_rules_it_was_made_with(piloted: Piloted, version: str, named: bool, counted: str) -> None:  # fmt: skip
     """An autopilot from before the number of strategies was counted goes on as the person
     approved it. A newer one names nothing that only just passed."""
 
@@ -216,7 +220,7 @@ def test_a_plan_is_checked_by_the_rules_it_was_made_with(piloted: Piloted, versi
     state = piloted.state()
     assert (state["selected_candidate_id"] is not None) is named
     assert state["results"][1]["suitable"] is named
-    assert named or "2 strategies were tried" in state["results"][1]["plain"]
+    assert named or counted in state["results"][1]["plain"]
 
 
 def test_turning_it_off_is_final_and_wins_over_a_check_under_way(piloted: Piloted) -> None:

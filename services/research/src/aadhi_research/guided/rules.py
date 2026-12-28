@@ -28,14 +28,20 @@ from aadhi_research.strategy.templates import TEMPLATES
 __all__ = [
     "CURRENCY", "FOLDS", "LOOKBACK_DAYS", "MARKETS", "MAX_AMOUNT", "MAX_LOSS_PCT", "MIN_LOSS_PCT",
     "NOTES", "PERMISSION_DAYS", "REAL_PRICES", "RULES_VERSION", "STOP_LOSS_PCT", "TEMPLATE_IDS",
+    "TRIED_BEFORE",
     "MarketRule", "candidate_spec", "checks", "choose", "holds_among", "keep_or_choose",
-    "largest_order", "limits", "share_of", "template", "tried_together",
+    "largest_order", "limits", "share_of", "template", "tried_before", "tried_together",
 ]  # fmt: skip
 
 RULES_VERSION: Final = "guided-start@4"
 _NOT_COUNTED: Final = frozenset({"guided-start@1", "guided-start@2"})
 """Versions whose plans are judged without counting how many strategies were tried. A plan
 keeps the rules it was made with, also in its daily checks."""
+TRIED_BEFORE: Final = 20
+"""The strategies of version 3. Version 4's list was made after their results on the same three
+years were seen, so each of its strategies is one of those tried as well, and they are counted
+with it. A shorter list made from a longer one must not pass more easily than the longer one."""
+_BEFORE_THE_LIST: Final = frozenset({"guided-start@1", "guided-start@2", "guided-start@3"})
 LUCK: Final = 0.05
 """The research gate's range of likely results leaves this share of results below it. With
 several strategies tried, this is the chance that is left to all of them together."""
@@ -82,17 +88,21 @@ MARKETS: Final[tuple[MarketRule, ...]] = (
     ),
     MarketRule(G.SHARES, ((("SIM", "SIMINDEXETF"),),), "in-equity-delivery-v1"),
 )  # fmt: skip
-# Two templates that follow a rise, sell at a stop and buy less of what moves more. Few, because
-# every one more widens the margin each has to pass by. Their numbers were chosen on prices up to
-# the end of 2023 (ADR 0073). The rules that buy a falling price are left out since version 4:
-# they lost after costs on every period looked at, with one coin and with all (ADR 0074).
+# Two templates that follow a rise, sell at a stop and buy less of what moves more. Their lengths
+# and the sizing were chosen on prices up to the end of 2023; the 15 percent stop and the list
+# itself were settled after the last three years had been looked at (ADR 0073). So the twenty
+# strategies of version 3 count as tried with them: see TRIED_BEFORE. The rules that buy a
+# falling price are left out since version 4. Tested one coin at a time, they lost after costs
+# on every coin but one in those three years (ADR 0073).
 TEMPLATE_IDS: Final = ("breakout-slow-sized", "trend-filtered-sized")
 
 NOTES: Final = (
     "Every figure is from a test on past prices in simulation, after the costs of the cost model. "
     "It is not a forecast, and passing the test does not mean a strategy will make money.",
     "Several strategies were tried and at most one is named. The one picked from several looks "
-    "better than it is. So the more are tried, the wider the margin each has to pass by.",
+    "better than it is. So the more are tried, the wider the margin each has to pass by. The 20 "
+    "strategies of the earlier list are counted as tried too, because this list was made after "
+    "their results were seen.",
     "A strategy trades all the instruments of its market together and buys less of one that moves "
     "more. Coins mostly rise and fall together, so this spreads the money less than it seems.",
     "The fall seen in a test can be exceeded. A stop sells after the price has passed it, so a "
@@ -183,7 +193,15 @@ def candidate_spec(template_id: str, limits: models.GuidedStartLimits) -> dict[s
 def tried_together(plan: models.GuidedStartPlan) -> int:
     """How many strategies a pass in this plan has to be held against. One that could not be
     tested counts too, so that the margin is fixed before any result is seen."""
-    return 1 if plan.rules_version in _NOT_COUNTED else max(1, plan.candidates_tried)
+    if plan.rules_version in _NOT_COUNTED:
+        return 1
+    return max(1, plan.candidates_tried) + tried_before(plan.rules_version)
+
+
+def tried_before(rules_version: str) -> int:
+    """How many strategies had been tried on the same prices before this version's list was
+    made. They are counted with the plan's own, in this version and every later one."""
+    return 0 if rules_version in _BEFORE_THE_LIST else TRIED_BEFORE
 
 
 def holds_among(tried: int, return_pct: Decimal | None, return_low_pct: Decimal | None) -> bool:
@@ -209,10 +227,11 @@ def holds_among(tried: int, return_pct: Decimal | None, return_low_pct: Decimal 
 
 
 def checks(
-    candidate: models.GuidedStartCandidate, max_loss_pct: Decimal, tried: int = 1
+    candidate: models.GuidedStartCandidate, max_loss_pct: Decimal, tried: int = 1, before: int = 0
 ) -> list[models.GuidedStartCheck]:
     """Every check of a candidate, passed or not, in plain words. ``tried`` is how many
-    strategies were tried together with it, itself included."""
+    strategies were tried together with it, itself included, and ``before`` how many of those
+    were tried on an earlier list."""
     C = models.GuidedStartCheck
     tested = candidate.status.value == "TESTED"
     out = [
@@ -231,13 +250,16 @@ def checks(
     plain = candidate.gate_reason or (
         "It passed the research check." if passed_gate else "It did not pass the research check."
     )
+    counted = f"{tried} strategies were tried"
+    if before:
+        counted += f", {before} of them on the earlier list that this one was made from,"
     if passed_gate and not holds:
         plain = (
-            f"It would have passed the research check alone, but {tried} strategies were tried and "
+            f"It would have passed the research check alone, but {counted} and "
             "the best of many can pass by luck. Counting that, a loss is among its likely results."
         )
     elif passed_gate and tried > 1:
-        plain += f" It also held up when it was counted that {tried} strategies were tried."
+        plain += f" It also held up when it was counted that {counted.rstrip(',')}."
     out.append(C(code="RESEARCH_GATE", passed=passed_gate and holds, plain=plain))
     fall = candidate.worst_fall_pct
     within = fall is not None and fall <= max_loss_pct

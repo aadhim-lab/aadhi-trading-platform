@@ -74,7 +74,12 @@ def judged(
     updated = models.GuidedStartCandidate.model_validate(
         {**candidate.model_dump(by_alias=True), **changes}
     )
-    updated.checks = rules.checks(updated, plan.request.max_loss_pct, rules.tried_together(plan))
+    updated.checks = rules.checks(
+        updated,
+        plan.request.max_loss_pct,
+        rules.tried_together(plan),
+        rules.tried_before(plan.rules_version),
+    )
     updated.suitable = all(check.passed for check in updated.checks)
     return updated
 

@@ -225,6 +225,25 @@ def test_the_bots_of_a_plan_share_one_permission_and_belong_to_its_maker(world: 
     plan.add(third, expect=503)
 
 
+@pytest.mark.req("V3-09.07")
+def test_a_bot_of_a_plan_trades_exactly_the_instruments_its_strategy_was_tested_on(world: BotWorld) -> None:  # fmt: skip
+    """A test on four coins says nothing about one of them alone. An older app that names only
+    the first instrument is refused by the server, whatever its screen showed."""
+    other = world.h.market.add("OTHER")
+    both = [world.instrument, other]
+    plan = Plan.__new__(Plan)
+    plan.w, plan.id, plan.owner = world, new_id("guided_start"), _subject(world)
+    plan.versions = [world.registry.add(TREND)]
+    tested = [{"strategy_version_id": plan.versions[0], "instrument_ids": both}]
+    plan.name(None, tested=tested)
+    plan.mandate = world.mandate(plan.versions[0], *both)
+    fewer = plan.add(plan.versions[0], expect=422)
+    assert "exactly the instruments" in fewer["detail"]
+    plan.add(plan.versions[0], expect=422, instrument_ids=[other])
+    made = plan.add(plan.versions[0], instrument_ids=[other, world.instrument])
+    assert sorted(made["instrument_ids"]) == sorted(both) and made["guided_start_id"] == plan.id
+
+
 def test_the_bots_of_a_plan_count_as_one_towards_what_an_account_can_have(world: BotWorld, plan: Plan, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     """They take turns, so a plan with many strategies does not use up the account's bots, and
     a plan that has begun can always finish its set."""

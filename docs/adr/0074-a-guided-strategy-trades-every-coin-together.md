@@ -28,7 +28,16 @@ Rules version `guided-start@4`:
   `symbol` lists them, so an older client still shows the plan).
 - **Two templates**, those of record 0073: the slow breakout and the filtered trend, both sized by
   how much a price moves. The three rules that buy a falling price are left out. On real prices
-  two strategies are tried, on generated ones four, and the margin of record 0056 counts those.
+  two strategies are tried, on generated ones four.
+- **The 20 strategies of version 3 count as tried too.** This list was made after their results
+  on the same three years were seen, so a strategy of it is the pick of 22 or 24, not of 2 or 4.
+  The margin of record 0056 is taken for that number, which widens it by about 1.7 times where 2
+  alone would widen it by about 1.2. The check says in words how many were counted and that 20
+  of them were on the earlier list. A later version that makes its list from this one counts
+  them as well.
+- **A bot of a plan trades exactly what was tested.** The order manager is told the instruments
+  of each version and refuses a bot of the plan that names fewer, more or others, so that an
+  older app which sends one coin cannot run a four-coin test on one coin.
 - **The stop is 15 percent for every plan.** The accepted loss sets how much is held instead:
   `limits.in_use_pct` is the share of the money that may be in holdings at once, chosen so that
   all of them sold at their stops lose half the accepted loss (for 10 percent accepted: a third of
@@ -38,17 +47,22 @@ Rules version `guided-start@4`:
   largest single order its bot asks for. Web and phone hold it against the account's limit on one
   order before anything is turned on, name the limit and lead to the Risk screen. Nothing raises a
   limit by itself.
-- **Unchanged:** the research gate, the margin for the number tried, the choice that never reads
-  a return, none as an answer, practice only on request, real and generated prices never mixed,
+- **Unchanged:** the research gate, the choice that never reads a return, none as an answer, practice only on request, real and generated prices never mixed,
   one bot of a plan buying at a time, and every order through mandate and risk.
 
 ## What was measured
 
 The candidates exactly as the rules now make them, 100,000 to start with, the rupee crypto cost
-model, results after all costs on the part of each test not used for tuning. The settings were
-chosen on the first two periods. The third was looked at once for the templates of record 0073;
-the filtered trend's stop then went from 10 to 15 percent to have one stop for every plan, so its
-third row is a second look.
+model, results after all costs on the part of each test not used for tuning. The lengths and the
+sizing were chosen on the first two periods. The third was looked at once for those numbers; the
+filtered trend's stop then went from 10 to 15 percent to have one stop for every plan, so its
+third row is a second look. The design itself, which rules are on the list and that they trade
+every coin together, was decided after the 20 strategies had been seen to fail on that third
+period, so none of its rows is untouched evidence for the design.
+
+The four coins are ones known today to have lasted and done well enough. Coins that vanished are
+not in the table, so every row, buy and hold included, looks better than it could have been
+known to at the time.
 
 | Period | Loss accepted | Strategy | Result | Buy and hold | Largest fall | Costs |
 |---|---|---|---|---|---|---|
@@ -83,7 +97,8 @@ platform reads, and are not in the repository. This is past data in simulation a
   fall together, so this spreads the money less than four holdings suggest. The plan says so.
 - With a small accepted loss little is invested: at 2 percent about a fifteenth of the money.
   An amount whose parts fall below an exchange's smallest order is tested and found unsuitable.
-- A plan takes four tests in place of twenty and is done sooner.
+- A plan takes four tests in place of twenty and is done sooner. Its strategies still pass only
+  by the margin of all that were ever tried on these prices, so passing is not easier than before.
 - The person approves two to four versions with the one confirmation.
 - The acceptance scenarios AT-17.16 and AT-17.17 now count 4 and 2 strategies.
 - The notice about the largest order compares one figure with one limit. It does not look at the

@@ -28,16 +28,19 @@ one, and also when they were run on all coins together and on two earlier period
 - **Two templates use it**, both meant for several instruments at once: a slow breakout (highest
   high of 55 bars in, lowest low of 20 bars out, stop 15 percent) and a trend rule with a
   long-term filter (10 and 30 bar averages, price above its 100-bar average, stop 10 percent).
-  Their numbers were chosen on prices up to 28 December 2023 only.
-- **The gate, the margin for the number tried and the guided start are unchanged.** Nothing passes
-  more easily because of this record.
+  Their lengths and the sizing were chosen on prices up to 28 December 2023 only. The design was
+  not: that the templates follow a rise, are sized this way and trade several coins was decided
+  after the 20 strategies had been seen to fail on the three years that followed.
+- **The gate and the margin for the number tried are unchanged by this record.** Record 0074 puts
+  the templates into the guided start and counts the 20 earlier strategies with them.
 
 ## What was measured
 
 Each row is one walk-forward test of four coins together (three in the first period), 100,000 to
 start with, the rupee crypto cost model, results after all costs on the part of the test that was
-not used for tuning. The first two periods were used to choose; the third was looked at once,
-afterwards.
+not used for tuning. The first two periods were used to choose the numbers; the third was looked
+at once for those numbers, afterwards. It is not untouched evidence for the design, which came
+from what the 20 strategies did in that same third period.
 
 | Period | Template | Result | Buy and hold | Largest fall | Costs | Research gate |
 |---|---|---|---|---|---|---|
@@ -51,6 +54,10 @@ afterwards.
 On the first two periods, sizing the slow breakout this way took the largest fall from 27.1 to
 21.3 percent and from 49.1 to 35.7 percent and the costs down by about 40 percent. It also took
 the result down, from 128.1 to 82.0 and from 118.0 to 60.0 percent: less is invested.
+
+The four coins are ones that are large today. That they are still traded and did well enough over
+these years was known when they were named, so every row, buy and hold included, looks better
+than a choice made in 2018 could have. Coins that vanished are not in the table.
 
 The prices were Binance's public daily prices in US dollar stablecoin, not the rupee prices of the
 exchange the platform reads, and they are not in the repository. The measurement compares rules

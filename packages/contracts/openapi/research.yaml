@@ -1734,10 +1734,17 @@ components:
         created_by: { $ref: '#/components/schemas/Id' }
         strategy_version_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: Every version of the plan. A bot of the plan runs one of them. }
         strategy_version_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The version whose bot may buy. Null when none may. }
+        tested: { type: array, nullable: true, items: { $ref: '#/components/schemas/GuidedSelectionTested' }, description: What each version of the plan was tested on. A bot of the plan trades exactly those instruments. }
         practice: { type: boolean }
         valid_until: { $ref: '#/components/schemas/Timestamp' }
         plain: { type: string }
         simulated: { type: boolean }
+    GuidedSelectionTested:
+      type: object
+      required: [strategy_version_id, instrument_ids]
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        instrument_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: Every instrument the version was tested on together. }
 x-events:
   opportunity.candidate/v1:
     description: A candidate was admitted. No automatic venue send.

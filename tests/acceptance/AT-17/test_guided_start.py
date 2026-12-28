@@ -81,7 +81,10 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     if plan["outcome"] == "SUGGESTED":
         chosen = by_id[plan["suggested_candidate_id"]]
         assert chosen["suitable"] is True
-        assert "4 strategies were tried" in chosen["checks"][1]["plain"]
+        assert (
+            "24 strategies were tried, 20 of them on the earlier list"
+            in chosen["checks"][1]["plain"]
+        )
         assert chosen["verdict"] == "PASSES_RESEARCH_GATE"
         assert Decimal(chosen["worst_fall_pct"]) <= 10
     else:

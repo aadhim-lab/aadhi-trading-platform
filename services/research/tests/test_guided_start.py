@@ -306,6 +306,40 @@ def test_a_pass_that_only_luck_explains_among_many_is_no_pass() -> None:
     assert failed[1].passed is False, "a wide margin does not replace the gate"
 
 
+def test_a_list_made_from_the_twenty_that_failed_counts_the_twenty(guided: Guided) -> None:
+    """Version 4 tries two to four strategies, picked after twenty had been seen to fail on the
+    same years. Its strategies pass by the margin of all of them, never by that of two, and the
+    person is told so in words."""
+    plan = models.GuidedStartPlan.model_validate(guided.plan("10000", "10"))
+    assert plan.rules_version == "guided-start@4" and plan.candidates_tried == 4
+    assert rules.tried_before(plan.rules_version) == 20 and rules.tried_together(plan) == 24
+
+    def made_with(version: str, tried: int) -> models.GuidedStartPlan:
+        return models.GuidedStartPlan.model_validate(
+            {**plan.model_dump(by_alias=True), "rules_version": version, "candidates_tried": tried}
+        )
+
+    assert rules.tried_together(made_with("guided-start@4", 2)) == 22
+    assert rules.tried_together(made_with("guided-start@5", 2)) == 22, "a later list inherits them"
+    # Plans of earlier versions keep the margin their person approved.
+    assert rules.tried_together(made_with("guided-start@3", 20)) == 20
+    assert rules.tried_together(made_with("guided-start@2", 20)) == 1
+    # What only just held among twenty holds no longer, and never the other way round.
+    figures = {"return_pct": "40", "return_low_pct": "15"}
+    assert rules.checks(candidate(**figures), D(10), 20)[1].passed
+    new = rules.checks(candidate(**figures), D(10), 22, 20)
+    assert new[1].passed is False
+    assert rules.holds_among(2, D(40), D(10)) and not rules.holds_among(22, D(40), D(10))
+    assert "22 strategies were tried, 20 of them on the earlier list" in new[1].plain
+    assert any("20 strategies of the earlier list" in note for note in rules.NOTES)
+
+
+@given(result=st.decimals(min_value=-99, max_value=900, places=4), low=st.decimals(min_value=-99, max_value=900, places=4), own=st.integers(1, 8))  # fmt: skip
+def test_no_result_passes_version_four_that_would_not_pass_among_twenty(result: Decimal, low: Decimal, own: int) -> None:  # fmt: skip
+    if rules.holds_among(own + rules.tried_before("guided-start@4"), result, low):
+        assert rules.holds_among(20, result, low)
+
+
 @given(
     result=st.decimals(min_value=-99, max_value=900, places=4),
     low=st.decimals(min_value=-99, max_value=900, places=4),
