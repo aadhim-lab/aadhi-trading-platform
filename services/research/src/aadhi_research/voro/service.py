@@ -65,6 +65,12 @@ _REASON_TEXT: Final = {
     "INCOMPLETE_EVIDENCE": "required evidence is missing",
     "LIVE_TRADING_DISABLED": "live trading is disabled",
 }
+_SIZE_TEXT: Final = {
+    "LOT_SIZE": "the quantity is not a whole number of the venue's lots",
+    "MIN_QUANTITY": "the quantity is below the venue's minimum",
+    "MIN_NOTIONAL": "the order is worth less than the venue's minimum",
+    "INVENTORY": "the account holds less than the sale needs",
+}
 
 log = logging.getLogger("aadhi.research.voro")
 Record = dict[str, Any]
@@ -135,6 +141,9 @@ def plain_reason(candidate: Record) -> str:
     reasons = [_REASON_TEXT.get(c, c) for c in candidate.get("reason_codes") or [] if c != "OK"]
     if reasons:
         text += f" Reason: {'; '.join(reasons)}."
+    sizes = [_SIZE_TEXT.get(c, c) for c in candidate.get("size_breaches") or []]
+    if sizes:
+        text += f" Order size: {'; '.join(sizes)}."
     missing = [a["field"] for a in candidate.get("absences") or []]
     if missing:
         text += f" Missing: {', '.join(missing)}."
@@ -205,8 +214,36 @@ class VoroService:
             raise ApiError.dependency_unavailable("The cost schedule in force")
         return pinned
 
-    async def _price_sources(
-        self, tenant_id: str, sub: models.OpportunitySubmission, served: models.QuoteSnapshot | None
+    async def _instrument(self, tenant_id: str, instrument_id: str) -> models.Instrument | None:
+        assert self._market is not None
+        try:
+            return await self._market.instrument(tenant_id, instrument_id)
+        except MarketUnavailable as exc:
+            # Fail closed: nothing is decided without knowing whose price it is and what
+            # sizes the venue takes.
+            log.warning("market data not available", extra={"fields": {"why": str(exc)}})
+            raise away("Market data", "MARKET_DATA_UNAVAILABLE") from None
+
+    @staticmethod
+    def _precision(
+        instrument: models.Instrument | None, currency: str
+    ) -> models.VenuePrecision | None:
+        """The order sizes the market data service lists for the instrument. A minimum
+        order value in another currency is not converted on a guess: it is left out."""
+        if instrument is None:
+            return None
+        least = instrument.min_notional
+        return models.VenuePrecision(
+            lot_size=instrument.lot_size,
+            min_quantity=instrument.min_quantity,
+            min_notional=least.amount if least is not None and least.currency == currency else None,
+        )
+
+    def _price_sources(
+        self,
+        sub: models.OpportunitySubmission,
+        served: models.QuoteSnapshot | None,
+        instrument: models.Instrument | None,
     ) -> list[models.PriceSource] | None:
         """The provider of the served quote, when its prices are not open to share.
 
@@ -215,13 +252,6 @@ class VoroService:
         kind = served.data_source if served is not None else None
         if kind is None or kind in sharing.OPEN_DATA_SOURCES:
             return None
-        assert self._market is not None
-        try:
-            instrument = await self._market.instrument(tenant_id, sub.instrument_id)
-        except MarketUnavailable as exc:
-            # Fail closed: a record on restricted prices is not made without naming them.
-            log.warning("market data not available", extra={"fields": {"why": str(exc)}})
-            raise away("Market data", "MARKET_DATA_UNAVAILABLE") from None
         named = getattr(instrument, "price_source", None)
         if named is not None:
             return [models.PriceSource.model_validate(named.to_wire())]
@@ -417,10 +447,13 @@ class VoroService:
             # No quote served means no quote: VORO then declines for incomplete evidence.
             # Where the price came from is what the market data service says, never what
             # the submitter says.
+            # The same goes for the order sizes the venue takes.
+            instrument = await self._instrument(tenant_id, sub.instrument_id)
             sub = sub.model_copy(
                 update={
                     "quote": served,
-                    "price_sources": await self._price_sources(tenant_id, sub, served),
+                    "price_sources": self._price_sources(sub, served, instrument),
+                    "venue_precision": self._precision(instrument, sub.currency),
                 }
             )
         if prepare is not None:

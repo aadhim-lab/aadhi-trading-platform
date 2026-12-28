@@ -23,9 +23,11 @@ from aadhi_research.voro.policy import VoroPolicy
 __all__ = ["CHECKLIST_VERSION", "VALIDATOR_IDENTITY", "attest"]
 
 VALIDATOR_IDENTITY: Final = "voro-validator@1"
-CHECKLIST_VERSION: Final = "voro-checks@2"
-"""@2 counts the depository charge, where a venue's schedule has one, in the total. A record
-without that line is checked exactly as under @1."""
+CHECKLIST_VERSION: Final = "voro-checks@3"
+"""@2 counts the depository charge, where a venue's schedule has one, in the total. @3 counts
+the allowance for an order sent again the same way, re-derives the opportunity score, checks
+the order size against the venue's and, where the policy asks for it, the holding behind a
+sale. A record without those is checked exactly as before."""
 ATTESTATION_TTL: Final = timedelta(seconds=60)
 _UNHASHED: Final = frozenset(
     {"candidate_hash", "validator_result", "decision_code", "decision_reason", "reason_codes"}
@@ -34,7 +36,7 @@ _COST_PARTS: Final = (
     "brokerage", "exchange_fees", "taxes", "stamp_duty", "regulatory_fees",
     "spread", "slippage", "funding", "fx",
 )  # fmt: skip
-_OPTIONAL_COST_PARTS: Final = ("depository",)
+_OPTIONAL_COST_PARTS: Final = ("depository", "execution_failure")
 """Charged on some venues only. Counted when the record has them."""
 _SIMULATED_MODES: Final = frozenset({"RESEARCH", "PAPER"})
 
@@ -125,6 +127,53 @@ def _findings(candidate: Mapping[str, Any], policy: VoroPolicy, now: datetime) -
     ):
         fail()
 
+    scored = candidate.get("opportunity_score")
+    if scored is not None:
+        # The score is redone from the record: the worst scenario is the adverse one, and the
+        # figure is the conservative edge scaled by confidence and by the liquidity left.
+        sizes = [Decimal(quote[name]) for name in ("bid_size", "ask_size") if quote.get(name)]
+        confidence = candidate.get("confidence")
+        if (
+            not policy.scored
+            or conservative is None
+            or reference is None
+            or units is None
+            or quantity is None
+            or confidence is None
+            or len(sizes) != 2
+        ):
+            fail()
+        else:
+            notional = reference * units
+            share = (quantity / min(sizes)).quantize(Decimal("1e-6"), rounding=decimal.ROUND_UP)
+            headroom = max(
+                Decimal(0),
+                1
+                - (share / policy.max_participation).quantize(
+                    Decimal("1e-6"), rounding=decimal.ROUND_CEILING
+                ),
+            )
+            rate = (Decimal(conservative["amount"]) / notional).quantize(
+                Decimal("1e-10"), rounding=decimal.ROUND_FLOOR
+            )
+            mine = rate
+            if rate > 0:
+                mine = (rate * Decimal(confidence) * headroom).quantize(
+                    Decimal("1e-10"), rounding=decimal.ROUND_FLOOR
+                )
+            by_name = {s.get("name"): s for s in scored.get("scenarios") or []}
+            if (
+                Decimal(scored["score"]) != mine
+                or Decimal(scored["liquidity_headroom"]) != headroom
+                or Decimal(scored["confidence"]) != Decimal(confidence)
+                or set(by_name) != {"ADVERSE", "EXPECTED", "FAVOURABLE"}
+                or net is None
+                or Decimal(by_name["EXPECTED"]["net_edge"]["amount"]) != Decimal(net["amount"])
+                or Decimal(by_name["ADVERSE"]["net_edge"]["amount"]) > Decimal(net["amount"])
+                or Decimal(by_name["FAVOURABLE"]["net_edge"]["amount"]) < Decimal(net["amount"])
+            ):
+                fail()
+
     reasons = list(candidate.get("reason_codes") or [])
     if candidate.get("decision_code") != "PROPOSED":
         # A decision not to trade is sound as long as it says why.
@@ -137,6 +186,26 @@ def _findings(candidate: Mapping[str, Any], policy: VoroPolicy, now: datetime) -
         fail()
     if candidate.get("eligibility_status") != "ELIGIBLE":
         fail("INELIGIBLE")
+    # An order the venue would not take, or a sale of more than is held, is not proposed.
+    limits = candidate.get("venue_precision") or {}
+    lot, least, least_value = (limits.get(n) for n in ("lot_size", "min_quantity", "min_notional"))
+    held = candidate.get("available_quantity")
+    selling = candidate.get("side") == "SELL" and not candidate.get("short_sale")
+    if (
+        candidate.get("size_breaches")
+        or quantity is None
+        or (lot is not None and quantity % Decimal(lot) != 0)
+        or (least is not None and quantity < Decimal(least))
+        or (
+            least_value is not None
+            and (reference is None or units is None or reference * units < Decimal(least_value))
+        )
+        or (selling and held is not None and quantity > Decimal(held))
+        or (selling and held is None and policy.inventory_required)
+    ):
+        fail("INELIGIBLE")
+    if policy.scored and policy.edge_required and scored is None:
+        fail()
     if _time(candidate["expiry_time"]) <= now:
         fail("EXPIRED")
     if not quote.get("as_of") or now - _time(quote["as_of"]) > timedelta(

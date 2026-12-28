@@ -22,8 +22,23 @@ Output is a proposal only. AI output is structured and untrusted and never calcu
 to be proposed to risk. It proposes or declines; it never approves and has no path to an order.
 
 - **Costs** (`costs.py`): brokerage, exchange and regulatory fees, taxes, stamp duty, spread,
-  slippage and funding from a versioned fee schedule and the quote, for the way in and the
-  way out. Each is rounded up. A missing input is named and the estimate refused.
+  slippage with market impact, funding, borrow and carry, currency conversion and an
+  allowance for an order that has to be sent again, from a versioned fee schedule and the
+  quote, for the way in and the way out. The spread is counted once and is not in slippage;
+  impact follows the size actually quoted on the side each crossing takes. Each is rounded
+  up. A missing input (a size, the borrow fee of a short sale, the conversion price) is
+  named and the estimate refused. `cost_coverage` says, for each cost that arises only for
+  some trades, whether it arose and why; a cost that does not apply is not a silent zero.
+- **Order sizes**: an order that is not a whole number of the venue's lots, is below its
+  minimum quantity or value, or sells more than the account holds is `REJECTED` as
+  `INELIGIBLE` with `size_breaches`. The lot size and minimums are what the market data
+  service lists for the instrument, never what the sender says. A sale has to show the
+  holding it sells from (`available_quantity`) or say it is a short sale with its borrow fee.
+- **Score** (`engine.py`): `opportunity_score` sets out the net edge after every cost under
+  three scenarios of the forecast (adverse, expected, favourable) and one figure: the
+  conservative net edge as a share of the position, times confidence, times the share of
+  the liquidity limit left unused. It ranks candidates. It is not a forecast of profit and
+  never a reason to trade: nothing is proposed for being the best of a poor lot.
 - **Verdict** (`engine.py`): net edge is gross edge minus all costs; the conservative net
   edge also takes off a share of the forecast's uncertainty and is held to the policy's
   threshold. Reasons: `COST_EXCEEDS_EDGE`, `LOW_CONFIDENCE`, `STALE_DATA`, `RISK_LIMIT`
@@ -34,16 +49,22 @@ to be proposed to risk. It proposes or declines; it never approves and has no pa
   no-trade decision are each signed by the Passport service before VORO answers. If the
   Passport service cannot sign, the answer is an error and a retry continues the same decision.
 
-The only fee schedule so far is `paper-assumed@1`: assumed, deliberately high costs for the
-simulated venue, not any broker's tariff. A venue's own schedule is added to `ScheduleBook`
-when that venue is connected. 
+The simulated venue is priced with `paper-assumed@2`: assumed, deliberately high costs, not
+any broker's tariff. A venue's own schedule is added to `ScheduleBook` when that venue is
+connected. @2 adds two assumptions to @1 and changes no rate: an allowance of 5% of the cost
+of one more crossing for an order that has to be sent again, and a conversion fee of 0.1%
+each way when the account settles in another currency. The policy is `voro-policy@2`: the
+thresholds of @1, with the score and the holding a sale has to show. `paper-assumed@1`,
+the first equity version and `voro-policy@1` are kept, so a decision made with them is
+replayed with them and reads exactly as it was signed.
 
 A candidate for venue `NSE` or `BSE` (shares and ETFs, in INR) is costed from the shared
 published schedule in `aadhi_sdk.fees`, the same one cost analysis uses, so both show the
 same charges for the same trade. A candidate does not say whether it is held overnight, so
 it is costed as a delivery trade bought and sold again, the dearer case, with the
 depository charge on the sale as its own line. Slippage is not a published rate and stays
-assumed; the recorded version names both (`zerodha-equity@2026-12-23+slippage-assumed@1`).
+assumed, like the allowance for an order sent again; the recorded version names both parts
+(`zerodha-equity@2026-12-23+execution-assumed@2`).
 The rates are read from the broker's public page and are not confirmed by the account
 owner. The evidence says so in `cost_basis`. A trade the published schedule does not cover
 (derivatives, another currency) gets no estimate, never zero. 

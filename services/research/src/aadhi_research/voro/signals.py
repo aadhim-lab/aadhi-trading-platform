@@ -124,6 +124,8 @@ class SignalService:
             observation_time=signal.bar_time,
             expiry_time=signal.expiry_time,
             mode=signal.mode,
+            short_sale=signal.short_sale,
+            available_quantity=signal.available_quantity,
             source_signal_id=_signal_id(signal),
         )
 
