@@ -1011,6 +1011,28 @@ abstract final class Strings {
     api.ScenarioJobStatusEnum.FAILED => 'The check did not finish',
   };
 
+  static const whatIf = 'What if?';
+  static const whatIfIntro =
+      'Works out what the same rules would have decided on another choice, using only what was known at that moment. '
+      'It places no order.';
+  static const insteadOfDecided = 'Instead of what was decided';
+  static const doNothing = 'Do nothing';
+  static const anotherQuantity = 'Another quantity';
+  static const halfTheMove = 'Count on half of the expected move';
+  static const quantityAboveZero = 'Enter a quantity above zero.';
+  static const workItOut = 'Work it out';
+  static const wouldDecideOtherwise = 'The rules would have decided otherwise.';
+  static const wouldDecideTheSame = 'The rules would have decided the same.';
+  static const whatIfNotWorkedOut = 'This could not be worked out.';
+  static const recordedThen = 'Recorded then';
+  static const hypothetical = 'Hypothetical';
+  static const rulesDecision = 'Decision of the rules';
+  static const expectedAfterCosts = 'Expected after costs';
+  static const marginForDoubt = 'With a margin for doubt';
+  static const estimatedCosts = 'Estimated costs';
+  static const couldBeFilled = 'Could have been filled';
+  static String outOf(String part, String whole) => '$part of $whole';
+
   static const reports = 'Reports';
   static const reportsIntro = 'Files of your trades, gains and ledger, to keep or to give to an accountant.';
   static const makeReport = 'Make a report';

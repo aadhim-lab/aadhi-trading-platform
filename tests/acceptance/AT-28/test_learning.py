@@ -44,7 +44,9 @@ async def test_a_model_is_judged_on_orders_that_its_calibration_never_saw(desk: 
     change = (await desk.propose(calibration)).json()
     held_out = change["holdout"]
     assert held_out["passes"] is True and held_out["observations"] == ENOUGH
-    assert datetime.fromisoformat(held_out["from"]) == datetime.fromisoformat(calibration["window_to"])
+    assert datetime.fromisoformat(held_out["from"]) == datetime.fromisoformat(
+        calibration["window_to"]
+    )
     # In basis points: the old version is off by what the venue charges more, the new is not.
     assert abs(Decimal(held_out["current_error_bps"]) - gap) < Decimal("0.2")
     assert abs(Decimal(held_out["target_error_bps"])) < Decimal("0.2")

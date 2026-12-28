@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | By Day 30 | Partial evidence by Day 30 |
-| Still needed for a pass | Counterfactual replay, Phase 2 |
+| Still needed for a pass | The independent reviewer's sign-off (Quant and QA) |
 
 What the group must prove is listed scenario by scenario in `scenarios.yaml`. Acceptance tests
 go in this folder (owner: WP-19, with the work package that builds the behaviour); each names
