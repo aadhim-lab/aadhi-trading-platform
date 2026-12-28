@@ -218,6 +218,7 @@ export const FEE_BASIS: Record<Schemas["FeeScheduleBasis"], string> = {
   ASSUMED: "Placeholder rates, not confirmed",
 };
 
+/** Every line a total is made of. A line the contract gains must be added here, or this no longer compiles. */
 export const COST_COMPONENT = {
   brokerage: "Brokerage",
   exchange_fees: "Exchange charges",
@@ -227,9 +228,46 @@ export const COST_COMPONENT = {
   depository: "Depository charge",
   spread: "Spread",
   slippage: "Slippage",
-  funding: "Funding",
+  funding: "Funding, borrowing and interest",
   fx: "Currency conversion",
-} as const satisfies Partial<Record<keyof Schemas["CostBreakdown"], string>>;
+  execution_failure: "Allowance for sending the order again",
+} as const satisfies Record<Exclude<keyof Schemas["CostBreakdown"], "currency" | "total" | "fee_schedule_version">, string>;
+
+type Coverage = Schemas["CostCoverage"];
+
+/** Costs that only some trades have. */
+export const SOMETIMES_COST: Record<Coverage["component"], string> = {
+  FUNDING: "Funding",
+  BORROW: "Borrowing",
+  CARRY: "Interest",
+  FX: "Currency conversion",
+  EXECUTION_FAILURE: "Sending the order again",
+};
+
+export const COVERAGE_REASON: Record<Coverage["reason"], string> = {
+  PERPETUAL_CONTRACT: "It is a perpetual contract",
+  NOT_A_PERPETUAL_CONTRACT: "It is not a perpetual contract",
+  SHORT_SALE: "What is sold has to be borrowed",
+  NOT_A_SHORT_SALE: "It is not a short sale",
+  FINANCED_POSITION: "The position is financed",
+  NOT_FINANCED: "The position is not financed",
+  SETTLES_IN_ANOTHER_CURRENCY: "The account settles in another currency",
+  SETTLES_IN_THE_SAME_CURRENCY: "No conversion to another currency was given",
+  ORDER_MAY_HAVE_TO_BE_SENT_AGAIN: "An order can fail and have to be sent again",
+};
+
+export const SIZE_BREACH: Record<NonNullable<Schemas["OpportunityCandidate"]["size_breaches"]>[number], string> = {
+  LOT_SIZE: "The quantity is not a whole number of lots",
+  MIN_QUANTITY: "The quantity is below the smallest the venue accepts",
+  MIN_NOTIONAL: "The order value is below the smallest the venue accepts",
+  INVENTORY: "Less is held than would be sold",
+};
+
+export const SCENARIO: Record<Schemas["OpportunityScenario"]["name"], string> = {
+  ADVERSE: "Unfavourable end of the forecast",
+  EXPECTED: "As expected",
+  FAVOURABLE: "Favourable end of the forecast",
+};
 
 export const SIDE: Record<Schemas["Side"], string> = { BUY: "Buy", SELL: "Sell" };
 

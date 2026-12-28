@@ -98,7 +98,7 @@ describe("costs screen (V3-28.10)", () => {
     expect(within(dialog).getByText("Bought and sold on one day is taken as intraday.")).toBeInTheDocument();
     expect(within(dialog).getByText("Estimate, not confirmed")).toBeInTheDocument();
     // A charge the source does not give is left out, not shown as zero.
-    expect(within(dialog).queryByText("Funding")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Funding, borrowing and interest")).not.toBeInTheDocument();
   });
 
   it("never shows unknown charges as zero, though the service sends a zero total", async () => {
