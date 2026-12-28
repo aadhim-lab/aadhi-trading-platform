@@ -2125,6 +2125,7 @@ abstract final class Strings {
   static String botWaitingFor(String reason) => 'Waiting: $reason';
   static const botAutopilot = 'See the autopilot this bot belongs to';
   static const seeBots = 'See the bots';
+  static const seePositions = 'See what this account holds';
 
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {
