@@ -245,6 +245,9 @@ abstract final class Strings {
       'No rate from $from to $to was entered for this account, so the costs could not be worked out.';
   static String ideaRateOld(String from, String to) => 'The rate from $from to $to was out of date.';
   static const ideaRateHelp = 'Enter a rate and the next ideas use it. This one stays as it was recorded.';
+  static const rateSavedOld =
+      'The rate is saved, but the time it applies from is more than four days ago. The next ideas need a newer one.';
+  static const decimalPoint = 'Write the decimals after a point, without commas.';
   static const rateSaved = 'The rate is saved. The next ideas use it.';
 
   // Conversion rates people enter for one account.

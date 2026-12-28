@@ -258,6 +258,7 @@ void main() {
 
     testWidgets('V3-09.12: an idea without a conversion rate says so, and a rate can be entered there', (tester) async {
       const rates = '/v1/accounts/$paperId/fx-rates';
+      var appliesFrom = DateTime.now().toUtc().subtract(const Duration(days: 5));
       final server = await open(tester, Strings.opportunities, (s) {
         serve(s, [
           {
@@ -279,7 +280,7 @@ void main() {
           'from_currency': 'USDT',
           'to_currency': 'INR',
           'rate': '83.250000001',
-          'as_of': '2026-12-23T09:00:00Z',
+          'as_of': appliesFrom.toIso8601String(),
           'origin': 'USER_PROVIDED',
           'recorded_at': '2026-12-23T09:00:01Z',
         };
@@ -292,15 +293,31 @@ void main() {
       await tester.pump();
       expect(find.text(Strings.aboveZero), findsOneWidget);
       expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+      // A decimal comma is never read as a thousands separator.
+      await tester.enterText(field, '83,25');
+      await tester.pump();
+      expect(find.text(Strings.decimalPoint), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
       await tester.enterText(field, '83.250000001');
       await tester.pump();
+      expect(find.text('1 USDT = 83.250000001 INR'), findsOneWidget);
       await tap(tester, find.text(Strings.saveRate));
       await tester.pumpAndSettle();
       final sent = server.calls(rates).single;
       final body = jsonDecode(sent.body) as Map<String, dynamic>;
       expect((body['from_currency'], body['rate'], body['origin']), ('USDT', '83.250000001', 'USER_PROVIDED'));
-      expect(body['as_of'], endsWith('Z'));
+      // Whole minutes, so that the same time can be chosen again for a correction.
+      expect(body['as_of'], matches(RegExp(r':00(\.0+)?Z$')));
       expect(sent.headers['idempotency-key'], isNotEmpty);
+      // The ledger counts a rate as out of date after four days, so this one does not help new ideas.
+      expect(find.text(Strings.rateSavedOld), findsOneWidget);
+
+      appliesFrom = DateTime.now().toUtc();
+      await tap(tester, find.text(Strings.enterRate));
+      await tester.enterText(field, '83.3');
+      await tester.pump();
+      await tap(tester, find.text(Strings.saveRate));
+      await tester.pumpAndSettle();
       // The idea stays as it was recorded.
       expect(find.text(Strings.rateSaved), findsOneWidget);
       expect(find.text(Strings.enterRate), findsNothing);

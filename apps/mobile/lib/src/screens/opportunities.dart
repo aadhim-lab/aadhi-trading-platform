@@ -203,7 +203,7 @@ class OpportunityScreen extends StatefulWidget {
 
 class _OpportunityScreenState extends State<OpportunityScreen> {
   /// A rate was entered from this page. The idea itself never changes.
-  bool _rateSaved = false;
+  api.FxRate? _rateSaved;
   late final _evidence = Loader(widget.session, () => widget.session.backend.opportunity(widget.candidateId));
 
   @override
@@ -256,7 +256,7 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
       currencies: [from],
       base: to,
     );
-    if (mounted && made != null) setState(() => _rateSaved = true);
+    if (mounted && made != null) setState(() => _rateSaved = made);
   }
 
   List<Widget> _detail(BuildContext context, api.DecisionEvidence evidence) {
@@ -271,6 +271,8 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
     final score = c.opportunityScore;
     final fx = c.fxQuote;
     final (from, to) = (c.currency, c.settlementCurrency);
+    final saved = _rateSaved;
+    final savedOld = saved != null && FxRateFormScreen.tooOldForIdeas(saved);
     final noRate = fx == null && c.absences.any((a) => a.field == 'fx_quote');
     Widget title(String text) => Padding(
       padding: const EdgeInsets.only(top: 24, bottom: 8),
@@ -307,15 +309,15 @@ class _OpportunityScreenState extends State<OpportunityScreen> {
         WarningNote(
           '${noRate ? Strings.ideaNeedsRate(from, to) : Strings.ideaRateOld(from, to)} ${Strings.ideaRateHelp}',
         ),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: _rateSaved
-              ? const Text(Strings.rateSaved)
-              : OutlinedButton(
-                  onPressed: () => _enterRate(c.accountScope, from, to),
-                  child: const Text(Strings.enterRate),
-                ),
-        ),
+        if (saved != null) Text(savedOld ? Strings.rateSavedOld : Strings.rateSaved),
+        if (saved == null || savedOld)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton(
+              onPressed: () => _enterRate(c.accountScope, from, to),
+              child: const Text(Strings.enterRate),
+            ),
+          ),
       ],
       if (breaches.isNotEmpty)
         WarningNote([Strings.sizeNotPlaceable, for (final b in breaches) Strings.sizeBreach(b)].join('\n')),

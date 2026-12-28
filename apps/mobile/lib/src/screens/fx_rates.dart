@@ -216,6 +216,11 @@ class FxRateFormScreen extends StatefulWidget {
   /// The account's own currency.
   final String base;
 
+  /// The ledger calls a rate out of date after this long (`SettlementCurrency.rate_stale`).
+  static const _outOfDateAfter = Duration(days: 4);
+
+  static bool tooOldForIdeas(api.FxRate rate) => DateTime.now().difference(rate.asOf) > _outOfDateAfter;
+
   /// The rate that was saved, or null when none was.
   static Future<api.FxRate?> open(
     BuildContext context, {
@@ -237,8 +242,15 @@ class _FxRateFormScreenState extends State<FxRateFormScreen> {
   final _rate = TextEditingController();
   late final _submission = Submission(widget.session);
   late String _from = widget.currencies.first;
-  DateTime _asOf = DateTime.now().toUtc();
+
+  /// Whole minutes, as the pickers give them, so that the same time can be chosen to correct a rate.
+  DateTime _asOf = _thisMinute();
   api.FxRateOrigin _origin = api.FxRateOrigin.USER_PROVIDED;
+
+  static DateTime _thisMinute() {
+    final now = DateTime.now().toUtc();
+    return DateTime.utc(now.year, now.month, now.day, now.hour, now.minute);
+  }
 
   @override
   void dispose() {
@@ -247,7 +259,10 @@ class _FxRateFormScreenState extends State<FxRateFormScreen> {
     super.dispose();
   }
 
-  String get _typed => TypedNumber.clean(_rate.text);
+  /// A comma is refused, not dropped: "83,25" must never be saved as 8325.
+  bool get _comma => _rate.text.contains(',');
+
+  String get _typed => _rate.text.trim();
 
   bool get _ahead => _asOf.isAfter(DateTime.now());
 
@@ -309,7 +324,11 @@ class _FxRateFormScreenState extends State<FxRateFormScreen> {
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: Strings.unitsFor(widget.base, _from),
-                    errorText: _rate.text.isEmpty || valid ? null : Strings.aboveZero,
+                    errorText: _rate.text.isEmpty || valid
+                        ? null
+                        : _comma
+                        ? Strings.decimalPoint
+                        : Strings.aboveZero,
                     border: const OutlineInputBorder(),
                   ),
                 ),
@@ -346,6 +365,8 @@ class _FxRateFormScreenState extends State<FxRateFormScreen> {
                   onChanged: busy ? null : (o) => setState(() => _origin = o ?? _origin),
                 ),
                 const SizedBox(height: 16),
+                if (valid)
+                  Text(Strings.fxRate(_from, _typed, widget.base), style: const TextStyle(fontWeight: FontWeight.w600)),
                 const Text(Strings.rateNeverChanged),
                 if (_submission.failure != null) FailureView(failure: _submission.failure!, compact: true),
                 const SizedBox(height: 16),
