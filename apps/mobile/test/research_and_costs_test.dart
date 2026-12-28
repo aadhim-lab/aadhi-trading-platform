@@ -1,5 +1,7 @@
 // V3-13.15 and V3-13.16, client side: opportunities and trading costs. What is unknown is
 // said to be unknown, never shown as zero, and an estimate is never shown as a result.
+import 'dart:convert';
+
 import 'package:aadhi_contracts/api.dart' as api;
 import 'package:aadhi_mobile/src/app.dart';
 import 'package:aadhi_mobile/src/strings.dart';
@@ -252,6 +254,88 @@ void main() {
       await tap(tester, find.text('Buy RELIANCE'));
       expect(find.textContaining(Strings.sizeNotPlaceable), findsOneWidget);
       expect(find.textContaining('The account does not hold that much to sell.'), findsOneWidget);
+    });
+
+    testWidgets('V3-09.12: an idea without a conversion rate says so, and a rate can be entered there', (tester) async {
+      const rates = '/v1/accounts/$paperId/fx-rates';
+      final server = await open(tester, Strings.opportunities, (s) {
+        serve(s, [
+          {
+            ...candidate(
+              code: 'NO_TRADE',
+              reason: 'INCOMPLETE_EVIDENCE',
+              priced: false,
+              absences: [
+                {'field': 'fx_quote', 'reason': 'NOT_PROVIDED'},
+              ],
+            ),
+            'currency': 'USDT',
+            'settlement_currency': 'INR',
+          },
+        ]);
+        s.answers['POST $rates'] = (_) => {
+          'fx_rate_id': 'fxr_1',
+          'account_id': paperId,
+          'from_currency': 'USDT',
+          'to_currency': 'INR',
+          'rate': '83.250000001',
+          'as_of': '2026-12-23T09:00:00Z',
+          'origin': 'USER_PROVIDED',
+          'recorded_at': '2026-12-23T09:00:01Z',
+        };
+      });
+      await tap(tester, find.text('Buy RELIANCE'));
+      expect(find.text('${Strings.ideaNeedsRate('USDT', 'INR')} ${Strings.ideaRateHelp}'), findsOneWidget);
+      await tap(tester, find.text(Strings.enterRate));
+      final field = find.widgetWithText(TextField, 'INR for 1 USDT');
+      await tester.enterText(field, '0');
+      await tester.pump();
+      expect(find.text(Strings.aboveZero), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+      await tester.enterText(field, '83.250000001');
+      await tester.pump();
+      await tap(tester, find.text(Strings.saveRate));
+      await tester.pumpAndSettle();
+      final sent = server.calls(rates).single;
+      final body = jsonDecode(sent.body) as Map<String, dynamic>;
+      expect((body['from_currency'], body['rate'], body['origin']), ('USDT', '83.250000001', 'USER_PROVIDED'));
+      expect(body['as_of'], endsWith('Z'));
+      expect(sent.headers['idempotency-key'], isNotEmpty);
+      // The idea stays as it was recorded.
+      expect(find.text(Strings.rateSaved), findsOneWidget);
+      expect(find.text(Strings.enterRate), findsNothing);
+      expect(find.text(Strings.notWorkedOut), findsWidgets);
+    });
+
+    testWidgets('V3-09.12: the rate behind the costs is shown with where it comes from', (tester) async {
+      Map<String, dynamic> converted({required bool stale}) => {
+        ...candidate(),
+        'currency': 'USDT',
+        'settlement_currency': 'INR',
+        'fx_quote': {
+          'bid': '83.25',
+          'ask': '83.25',
+          'as_of': '2026-12-18T09:00:00Z',
+          'basis': 'RECORDED_RATE',
+          'fx_rate_id': 'fxr_1',
+          'origin': 'SIMULATED',
+          'stale': stale,
+        },
+      };
+      final server = await open(tester, Strings.opportunities, (s) => serve(s, [converted(stale: false)]));
+      await tap(tester, find.text('Buy RELIANCE'));
+      expect(find.text('1 USDT = 83.25 INR'), findsOneWidget);
+      expect(find.text(Strings.fxOrigin(api.FxRateOrigin.SIMULATED)), findsOneWidget);
+      expect(find.text(Strings.fxOutOfDate), findsNothing);
+      expect(find.text(Strings.enterRate), findsNothing);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      serve(server, [converted(stale: true)]);
+      await tap(tester, find.text('Buy RELIANCE'));
+      expect(find.text(Strings.fxOutOfDate), findsOneWidget);
+      expect(find.text('${Strings.ideaRateOld('USDT', 'INR')} ${Strings.ideaRateHelp}'), findsOneWidget);
+      expect(find.text(Strings.enterRate), findsOneWidget);
     });
 
     testWidgets('what was missing is named, and nothing missing is shown as zero', (tester) async {

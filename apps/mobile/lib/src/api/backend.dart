@@ -834,6 +834,13 @@ class Backend {
 
   Future<api.Portfolio> portfolio(String accountId) => _signedIn(() => _ledger.getPortfolio(accountId));
 
+  /// The conversion rates entered for an account, newest first.
+  Future<api.FxRatePage> fxRates(String accountId, {int limit = 100}) =>
+      _signedIn(() => _ledger.listFxRates(accountId, limit: limit));
+
+  Future<api.FxRate> recordFxRate(String accountId, api.FxRateDraft rate, {required String key}) =>
+      _signedIn(() => _ledger.recordFxRate(accountId, key, rate));
+
   Future<api.PositionPage> positions(String accountId, {String? cursor}) =>
       _signedIn(() => _ledger.listPositions(accountId, cursor: cursor, limit: 100));
 
