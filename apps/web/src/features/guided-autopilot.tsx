@@ -1,6 +1,7 @@
 "use client";
 
 import type { Schemas } from "@aadhi/contracts";
+import { Decimal } from "@aadhi/sdk";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
@@ -28,6 +29,40 @@ export function daysAhead(days: number): string {
   return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
+/** Everything a strategy trades together. A plan from before rules version 4 names one instrument only. */
+export function traded(candidate: Candidate): string[] {
+  return candidate.instrument_ids?.length ? candidate.instrument_ids : [candidate.instrument_id];
+}
+
+/**
+ * The strategies whose bots can ask for an order above the account's limit on one order. Risk
+ * would refuse those orders, so it is said before anything is turned on. No limit is changed here.
+ */
+export function aboveOrderLimit(candidates: Candidate[], limit: Schemas["Money"] | undefined): Schemas["Money"] | null {
+  if (!limit) return null;
+  let largest: Schemas["Money"] | null = null;
+  for (const { largest_order: order } of candidates) {
+    if (!order || order.currency !== limit.currency) continue;
+    if (largest === null || Decimal.from(order.amount).compare(largest.amount) > 0) largest = order;
+  }
+  return largest !== null && Decimal.from(largest.amount).compare(limit.amount) > 0 ? largest : null;
+}
+
+/** What to do about it, in the words of the Risk screen. */
+export function OrderLimitNotice({ order, limit }: { order: Schemas["Money"]; limit: Schemas["Money"] }) {
+  return (
+    <Notice>
+      <p>
+        This account allows a single order of at most <MoneyText value={limit} />. A bot of this plan can ask for an order of about <MoneyText value={order} />, and the risk check would refuse
+        it. Raise “Largest single order” to at least that, or make a guided start with a smaller amount. The guided start changes no limit for you.
+      </p>
+      <Link href="/risk" className="font-medium text-accent-text hover:underline">
+        Change limits on the Risk screen
+      </Link>
+    </Notice>
+  );
+}
+
 /** Only a strategy whose test ran can ever be named, so only those get a bot. */
 export function mayBeNamed(plan: Plan): Candidate[] {
   return plan.candidates.filter((item) => item.backtest_id);
@@ -46,7 +81,7 @@ export function Autopilot({ plan, account }: { plan: Plan; account: Account }) {
     const mandate: Schemas["MandateCreate"] = {
       account_id: account.account_id,
       strategy_version_ids: candidates.map((item) => item.strategy_version_id),
-      instrument_ids: [...new Set(candidates.map((item) => item.instrument_id))],
+      instrument_ids: [...new Set(candidates.flatMap(traded))],
       mode: "PAPER",
       max_capital: plan.limits.capital,
       max_loss: plan.limits.loss_limit,
@@ -59,7 +94,7 @@ export function Autopilot({ plan, account }: { plan: Plan; account: Account }) {
         name: `Autopilot${allowPractice ? ", practice allowed" : ""}: ${item.title.split(":")[0]} on ${item.symbol}`.slice(0, 80),
         account_id: account.account_id,
         strategy_version_id: item.strategy_version_id,
-        instrument_ids: [item.instrument_id],
+        instrument_ids: traded(item),
         schedule: { kind: item.market === "SHARES" ? ("MARKET_HOURS" as const) : ("CONTINUOUS" as const), timezone: "Asia/Kolkata" },
         parameters: { capital: plan.limits.bot_capital },
       },
@@ -114,6 +149,7 @@ function Consent({
   }
   if (policy.isPending || rules.some((item) => item.isPending)) return <Loading rows={5} label="Loading the rules and the risk limits" />;
   const noLimits = policy.data === null;
+  const tooLarge = aboveOrderLimit(candidates, policy.data?.limits.max_order_notional);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -166,6 +202,7 @@ function Consent({
               </Link>
             </Notice>
           ) : null}
+          {tooLarge ? <OrderLimitNotice order={tooLarge} limit={policy.data!.limits.max_order_notional} /> : null}
           <CheckboxField
             label="I approve these rules as my own review, not an independent one, and let the platform trade simulated money inside these limits by itself"
             hint="It does not ask before each order. It can lose money, up to and beyond the loss you accept if a price jumps."

@@ -115,6 +115,17 @@ class RuleStrategy:
         self._risk = risk
         self._share = CONTEXT.divide(fraction(params.allocation_pct), Decimal(len(instrument_ids)))
 
+    def _part(self, view: View) -> Decimal | None:
+        """The part of the account one purchase uses, or None while it cannot be sized."""
+        sizing = self._params.sizing
+        if sizing is None:
+            return self._share
+        usual_move = view.indicator(sizing.indicator)
+        if usual_move is None or usual_move <= 0 or view.close <= 0:
+            return None
+        sized = CONTEXT.divide(fraction(sizing.move_pct) * view.close, usual_move)
+        return min(self._share, sized)
+
     @property
     def indicators(self) -> Mapping[str, IndicatorSpec]:
         return self._params.indicators
@@ -142,8 +153,11 @@ class RuleStrategy:
                 else:
                     orders.extend(_protective(self._risk, instrument_id, position))
             elif evaluate(self._params.entry, view):
+                part = self._part(view)
+                if part is None:
+                    continue
                 orders.append(
-                    OrderRequest(instrument_id, "BUY", quote_amount=context.equity * self._share,
+                    OrderRequest(instrument_id, "BUY", quote_amount=context.equity * part,
                                  reason="entry rule")
                 )  # fmt: skip
         return Decision(orders, cancel)

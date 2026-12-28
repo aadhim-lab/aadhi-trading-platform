@@ -22,6 +22,7 @@ from aadhi_research.guided.ports import (
 from aadhi_research.guided.service import STALE_AFTER
 from aadhi_research.main import create_app
 from aadhi_research.strategy.sdk import Bar
+from aadhi_research.strategy.spec import parse_spec
 from aadhi_research.strategy.store import InMemoryResearchStore
 from aadhi_sdk import testing
 from aadhi_sdk.db import Database, migrate
@@ -135,9 +136,13 @@ def candidate(**values: Any) -> models.GuidedStartCandidate:
 
 
 def test_the_accepted_loss_becomes_money_and_two_limits_that_each_take_half() -> None:
+    """Half is the limit on closed losses. The other half is what the holdings lose when all are sold at their stops: a stop of 15 percent on a third of the money is 5 percent of it."""
     limits = rules.limits(models.Money(amount=D("10000"), currency="INR"), D(10))
     assert limits.possible_loss.amount == D("1000.00")
-    assert limits.loss_limit.amount == D("500.00") and limits.stop_loss_pct == D(5)
+    assert limits.loss_limit.amount == D("500.00") and limits.stop_loss_pct == D(15)
+    assert limits.in_use_pct == D("33.33") and "33.33% of that in holdings" in limits.statement
+    whole = rules.limits(models.Money(amount=D("10000"), currency="INR"), D(30))
+    assert whole.in_use_pct == D(100) and whole.stop_loss_pct == D(15)
     assert limits.capital.amount == D("10000")
     assert limits.bot_capital.amount == D("9523.80")
     assert "not a guarantee" in limits.statement and "9523.80" in limits.statement
@@ -152,7 +157,11 @@ def test_limits_never_exceed_what_the_person_accepts(amount: Decimal, pct: Decim
     limits = rules.limits(models.Money(amount=amount, currency="INR"), pct)
     assert limits.possible_loss.amount <= amount * pct / 100
     assert limits.loss_limit.amount * 2 <= limits.possible_loss.amount
-    assert limits.loss_limit.amount <= amount and limits.stop_loss_pct * 2 == pct
+    assert limits.loss_limit.amount <= amount
+    # Every holding sold at its stop loses at most half of what is accepted.
+    assert limits.in_use_pct is not None and 0 < limits.in_use_pct <= 100
+    assert limits.in_use_pct * limits.stop_loss_pct / 100 * 2 <= pct
+    assert limits.in_use_pct == 100 or limits.in_use_pct * limits.stop_loss_pct / 100 * 2 > pct - D("0.01")  # fmt: skip
     assert limits.possible_loss.amount == limits.possible_loss.amount.quantize(D("0.01"))
     # A buy of the bot's whole budget, counted 5% above the price, still fits the permission.
     assert limits.bot_capital.amount * D("1.05") <= amount
@@ -166,13 +175,35 @@ def test_an_amount_too_small_for_a_loss_limit_is_refused_in_plain_words(guided: 
     assert "too small" in refused.text
 
 
-def test_a_candidate_is_its_template_with_only_the_stop_changed() -> None:
+def test_a_candidate_is_its_template_with_only_the_stop_and_the_share_in_use_changed() -> None:
+    """The rules of a template are not touched. Somebody who accepts a third of the loss holds a third as much: of the money, and of each purchase sized by movement."""
+    third = rules.limits(models.Money(amount=D("10000"), currency="INR"), D(10))
+    whole = rules.limits(models.Money(amount=D("10000"), currency="INR"), D(30))
     for template_id in rules.TEMPLATE_IDS:
         original = rules.template(template_id).spec
-        changed = rules.candidate_spec(template_id, D("2.5"))
-        assert changed["risk"]["stop_loss_pct"] == "2.5"
-        assert {k: v for k, v in changed.items() if k != "risk"} == {k: v for k, v in original.items() if k != "risk"}  # fmt: skip
-        assert original["risk"]["stop_loss_pct"] != "2.5", "the template itself is left alone"
+        before = str(original)
+        changed, full = rules.candidate_spec(template_id, third), rules.candidate_spec(template_id, whole)  # fmt: skip
+        assert changed["risk"]["stop_loss_pct"] == full["risk"]["stop_loss_pct"] == "15"
+        assert (changed["params"]["allocation_pct"], full["params"]["allocation_pct"]) == ("33.33", "100")  # fmt: skip
+        assert full["params"]["sizing"] == original["params"]["sizing"]
+        assert D(changed["params"]["sizing"]["move_pct"]) == (D(original["params"]["sizing"]["move_pct"]) * D("0.3333")).quantize(D("0.0001"), rounding="ROUND_DOWN")  # fmt: skip
+        for spec in (changed, full):
+            same = {k: v for k, v in spec["params"].items() if k not in ("allocation_pct", "sizing")}  # fmt: skip
+            assert same == {k: v for k, v in original["params"].items() if k not in ("allocation_pct", "sizing")}  # fmt: skip
+            assert {k: v for k, v in spec.items() if k not in ("risk", "params")} == {k: v for k, v in original.items() if k not in ("risk", "params")}  # fmt: skip
+        assert str(original) == before, "the template itself is left alone"
+
+
+@given(pct=st.decimals(min_value=D("2"), max_value=D("30"), places=2))
+def test_the_rules_of_every_accepted_loss_are_valid_and_hold_no_more_than_their_share(pct: Decimal) -> None:  # fmt: skip
+    """Whatever loss is accepted, each candidate's rules pass the checks of the strategy registry, and the usual daily move of a purchase is never more than the template's own scaled by the share in use."""
+    limits = rules.limits(models.Money(amount=D("10000"), currency="INR"), pct)
+    for template_id in rules.TEMPLATE_IDS:
+        template = rules.template(template_id)
+        spec = parse_spec(rules.candidate_spec(template_id, limits), kind=template.kind)
+        assert spec.params.allocation_pct == limits.in_use_pct  # type: ignore[union-attr]
+        sizing = spec.params.sizing  # type: ignore[union-attr]
+        assert sizing is not None and 0 < sizing.move_pct <= D(template.spec["params"]["sizing"]["move_pct"]) * limits.in_use_pct / 100  # fmt: skip
 
 
 # -- the choice -----------------------------------------------------------------------------
@@ -232,13 +263,14 @@ def test_the_choice_does_not_change_when_only_returns_change(rows: list[tuple[st
 def test_a_plan_tests_every_candidate_of_both_markets_and_reports_each(guided: Guided) -> None:
     plan = guided.plan("10000", "10")
     assert plan["status"] == "DONE" and plan["simulated"] is True
-    assert plan["rules_version"] == "guided-start@3" and plan["candidates_tried"] == 10
+    assert plan["rules_version"] == "guided-start@4" and plan["candidates_tried"] == 4
     assert [c["candidate_id"] for c in plan["candidates"]] == [
         f"{market}:{template}" for market in ("CRYPTO_SPOT:BTCINR", "SHARES:SIMINDEXETF") for template in rules.TEMPLATE_IDS
     ]  # fmt: skip
     assert plan["limits"]["possible_loss"] == {"amount": "1000.00", "currency": "INR"}
     assert plan["limits"]["loss_limit"] == {"amount": "500.00", "currency": "INR"}
-    assert len(plan["notes"]) == 3 and "not a forecast" in plan["notes"][0]
+    assert plan["limits"]["stop_loss_pct"] == "15" and plan["limits"]["in_use_pct"] == "33.33"
+    assert len(plan["notes"]) == 4 and "not a forecast" in plan["notes"][0]
     for item in plan["candidates"]:
         assert item["simulated"] is True and item["status"] == "TESTED", item
         assert item["checks"][0] == {"code": "TESTED", "passed": True, "plain": item["checks"][0]["plain"]}  # fmt: skip
@@ -250,7 +282,9 @@ def test_a_plan_tests_every_candidate_of_both_markets_and_reports_each(guided: G
         assert backtest["request"]["strategy_version_id"] == item["strategy_version_id"]
         assert backtest["spec_hash"] == item["spec_hash"]
         version = guided.client.get(f"/v1/strategy-versions/{item['strategy_version_id']}", headers=guided.headers(key=None)).json()  # fmt: skip
-        assert version["version"]["spec"]["risk"]["stop_loss_pct"] == "5"
+        assert version["version"]["spec"]["risk"]["stop_loss_pct"] == "15"
+        assert version["version"]["spec"]["params"]["allocation_pct"] == "33.33"
+        assert backtest["request"]["instrument_ids"] == item["instrument_ids"] == [item["instrument_id"]]  # fmt: skip
         assert version["version"].get("review") is None, "a guided start approves nothing"
         assert item["suitable"] == (item["verdict"] == "PASSES_RESEARCH_GATE" and D(item["worst_fall_pct"]) <= 10)  # fmt: skip
 
@@ -272,6 +306,40 @@ def test_a_pass_that_only_luck_explains_among_many_is_no_pass() -> None:
     assert failed[1].passed is False, "a wide margin does not replace the gate"
 
 
+def test_a_list_made_from_the_twenty_that_failed_counts_the_twenty(guided: Guided) -> None:
+    """Version 4 tries two to four strategies, picked after twenty had been seen to fail on the
+    same years. Its strategies pass by the margin of all of them, never by that of two, and the
+    person is told so in words."""
+    plan = models.GuidedStartPlan.model_validate(guided.plan("10000", "10"))
+    assert plan.rules_version == "guided-start@4" and plan.candidates_tried == 4
+    assert rules.tried_before(plan.rules_version) == 20 and rules.tried_together(plan) == 24
+
+    def made_with(version: str, tried: int) -> models.GuidedStartPlan:
+        return models.GuidedStartPlan.model_validate(
+            {**plan.model_dump(by_alias=True), "rules_version": version, "candidates_tried": tried}
+        )
+
+    assert rules.tried_together(made_with("guided-start@4", 2)) == 22
+    assert rules.tried_together(made_with("guided-start@5", 2)) == 22, "a later list inherits them"
+    # Plans of earlier versions keep the margin their person approved.
+    assert rules.tried_together(made_with("guided-start@3", 20)) == 20
+    assert rules.tried_together(made_with("guided-start@2", 20)) == 1
+    # What only just held among twenty holds no longer, and never the other way round.
+    figures = {"return_pct": "40", "return_low_pct": "15"}
+    assert rules.checks(candidate(**figures), D(10), 20)[1].passed
+    new = rules.checks(candidate(**figures), D(10), 22, 20)
+    assert new[1].passed is False
+    assert rules.holds_among(2, D(40), D(10)) and not rules.holds_among(22, D(40), D(10))
+    assert "22 strategies were tried, 20 of them on the earlier list" in new[1].plain
+    assert any("20 strategies of the earlier list" in note for note in rules.NOTES)
+
+
+@given(result=st.decimals(min_value=-99, max_value=900, places=4), low=st.decimals(min_value=-99, max_value=900, places=4), own=st.integers(1, 8))  # fmt: skip
+def test_no_result_passes_version_four_that_would_not_pass_among_twenty(result: Decimal, low: Decimal, own: int) -> None:  # fmt: skip
+    if rules.holds_among(own + rules.tried_before("guided-start@4"), result, low):
+        assert rules.holds_among(20, result, low)
+
+
 @given(
     result=st.decimals(min_value=-99, max_value=900, places=4),
     low=st.decimals(min_value=-99, max_value=900, places=4),
@@ -288,7 +356,7 @@ def test_random_prices_give_no_suggestion_and_say_so_first(guided: Guided) -> No
     plan = guided.plan()
     assert plan["outcome"] == "NONE_SUITABLE" and plan["suggested_candidate_id"] is None
     assert plan["plain_reason"].startswith("No strategy passed.")
-    assert "10 were tested" in plan["plain_reason"]
+    assert "4 were tested" in plan["plain_reason"]
     practice = next(c for c in plan["candidates"] if c["candidate_id"] == plan["practice_candidate_id"])  # fmt: skip
     assert practice["suitable"] is False and practice["trades"] > 0
     traded = [c for c in plan["candidates"] if c["trades"]]
@@ -307,7 +375,7 @@ def test_no_wording_promises_a_result(guided: Guided) -> None:
 
 def test_one_market_can_be_asked_for_and_a_hidden_instrument_is_not_offered(guided: Guided) -> None:
     plan = guided.plan(market="CRYPTO_SPOT")
-    assert {c["market"] for c in plan["candidates"]} == {"CRYPTO_SPOT"} and plan["candidates_tried"] == 5  # fmt: skip
+    assert {c["market"] for c in plan["candidates"]} == {"CRYPTO_SPOT"} and plan["candidates_tried"] == 2  # fmt: skip
     guided.finder.hidden.add("BTCINR")
     assert {c["market"] for c in guided.plan()["candidates"]} == {"SHARES"}
     refused = guided.post(market="CRYPTO_SPOT")
@@ -336,7 +404,7 @@ def test_the_same_request_again_is_the_same_plan_and_tests_nothing_twice(guided:
     again = guided.post(headers=headers).json()
     assert again["guided_start_id"] == first["guided_start_id"] and again["status"] == "DONE"
     listed = guided.client.get("/v1/backtests", headers=guided.headers(key=None)).json()["items"]
-    assert len(listed) == 10
+    assert len(listed) == 4
     other = guided.post("20000", headers=headers)
     assert other.status_code == 409
 
@@ -346,7 +414,7 @@ def test_a_second_guided_start_reuses_the_strategies_and_counts_the_earlier_atte
     same = guided.plan("10000", "10", market="SHARES")
     other = guided.plan("10000", "20", market="SHARES")
     strategies = guided.client.get("/v1/strategies", headers=guided.headers(key=None)).json()["items"]  # fmt: skip
-    assert len(strategies) == 5 and all(s["name"].startswith("Guided start: ") for s in strategies)
+    assert len(strategies) == 2 and all(s["name"].startswith("Guided start: ") for s in strategies)
     for a, b, c in zip(first["candidates"], same["candidates"], other["candidates"], strict=True):
         assert a["strategy_version_id"] == b["strategy_version_id"] != c["strategy_version_id"]
         assert a["strategy_id"] == c["strategy_id"]
@@ -411,35 +479,46 @@ def test_a_market_with_less_history_is_tested_on_what_there_is_or_not_at_all(day
         assert tested or item["not_tested_reason"]
 
 
-def test_every_coin_is_tested_with_every_strategy_and_real_prices_stand_alone() -> None:
-    """Each coin and strategy is a strategy of its own. Once one coin has real prices, the
-    coins with generated ones are left out, also for a person who names the market."""
-    start = NOW.replace(hour=0, minute=0) - timedelta(days=200)
+@pytest.mark.req("V3-09.07")
+def test_a_strategy_trades_every_coin_together_and_real_prices_stand_alone() -> None:
+    """One strategy per template trades all four coins: its test, and so its bot and its permission, name all of them, and only the strategies are counted as tried. Once one coin has real prices, the coins with generated ones are left out, also for a person who names the market."""
+    start = NOW.replace(hour=0, minute=0) - timedelta(days=rules.LOOKBACK_DAYS)
     coin = {"asset_class": "CRYPTO_SPOT", "tick_size": "1", "lot_size": "0.00001", "min_quantity": "0.00001"}  # fmt: skip
-    world = Guided(crypto=make_bars(200, start=start, price="5000000", tick="1", seed=1))
-    for seed, symbol in enumerate(("ETHINR", "SOLINR", "XRPINR"), 2):
-        world.market.add(symbol, make_bars(200, start=start, price="300000", tick="1", seed=seed), **coin)  # fmt: skip
-    plan = world.plan(market="CRYPTO_SPOT")
-    found = [(c["symbol"], c["template_id"]) for c in plan["candidates"]]
-    assert found == [(s, t) for s in ("BTCINR", "ETHINR", "SOLINR", "XRPINR") for t in rules.TEMPLATE_IDS]  # fmt: skip
-    assert {c["status"] for c in plan["candidates"]} == {"TESTED"}
+    world = Guided()
+    ids = [world.btc]
+    for seed, symbol in enumerate(("ETHINR", "SOLINR", "XRPINR"), 20):
+        ids.append(world.market.add(symbol, make_bars(rules.LOOKBACK_DAYS, start=start, price="300000", tick="1", seed=seed, drift=40), **coin))  # fmt: skip
+    plan = world.plan("100000", "30", market="CRYPTO_SPOT")
+    assert [c["template_id"] for c in plan["candidates"]] == list(rules.TEMPLATE_IDS)
+    assert plan["candidates_tried"] == 2
+    for item in plan["candidates"]:
+        assert item["status"] == "TESTED" and item["symbol"] == "BTCINR, ETHINR, SOLINR, XRPINR"
+        assert item["instrument_ids"] == ids and item["instrument_id"] == ids[0]
+        assert item["candidate_id"] == f"CRYPTO_SPOT:BTCINR+ETHINR+SOLINR+XRPINR:{item['template_id']}"  # fmt: skip
+        test = world.client.get(f"/v1/backtests/{item['backtest_id']}", headers=world.headers(key=None)).json()  # fmt: skip
+        assert test["request"]["instrument_ids"] == ids
+    traded = world.client.get(f"/v1/backtests/{plan['candidates'][0]['backtest_id']}/trades", headers=world.headers(key=None))  # fmt: skip
+    assert traded.status_code == 200
+    assert len({t["instrument_id"] for t in traded.json()["trades"]}) > 1, "more than one coin was traded"  # fmt: skip
     for name in ("candidate_id", "strategy_id", "strategy_version_id"):
-        assert len({c[name] for c in plan["candidates"]}) == 20, name
-    assert "20 strategies" in " ".join(k["plain"] for c in plan["candidates"] for k in c["checks"]) or plan["outcome"] == "NONE_SUITABLE"  # fmt: skip
+        assert len({c[name] for c in plan["candidates"]}) == 2, name
 
     real = world.market.add(
-        "ETHINR", make_bars(200, start=start, price="400000", tick="1", seed=9), venue="COINDCX",
+        "ETHINR", make_bars(200, start=NOW.replace(hour=0, minute=0) - timedelta(days=200), price="400000", tick="1", seed=9), venue="COINDCX",
         data_source="EXCHANGE_PUBLIC_INTERNAL", calendar="24x7", **coin,
     )  # fmt: skip
     for asked in ({}, {"market": "CRYPTO_SPOT"}):
-        assert {c["instrument_id"] for c in world.plan(**asked)["candidates"]} == {real}
+        for item in world.plan(**asked)["candidates"]:
+            assert item["instrument_ids"] == [real] and item["symbol"] == "ETHINR"
 
 
-def test_strategies_on_one_instrument_have_names_of_their_own() -> None:
+def test_strategies_have_names_of_their_own_that_fit_with_every_coin() -> None:
     """A person's strategies and bots are named by the first words of the title, and a guided
-    start finds its earlier strategy by that name."""
+    start finds its earlier strategy by that name, which must not be cut short of the provider."""
     names = [rules.template(t).title.split(":")[0] for t in rules.TEMPLATE_IDS]
-    assert len(set(names)) == len(names) == 5
+    assert len(set(names)) == len(names) == 2
+    coins = ", ".join(symbol for places in rules.MARKETS[0].instruments for _, symbol in places[:1])
+    assert all(len(f"Guided start: {name} on {coins}, CoinDCX") <= 80 for name in names)
 
 
 LINE = "Contains figures derived from CoinDCX prices. Not for sharing."
@@ -458,13 +537,13 @@ def test_a_person_with_a_real_exchanges_prices_starts_on_them_and_on_nothing_gen
     plan = guided.plan()
     assert {c["instrument_id"] for c in plan["candidates"]} == {real}
     assert {c["data_source"] for c in plan["candidates"]} == {"EXCHANGE_PUBLIC_INTERNAL"}
-    assert plan["candidates_tried"] == 5 and plan["sharing_notice"] == LINE
+    assert plan["candidates_tried"] == 2 and plan["sharing_notice"] == LINE
     assert plan["notes"][0] == rules.REAL_PRICES.format(provider="CoinDCX")
     test = guided.client.get(f"/v1/backtests/{plan['candidates'][0]['backtest_id']}", headers=guided.headers(key=None)).json()  # fmt: skip
     assert test["sharing_notice"] == LINE
     # Tests on generated prices are no attempts at the rules on real ones.
     assert {c["attempts_before_this"] for c in plan["candidates"]} == {0}
-    assert generated.get("sharing_notice") is None and len(generated["notes"]) == 3
+    assert generated.get("sharing_notice") is None and len(generated["notes"]) == 4
     assert not {c["strategy_id"] for c in plan["candidates"]} & {c["strategy_id"] for c in generated["candidates"]}  # fmt: skip
     # The generated share market is still there for whoever asks for it by name.
     shares = guided.plan(market="SHARES")
@@ -531,3 +610,13 @@ async def test_plans_are_kept_per_tenant_in_memory_and_in_postgres(kind: str, da
     finally:
         if pg is not None:
             await pg.close()
+
+
+@pytest.mark.req("V3-11.03")
+def test_a_plan_says_how_large_one_order_of_its_bots_can_be(guided: Guided) -> None:
+    """Each strategy carries about the largest order its bot asks for: one instrument's equal part of what may be held, on the whole amount. A client holds it against the account's limit on one order before anything is turned on."""
+    plan = guided.plan("10000", "10")
+    assert {c["largest_order"]["amount"] for c in plan["candidates"]} == {"3333.00"}
+    limits = rules.limits(models.Money(amount=D("100000"), currency="INR"), D(30))
+    assert rules.largest_order(limits, 4).amount == D("25000.00")
+    assert rules.largest_order(limits, 1).amount == D("100000.00")

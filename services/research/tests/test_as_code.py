@@ -106,9 +106,18 @@ indicator = st.one_of(
 )  # fmt: skip
 risk = st.fixed_dictionaries({}, optional={"stop_loss_pct": percent, "trailing_stop_pct": percent, "take_profit_pct": percent})  # fmt: skip
 rules = st.fixed_dictionaries(
-    {"indicators": st.fixed_dictionaries({"a": indicator, "b": indicator}), "entry": condition},
-    optional={"exit": condition, "allocation_pct": percent},
-)
+    {
+        "indicators": st.fixed_dictionaries({
+            "a": indicator, "b": indicator,
+            "v": st.fixed_dictionaries({"type": st.just("ATR"), "period": period}),
+        }),
+        "entry": condition,
+    },
+    optional={
+        "exit": condition, "allocation_pct": percent,
+        "sizing": st.fixed_dictionaries({"indicator": st.just("v"), "move_pct": st.sampled_from(["0.2", "1", "4"])}),
+    },
+)  # fmt: skip
 grid = st.fixed_dictionaries({
     "lower": st.integers(40, 90).map(str), "upper": st.integers(100, 170).map(str),
     "levels": st.integers(2, 9), "order_amount": st.integers(500, 9000).map(str),

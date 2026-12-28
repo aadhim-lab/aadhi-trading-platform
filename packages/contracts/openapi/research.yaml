@@ -1594,7 +1594,8 @@ components:
         bot_capital: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'What the bot sizes its orders with: the bot''s parameters.capital. Below the capital, because the risk check counts a market order at the worst price its price collar allows, and that must still fit inside the mandate.' }
         possible_loss: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'The accepted loss in money. What the limits aim at, not a guarantee.' }
         loss_limit: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'The mandate''s max_loss: once closed trades have lost this much the bot can buy no more. Half the accepted loss.' }
-        stop_loss_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'The stop of every candidate. It limits one position, not the account. Half the accepted loss.' }
+        stop_loss_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'The stop of every candidate. It limits one position, not the account. Half the accepted loss up to rules version guided-start@3. From guided-start@4 on it is the same for every plan, and in_use_pct carries the accepted loss.' }
+        in_use_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'From rules version guided-start@4 on: the share of the bot''s money its strategy may have in holdings at once, set so that all of them sold at their stops lose about half the accepted loss. The rest stays in cash.' }
         permission_days: { type: integer, description: How long the mandate should run. }
         statement: { type: string, description: 'What the limits do and what they cannot do, in plain words.' }
     GuidedStartCheck:
@@ -1616,8 +1617,10 @@ components:
         title: { type: string }
         description: { type: string }
         risks: { type: array, items: { type: string }, description: When this kind of strategy loses money. }
-        instrument_id: { $ref: '#/components/schemas/Id' }
-        symbol: { type: string }
+        instrument_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'The instrument the strategy trades, or the first of them when instrument_ids names several.' }
+        symbol: { type: string, description: 'What the strategy trades, to show: one symbol, or several separated by commas.' }
+        instrument_ids: { type: array, nullable: true, items: { $ref: '#/components/schemas/Id' }, description: 'From rules version guided-start@4 on: every instrument the strategy trades together. Its test, its bot and the mandate name all of them. A plan made before has none, and instrument_id is the only one.' }
+        largest_order: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'From rules version guided-start@4 on: about the largest single order a bot of this strategy asks for, counted as the risk check counts it. A client holds it against the account''s limit on one order and says so before anything is turned on; it changes no limit.' }
         strategy_id: { $ref: '#/components/schemas/Id' }
         strategy_version_id: { $ref: '#/components/schemas/Id' }
         spec_hash: { allOf: [{ $ref: '#/components/schemas/Sha256' }], description: The hash an approval of this version must name. }
@@ -1731,10 +1734,17 @@ components:
         created_by: { $ref: '#/components/schemas/Id' }
         strategy_version_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: Every version of the plan. A bot of the plan runs one of them. }
         strategy_version_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The version whose bot may buy. Null when none may. }
+        tested: { type: array, nullable: true, items: { $ref: '#/components/schemas/GuidedSelectionTested' }, description: What each version of the plan was tested on. A bot of the plan trades exactly those instruments. }
         practice: { type: boolean }
         valid_until: { $ref: '#/components/schemas/Timestamp' }
         plain: { type: string }
         simulated: { type: boolean }
+    GuidedSelectionTested:
+      type: object
+      required: [strategy_version_id, instrument_ids]
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        instrument_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: Every instrument the version was tested on together. }
 x-events:
   opportunity.candidate/v1:
     description: A candidate was admitted. No automatic venue send.

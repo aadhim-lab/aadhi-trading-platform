@@ -41,7 +41,7 @@ Choose this if you are new. You do not run any test yourself.
 
 1. Open **Bots** and choose **Guided start**.
 2. Enter the amount the bot may use, and choose the loss you can accept: 5%, 10% or 20%.
-3. Choose **Test strategies for me**. The platform tests a fixed list of five strategies, each on Bitcoin, Ethereum, Solana and XRP, on past prices with your amount, after costs. This usually takes a minute or two.
+3. Choose **Test strategies for me**. The platform tests a fixed list of two strategies on past prices with your amount, after costs. Each one trades Bitcoin, Ethereum, Solana and XRP together and buys less of a coin that moves more. This usually takes a minute or two.
 4. Read the answer. It shows every strategy that was tested, also the ones that failed, and your limits in rupees.
 5. Under **Let it run by itself**, read the rules, tick the box to approve them and choose **Turn on the autopilot**.
 

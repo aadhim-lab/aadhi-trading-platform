@@ -429,6 +429,53 @@ describe("autopilot of a guided start (V3-01.10, V3-09.25)", () => {
     expect(screen.queryByRole("button", { name: /Set up one bot/ })).not.toBeInTheDocument();
   });
 
+  it("gives the permission and every bot all the coins a strategy trades together, and shows the share held at once (V3-09.07)", async () => {
+    const user = userEvent.setup();
+    const base = suggestedPlan();
+    const coins = [IDS.instrument, "ins_0000000000000000000000000b"];
+    const together: Schemas["GuidedStartPlan"] = {
+      ...base,
+      rules_version: "guided-start@4",
+      limits: { ...base.limits, stop_loss_pct: "15", in_use_pct: "33.33" },
+      candidates: base.candidates.map((item) => ({ ...item, symbol: "BTCINR, ETHINR", instrument_ids: coins })),
+    };
+    const { api } = renderScreen(<GuidedStartScreen planId="gst_1" />, world(together));
+    const held = (await screen.findByText("In holdings at once, at most")).closest("div")!;
+    expect(held).toHaveTextContent(/33\.33\s?% of the amount/);
+    await confirm(user);
+    await waitFor(() => expect(api.state.bots.filter((bot) => bot.state === "RUNNING")).toHaveLength(2));
+    expect(api.state.mandates[0]!.terms.instrument_ids).toEqual(coins);
+    for (const bot of api.state.bots) expect(bot.instrument_ids).toEqual(coins);
+    expect(await screen.findByRole("link", { name: "Autopilot: Trend following on BTCINR, ETHINR" })).toBeInTheDocument();
+  });
+
+  it("says before it is turned on that the account's limit on one order would refuse the bots' orders, and changes no limit (V3-11.03)", async () => {
+    const base = suggestedPlan();
+    const large: Schemas["GuidedStartPlan"] = { ...base, candidates: base.candidates.map((item, at) => ({ ...item, largest_order: inr(at === 0 ? "833.25" : "400.00") })) };
+    const tight = world(large);
+    tight.state.policies[IDS.paper]!.limits.max_order_notional = inr("100");
+    const { api, unmount } = renderScreen(<GuidedStartScreen planId="gst_1" />, tight);
+    const notice = (await screen.findByText(/A bot of this plan can ask for an order of about/)).closest("div")!;
+    expect(notice).toHaveTextContent(/at most ₹\s?100(\.00)?\b/);
+    expect(notice).toHaveTextContent(/about ₹\s?833\.25/);
+    expect(within(notice).getByRole("link", { name: "Change limits on the Risk screen" })).toHaveAttribute("href", "/risk");
+    expect(api.requests.filter((item) => item.method !== "GET")).toHaveLength(0);
+    unmount();
+
+    // A limit that fits every order of the plan, and a plan from before the figure existed, say nothing.
+    const wide = world(large);
+    wide.state.policies[IDS.paper]!.limits.max_order_notional = inr("833.25");
+    const second = renderScreen(<GuidedStartScreen planId="gst_1" />, wide);
+    await screen.findByRole("button", { name: "Turn on the autopilot" });
+    expect(screen.queryByText(/A bot of this plan can ask for an order of about/)).not.toBeInTheDocument();
+    second.unmount();
+    const older = world(base);
+    older.state.policies[IDS.paper]!.limits.max_order_notional = inr("100");
+    renderScreen(<GuidedStartScreen planId="gst_1" />, older);
+    await screen.findByRole("button", { name: "Turn on the autopilot" });
+    expect(screen.queryByText(/A bot of this plan can ask for an order of about/)).not.toBeInTheDocument();
+  });
+
   it("waits in cash when nothing passes, unless the person allows practice, which every bot then says", async () => {
     const user = userEvent.setup();
     const first = renderScreen(<GuidedStartScreen planId="gst_1" />, world(plan()));

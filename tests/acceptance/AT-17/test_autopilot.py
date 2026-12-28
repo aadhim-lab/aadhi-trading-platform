@@ -49,7 +49,7 @@ class Away:
             "createMandate", person,
             json={"account_id": account, "mode": "PAPER",
                   "strategy_version_ids": [c["strategy_version_id"] for c in plan["candidates"]],
-                  "instrument_ids": sorted({c["instrument_id"] for c in plan["candidates"]}),
+                  "instrument_ids": sorted({i for c in plan["candidates"] for i in c["instrument_ids"]}),
                   "max_capital": limits["capital"], "max_loss": limits["loss_limit"],
                   "expires_at": (p.market_clock() + timedelta(days=limits["permission_days"])).isoformat()},
         )  # fmt: skip
@@ -61,7 +61,7 @@ class Away:
                 "createBot", person,
                 json={"name": item["title"], "account_id": account, "mandate_id": away.mandate,
                       "strategy_version_id": item["strategy_version_id"],
-                      "instrument_ids": [item["instrument_id"]], "schedule": {"kind": "CONTINUOUS"},
+                      "instrument_ids": item["instrument_ids"], "schedule": {"kind": "CONTINUOUS"},
                       "guided_start_id": plan["guided_start_id"],
                       "parameters": {"capital": limits["bot_capital"]}},
             )  # fmt: skip
@@ -106,7 +106,7 @@ async def test_an_autopilot_waits_names_and_stops_by_itself_inside_the_persons_b
     # Nothing passes: the real tests are made again and the money stays in cash.
     await away.day()
     pilot = await away.pilot()
-    assert len(away.bots) == 20 and tests.made == 20 and pilot["checks_made"] == 1, pilot
+    assert len(away.bots) == 2 and tests.made == 2 and pilot["checks_made"] == 1, pilot
     assert all(r["suitable"] is False and r["result_hash"] for r in pilot["results"]), pilot
     assert await away.may_buy() == [] and await away.orders() == []
 

@@ -220,6 +220,18 @@ def _walk(condition: Condition, depth: int = 1) -> Iterator[tuple[Condition, int
         yield from _walk(child, depth + 1)
 
 
+class Sizing(_Strict):
+    """A purchase is made smaller the more the instrument moves.
+
+    It is sized so that a usual move of one bar, the ATR indicator named here, changes the
+    account by about ``move_pct`` percent. It never uses more than the instrument's equal
+    share of the allocation, and while the indicator has no value nothing is bought.
+    """
+
+    indicator: str
+    move_pct: Percent
+
+
 class RulesParams(_Strict):
     """Enter when ``entry`` holds, leave when ``exit`` holds. Long only."""
 
@@ -228,12 +240,20 @@ class RulesParams(_Strict):
     exit: Condition | None = None
     allocation_pct: Percent = Decimal(100)
     """Share of the account put to work when every instrument is held, split equally."""
+    sizing: Sizing | None = None
+    """Without it every purchase uses the instrument's whole share."""
 
     @model_validator(mode="after")
     def _references(self) -> RulesParams:
         for name in self.indicators:
             if not _NAME.fullmatch(name):
                 raise ValueError(f"indicator name {name!r} must be lower case letters, digits or _")
+        if self.sizing is not None:
+            sized_by = self.indicators.get(self.sizing.indicator)
+            if sized_by is None:
+                raise ValueError(f"indicator {self.sizing.indicator!r} is not defined")
+            if sized_by.type != "ATR":
+                raise ValueError("sizing needs an ATR indicator")
         nodes = 0
         for condition in filter(None, (self.entry, self.exit)):
             for node, depth in _walk(condition):
@@ -353,10 +373,13 @@ class StrategySpec(_Strict):
 
     def to_wire(self) -> dict[str, Any]:
         """The specification with every default filled in, as stored and hashed. One without a
-        goal is written as it was before goals existed, so its hash is still the same."""
+        goal or without sizing is written as it was before they existed, so its hash is still
+        the same."""
         wire = self.model_dump(mode="json", by_alias=True)
         if self.goal is None:
             del wire["goal"]
+        if isinstance(self.params, RulesParams) and self.params.sizing is None:
+            del wire["params"]["sizing"]
         return wire
 
 

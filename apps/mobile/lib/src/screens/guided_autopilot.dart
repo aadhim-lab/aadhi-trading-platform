@@ -1,4 +1,5 @@
 import 'package:aadhi_contracts/api.dart' as api;
+import 'package:aadhi_sdk/aadhi_sdk.dart' show Decimal;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/backend.dart';
@@ -79,7 +80,7 @@ class _AutopilotConsentState extends State<AutopilotConsent> {
         simulated: true,
         children: rules == null || policy == null
             ? _notReady(rules == null ? _rules : widget.policy)
-            : _offer(rules, hasLimits: policy.$1 != null),
+            : _offer(rules, policy.$1),
       );
     },
   );
@@ -94,8 +95,25 @@ class _AutopilotConsentState extends State<AutopilotConsent> {
     ],
   ];
 
-  List<Widget> _offer(List<api.StrategyVersionDetail> rules, {required bool hasLimits}) {
+  /// About the largest order a bot of the plan can ask for, when the account's limit on one
+  /// order is below it: risk would refuse such an order. No limit is changed here.
+  api.Money? _aboveOrderLimit(api.RiskPolicy? policy) {
+    if (policy == null) return null;
+    final limit = policy.limits.maxOrderNotional;
+    api.Money? largest;
+    for (final candidate in _candidates) {
+      final order = candidate.largestOrder;
+      if (order == null || order.currency != limit.currency) continue;
+      if (largest == null || Decimal.parse(order.amount) > Decimal.parse(largest.amount)) largest = order;
+    }
+    if (largest == null || Decimal.parse(largest.amount) <= Decimal.parse(limit.amount)) return null;
+    return largest;
+  }
+
+  List<Widget> _offer(List<api.StrategyVersionDetail> rules, api.RiskPolicy? policy) {
     const gap = SizedBox(height: 16);
+    final hasLimits = policy != null;
+    final tooLarge = _aboveOrderLimit(policy);
     final limits = widget.plan.limits;
     return [
       Text(Strings.autopilotOnce(limits.permissionDays)),
@@ -119,6 +137,12 @@ class _AutopilotConsentState extends State<AutopilotConsent> {
       if (!hasLimits) ...[
         const WarningNote(Strings.autopilotNoLimits),
         OutlinedButton(onPressed: widget.onOpenRisk, child: const Text(Strings.guidedToRisk)),
+      ],
+      if (policy != null && tooLarge != null) ...[
+        WarningNote(
+          Strings.autopilotOrderLimit(Strings.money(policy.limits.maxOrderNotional), Strings.money(tooLarge)),
+        ),
+        OutlinedButton(onPressed: widget.onOpenRisk, child: const Text(Strings.guidedChangeLimits)),
       ],
       CheckboxListTile(
         contentPadding: EdgeInsets.zero,

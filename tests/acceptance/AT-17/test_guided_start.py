@@ -66,8 +66,8 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     assert accepted["limits"]["bot_capital"] == {"amount": "19047.61", "currency": "INR"}
     plan = await finished(p, person, accepted)
     assert plan["status"] == "DONE" and plan["simulated"] is True, plan
-    assert plan["candidates_tried"] == 25 and len(plan["candidates"]) == 25
-    assert {c["symbol"] for c in plan["candidates"]} == {"BTCINR", "ETHINR", "SOLINR", "XRPINR", "SIMINDEXETF"}  # fmt: skip
+    assert plan["candidates_tried"] == 4 and len(plan["candidates"]) == 4
+    assert {c["symbol"] for c in plan["candidates"]} == {"BTCINR, ETHINR, SOLINR, XRPINR", "SIMINDEXETF"}  # fmt: skip
 
     # Every candidate is reported, and the one named, if any, passed every check.
     for item in plan["candidates"]:
@@ -81,7 +81,10 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     if plan["outcome"] == "SUGGESTED":
         chosen = by_id[plan["suggested_candidate_id"]]
         assert chosen["suitable"] is True
-        assert "25 strategies were tried" in chosen["checks"][1]["plain"]
+        assert (
+            "24 strategies were tried, 20 of them on the earlier list"
+            in chosen["checks"][1]["plain"]
+        )
         assert chosen["verdict"] == "PASSES_RESEARCH_GATE"
         assert Decimal(chosen["worst_fall_pct"]) <= 10
     else:
@@ -98,7 +101,7 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     mandate = await p.call(
         "createMandate", person,
         json={"account_id": account, "strategy_version_ids": [version],
-              "instrument_ids": [chosen["instrument_id"]], "mode": "PAPER",
+              "instrument_ids": chosen["instrument_ids"], "mode": "PAPER",
               "max_capital": plan["limits"]["capital"], "max_loss": plan["limits"]["loss_limit"],
               "expires_at": (p.market_clock() + timedelta(days=plan["limits"]["permission_days"])).isoformat()},
     )  # fmt: skip
@@ -106,7 +109,7 @@ async def test_a_guided_start_suggests_only_what_passed_and_its_bot_is_bound_lik
     bot = await p.call(
         "createBot", person,
         json={"name": "Practice: guided", "account_id": account, "strategy_version_id": version,
-              "mandate_id": mandate["mandate_id"], "instrument_ids": [chosen["instrument_id"]],
+              "mandate_id": mandate["mandate_id"], "instrument_ids": chosen["instrument_ids"],
               "schedule": {"kind": "CONTINUOUS"}, "parameters": {"capital": plan["limits"]["bot_capital"]}},
     )  # fmt: skip
     refused = await p.ask("controlBot", person, bot_id=bot["bot_id"], action="start")

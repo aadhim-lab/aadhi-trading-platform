@@ -4,6 +4,7 @@ import '../api/loader.dart';
 import '../risk/authority.dart';
 import '../session/session_controller.dart';
 import '../strings.dart';
+import 'guided_autopilot.dart' show traded;
 
 /// Where the steps after a guided start's confirmation stand.
 enum GuidedSteps { notStarted, waiting, rejected, changed, started }
@@ -116,7 +117,7 @@ class GuidedStartSteps {
   api.MandateCreate get _terms => api.MandateCreate(
     accountId: account.accountId,
     strategyVersionIds: [candidate.strategyVersionId],
-    instrumentIds: [candidate.instrumentId],
+    instrumentIds: traded(candidate),
     mode: api.ExecutionMode.PAPER,
     maxCapital: plan.limits.capital,
     maxLoss: plan.limits.lossLimit,
@@ -128,7 +129,7 @@ class GuidedStartSteps {
     accountId: account.accountId,
     strategyVersionId: candidate.strategyVersionId,
     mandateId: _mandate!.mandateId,
-    instrumentIds: [candidate.instrumentId],
+    instrumentIds: traded(candidate),
     schedule: api.BotSchedule(
       kind: candidate.market == api.GuidedMarket.CRYPTO_SPOT
           ? api.BotScheduleKindEnum.CONTINUOUS
