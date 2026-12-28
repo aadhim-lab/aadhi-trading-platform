@@ -14,6 +14,7 @@ export const copy = {
   portfolio: "Portfolio",
   strategies: "Strategies",
   opportunities: "Opportunities",
+  signalSources: "Signals from outside",
   bots: "Bots",
   guidedStart: "Guided start",
   userGuide: "User guide",
@@ -441,6 +442,14 @@ export const REPLAY_STATUS: Record<Schemas["ScenarioJob"]["status"], string> = {
   MISMATCHED: "Different decision",
   UNVERIFIABLE: "Cannot be checked",
   FAILED: "Could not finish",
+};
+
+/** What the gateway did with a signal from outside. */
+export const SIGNAL_STATUS: Record<Schemas["SignalReceipt"]["status"], string> = {
+  ACCEPTED_AS_CANDIDATE: "Assessed",
+  QUARANTINED: "Kept aside",
+  REJECTED: "Refused",
+  DUPLICATE: "Repeated",
 };
 
 /** What came of one pass of a bot. */

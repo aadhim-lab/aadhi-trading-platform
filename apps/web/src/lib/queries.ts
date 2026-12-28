@@ -941,6 +941,46 @@ export function useVerifyExport() {
   });
 }
 
+/** The outside programs that may send signals for the person's accounts. */
+export function useSignalSources() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["signal-sources"] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/signal-sources", { signal })).items,
+  });
+}
+
+/** The newest signals of one source, read again every ten seconds while they are looked at. */
+export function useSignals(sourceId: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["signals", sourceId] as const,
+    refetchInterval: 10_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/signals", { params: { query: { source_id: sourceId, limit: 25 } }, signal })).items,
+  });
+}
+
+export type SignalSourceChange =
+  | { change: "create"; body: Schemas["SignalSourceCreate"] }
+  | { change: "key"; sourceId: string; body: Schemas["SignalKeyCreate"] }
+  | { change: "revoke"; sourceId: string };
+
+export function useChangeSignalSource() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ key, ...asked }: SignalSourceChange & { key: string }) => {
+      const header = { "Idempotency-Key": key };
+      if (asked.change === "create") return unwrap(await api.POST("/v1/signal-sources", { params: { header }, body: asked.body }));
+      const path = { source_id: asked.sourceId };
+      return asked.change === "key"
+        ? unwrap(await api.POST("/v1/signal-sources/{source_id}/keys", { params: { header, path }, body: asked.body }))
+        : unwrap(await api.POST("/v1/signal-sources/{source_id}/revoke", { params: { header, path } }));
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ["signal-sources"] }),
+  });
+}
+
 export function useStrategies() {
   const api = useApi();
   return useInfiniteQuery({

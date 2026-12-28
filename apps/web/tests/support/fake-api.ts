@@ -120,6 +120,8 @@ export interface FakeState {
   priceAlerts: S["PriceAlert"][];
   corporateActions: S["CorporateAction"][];
   reports: S["Report"][];
+  signalSources: S["SignalSource"][];
+  signals: S["SignalReceipt"][];
   /** What running a decision again answers. */
   replay: Partial<S["ScenarioJob"]>;
   strategies: S["Strategy"][];
@@ -350,6 +352,8 @@ export function seed(): FakeState {
     priceAlerts: [],
     corporateActions: [],
     reports: [],
+    signalSources: [],
+    signals: [],
     replay: {},
     strategies: [],
     guidedStarts: [],
@@ -1262,6 +1266,47 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           ...state.replay,
         };
         return remember(job, 202);
+      }
+      if (path === "/v1/signal-sources" && method === "GET") return json({ items: state.signalSources } satisfies S["SignalSourceList"]);
+      if (path === "/v1/signals" && method === "GET") {
+        const source = url.searchParams.get("source_id");
+        return json({ items: state.signals.filter((item) => item.source_id === source) } satisfies S["SignalReceiptList"]);
+      }
+      if (path === "/v1/signal-sources" && method === "POST") {
+        const input = body as S["SignalSourceCreate"];
+        const made: S["SignalSource"] = {
+          source_id: id("sgs"),
+          name: input.name,
+          account_id: input.account_id,
+          status: "ACTIVE",
+          strategies: input.strategies,
+          instruments: input.instrument_ids.map((instrument_id) => ({ instrument_id, symbol: "RELIANCE", venue: "SIM" })),
+          max_quantity: input.max_quantity,
+          max_per_minute: input.max_per_minute ?? 10,
+          keys: [{ key_id: id("sgk"), public_key: input.public_key, created_at: T0, ends_at: null }],
+          created_by: IDS.user,
+          created_at: T0,
+          revoked_at: null,
+        };
+        state.signalSources.unshift(made);
+        return remember(made, 201);
+      }
+      if ((found = match(/^\/v1\/signal-sources\/([^/]+)\/(keys|revoke)$/)) && method === "POST") {
+        const [, sourceId, change] = found;
+        const index = state.signalSources.findIndex((item) => item.source_id === sourceId);
+        const source = state.signalSources[index]!;
+        const next: S["SignalSource"] =
+          change === "revoke"
+            ? { ...source, status: "REVOKED", revoked_at: T0, keys: source.keys.map((item) => ({ ...item, ends_at: T0 })) }
+            : {
+                ...source,
+                keys: [
+                  { key_id: id("sgk"), public_key: (body as S["SignalKeyCreate"]).public_key, created_at: T0, ends_at: null },
+                  ...source.keys.map((item) => ({ ...item, ends_at: T0 })),
+                ],
+              };
+        state.signalSources[index] = next;
+        return remember(next, change === "revoke" ? 200 : 201);
       }
       if (path === "/v1/reports" && method === "GET") return json({ items: state.reports } satisfies S["ReportPage"]);
       if (path === "/v1/reports" && method === "POST") {

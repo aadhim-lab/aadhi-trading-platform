@@ -25,7 +25,7 @@
 			# kept small: without these limits one request without an account could keep the server
 			# busy for more than a minute. No form of the platform comes near them.
 			SecRule REQUEST_URI_RAW "@gt 4096" "id:1000030,phase:1,deny,status:400,nolog,t:none,t:length"
-			SecRule REQUEST_FILENAME "@rx ^(?:/api)?/v1/auth/|^/session/" "id:1000031,phase:1,pass,nolog,t:none,ctl:requestBodyLimit=8192"
+			SecRule REQUEST_FILENAME "@rx ^(?:/api)?/v1/(?:auth/|signals$)|^/session/" "id:1000031,phase:1,pass,nolog,t:none,ctl:requestBodyLimit=8192"
 			# Four kinds of request carry a document that a program wrote and can be large: a trade
 			# file, a broker's statement of up to 5,000 trades, an exported record, and a list of up
 			# to 500 instruments. Their
@@ -48,6 +48,8 @@
 
 			# A password may be any text, also one that looks like an attack. It is only hashed.
 			SecAction "id:1000020,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:/^json[.](?:new_|current_)?password$/"
+			# A signature and a public key are 32 or 64 random bytes in base64. They are only decoded.
+			SecAction "id:1000022,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:/^json[.](?:signature|public_key)$/"
 			# Names, notes, reasons and questions are written in sentences: "select the top 5
 			# from the list; update weekly" is one, and reads like SQL. In these fields the rules
 			# for SQL and for commands are left out. The services pass text to the database only

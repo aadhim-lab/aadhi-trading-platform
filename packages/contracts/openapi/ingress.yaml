@@ -1,5 +1,5 @@
-# Owner: services/ingress (WP-05). Read-only file imports and, in Phase 2, signed signal ingress.
-# Imports are untrusted input. They never create orders.
+# Owner: services/ingress (WP-05). Read-only file imports and the gateway for signed signals from outside.
+# Imports and signals are untrusted input. They never create orders.
 paths:
   /v1/imports:
     post:
@@ -75,19 +75,81 @@ paths:
   /v1/signals:
     post:
       operationId: ingestSignal
-      summary: Signed external signal. Becomes an untrusted candidate only, never an order. Phase 2.
-      x-phase: 2
+      summary: Send a signed signal from outside. It becomes an untrusted candidate at most, never an order.
+      description: >-
+        For the program of a signal source that a person registered with createSignalSource. There is no
+        sign-in: the signature shows who sent it, and the workspace is that of the registered key. The
+        signature is Ed25519, in base64, over the line "aadhi-signal/v1" and a line feed followed by the
+        canonical JSON (RFC 8785) of the message without its signature field. A message whose signature does
+        not hold, or that names an unknown, ended or revoked key, is answered with 401 and nothing is kept.
+        Every other message is kept with a receipt, also when it is refused. The same message sent again gets
+        its first receipt with status DUPLICATE and has no further effect, so it is safe to repeat after a 503
+        or a lost answer. No Idempotency-Key is needed.
+      x-phase: beta
+      x-req: [V3-28.03, V3-28.07]
+      security: []
+      x-idempotent: false
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SignalEnvelope' } } } }
       responses:
         '202': { description: Receipt., content: { application/json: { schema: { $ref: '#/components/schemas/SignalReceipt' } } } }
+    get:
+      operationId: listSignals
+      summary: The newest signals that a source sent, each with its receipt.
+      x-phase: beta
+      x-req: [V3-28.03]
+      parameters:
+        - { name: source_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        '200': { description: Newest first., content: { application/json: { schema: { $ref: '#/components/schemas/SignalReceiptList' } } } }
   /v1/signals/{signal_id}:
     get:
       operationId: getSignal
-      summary: Delivery receipt and diagnostic status of a signal. Phase 2.
-      x-phase: 2
+      summary: Delivery receipt and diagnostic status of a signal.
+      x-phase: beta
+      x-req: [V3-28.07]
       parameters: [{ name: signal_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
       responses:
         '200': { description: Receipt., content: { application/json: { schema: { $ref: '#/components/schemas/SignalReceipt' } } } }
+  /v1/signal-sources:
+    get:
+      operationId: listSignalSources
+      summary: The signal sources of the accounts the caller may see.
+      x-phase: beta
+      x-req: [V3-28.03]
+      responses:
+        '200': { description: Newest first., content: { application/json: { schema: { $ref: '#/components/schemas/SignalSourceList' } } } }
+    post:
+      operationId: createSignalSource
+      summary: Let an outside program send signals for one account, within the limits named here.
+      description: >-
+        Needs the authenticator app. The program keeps its private key; only the public key is sent here. A
+        source can name only the instruments and strategies listed, and no more than the largest quantity.
+        Those limits are never widened: for others, register another source.
+      x-phase: beta
+      x-req: [V3-28.03]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SignalSourceCreate' } } } }
+      responses:
+        '201': { description: The source., content: { application/json: { schema: { $ref: '#/components/schemas/SignalSource' } } } }
+  /v1/signal-sources/{source_id}/keys:
+    post:
+      operationId: addSignalKey
+      summary: Give a source a new key. The keys it has now end after the overlap named here.
+      x-phase: beta
+      x-req: [V3-28.03]
+      parameters: [{ name: source_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SignalKeyCreate' } } } }
+      responses:
+        '201': { description: The source with its keys., content: { application/json: { schema: { $ref: '#/components/schemas/SignalSource' } } } }
+  /v1/signal-sources/{source_id}/revoke:
+    post:
+      operationId: revokeSignalSource
+      summary: End a source and all of its keys at once. This is final.
+      x-phase: beta
+      x-req: [V3-28.03]
+      parameters: [{ name: source_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }]
+      responses:
+        '200': { description: The source., content: { application/json: { schema: { $ref: '#/components/schemas/SignalSource' } } } }
 components:
   schemas:
     ImportSource:
@@ -232,32 +294,116 @@ components:
         supersedes: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: Earlier trade that this one corrects. The earlier trade no longer counts; a consumer reverses it and books this one. }
     SignalEnvelope:
       type: object
-      description: Signed inbound signal (Version 3.0 section 28.1).
+      description: 'Signed inbound signal (Version 3.0 section 28.1). At most 8 KB. Every value is text, so that its canonical form is the same in every language.'
       required: [provider_id, external_id, nonce, key_id, sent_at, expires_at, strategy_ref, account_scope_ref, instrument_id, signature]
       additionalProperties: false
       properties:
-        provider_id: { type: string }
-        external_id: { type: string, maxLength: 128 }
-        nonce: { type: string, minLength: 16, maxLength: 128 }
-        key_id: { type: string }
+        provider_id: { type: string, description: The source_id of the registered source. }
+        external_id: { type: string, maxLength: 128, description: The sender's own name for this signal. One name stands for one signal. }
+        nonce: { type: string, minLength: 16, maxLength: 128, description: Random text that is new in every message. }
+        key_id: { type: string, description: The key_id of the key that signed it. }
         sent_at: { $ref: '#/components/schemas/Timestamp' }
         expires_at: { $ref: '#/components/schemas/Timestamp' }
-        strategy_ref: { type: string }
-        account_scope_ref: { type: string }
+        strategy_ref: { type: string, description: One of the names that the source was registered with. }
+        account_scope_ref: { type: string, description: The account_id of the source. }
         instrument_id: { $ref: '#/components/schemas/Id' }
         side: { allOf: [{ $ref: '#/components/schemas/Side' }], nullable: true }
-        desired_allocation: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
-        parameters: { type: object, additionalProperties: { type: string } }
-        signature: { type: string }
+        desired_allocation: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Not supported. A signal that sets it is refused. }
+        parameters: { type: object, additionalProperties: { type: string }, description: 'Needs quantity, a decimal as text, up to the largest quantity of the source. No other parameter is accepted. A forecast, a confidence or a price has no place here.' }
+        signature: { type: string, description: 'Ed25519 in base64.' }
     SignalReceipt:
       type: object
-      required: [signal_id, status, received_at]
+      required: [signal_id, status, received_at, simulated]
       properties:
         signal_id: { $ref: '#/components/schemas/Id' }
-        status: { type: string, enum: [ACCEPTED_AS_CANDIDATE, QUARANTINED, REJECTED, DUPLICATE] }
-        reason_code: { type: string, nullable: true }
+        status:
+          type: string
+          enum: [ACCEPTED_AS_CANDIDATE, QUARANTINED, REJECTED, DUPLICATE]
+          description: 'ACCEPTED_AS_CANDIDATE: assessed by the opportunity rules; decision_code says what they made of it. QUARANTINED: kept aside and nothing came of it, because it names something that the source is not set up for, or because it is still being assessed. REJECTED: refused, and it cannot be used again. DUPLICATE: this same message was received before; the rest is its first receipt.'
+        reason_code: { type: string, nullable: true, description: 'Why it is quarantined or rejected. A sender should allow for new codes.' }
+        detail: { type: string, nullable: true, description: The reason in plain words. }
         candidate_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        decision_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: The signed record of the decision on the candidate. }
+        decision_code: { allOf: [{ $ref: '#/components/schemas/DecisionCode' }], nullable: true, description: 'What the opportunity rules made of it. PROPOSED is a proposal for a person to look at. It is no approval and no order.' }
         received_at: { $ref: '#/components/schemas/Timestamp' }
+        source_id: { $ref: '#/components/schemas/Id' }
+        external_id: { type: string }
+        strategy_ref: { type: string }
+        instrument_id: { type: string }
+        side: { allOf: [{ $ref: '#/components/schemas/Side' }], nullable: true }
+        quantity: { type: string, nullable: true, description: As it was sent. }
+        simulated: { type: boolean }
+    SignalReceiptList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SignalReceipt' } }
+    SignalPublicKey:
+      type: string
+      pattern: '^[A-Za-z0-9+/]{43}=$'
+      description: The 32 bytes of an Ed25519 public key in base64. Never a private key.
+    SignalStrategy:
+      type: object
+      required: [strategy_ref, strategy_version_id]
+      additionalProperties: false
+      properties:
+        strategy_ref: { type: string, minLength: 1, maxLength: 80, pattern: '^[A-Za-z0-9][A-Za-z0-9._:@/-]*$', description: The sender's name for the strategy. }
+        strategy_version_id: { allOf: [{ $ref: '#/components/schemas/Id' }], description: 'The tested strategy version of this workspace that it stands for. The forecast comes from its own out-of-sample trades, never from the sender.' }
+    SignalSourceCreate:
+      type: object
+      required: [name, account_id, public_key, strategies, instrument_ids, max_quantity]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        account_id: { $ref: '#/components/schemas/Id' }
+        public_key: { $ref: '#/components/schemas/SignalPublicKey' }
+        strategies: { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/SignalStrategy' } }
+        instrument_ids: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/Id' } }
+        max_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: The largest quantity of one signal. More than zero. }
+        max_per_minute: { type: integer, minimum: 1, maximum: 60, default: 10 }
+    SignalKeyCreate:
+      type: object
+      required: [public_key]
+      additionalProperties: false
+      properties:
+        public_key: { $ref: '#/components/schemas/SignalPublicKey' }
+        overlap_hours: { type: integer, minimum: 0, maximum: 168, default: 24, description: How long the earlier keys still work. 0 ends them now. }
+    SignalKey:
+      type: object
+      required: [key_id, public_key, created_at, ends_at]
+      properties:
+        key_id: { $ref: '#/components/schemas/Id' }
+        public_key: { $ref: '#/components/schemas/SignalPublicKey' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        ends_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: From when it is no longer accepted. Null while no end is set. }
+    SignalInstrument:
+      type: object
+      required: [instrument_id, symbol, venue]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        symbol: { type: string }
+        venue: { type: string }
+    SignalSource:
+      type: object
+      required: [source_id, name, account_id, status, strategies, instruments, max_quantity, max_per_minute, keys, created_by, created_at, revoked_at]
+      properties:
+        source_id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        account_id: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: [ACTIVE, REVOKED] }
+        strategies: { type: array, items: { $ref: '#/components/schemas/SignalStrategy' } }
+        instruments: { type: array, items: { $ref: '#/components/schemas/SignalInstrument' } }
+        max_quantity: { $ref: '#/components/schemas/DecimalString' }
+        max_per_minute: { type: integer }
+        keys: { type: array, items: { $ref: '#/components/schemas/SignalKey' }, description: Newest first. }
+        created_by: { $ref: '#/components/schemas/Id' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        revoked_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+    SignalSourceList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SignalSource' } }
 x-events:
   import.applied/v1:
     description: A confirmed import was applied. The ledger consumes this.
@@ -272,13 +418,13 @@ x-events:
     classification: CONFIDENTIAL
     tenant_scoped: true
   signal.ingested/v1:
-    description: A signed external signal was accepted as an untrusted candidate. Phase 2.
+    description: A signed external signal was accepted as an untrusted candidate.
     payload: SignalReceipt
     partition_key: signal_id
     classification: CONFIDENTIAL
     tenant_scoped: true
   signal.rejected/v1:
-    description: A signal was rejected or quarantined. Phase 2.
+    description: A signal was rejected or quarantined.
     payload: SignalReceipt
     partition_key: signal_id
     classification: CONFIDENTIAL
