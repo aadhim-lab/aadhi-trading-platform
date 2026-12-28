@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import subprocess
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
+from aadhi_contracts import models
 from aadhi_risk.engine import ENDED_ONLY_REDUCES
 from aadhi_sdk import db, testing
 
@@ -44,7 +47,7 @@ def admin(database: testing.TestDatabase) -> Iterator[psycopg.Connection[Any]]:
         # The Passport's table refuses this, and its one row disturbs no other test.
         conn.execute(
             """TRUNCATE oms.orders, risk.risk_decisions, risk.mandates, risk.outbox, risk.audit_outbox,
-                        oms.bots, research.cost_observations CASCADE"""
+                        oms.bots, research.cost_observations, research.guided_starts CASCADE"""
         )
 
 
@@ -263,6 +266,65 @@ def test_a_connector_or_legal_rule_that_ends_soon_is_counted(
         assert record(3, None, of=rule) == 0
     finally:
         admin.execute("DELETE FROM risk.permits WHERE decided_by = 'monitor test'")
+
+
+def test_a_daily_test_of_an_autopilot_that_is_missed_or_fails_is_found(
+    admin: psycopg.Connection[Any], count: Count
+) -> None:
+    now = datetime.now(UTC)
+
+    def plan(
+        name: str, due_in: float | None, checked: float | None, tried: float | None,
+        chosen: str | None = None, *, practice: bool = False,
+    ) -> dict[str, float]:  # fmt: skip
+        """One guided start, with its times in hours from now."""
+
+        def at(hours: float | None) -> str | None:
+            return (now + timedelta(hours=hours)).isoformat() if hours is not None else None
+
+        pilot = {
+            "last_checked_at": at(checked), "last_tried_at": at(tried), "turned_on_at": at(-49),
+            "selected_candidate_id": chosen, "practice": practice,
+        }  # fmt: skip
+        assert pilot.keys() <= models.GuidedAutopilot.model_fields.keys()
+        assert {"finished_at", "autopilot"} <= models.GuidedStartPlan.model_fields.keys()
+        admin.execute(
+            """INSERT INTO research.guided_starts
+                 (tenant_id, guided_start_id, created_by, status, record, autopilot_due_at)
+               VALUES ('t1', %s, 'u1', 'DONE', %s, %s)""",
+            [name, json.dumps({"finished_at": at(-50), "autopilot": pilot}), at(due_in)],
+        )
+        return {
+            key.removeprefix("aadhi_autopilot"): value
+            for key, value in count().items() if key.startswith("aadhi_autopilot")
+        }  # fmt: skip
+
+    last = "_last_test_timestamp_seconds"
+    off = plan("off", None, None, None)
+    assert last not in off and set(off.values()) == {0}, "one that is off is not looked at"
+
+    fine = plan("fine", 23, -1, -1, "c1")
+    assert (fine["s_on"], fine["_tests_missed"], fine["_tests_failed"]) == (1, 0, 0)
+    assert fine[last] == pytest.approx((now - timedelta(hours=1)).timestamp(), abs=1)
+
+    # A test in which nothing passed was made all the same, and one under way is not missed.
+    none = plan("nothing-passes", 23, -2, -2)
+    assert (none["_tests_missed"], none["_tests_failed"]) == (0, 0)
+    assert plan("under-way", -0.5, -24.5, -24.5, "c1", practice=True)["_tests_missed"] == 0
+
+    failed = plan("failed", 5, -25, -1, "c1")
+    assert (failed["_tests_missed"], failed["_tests_failed"]) == (0, 1)
+    assert plan("never-completed", 5, None, -1)["_tests_failed"] == 2
+
+    missed = plan("missed", -2, None, None)
+    assert (missed["_tests_missed"], missed["_tests_failed"]) == (1, 2)
+    assert missed[last] == pytest.approx((now - timedelta(hours=50)).timestamp(), abs=1)
+    assert [missed[f'_choices{{choice="{c}"}}'] for c in ("passed", "practice", "none")] == [
+        2,
+        1,
+        3,
+    ]
+    assert missed["s_on"] == 6
 
 
 @pytest.mark.req("V3-17.04")
