@@ -24,6 +24,10 @@ _STOP = P(path="risk.stop_loss_pct", label="Stop loss", value_type="PERCENT", mi
           help="Sell when the price is this far below the average cost.")  # fmt: skip
 _ALLOCATION = P(path="params.allocation_pct", label="Share of the account to use", value_type="PERCENT",
                 minimum="1", maximum="100")  # fmt: skip
+_SIZING = P(path="params.sizing.move_pct", label="Usual daily move of a holding, in percent of the account",
+            value_type="PERCENT", minimum="0.05", maximum="5",
+            help="A purchase is made smaller the more the price moves, so that one bar's usual move "
+                 "changes the account by about this much. It never uses more than the instrument's equal part.")  # fmt: skip
 _INTERVAL = P(
     path="interval", label="Candle size", value_type="CHOICE", choices=["15m", "1h", "1d"]
 )
@@ -208,6 +212,47 @@ TEMPLATES: Final[tuple[models.StrategyTemplate, ...]] = (
          _period("params.indicators.average.period", "Average, bars"), _ALLOCATION, _STOP, _INTERVAL],
         ["Buys falling prices: in a lasting downtrend it buys again and again on the way down.",
          "A price that leaves its usual range often keeps going the same way."],
+    ),
+    _template(
+        "breakout-slow-sized", K.BREAKOUT, "Slow breakout, sized by how much the price moves",
+        "Buy when the price closes above its highest high of about two months, sell when it closes below its lowest low of about three weeks. A purchase is smaller the more the price moves. Meant for several instruments at once.",
+        {
+            "params": {
+                "indicators": {"top": {"type": "HIGHEST", "period": 55, "source": "high"},
+                               "bottom": {"type": "LOWEST", "period": 20, "source": "low"},
+                               "move": {"type": "ATR", "period": 20}},
+                "entry": _cmp({"price": "close"}, "GT", {"indicator": "top", "offset": 1}),
+                "exit": _cmp({"price": "close"}, "LT", {"indicator": "bottom", "offset": 1}),
+                "sizing": {"indicator": "move", "move_pct": "0.75"},
+            },
+            "risk": {"stop_loss_pct": "15"},
+        },
+        [_period("params.indicators.top.period", "Entry channel, bars"),
+         _period("params.indicators.bottom.period", "Exit channel, bars"), _SIZING, _ALLOCATION, _STOP, _INTERVAL],
+        ["It trades rarely and waits long: months can pass in cash, and it gives back a good part of a rise before it sells.",
+         "Most breakouts fail; the strategy depends on a few large moves paying for many small losses.",
+         "Instruments that rise and fall together are bought together, so their losses come together too."],
+    ),
+    _template(
+        "trend-filtered-sized", K.TREND_FOLLOWING, "Trend following with a long-term filter, sized by how much the price moves",
+        "Buy when a short average of the price is above a longer one and the price is above its average of 100 bars, sell when the short average falls below the longer one. A purchase is smaller the more the price moves. Meant for several instruments at once.",
+        {
+            "params": {
+                "indicators": {"fast": {"type": "EMA", "period": 10}, "slow": {"type": "EMA", "period": 30},
+                               "long": {"type": "SMA", "period": 100}, "move": {"type": "ATR", "period": 20}},
+                "entry": {"all": [_cmp({"indicator": "fast"}, "GT", {"indicator": "slow"}),
+                                  _cmp({"price": "close"}, "GT", {"indicator": "long"})]},
+                "exit": _cmp({"indicator": "fast"}, "LT", {"indicator": "slow"}),
+                "sizing": {"indicator": "move", "move_pct": "0.75"},
+            },
+            "risk": {"stop_loss_pct": "10"},
+        },
+        [_period("params.indicators.fast.period", "Fast average, bars"),
+         _period("params.indicators.slow.period", "Slow average, bars"),
+         _period("params.indicators.long.period", "Long-term average, bars"), _SIZING, _ALLOCATION, _STOP, _INTERVAL],
+        ["Loses in sideways markets: each false signal costs a small loss plus trading costs.",
+         "After a stop it buys again while the averages still point up, so a choppy rise costs several stops.",
+         "Instruments that rise and fall together are bought together, so their losses come together too."],
     ),
 )  # fmt: skip
 
