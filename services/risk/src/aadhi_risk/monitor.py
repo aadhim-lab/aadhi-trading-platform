@@ -361,6 +361,26 @@ async def _adding_in_jumps(conn: Any, account_id: str, jumping: dict[str, Decima
     return await _in_flight_adding(conn, account_id, wild) if wild else []
 
 
+async def not_in_force(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
+    """Only the orders whose connector or legal rule is no longer in force. No price and no
+    account value is asked for, so the answer is quick and does not depend on another service."""
+    now = risk.clock()
+    async with risk.db.tenant(tenant) as conn:
+        on_record = await permits.current(conn)
+        if all(p.state(now) == "IN_FORCE" for p in on_record):
+            return []
+
+        def barred(row: dict[str, Any]) -> bool:
+            return not engine.permitted(on_record, row["venue"], row["legal_subject"], now)
+
+        found = []
+        for account_id in await _accounts(conn, now):
+            named = await _in_flight_barred(conn, account_id, barred)
+            if named:
+                found.append(models.ReachedAccount(account_id=account_id, limits=[], intent_ids=named))  # fmt: skip
+    return found
+
+
 async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
     """Every account of the tenant that is at a loss limit now. Breaches are opened and
     cleared on the way. An account whose value the ledger cannot give is left as it was."""
@@ -413,8 +433,11 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
 
 
 @router.post("/internal/v1/risk/limit-checks", response_model=models.LossLimitCheck)
-async def check_loss_limits(principal: OrderManager, risk: RiskDep) -> models.LossLimitCheck:
-    items = await check(risk, principal.tenant_id)
+async def check_loss_limits(
+    principal: OrderManager, risk: RiskDep, not_in_force_only: bool = False
+) -> models.LossLimitCheck:
+    look = not_in_force if not_in_force_only else check
+    items = await look(risk, principal.tenant_id)
     return models.LossLimitCheck(items=items, simulated=True)
 
 
