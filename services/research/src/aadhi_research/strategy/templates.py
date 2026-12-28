@@ -254,6 +254,49 @@ TEMPLATES: Final[tuple[models.StrategyTemplate, ...]] = (
          "After a stop it buys again while the averages still point up, so a choppy rise costs several stops.",
          "Instruments that rise and fall together are bought together, so their losses come together too."],
     ),
+    # The two below take every number from long published conventions and none from a price
+    # file (ADR 0077): the 55 and 20 bar channels, the 20 bar range and one percent of the
+    # account per usual move are those of the Turtle rules of the 1980s; the 50 and 200 bar
+    # averages are the best known pair. Not the whole of those rules is taken: see the record.
+    _template(
+        "breakout-channel-sized", K.BREAKOUT, "Channel breakout: new high of 55 bars, sized by movement",
+        "Buy when the price closes above its highest high of 55 bars, sell when it closes below its lowest low of 20 bars. A purchase is smaller the more the price moves. Meant for several instruments at once. The numbers are long published conventions and were not fitted to prices.",
+        {
+            "params": {
+                "indicators": {"top": {"type": "HIGHEST", "period": 55, "source": "high"},
+                               "bottom": {"type": "LOWEST", "period": 20, "source": "low"},
+                               "move": {"type": "ATR", "period": 20}},
+                "entry": _cmp({"price": "close"}, "GT", {"indicator": "top", "offset": 1}),
+                "exit": _cmp({"price": "close"}, "LT", {"indicator": "bottom", "offset": 1}),
+                "sizing": {"indicator": "move", "move_pct": "1"},
+            },
+            "risk": {"stop_loss_pct": "20"},
+        },
+        [_period("params.indicators.top.period", "Entry channel, bars"),
+         _period("params.indicators.bottom.period", "Exit channel, bars"), _SIZING, _ALLOCATION, _STOP, _INTERVAL],
+        ["It trades rarely and waits long: months can pass in cash, and it gives back a good part of a rise before it sells.",
+         "Most breakouts fail; the strategy depends on a few large moves paying for many small losses.",
+         "Instruments that rise and fall together are bought together, so their losses come together too."],
+    ),
+    _template(
+        "trend-long-averages-sized", K.TREND_FOLLOWING, "Long trend: 50-bar average above the 200-bar one, sized by movement",
+        "Buy when the average of the price over 50 bars is above its average over 200 bars, sell when it falls below. A purchase is smaller the more the price moves. Meant for several instruments at once. The numbers are long published conventions and were not fitted to prices.",
+        {
+            "params": {
+                "indicators": {"fast": {"type": "SMA", "period": 50}, "slow": {"type": "SMA", "period": 200},
+                               "move": {"type": "ATR", "period": 20}},
+                "entry": _cmp({"indicator": "fast"}, "GT", {"indicator": "slow"}),
+                "exit": _cmp({"indicator": "fast"}, "LT", {"indicator": "slow"}),
+                "sizing": {"indicator": "move", "move_pct": "1"},
+            },
+            "risk": {"stop_loss_pct": "20"},
+        },
+        [_period("params.indicators.fast.period", "Fast average, bars"),
+         _period("params.indicators.slow.period", "Slow average, bars"), _SIZING, _ALLOCATION, _STOP, _INTERVAL],
+        ["It is slow: it buys long after a rise began and sells long after it ended, and needs 200 bars of prices before it does anything.",
+         "Loses in sideways markets: each false signal costs a loss plus trading costs.",
+         "Instruments that rise and fall together are bought together, so their losses come together too."],
+    ),
 )  # fmt: skip
 
 # The first template of a kind is what the builder starts from.

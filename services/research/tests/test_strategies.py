@@ -243,7 +243,7 @@ def test_the_sized_templates_trade_several_instruments_and_put_less_into_the_wil
     """Both templates that size by movement buy a calm and a wild rising instrument, and spend less on the wild one."""
     calm = make_bars(400, seed=3, drift=260, swing=600)
     wild = make_bars(400, seed=4, drift=700, swing=3000)
-    for template_id in ("breakout-slow-sized", "trend-filtered-sized"):
+    for template_id in ("breakout-slow-sized", "trend-filtered-sized", "breakout-channel-sized", "trend-long-averages-sized"):  # fmt: skip
         template = next(t for t in TEMPLATES if t.template_id == template_id)
         result = play(template.spec, {A: calm, B: wild})
         first = {i: next(f for f in result.fills if f.instrument_id == i and f.side == "BUY") for i in (A, B)}  # fmt: skip
