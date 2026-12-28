@@ -438,9 +438,12 @@ async def test_the_risk_of_an_account_is_watched_from_every_client(
         await phone.section("Home")
         await phone.section("Risk")
         seen = await phone.reach(words) + await phone.reach("Loss of the day")
-        known = await p.call("getRiskStatus", ws.officer, account_id=ws.account)
+        with p.market_standing_still():  # the loss and the price it comes from, at one moment
+            known = await p.call("getRiskStatus", ws.officer, account_id=ws.account)
+            quote = await p.call("getQuotes", ws.officer, params={"instrument_ids": ws.instrument})
         lost, most = D(known["daily_loss"]["amount"]), D(limit["amount"])
-        assert held * (1 - D(factor)) <= lost, "at least what the price took"
+        worth = D(bought["filled_quantity"]) * D(quote["items"][0]["last"])
+        assert held - worth <= lost, "at least what the price took"
         assert lost >= most * D("0.8") and (lost >= most) == (words == "Limit reached")
         used, of = after(seen, "Loss of the day").split(" of ")
         # The simulated price moves a little by itself between two looks.
