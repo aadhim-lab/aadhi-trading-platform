@@ -98,6 +98,25 @@ def test_a_test_that_needs_too_much_is_stopped_and_says_so(
         box.close()
 
 
+@pytest.mark.parametrize("memory_mb", [6, 8, 9])
+def test_a_test_that_runs_out_of_memory_never_ends_as_a_crash(memory_mb: int) -> None:
+    """Close to what the test needs, it runs out in a different place every time. In one of
+    them the decimal module crashed, for one run in four at 8 and 9 MB."""
+    template = next(t for t in TEMPLATES if t.kind is models.StrategyKind.TREND_FOLLOWING)
+    long = {FIRST: make_bars(2500, seed=1)}
+    job = confined.pack(inputs(template.kind, template.spec, bars=long, end=long[FIRST][-1].start))
+    ends = set()
+    for _ in range(12):
+        box = Sandbox("aadhi_research.backtest.confined:work", Limits(memory_mb=memory_mb))
+        try:
+            box.run(job)
+        except SandboxError as error:
+            ends.add(error.reason)
+        finally:
+            box.close()
+    assert ends == {"MEMORY"}
+
+
 def test_a_sandbox_that_cannot_run_is_no_result(monkeypatch: pytest.MonkeyPatch) -> None:
     """Never a run outside it instead: the caller records a failure."""
 

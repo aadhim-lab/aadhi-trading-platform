@@ -11,9 +11,10 @@ from __future__ import annotations
 import decimal
 from collections import deque
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from decimal import Decimal
 
-__all__ = ["CONTEXT", "compute"]
+__all__ = ["CONTEXT", "compute", "exact"]
 
 # One fixed context so that a result never depends on the thread or machine that ran it.
 CONTEXT = decimal.Context(
@@ -22,8 +23,20 @@ CONTEXT = decimal.Context(
     traps=[decimal.InvalidOperation, decimal.DivisionByZero, decimal.Overflow, decimal.FloatOperation],
 )  # fmt: skip
 _PLACES = Decimal("0.0000000001")
+_ROOM = 2 * 1024 * 1024
 
 Series = list[Decimal | None]
+
+
+def exact() -> AbstractContextManager[decimal.Context]:
+    """``with exact():`` calculates in the fixed context.
+
+    With no memory left, Python's decimal module crashes the process where it should raise
+    ``MemoryError`` (seen in CPython 3.12, when it makes the context). A test that used up its
+    memory in the sandbox then ended with the wrong reason. So the room is asked for first.
+    """
+    bytearray(_ROOM)
+    return decimal.localcontext(CONTEXT)
 
 
 def _q(value: Decimal) -> Decimal:
