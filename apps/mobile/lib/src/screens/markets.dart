@@ -14,6 +14,7 @@ import '../widgets/form_parts.dart';
 import '../widgets/price_history.dart';
 import 'corporate_actions.dart';
 import 'emergency_stop.dart';
+import 'options.dart';
 import 'price_alerts.dart';
 import 'watchlists.dart';
 
@@ -394,6 +395,8 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
                 ),
               ] else if (!_loading && _failure == null)
                 Text(Strings.noPrice, style: theme.textTheme.titleMedium),
+              ContractTermsCard(session: widget.session, instrument: instrument, onTrade: widget.onTrade),
+              OptionsLink(session: widget.session, instrument: instrument, onTrade: widget.onTrade),
               PriceHistory(key: _history, session: widget.session, instrument: instrument),
               CorporateActionsCard(session: widget.session, instrument: instrument),
               Padding(

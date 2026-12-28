@@ -188,6 +188,70 @@ void main() {
     expect(find.text(place), findsOneWidget);
   });
 
+  testWidgets('V3-02.04: an order in a contract shows the most it can lose before its margin', (tester) async {
+    Map<String, dynamic> inr(String amount) => {'amount': amount, 'currency': 'INR'};
+    final contract = {
+      'largest_loss': inr('184252.50'),
+      'margin': inr('22110.30'),
+      'margin_in_total': inr('30110.30'),
+      'free_cash': null,
+      'basis': 'ASSUMED',
+      'version': 'sim-margin@1',
+      'simulated': true,
+    };
+    final t = await open(
+      tester,
+      arrange: (s) => s.preview = {
+        ...previewJson(
+          accepted: false,
+          reasons: ['RISK_LIMIT'],
+          failed: [
+            {
+              'check': 'margin_available',
+              'passed': false,
+              'limit': '20000',
+              'observed': '22110.30 (ASSUMED, sim-margin@1)',
+            },
+          ],
+        ),
+        'contract': contract,
+      },
+    );
+    await review(tester);
+    expect(find.text('184252.50 INR'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text(Strings.mostItCanLose)).dy,
+      lessThan(tester.getTopLeft(find.text(Strings.orderValue)).dy),
+    );
+    expect(find.text('22110.30 INR'), findsOneWidget);
+    expect(find.text('30110.30 INR'), findsOneWidget);
+    expect(find.text(Strings.notKnown), findsOneWidget, reason: 'free cash that is not known is not shown as zero');
+    expect(find.textContaining(Strings.marginAssumed), findsOneWidget);
+    expect(find.text(Strings.ownMoneyTiedUp), findsNothing, reason: 'another rule, which would confuse here');
+    expect(find.text(Strings.riskCheckHelp('margin_available')!), findsOneWidget);
+
+    t.server.preview = previewJson();
+    await tap(tester, button(Strings.checkAgain));
+    expect(find.text(Strings.mostItCanLose), findsNothing);
+    expect(find.text(Strings.ownMoneyTiedUp), findsOneWidget);
+  });
+
+  test('every check on contracts has a name and a way out in plain words', () {
+    for (final check in [
+      'contract_by_person',
+      'contract_open',
+      'contract_positions',
+      'cover_kept',
+      'margin_available',
+      'margin_kept',
+      'no_short_future',
+      'option_sale_covered',
+    ]) {
+      expect(Strings.riskCheck(check), isNot(Strings.humanise(check)), reason: check);
+      expect(Strings.riskCheckHelp(check), isNotNull, reason: check);
+    }
+  });
+
   testWidgets('a review older than 30 seconds must be checked again before the order can be placed', (tester) async {
     final t = await open(tester);
     await review(tester);
