@@ -363,7 +363,7 @@ export function riskCheckText(check: string): string {
 
 /** What the failed checks of futures and options mean for the person, in the words of the phone app. */
 const RISK_CHECK_HELP: Record<string, string> = {
-  contract_by_person: "Only an order you enter yourself or an order of a bot you started is taken here. AI ideas and rebalancing cannot trade futures and options.",
+  contract_by_person: "Only an order you enter yourself or an order of a bot that a person started is taken here. AI ideas and rebalancing cannot trade futures and options.",
   contract_open: "This contract has ended, or its terms are not known.",
   contract_positions: "What the account holds in contracts could not be read, so no order is taken. Try again.",
   cover_kept: "This option covers one you sold. Buy back the one you sold first, or sell less.",

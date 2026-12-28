@@ -33,6 +33,7 @@ async def walk(ws: Workspace) -> None:
     )  # fmt: skip
     await p.call("listFinalSettlements", who, params={"instrument_ids": ws.instrument})
     await p.call("getOptionChain", who, instrument_id=ws.instrument)
+    await p.call("getContractPayoff", who, instrument_id=ws.instrument)
 
 
 WALK = Walk(
@@ -49,5 +50,6 @@ WALK = Walk(
         "listSettlementPrices",
         "listFinalSettlements",
         "getOptionChain",
+        "getContractPayoff",
     },
 )
