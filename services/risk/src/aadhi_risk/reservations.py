@@ -268,6 +268,7 @@ async def _groups(
         if other != intent.instrument_id
     }
     strategy: dict[str, engine.Exposure] | None = None
+    closes = False
     if intent.strategy_version_id is not None:
         held = await (
             await conn.execute(
@@ -300,6 +301,9 @@ async def _groups(
             part = min(abs(own), abs(whole))
             account = exposures.get(row["instrument_id"], engine.Exposure()).position
             values[row["instrument_id"]] = account * part / abs(whole)
+            if row["instrument_id"] == intent.instrument_id:
+                mine = part.copy_sign(own)
+                closes = engine.only_reduces(intent.side.value, intent.quantity, mine, _ZERO)
         buys = {r["instrument_id"]: r["notional"] for r in pending if r["side"] == "BUY"}
         sells = {r["instrument_id"]: r["notional"] for r in pending if r["side"] == "SELL"}
         strategy = {
@@ -310,7 +314,9 @@ async def _groups(
             )
             for key in {*values, *buys, *sells}
         }
-    return budgets.Facts(members=members, together=together, strategy=strategy)
+    return budgets.Facts(
+        members=members, together=together, strategy=strategy, strategy_reduces=closes
+    )
 
 
 def account_marks(

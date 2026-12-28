@@ -124,3 +124,8 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-11.01]
+  - id: AT-06.26
+    proves: "An order that turns a position round is held to every budget like a new one, for a strategy and for positions that move together; one that only reduces is not"
+    evidence: automated
+    due: beta
+    closes: [V3-11.04]

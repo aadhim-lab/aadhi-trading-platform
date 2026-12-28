@@ -33,8 +33,8 @@ Built (WP-12): every contract operation. Decision record:
   [ADR 0069](../../docs/adr/0069-budgets-inside-the-exposure-limit.md)): a policy may give one
   venue, one kind of market, one currency, one strategy version, and the positions that move
   together, a share of `max_gross_exposure` in percent. Left out, a share is 100, the gross
-  limit itself. Pending orders count, and an order that adds no exposure is never refused by a
-  budget. What risk cannot place counts against the order: a position whose venue it does not
+  limit itself. Pending orders count, and an order that only reduces a position is never
+  refused by a budget. One that turns it round is held to the strategy's and the group's. What risk cannot place counts against the order: a position whose venue it does not
   know counts in every venue, and an instrument with too little history to compare counts as
   moving with the order's instrument. Two instruments move together when the correlation of
   their daily returns on the days both traded is 0.7 or more, on at least 15 returns. A

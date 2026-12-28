@@ -644,6 +644,7 @@ def evaluate(inputs: Inputs) -> Verdict:
         before=inputs.exposures,
         after=after,
         adds_exposure=adds_exposure,
+        only_reduces=way_out,
         facts=inputs.groups,
     )
 

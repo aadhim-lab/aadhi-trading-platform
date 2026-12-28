@@ -19,8 +19,16 @@ instruments that are in effect one position.
   gross limit, and nothing that was approved before is refused now unless a policy says so.
   Budgets are part of the versioned policy and are set by the same people as every limit.
 - **Counting is the gross limit's own.** Each instrument counts at the worst case of its
-  position with all pending buys, or all pending sales, filled. An order that adds no
-  exposure passes every budget, like every other limit: getting out is never held back.
+  position with all pending buys, or all pending sales, filled. An order that fits within
+  the position, with what is already on its way out, passes every budget: getting out is
+  never held back.
+- **An order that turns a position round is not getting out** (corrected on 28 December 2026).
+  From 490 short to 490 long the account is no larger, and its venue, kind of market and
+  currency hold no more than before. But a strategy that sends the order may have held none
+  of the short position, and a group that was hedged is not any more. So such an order is held
+  to the strategy's and the group's budget on their own figures, like a new one. A strategy
+  that is over its share may still close what it holds itself. At first every order that left
+  the size alone was let through.
 - **What is not known counts against the order.** A position whose venue or kind of market
   risk does not know counts in every venue and every kind. An instrument that cannot be
   compared with the order's counts as moving with it, in the direction that makes the group
