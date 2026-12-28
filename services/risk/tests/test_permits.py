@@ -53,8 +53,12 @@ def fill(world: World, decision: dict[str, Any], quantity: str = "10") -> None:
     assert done.status_code == 200, done.text
 
 
-def named(world: World) -> list[str]:
-    answer = world.client.post("/internal/v1/risk/limit-checks", headers=world.oms | world.key())
+def named(world: World, *, not_in_force_only: bool = False) -> list[str]:
+    """What the order manager is told to cancel."""
+    answer = world.client.post(
+        "/internal/v1/risk/limit-checks", headers=world.oms | world.key(),
+        params={"not_in_force_only": "true"} if not_in_force_only else None,
+    )  # fmt: skip
     assert answer.status_code == 200, answer.text
     return [intent for item in answer.json()["items"] for intent in item["intent_ids"]]
 
@@ -107,6 +111,7 @@ def test_the_way_out_never_opens_a_position_on_the_other_side(
     assert confirm(world, ready).status_code == 409
     # Two sales of 6 rest against 10: the older one stays, the younger could open a short.
     assert named(world) == [sales[1]["intent_id"]]
+    assert named(world, not_in_force_only=True) == [sales[1]["intent_id"]]
     for sale in sales:
         rid = sale["reservation"]["reservation_id"]
         assert world.step(rid, "release", reason="CANCELED").status_code == 200
@@ -129,8 +134,11 @@ def test_what_a_loss_limit_names_and_what_an_ended_permit_names_come_together(
         assert confirm(world, order).status_code == 200
     world.h.portfolio.set(world.account, "970000")
     assert named(world) == [buy["intent_id"]], "the rule of a loss limit"
+    # The short question, asked before the venue matches, leaves out what a price caused.
+    assert named(world, not_in_force_only=True) == []
     register.run("suspend", "--connector", "SIM", *BY)
     assert named(world) == [buy["intent_id"], flip["intent_id"]]
+    assert named(world, not_in_force_only=True) == [buy["intent_id"], flip["intent_id"]]
 
 
 @pytest.mark.req("V3-23.11")
@@ -145,6 +153,7 @@ def test_an_end_date_works_by_itself_and_a_suspension_does_not_move_it(
     world.h.clock.advance(minutes=61)
     assert failed(world.reserve()) == {"legal_rule_in_force"}
     assert named(world) == [resting["intent_id"]]
+    assert named(world, not_in_force_only=True) == [resting["intent_id"]]
     assert until.isoformat() in register.run("suspend", *which, *BY)
 
 

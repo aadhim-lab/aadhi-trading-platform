@@ -72,6 +72,10 @@ class RiskPort(Protocol):
         """Accounts at a loss limit now, with the intents in flight that would add exposure."""
         ...
 
+    async def not_in_force(self, tenant_id: str) -> list[models.ReachedAccount]:
+        """Accounts with intents in flight whose connector or legal rule is no longer in force."""
+        ...
+
 
 class PassportPort(Protocol):
     async def append(self, tenant_id: str, *, decision_id: str, event_type: str, event_time: datetime, payload: dict[str, Any], key: str) -> dict[str, Any]: ...  # fmt: skip
@@ -175,13 +179,19 @@ class HttpRisk(ServiceClient):
         raise Unavailable("/v1/risk/halts: more active halts than can be read")
 
     async def loss_limits_reached(self, tenant_id: str) -> list[models.ReachedAccount]:
+        return await self._limit_check(tenant_id)
+
+    async def not_in_force(self, tenant_id: str) -> list[models.ReachedAccount]:
+        return await self._limit_check(tenant_id, {"not_in_force_only": "true"})
+
+    async def _limit_check(
+        self, tenant_id: str, params: dict[str, str] | None = None
+    ) -> list[models.ReachedAccount]:
         # Each question is a new one: an answer stored for an earlier key must never be replayed.
         data = await self._call(
-            tenant_id,
-            "POST",
-            "/internal/v1/risk/limit-checks",
+            tenant_id, "POST", "/internal/v1/risk/limit-checks", params=params,
             key=f"limit-check-{new_id('event')}",
-        )
+        )  # fmt: skip
         return _parse(models.LossLimitCheck, data).items
 
 
