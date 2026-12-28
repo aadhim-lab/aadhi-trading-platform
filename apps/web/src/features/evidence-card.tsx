@@ -262,7 +262,7 @@ function Body({ evidence, version }: { evidence: Evidence; version: Version }) {
             {metrics.unpaid_purchases ? (
               <li>
                 {metrics.unpaid_purchases} {metrics.unpaid_purchases === 1 ? "time" : "times"} the rules wanted to buy and the money left did not pay for one lot. Those
-                purchases are missing here.
+                purchases are missing here, so this result says little about the rules.
               </li>
             ) : null}
             <li>Past results do not tell what comes next.</li>
