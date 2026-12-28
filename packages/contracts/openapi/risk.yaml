@@ -407,6 +407,23 @@ components:
         leverage_after: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Null when the account is worth nothing. }
         max_leverage: { $ref: '#/components/schemas/DecimalString' }
         simulated: { type: boolean }
+    ContractRisk:
+      type: object
+      description: >-
+        What an order in a future or an option asks of the account and the most it can lose, worked
+        out before it is placed. The simulated exchange has no margin rules of its own, so the
+        margin follows an assumed table, which `basis` and `version` name. It is not the margin of
+        any real exchange, broker or account.
+      x-carries-results: true
+      required: [largest_loss, margin, margin_in_total, basis, version, simulated]
+      properties:
+        largest_loss: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'The most this order can lose, before charges. For a bought future its whole value, as if the price fell to zero. For a bought option what is paid for it. For a sold option, which is only taken when a bought one covers it, the distance to that cover. Zero for an order that only closes.' }
+        margin: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'Cash this order ties up beyond what is tied up already. A loss can be larger than the margin.' }
+        margin_in_total: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'With this order, every future and option held and every open order in one.' }
+        free_cash: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'Cash before this order, with the gains and losses of futures at their price now and less what other open purchases hold back. Null when it cannot be worked out, and then no new position is accepted.' }
+        basis: { type: string, description: 'ASSUMED: the rate is a placeholder.', example: ASSUMED }
+        version: { type: string, description: The table the margin was worked out by. }
+        simulated: { type: boolean }
     RiskReservation:
       type: object
       description: >-
@@ -487,6 +504,7 @@ components:
         checks: { type: array, items: { $ref: '#/components/schemas/RiskCheck' } }
         estimated_notional: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: What an approval would hold back. Null when it cannot be worked out. }
         margin: { allOf: [{ $ref: '#/components/schemas/MarginEstimate' }], nullable: true, description: Null when it cannot be worked out. }
+        contract: { allOf: [{ $ref: '#/components/schemas/ContractRisk' }], nullable: true, description: 'For a future or an option. Null for anything else, and when it cannot be worked out; then only an order that closes is accepted.' }
         policy_version: { type: integer }
         quote_stale: { type: boolean }
         mode: { $ref: '#/components/schemas/ExecutionMode' }

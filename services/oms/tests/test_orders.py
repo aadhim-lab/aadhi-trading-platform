@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -327,6 +328,34 @@ def test_a_preview_estimates_cost_and_keeps_nothing(world: World) -> None:
     big = world.h.client.post("/v1/orders/preview", headers=world.trader | world.h.key(), json=body | {"quantity": "1000000"}).json()  # fmt: skip
     assert big["would_be_accepted"] is False and big["reason_codes"] == ["RISK_LIMIT"]
     assert world.h.rows(world.tenant, "SELECT order_id FROM orders") == [] and world.held() == []
+
+
+@pytest.mark.req("V3-02.03", "V3-02.04")
+def test_the_preview_of_a_contract_shows_the_most_it_can_lose(world: World) -> None:
+    """Shown although the platform still refuses the order itself (ADR 0073)."""
+    market = world.h.market
+    future = market.add(bid="309.95", ask="310.05", lot_size="500")
+    market.instruments[future] = market.instruments[future].model_copy(
+        update={
+            "asset_class": models.AssetClass.FUTURE,
+            "underlying_instrument_id": world.instrument,
+            "expiry": world.h.clock() + timedelta(days=20),
+        }
+    )
+
+    def preview(instrument: str, quantity: str, price: str) -> dict[str, Any]:
+        body = world.h.request(world.account, instrument, type="LIMIT", limit_price=price, quantity=quantity)  # fmt: skip
+        answer = world.h.client.post("/v1/orders/preview", headers=world.trader, json=body)
+        assert answer.status_code == 200, answer.text
+        seen: dict[str, Any] = answer.json()
+        return seen
+
+    seen = preview(future, "500", "310.00")
+    assert seen["would_be_accepted"] is False and "INELIGIBLE" in seen["reason_codes"]
+    assert seen["contract"]["largest_loss"] == {"amount": "155000.00", "currency": "INR"}
+    assert seen["contract"]["margin"] == {"amount": "18600.00", "currency": "INR"}
+    assert seen["contract"]["basis"] == "ASSUMED" and seen["contract"]["simulated"] is True
+    assert preview(world.instrument, "1", "100.00")["contract"] is None
 
 
 @pytest.mark.req("V3-13.09")
