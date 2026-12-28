@@ -401,7 +401,7 @@ def contract_venue(market: Market, terms: ContractTerms | None) -> tuple[PaperVe
     return PaperVenue(market, clock=clock, terms=source), source, clock
 
 
-@pytest.mark.req("V3-10.02", "V3-13.03")
+@pytest.mark.req("V3-10.02", "V3-02.03", "V3-02.04")
 def test_a_future_is_charged_on_its_contract_value_by_the_contract_schedule(market: Market) -> None:
     """500 units at 310 is 155,000: brokerage 20, exchange 2.84, SEBI 0.16, GST 4.14 and
     stamp duty 3.10 on the buy; 77.50 of transaction tax on the sell instead of stamp duty."""
@@ -418,7 +418,7 @@ def test_a_future_is_charged_on_its_contract_value_by_the_contract_schedule(mark
     assert sold.fills[0].fees.taxes == Decimal("81.64") and sold.fills[0].fees.stamp_duty == 0
 
 
-@pytest.mark.req("V3-13.03")
+@pytest.mark.req("V3-02.03", "V3-02.04")
 def test_the_contract_multiplier_is_part_of_the_value_charged(market: Market) -> None:
     market.set("21999", "22000", size="2")
     venue, _, _ = contract_venue(market, ContractTerms("FUTURE", Decimal(50), EXPIRY, "INR"))
@@ -427,7 +427,7 @@ def test_the_contract_multiplier_is_part_of_the_value_charged(market: Market) ->
     assert done.fills[0].fees.stamp_duty == Decimal("44.00")
 
 
-@pytest.mark.req("V3-13.03")
+@pytest.mark.req("V3-02.03", "V3-02.04")
 def test_an_order_filled_in_parts_pays_its_brokerage_once(market: Market) -> None:
     """A limit order for 1,500 option units fills 500 at a time. The flat 20 is charged
     on the first fill and not again."""
@@ -512,7 +512,7 @@ def test_an_order_taken_back_after_a_restart_reads_its_terms_again(market: Marke
     assert run(fresh.advance())[0].state.value == "EXPIRED"
 
 
-@pytest.mark.req("V3-13.03")
+@pytest.mark.req("V3-02.03", "V3-02.04")
 def test_contract_charges_are_never_negative_and_add_up() -> None:
     for kind in ("FUTURE", "OPTION"):
         for side in ("BUY", "SELL"):
@@ -530,7 +530,7 @@ def test_contract_charges_are_never_negative_and_add_up() -> None:
             assert fees.total == sum(p for p in parts if p is not None)
 
 
-@pytest.mark.req("V3-10.02", "V3-13.03")
+@pytest.mark.req("V3-10.02", "V3-02.03", "V3-02.04")
 def test_a_contract_quoted_in_another_currency_is_not_taken(market: Market) -> None:
     """The contract charges are set in INR. A contract quoted in anything else, or in
     nothing stated, is refused when it arrives: no fill, so no charge under a wrong label."""

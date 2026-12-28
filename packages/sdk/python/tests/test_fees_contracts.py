@@ -13,7 +13,7 @@ D = Decimal
 S = fees.SIM_CONTRACTS
 
 
-@pytest.mark.req("V3-13.03")
+@pytest.mark.req("V3-02.03", "V3-02.04")
 def test_the_schedule_says_it_is_a_placeholder_and_where_its_shape_comes_from() -> None:
     assert S.basis == "ASSUMED" and S.source_url and S.retrieved_on is not None
     assert (
@@ -22,7 +22,7 @@ def test_the_schedule_says_it_is_a_placeholder_and_where_its_shape_comes_from() 
     assert fees.CONTRACT_SCHEDULES[S.version] is S and S.version not in fees.SCHEDULES
 
 
-@pytest.mark.req("V3-13.03")
+@pytest.mark.req("V3-02.03", "V3-02.04")
 def test_a_future_bought_and_sold() -> None:
     """500 units at 310 is 155,000. Brokerage is 0.03% (46.50) capped at 20. Exchange
     0.00183% = 2.8365. SEBI 0.0001% = 0.155. GST 18% of 22.9915 = 4.13847.
@@ -39,7 +39,7 @@ def test_a_future_bought_and_sold() -> None:
     assert sold["taxes"] == D("81.64") and sold["stamp_duty"] == D("0.00")
 
 
-@pytest.mark.req("V3-13.03")
+@pytest.mark.req("V3-02.03", "V3-02.04")
 def test_an_option_is_charged_on_its_premium() -> None:
     """500 units at 4.20 is a premium of 2,100. Brokerage is a flat 20. Exchange 0.03553%
     = 0.74613. SEBI 0.0021. GST 18% of 20.74823 = 3.7346814. Buying adds stamp duty
@@ -55,7 +55,7 @@ def test_an_option_is_charged_on_its_premium() -> None:
     assert sold["taxes"] == D("6.88") and sold["stamp_duty"] == D("0.00")
 
 
-@pytest.mark.req("V3-13.03")
+@pytest.mark.req("V3-02.03", "V3-02.04")
 def test_only_a_bought_contract_is_taxed_when_it_ends() -> None:
     assert S.settlement_rates("FUTURE") == (("taxes", D("0.0005"), D(0)),)
     assert S.settlement_rates("OPTION") == (("taxes", D("0.0015"), D(0)),)
