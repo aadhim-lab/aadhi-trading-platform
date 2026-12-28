@@ -49,7 +49,8 @@ python -m aadhi_adapter_coindcx.check
 
 It makes about ten public `GET` requests two seconds apart, with no key, prints one JSON
 report and exits 0 when every check passed. The report holds counts, ages and pass or fail,
-and no prices, so it can be pasted into a ticket.
+and no prices, so it can be pasted into a ticket. With `--history` it reports instead how
+far back the daily candles of each seeded market go: first day, last day, days and gaps.
 
 Terms, read again on 24 December 2026 (the terms section of the exchange's API
 documentation): use is free and licensed to the user; market data, and charts or analytics
