@@ -6,7 +6,6 @@ fixed number of places, so that a result hashes the same everywhere.
 
 from __future__ import annotations
 
-import decimal
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -18,7 +17,7 @@ from aadhi_contracts import models
 from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
 
 from aadhi_research.backtest.engine import RunResult
-from aadhi_research.strategy.indicators import CONTEXT
+from aadhi_research.strategy.indicators import CONTEXT, exact
 
 __all__ = ["MIN_DAYS_FOR_STATISTICS", "Segment", "build_metrics", "daily_returns", "round_trips"]
 
@@ -157,7 +156,7 @@ def round_trips(run: RunResult, *, fold: int | None, sample: str) -> list[models
     """
     lots: dict[str, list[list[Decimal | datetime]]] = {}
     trades: list[models.BacktestTrade] = []
-    with decimal.localcontext(CONTEXT):
+    with exact():
         for fill in run.fills:
             fee_per_unit = (
                 fill.costs - abs(fill.price - fill.reference_price) * fill.quantity
@@ -261,7 +260,7 @@ def build_metrics(
     fee_schedule_version: str,
     participation_cap_pct: Decimal | None = None,
 ) -> models.BacktestMetrics:
-    with decimal.localcontext(CONTEXT):
+    with exact():
         equity = segment.equity
         net = segment.final - segment.initial
         costs: dict[str, Decimal] = {}

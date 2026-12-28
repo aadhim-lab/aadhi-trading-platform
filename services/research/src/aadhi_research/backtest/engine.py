@@ -19,7 +19,6 @@ on every machine.
 
 from __future__ import annotations
 
-import decimal
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -317,7 +316,7 @@ def run(
     Bars before ``trade_from`` are history only: indicators see them, nothing trades. Bars
     at or after ``end`` are not read at all.
     """
-    with decimal.localcontext(indicators.CONTEXT):
+    with indicators.exact():
         return _run(strategy, bars, rules, cost, initial_cash, currency, trade_from, end)
 
 
