@@ -30,6 +30,9 @@ the second before placing the order. Some positions have no largest loss at all.
   into cash, so taking off a loss measured from the purchase price would count it twice. And
   a fill changes cash but not equity, so this figure is right before the ledger has booked the
   fill. A future's gain counts as well as its loss, each at the price now.
+  The ledger marks at the last trade and risk at the middle of bid and ask, so of the two the
+  one that leaves less cash is used. When the ledger could not price everything, its sum is
+  not complete and free cash is not known.
 - **What is not known is no.** Missing terms, a missing or old price of something held,
   another currency or a kind of market risk does not know: no new position is opened. Closing
   one still passes.
@@ -44,13 +47,15 @@ the second before placing the order. Some positions have no largest loss at all.
 
 ## Consequences
 
+- Charges are not in free cash, so an order can take it below the margin by its own charges.
+  The next opening order is then refused.
 - Futures and options still cannot be ordered. The eligibility table refuses them, and a
   later record opens it, after the risk review and with the screens that show these figures.
 - The 12 percent needs an independent risk reviewer before any order with real money. Real
   money stays locked in any case.
 - An account whose futures fall can have less free cash than its margin. It can then only
   close. Nothing is closed for it, and nothing tells the person yet: the notice comes with the
-  screens. The daily loss and drawdown limits still watch it in between.
+  screens, and the market does not open without it. The daily loss and drawdown limits still watch it in between.
 - Buying back a sold option is allowed even without the cash for it, since refusing would
   trap the account. Cash can then go below zero by no more
   than the cover is worth at the end; opening orders are refused until it is made good.

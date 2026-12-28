@@ -11,10 +11,13 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
+import httpx
 import pytest
 from aadhi_contracts import models
 from aadhi_risk import engine
+from aadhi_risk.ports import HttpPortfolioView
 from aadhi_sdk import eligibility
+from aadhi_sdk.ids import new_id
 
 from .conftest import World, failed
 from .test_triggers import calm
@@ -168,6 +171,60 @@ def test_the_free_cash_follows_the_fills_and_the_price(desk: Desk) -> None:
     desk.w.h.market.stale.add(call)
     unknown = desk.order("BUY", desk.future, "310.00")
     assert "margin_available" in failed(unknown), "what the option is worth now is not known"
+
+
+def test_a_sum_that_leaves_something_out_is_not_free_cash(desk: Desk) -> None:
+    """The ledger had no price for a position. Its loss could be what is missing."""
+    desk.fill(desk.order("BUY", desk.future, "310.00"), "310.00")
+    desk.w.h.portfolio.set(desk.w.account, "1000000", complete=False)
+    more = desk.order("BUY", desk.future, "310.00")
+    assert "margin_available" in failed(more)
+    assert "margin_kept" in failed(desk.order("BUY", desk.w.instrument, "100.00", "1"))
+    assert desk.order("SELL", desk.future, "310.00")["outcome"] == "APPROVED"
+
+
+@pytest.mark.parametrize(("last", "free"), [("8.60", "95700"), ("7.40", "96000")])
+def test_a_held_option_takes_off_the_higher_of_the_two_marks(desk: Desk, last: str, free: str) -> None:  # fmt: skip
+    """The ledger counts it at the last trade, risk at the middle, which is 8.00."""
+    desk.cash("100000")
+    call = desk.call("310", "7.95", "8.05")
+    desk.fill(desk.order("BUY", call, "8.00"), "8.00")
+    desk.market.liquidity[call] = {"last": last}
+    seen = desk.preview("BUY", desk.future, "310.00")["contract"]["free_cash"]
+    assert D(seen["amount"]) == D(free)
+
+
+def test_a_sold_option_adds_back_the_lower_of_the_two_marks(desk: Desk) -> None:
+    desk.cash("100000")
+    near, far = desk.call("310", "7.95", "8.05"), desk.call("320", "3.95", "4.00")
+    desk.fill(desk.order("BUY", far, "4.00"), "4.00")
+    desk.fill(desk.order("SELL", near, "8.00"), "8.00")
+    desk.market.liquidity[near] = {"last": "7.00"}
+    desk.market.liquidity[far] = {"last": "4.00"}
+    seen = desk.preview("BUY", desk.future, "310.00")["contract"]["free_cash"]
+    assert D(seen["amount"]) == D("100000") - 500 * D("4.00") + 500 * D("7.00")
+
+
+@pytest.mark.parametrize("told", [
+    {}, {"valuation_complete": False}, {"absences": [{"field": "equity", "reason": "NOT_YET_AVAILABLE"}]},
+])  # fmt: skip
+async def test_risk_hears_from_the_ledger_that_its_sum_is_not_complete(told: dict[str, Any]) -> None:  # fmt: skip
+    zero = {"amount": "0", "currency": "INR"}
+    names = ("equity", "gross_exposure", "net_exposure", "realized_pnl", "unrealized_pnl", "fees_paid")  # fmt: skip
+    body = dict.fromkeys(names, zero) | {
+        "account_id": new_id("account"), "base_currency": "INR", "cash": [zero],
+        "reconciliation_status": "RECONCILED", "as_of": "2026-12-28T06:00:00Z",
+        "mode": "PAPER", "simulated": True, **told,
+    }  # fmt: skip
+
+    class Tokens:
+        async def token_for(self, tenant_id: str) -> str:
+            return "token"
+
+    answer = httpx.MockTransport(lambda _: httpx.Response(200, json=body))
+    view = HttpPortfolioView("http://ledger", Tokens(), transport=answer)  # type: ignore[arg-type]
+    value = await view.account_value("ten_1", "acc_1")
+    assert value is not None and value.complete is not bool(told)
 
 
 def test_the_margin_holds_back_new_orders_and_never_a_way_out(desk: Desk) -> None:

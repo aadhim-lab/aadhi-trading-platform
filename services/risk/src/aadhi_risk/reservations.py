@@ -244,7 +244,6 @@ async def _contracts(
     ordered: models.Instrument | None,
     value: AccountValue | None,
     quotes: Mapping[str, models.Quote],
-    exposures: Mapping[str, engine.Exposure],
 ) -> contracts.Facts | None:
     """What the account has in futures and options, and the cash that is free. None for an
     account without any that does not order one, which costs such a decision one query.
@@ -275,7 +274,9 @@ async def _contracts(
     if not ordering and all(row["asset_class"] not in _CONTRACTS for row in rows):
         return None
     lines: dict[str, contracts.Line] = {}
-    cash = value.equity if value is not None else None
+    # The ledger leaves out what it has no price for. A loss that is missing from the sum
+    # would look like cash.
+    cash = value.equity if value is not None and value.complete else None
     for row in rows:
         name, kind = row["instrument_id"], row["asset_class"]
         quote = quotes.get(name)
@@ -284,7 +285,13 @@ async def _contracts(
             if kind is None or (row["held"] and (mark is None or mark <= 0)):
                 cash = None  # what is held, or what it is worth now, is not known
             else:
-                cash -= row["cost"] + (exposures[name].position if row["held"] else _ZERO)
+                cash -= row["cost"]
+                if row["held"] and mark is not None:
+                    # The ledger marks at the last trade and risk at the middle. Of the two,
+                    # the one that leaves less cash.
+                    last = quote.last if quote is not None and quote.last else mark
+                    worth = max(mark, last) if row["held"] > 0 else min(mark, last)
+                    cash -= row["held"] * worth * row["multiplier"]
         if kind not in _CONTRACTS:
             continue
         line = lines.get(name) or contracts.Line(
@@ -703,9 +710,7 @@ async def _evaluate(
             exposures=exposures,
             groups=await _groups(conn, intent, exposures, days, history),
             underlying=underlying,
-            contracts=await _contracts(
-                conn, intent.account_id, instrument, value, quotes, exposures
-            ),
+            contracts=await _contracts(conn, intent.account_id, instrument, value, quotes),
             halts=await halts.active_halts(conn),
             permits=await permits.current(conn),
             held=held,
