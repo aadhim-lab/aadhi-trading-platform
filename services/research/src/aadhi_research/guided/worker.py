@@ -23,7 +23,9 @@ async def pump(autopilot: Autopilot) -> dict[str, str]:
     results: dict[str, str] = {}
     for tenant_id, guided_start_id in await autopilot.due():
         try:
-            results[guided_start_id] = await autopilot.check(tenant_id, guided_start_id)
+            done = await autopilot.check(tenant_id, guided_start_id)
+            log.info("guided start %s: the daily check ended: %s", guided_start_id, done)
+            results[guided_start_id] = done
         except Exception:
             log.exception("guided start %s: the daily check failed", guided_start_id)
             results[guided_start_id] = "FAILED"

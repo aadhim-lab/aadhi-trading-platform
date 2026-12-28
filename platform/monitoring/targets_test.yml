@@ -93,3 +93,30 @@ tests:
               description: "No order was released in that time: the platform refuses what it cannot check."
               runbook: docs/runbooks/alerts.md#uptimetargetmissed
       - { alertname: TradingUptimeTargetMissed, eval_time: 200m, exp_alerts: [] }
+
+  - name: a daily test of an autopilot is missed, made late, then cannot be completed
+    interval: 1m
+    input_series:
+      - { series: aadhi_autopilot_tests_missed, values: "0x9 1x20 0x90" }
+      - { series: aadhi_autopilot_tests_failed, values: "0x59 2x20 0x40" }
+    alert_rule_test:
+      - { alertname: AutopilotTestMissed, eval_time: 9m, exp_alerts: [] }
+      - alertname: AutopilotTestMissed
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: 1 autopilots did not get their daily strategy test
+              description: "It was due more than an hour ago. Three days after the last completed test an autopilot's bots stop buying."
+              runbook: docs/runbooks/alerts.md#autopilottestmissed
+      - { alertname: AutopilotTestMissed, eval_time: 40m, exp_alerts: [] }
+      - { alertname: AutopilotTestFailed, eval_time: 40m, exp_alerts: [] }
+      - alertname: AutopilotTestFailed
+        eval_time: 70m
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: The daily strategy test of 2 autopilots could not be completed
+              description: "It is tried again every six hours. A strategy that did not pass is a result, not a failure, and does not raise this."
+              runbook: docs/runbooks/alerts.md#autopilottestfailed
+      - { alertname: AutopilotTestFailed, eval_time: 95m, exp_alerts: [] }

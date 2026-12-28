@@ -105,3 +105,22 @@ SELECT 'aadhi_permits_ending ' || count(*)
 FROM (SELECT DISTINCT ON (kind, subject) suspended, valid_until
       FROM risk.permits ORDER BY kind, subject, version DESC) p
 WHERE NOT p.suspended AND p.valid_until < now() + interval '14 days';
+
+-- The daily test of every autopilot that is on (ADR 0051). Missed: it was due more than an hour
+-- ago and was neither made nor tried. Failed: the last attempt could not be completed, and the
+-- next one comes six hours after it. The time is that of the oldest last completed test, the
+-- plan's own tests included, and is left out while no autopilot is on.
+WITH pilots AS MATERIALIZED (
+  SELECT g.autopilot_due_at AS due, r.plan->'autopilot' AS pilot, r.plan->>'finished_at' AS finished_at
+  FROM research.guided_starts g CROSS JOIN LATERAL (SELECT g.record::jsonb AS plan) r
+  WHERE g.autopilot_due_at IS NOT NULL
+)
+SELECT 'aadhi_autopilots_on ' || count(*) || E'\n' ||
+       'aadhi_autopilot_tests_missed ' || count(*) FILTER (WHERE due < now() - interval '1 hour') || E'\n' ||
+       'aadhi_autopilot_tests_failed ' || count(*) FILTER (WHERE pilot->>'last_tried_at' IS DISTINCT FROM pilot->>'last_checked_at') || E'\n' ||
+       'aadhi_autopilot_choices{choice="passed"} ' || count(*) FILTER (WHERE pilot->>'selected_candidate_id' IS NOT NULL AND pilot->>'practice' = 'false') || E'\n' ||
+       'aadhi_autopilot_choices{choice="practice"} ' || count(*) FILTER (WHERE pilot->>'selected_candidate_id' IS NOT NULL AND pilot->>'practice' = 'true') || E'\n' ||
+       'aadhi_autopilot_choices{choice="none"} ' || count(*) FILTER (WHERE pilot->>'selected_candidate_id' IS NULL) ||
+       coalesce(E'\n' || 'aadhi_autopilot_last_test_timestamp_seconds ' || round(extract(epoch FROM
+         min(coalesce(pilot->>'last_checked_at', finished_at, pilot->>'turned_on_at')::timestamptz))), '')
+FROM pilots;
