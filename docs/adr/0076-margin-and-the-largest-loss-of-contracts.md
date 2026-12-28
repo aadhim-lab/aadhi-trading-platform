@@ -1,6 +1,9 @@
-# 0073. Margin and the largest loss of futures and options
+# 0076. Margin and the largest loss of futures and options
 
 Status: Accepted, 28 December 2026
+
+Merged as 0073, a number that another record had taken the same day. The comment in migration
+`0013_option_terms.sql` still says 0073, because a migration is never changed once it is merged.
 
 ## Context
 

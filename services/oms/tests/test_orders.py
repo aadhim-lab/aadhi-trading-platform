@@ -338,7 +338,7 @@ def test_a_preview_estimates_cost_and_keeps_nothing(world: World) -> None:
 
 @pytest.mark.req("V3-02.03", "V3-02.04")
 def test_the_preview_of_a_contract_shows_the_most_it_can_lose(world: World) -> None:
-    """Shown although the platform still refuses the order itself (ADR 0073)."""
+    """Shown although the platform still refuses the order itself (ADR 0076)."""
     market = world.h.market
     future = market.add(bid="309.95", ask="310.05", lot_size="500")
     market.instruments[future] = market.instruments[future].model_copy(

@@ -86,7 +86,7 @@ each round of the monitor asks the market data service for the final settlement 
 it is. A price of zero is a real final price.
 
 Futures and options have rules of their own (`contracts.py`,
-[ADR 0073](../../docs/adr/0073-margin-and-the-largest-loss-of-contracts.md)). A future is
+[ADR 0076](../../docs/adr/0076-margin-and-the-largest-loss-of-contracts.md)). A future is
 bought with margin and never sold short. An option is bought at its full price, and sold only
 against a bought option of the same kind and expiry that the account already holds, so that its
 loss has a limit; that limit is held as margin. The checks are `contract_open`,
