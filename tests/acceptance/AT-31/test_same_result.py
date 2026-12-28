@@ -432,7 +432,7 @@ async def test_the_risk_of_an_account_is_watched_from_every_client(
     await expect(card.get_by_text("Within the limits")).to_be_visible()
     await phone.sign_in(ws.officer)
 
-    for factor, words in (("0.93", "Near a limit"), ("0.88", "Limit reached")):
+    for factor, words in (("0.925", "Near a limit"), ("0.88", "Limit reached")):
         p.feed.move(ws.instrument, D(factor))
         await expect(card.get_by_text(words, exact=True)).to_be_visible()
         await phone.section("Home")
@@ -442,12 +442,12 @@ async def test_the_risk_of_an_account_is_watched_from_every_client(
             known = await p.call("getRiskStatus", ws.officer, account_id=ws.account)
             quote = await p.call("getQuotes", ws.officer, params={"instrument_ids": ws.instrument})
         lost, most = D(known["daily_loss"]["amount"]), D(limit["amount"])
+        # The simulated price moves a little by itself between two looks.
+        near = most * D("0.05")
         worth = D(bought["filled_quantity"]) * D(quote["items"][0]["last"])
         assert held - worth <= lost, "at least what the price took"
         assert lost >= most * D("0.8") and (lost >= most) == (words == "Limit reached")
         used, of = after(seen, "Loss of the day").split(" of ")
-        # The simulated price moves a little by itself between two looks.
-        near = most * D("0.05")
         assert abs(plain(used) - lost) < near and plain(of) == most
         shown = await beside(card, "Today's loss").inner_text()
         assert abs(plain(shown.split("Limit")[0]) - lost) < near
