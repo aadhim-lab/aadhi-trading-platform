@@ -679,3 +679,59 @@ def test_settlement_prices_over_http(served: dict[str, Any], trader: dict[str, s
     assert client.get(f"{path}?from=2026-12-21&to=2026-12-23").status_code == 401
     unknown = "/v1/markets/instruments/ins_00000000000000000000000000/settlement-prices"
     assert client.get(f"{unknown}?from=2026-12-21&to=2026-12-23", headers=trader).status_code == 404
+
+
+def test_final_settlements_of_many_contracts_in_one_answer(
+    verifier: Any, trader: dict[str, str]
+) -> None:
+    """What the risk service closes expired positions from: only stated facts, and nothing
+    for a contract that has not ended."""
+    expiry = datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
+    w = World(expiry - timedelta(seconds=1))
+    app = create_app(
+        token_verifier=verifier, master=w.master, clock=lambda: w.now,
+        feeds={models.DataSource.SYNTHETIC: w.feed}, listing=w.listing,
+    )  # fmt: skip
+    client = TestClient(app)
+    ending = [c for c in w.contracts() if c.expiry == expiry]
+    later = w.get("SIMINDEX27JANFUT")
+    path = "/v1/markets/settlement-prices/final"
+
+    def ask(*instruments: models.Instrument) -> Any:
+        ids = ",".join(i.instrument_id for i in instruments)
+        return client.get(f"{path}?instrument_ids={ids}", headers=trader)
+
+    # A second before expiry nothing has ended: an empty answer, not an error.
+    assert ask(*ending, later, w.under).json() == {"items": []}
+
+    w.now = expiry
+    items = ask(*ending, later, w.under, ending[0]).json()["items"]
+    assert [i["instrument_id"] for i in items] == [c.instrument_id for c in ending]
+    assert len(ending) == PER_MONTH and {D(i["price"]) == 0 for i in items} == {True, False}
+    for contract, item in zip(ending, items, strict=True):
+        day = f"/v1/markets/instruments/{contract.instrument_id}/settlement-prices"
+        listed = client.get(f"{day}?from=2026-12-31&to=2026-12-31", headers=trader).json()
+        (final,) = listed["items"]
+        assert final["kind"] == "FINAL"
+        # The same fact as the day-by-day list, with the labels a recorded figure needs.
+        assert item == {
+            "instrument_id": contract.instrument_id, "trading_date": "2026-12-31",
+            "settled_at": "2026-12-31T10:00:00Z", "price": final["price"], "currency": "INR",
+            "underlying_price": final["underlying_price"], "data_source": "SYNTHETIC",
+            "simulated": True, "price_source": listed["price_source"], "sharing_notice": None,
+        }  # fmt: skip
+        assert item["underlying_price"] is not None
+
+    # Years later the answer is the same, also once the contracts are delisted.
+    w.now = expiry + timedelta(days=400)
+    assert ask(*ending).json()["items"] == items
+    assert w.get(ending[0].symbol).status.value == "DELISTED"
+
+    assert client.get(f"{path}?instrument_ids={later.instrument_id}").status_code == 401
+    assert client.get(path, headers=trader).status_code == 422
+    assert client.get(f"{path}?instrument_ids=nonsense", headers=trader).status_code == 422
+    unknown = "ins_00000000000000000000000000"
+    assert client.get(f"{path}?instrument_ids={unknown}", headers=trader).status_code == 404
+    many = ",".join([later.instrument_id, *(c.instrument_id for c in w.contracts())][:101])
+    assert len(many.split(",")) == 101
+    assert client.get(f"{path}?instrument_ids={many}", headers=trader).status_code == 422
