@@ -168,6 +168,7 @@ abstract final class Strings {
   static const depositoryCharges = 'Depository charges';
   static const spread = 'Spread';
   static const slippage = 'Slippage';
+  static const sentAgain = 'Allowance for sending an order again';
   static const funding = 'Funding';
   static const currencyConversion = 'Currency conversion';
   static const riskCheckTitle = 'Risk check';
@@ -248,6 +249,36 @@ abstract final class Strings {
   static const leastAccepted = 'Least that is accepted';
   static const notWorkedOut = 'Not worked out';
   static const notGiven = 'Not given';
+  static const dependingCosts = 'Costs that only some trades have';
+  static String costComponent(api.CostCoverageComponentEnum component) => switch (component) {
+    api.CostCoverageComponentEnum.FUNDING => 'Funding of a perpetual contract',
+    api.CostCoverageComponentEnum.BORROW => 'Borrowing for a short sale',
+    api.CostCoverageComponentEnum.CARRY => 'Interest on a financed position',
+    api.CostCoverageComponentEnum.FX => currencyConversion,
+    api.CostCoverageComponentEnum.EXECUTION_FAILURE => sentAgain,
+  };
+  static String doesNotApply(api.CostCoverageReasonEnum reason) => switch (reason) {
+    api.CostCoverageReasonEnum.NOT_A_PERPETUAL_CONTRACT => 'None: not a perpetual contract',
+    api.CostCoverageReasonEnum.NOT_A_SHORT_SALE => 'None: not a short sale',
+    api.CostCoverageReasonEnum.NOT_FINANCED => 'None: not financed',
+    api.CostCoverageReasonEnum.SETTLES_IN_THE_SAME_CURRENCY => 'None: settles in the same currency',
+    _ => 'None',
+  };
+  static const sizeNotPlaceable = 'An order of this size could not be placed:';
+  static String sizeBreach(api.OpportunityCandidateSizeBreachesEnum breach) => switch (breach) {
+    api.OpportunityCandidateSizeBreachesEnum.LOT_SIZE => 'It is not a whole number of lots.',
+    api.OpportunityCandidateSizeBreachesEnum.MIN_QUANTITY => 'It is below the smallest quantity the venue takes.',
+    api.OpportunityCandidateSizeBreachesEnum.MIN_NOTIONAL => 'It is below the smallest order value the venue takes.',
+    api.OpportunityCandidateSizeBreachesEnum.INVENTORY => 'The account does not hold that much to sell.',
+  };
+  static const comparedWithOthers = 'For comparing ideas';
+  static const score = 'Score';
+  static String scenario(api.OpportunityScenarioNameEnum name, String price) => switch (name) {
+    api.OpportunityScenarioNameEnum.ADVERSE => 'After costs, at the low forecast ($price)',
+    api.OpportunityScenarioNameEnum.EXPECTED => 'After costs, at the expected price ($price)',
+    api.OpportunityScenarioNameEnum.FAVOURABLE => 'After costs, at the high forecast ($price)',
+  };
+  static const liquidityHeadroom = 'Room in the quoted size, from 0 to 1';
   static const basedOn = 'What it was based on';
   static const middlePrice = 'Middle price';
   static const forecastPrice = 'Forecast price';

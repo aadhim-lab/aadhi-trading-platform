@@ -171,6 +171,86 @@ void main() {
       expect(find.widgetWithText(AppBar, Strings.decision), findsOneWidget);
     });
 
+    testWidgets('V3-09.12: every cost line that is in the total is listed, and one that does not apply says why', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        Strings.opportunities,
+        (s) => serve(s, [
+          {
+            ...candidate(),
+            'cost_breakdown': {...costs('402.96', brokerage: '100.00'), 'execution_failure': '2.96'},
+            'cost_coverage': [
+              {
+                'component': 'EXECUTION_FAILURE',
+                'applies': true,
+                'reason': 'ORDER_MAY_HAVE_TO_BE_SENT_AGAIN',
+                'amount': '2.96',
+              },
+              {'component': 'BORROW', 'applies': false, 'reason': 'NOT_A_SHORT_SALE', 'amount': '0'},
+            ],
+          },
+        ]),
+      );
+      await tap(tester, find.text('Buy RELIANCE'));
+      expect(find.text(Strings.sentAgain), findsOneWidget);
+      expect(find.text('2.96 INR'), findsOneWidget);
+      await tap(tester, find.text(Strings.dependingCosts));
+      expect(find.text('None: not a short sale'), findsOneWidget);
+      expect(find.text(Strings.comparedWithOthers), findsNothing);
+    });
+
+    testWidgets('V3-09.17: the score stands with its three cases and the statement on what it is not', (tester) async {
+      const statement = 'A measure for comparing ideas. Not a forecast of profit and not an approval.';
+      await open(
+        tester,
+        Strings.opportunities,
+        (s) => serve(s, [
+          {
+            ...candidate(),
+            'opportunity_score': {
+              'version': 'score@1',
+              'score': '-0.0125',
+              'scenarios': [
+                for (final (name, price, edge) in [
+                  ('ADVERSE', '1190.00', '-1402.96'),
+                  ('EXPECTED', '1230.00', '2597.04'),
+                  ('FAVOURABLE', '1260.00', '5597.04'),
+                ])
+                  {'name': name, 'price': price, 'net_edge': inr(edge), 'net_edge_rate': '0.01'},
+              ],
+              'confidence': '0.61',
+              'liquidity_headroom': '0.8',
+              'statement': statement,
+            },
+          },
+        ]),
+      );
+      await tap(tester, find.text('Buy RELIANCE'));
+      expect(find.text('After costs, at the low forecast (1190.00)'), findsOneWidget);
+      expect(find.text('\u22121402.96 INR'), findsOneWidget);
+      expect(find.text('+5597.04 INR'), findsOneWidget);
+      expect(find.text('\u22121.25%'), findsOneWidget);
+      expect(find.text(statement), findsOneWidget);
+    });
+
+    testWidgets('V3-09.12: a size that no venue takes is said to be the reason', (tester) async {
+      await open(
+        tester,
+        Strings.opportunities,
+        (s) => serve(s, [
+          {
+            ...candidate(code: 'REJECTED', reason: 'INELIGIBLE'),
+            'size_breaches': ['LOT_SIZE', 'INVENTORY'],
+          },
+        ]),
+      );
+      await tap(tester, find.text('Buy RELIANCE'));
+      expect(find.textContaining(Strings.sizeNotPlaceable), findsOneWidget);
+      expect(find.textContaining('The account does not hold that much to sell.'), findsOneWidget);
+    });
+
     testWidgets('what was missing is named, and nothing missing is shown as zero', (tester) async {
       await open(
         tester,
