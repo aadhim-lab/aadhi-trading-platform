@@ -84,6 +84,7 @@ async def _move(
             "currency": trade["currency"], "multiplier": multiplier, "mandate_id": None,
             "venue": instrument.venue if instrument else None,
             "asset_class": instrument.asset_class.value if instrument else None,
+            "expiry": instrument.expiry if instrument else None,
         },
         trade["quantity"], trade["price"], now,
     )  # fmt: skip

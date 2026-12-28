@@ -168,6 +168,8 @@ def _instrument_facts(instrument: models.Instrument) -> engine.InstrumentFacts:
         asset_class=instrument.asset_class,
         prices=models.PriceKind.REAL if has_real_prices(instrument.data_source) else models.PriceKind.GENERATED,
         venue=instrument.venue,
+        expiry=instrument.expiry,
+        underlying_instrument_id=instrument.underlying_instrument_id,
     )  # fmt: skip
 
 
@@ -359,6 +361,7 @@ _Facts = tuple[
     bool,
     list[Day] | None,
     dict[str, list[Day] | None],
+    engine.Underlying | None,
 ]
 """The last is the finished days of every other instrument the account holds, to tell which
 of them move together with the order's. None where the data service did not answer."""
@@ -416,6 +419,9 @@ async def _outside_facts(
                 raise result
             log.warning("risk input unavailable", extra={"fields": {"input": name, "error": type(result).__name__}})  # fmt: skip
     found, prices, worth, before, others = results
+    underlying: engine.Underlying | None = None
+    if isinstance(found, models.Instrument) and found.asset_class in engine.CONTRACTS:
+        underlying = await _underlying(risk, tenant, found.underlying_instrument_id)
     return (
         found if isinstance(found, models.Instrument) else None,
         prices if isinstance(prices, dict) else {},
@@ -423,6 +429,29 @@ async def _outside_facts(
         risk.market is not None and not isinstance(found, BaseException),
         before if isinstance(before, list) else None,
         others if isinstance(others, dict) else {},
+        underlying,
+    )
+
+
+async def _underlying(risk: Risk, tenant: str, instrument_id: str | None) -> engine.Underlying:
+    """What a contract is a contract on: its finished days and its price now. Whatever the
+    data service does not give is missing, and the engine then adds no exposure."""
+    if risk.market is None or instrument_id is None:
+        return engine.Underlying()
+    market = risk.market
+    days, quotes = await asyncio.gather(
+        market.days(tenant, instrument_id, risk.clock()),
+        market.quotes(tenant, [instrument_id]),
+        return_exceptions=True,
+    )
+    for answer in (days, quotes):
+        if isinstance(answer, BaseException) and not isinstance(answer, Exception):
+            raise answer
+    quote = quotes.get(instrument_id) if isinstance(quotes, dict) else None
+    usable = quote is not None and not quote.stale and not quote.disputed
+    return engine.Underlying(
+        days=days if isinstance(days, list) else None,
+        mark=_quote_facts(quote).mark if quote is not None and usable else None,
     )
 
 
@@ -538,7 +567,7 @@ async def _evaluate(
 ) -> tuple[engine.Verdict, dict[str, Any] | None]:
     """Load everything risk holds about the account and run the rules. Called under the
     account's lock. Returns the verdict and the policy it was checked against."""
-    instrument, quotes, value, instrument_answered, days, history = facts
+    instrument, quotes, value, instrument_answered, days, history, underlying = facts
     policy = await policies.latest_policy(conn, intent.account_id)
     limits = effective(models.RiskLimits.model_validate(policy["limits"])) if policy else None
     if limits is not None:
@@ -597,6 +626,7 @@ async def _evaluate(
             account=await _account_facts(conn, book, value, now),
             exposures=exposures,
             groups=await _groups(conn, intent, exposures, days, history),
+            underlying=underlying,
             halts=await halts.active_halts(conn),
             permits=await permits.current(conn),
             held=held,
@@ -737,9 +767,10 @@ async def reserve_risk(
                       side, currency, unit_price, multiplier, reserved_quantity, remaining_quantity,
                       reserved_notional, remaining_notional, status, mandate_id,
                       strategy_version_id, bot_id, expires_at, created_at, updated_at,
-                      resting_price, venue, legal_subject, asset_class)
+                      resting_price, venue, legal_subject, asset_class, expiry,
+                      underlying_instrument_id)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'HELD', %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s, %s)
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING *
                     """,
                     [
@@ -767,6 +798,8 @@ async def reserve_risk(
                         terms.venue,
                         engine.legal_subject(terms.asset_class, terms.prices),
                         terms.asset_class.value,
+                        terms.expiry,
+                        terms.underlying_instrument_id,
                     ],
                 )
             ).fetchone()
@@ -1009,18 +1042,19 @@ async def apply_fill(
         """
         INSERT INTO positions (tenant_id, account_id, instrument_id, currency, quantity,
                                average_cost, multiplier, mark_price, realized_pnl, updated_at,
-                               venue, asset_class)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                               venue, asset_class, expiry)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (tenant_id, account_id, instrument_id) DO UPDATE
         SET quantity = EXCLUDED.quantity, average_cost = EXCLUDED.average_cost,
             mark_price = EXCLUDED.mark_price, updated_at = EXCLUDED.updated_at,
             realized_pnl = positions.realized_pnl + EXCLUDED.realized_pnl,
             venue = COALESCE(EXCLUDED.venue, positions.venue),
-            asset_class = COALESCE(EXCLUDED.asset_class, positions.asset_class)
+            asset_class = COALESCE(EXCLUDED.asset_class, positions.asset_class),
+            expiry = COALESCE(EXCLUDED.expiry, positions.expiry)
         """,
         [row["tenant_id"], row["account_id"], row["instrument_id"], row["currency"],
          after, cost, row["multiplier"], price, realized, now,
-         row.get("venue"), row.get("asset_class")],
+         row.get("venue"), row.get("asset_class"), row.get("expiry")],
     )  # fmt: skip
     if row.get("strategy_version_id") is not None:
         # What the strategy itself holds, for its budget (V3-11.04).
