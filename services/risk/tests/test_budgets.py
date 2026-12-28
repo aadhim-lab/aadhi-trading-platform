@@ -3,18 +3,25 @@ one strategy, and the positions that move together (V3-11.04)."""
 
 from __future__ import annotations
 
+import asyncio
+import shutil
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 from aadhi_contracts import models
 from aadhi_risk import budgets, engine
 from aadhi_risk.budgets import Budgets, Exposure, Facts, Member, moves_with
 from aadhi_risk.limits import effective, validate
 from aadhi_risk.testing import limits as limit_wire
+from aadhi_risk.testing import migrations_directory
 from aadhi_risk.triggers import Day
+from aadhi_sdk import testing
+from aadhi_sdk.db import migrate
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
 from hypothesis import given, settings
@@ -256,12 +263,12 @@ def test_no_stream_of_approved_orders_takes_a_part_past_its_budget(
         if not adds:
             continue
         venue = members[instrument_id].venue
-        assert budgets._part(book, members, "venue", venue) <= gross * venue_pct / 100
-        assert (
-            sum((budgets.worst_case(e) for e in own.values()), D(0)) <= gross * strategy_pct / 100
-        )
+        # A share of 100 is the gross limit itself, which the engine checks and not this module.
+        mine_now = sum((budgets.worst_case(e) for e in own.values()), D(0))
         now = budgets._together(book, instrument_id, together[instrument_id])
-        assert now <= gross * together_pct / 100 or now <= was
+        assert venue_pct == 100 or budgets._part(book, members, "venue", venue) <= gross * venue_pct / 100  # fmt: skip
+        assert strategy_pct == 100 or mine_now <= gross * strategy_pct / 100
+        assert together_pct == 100 or now <= gross * together_pct / 100 or now <= was
 
 
 # -- in the engine ---------------------------------------------------------------------------
@@ -484,3 +491,123 @@ def test_a_split_moves_what_a_strategy_holds_with_the_position(world: World) -> 
     assert D(shown["observed"]) == D(50000)
     held = world.sql("SELECT quantity FROM risk.strategy_positions WHERE account_id = %s", [world.account])  # fmt: skip
     assert held == [(D(600),)]
+
+
+def test_budgets_stay_when_an_app_that_does_not_know_them_saves_the_limits(world: World) -> None:
+    set_ = {"max_venue_exposure_pct": "40", "venue_budgets": [{"venue": "SIM", "max_exposure_pct": "10"}]}  # fmt: skip
+    first = world.set_policy(budgets=set_).json()
+    kept = world.set_policy(version=1, max_orders_per_minute=7).json()
+    assert kept["version"] == 2 and kept["limits"]["max_orders_per_minute"] == 7
+    assert kept["budgets"] == first["budgets"]
+    refused = world.reserve(quantity="600", limit_price="100.00")  # 60,000 of 50,000
+    assert failed_checks(refused) == {"venue_budget"}
+    # A budget that is sent replaces them all, and an empty object clears them.
+    changed = world.set_policy(version=2, budgets={"max_currency_exposure_pct": "90"}).json()
+    assert {k: v for k, v in changed["budgets"].items() if v} == {"max_currency_exposure_pct": "90"}
+    cleared = world.set_policy(version=3, budgets={}).json()
+    assert not any((cleared.get("budgets") or {}).values())
+    still = world.set_policy(version=4).json()
+    assert still["version"] == 5 and not any((still.get("budgets") or {}).values())
+    assert world.reserve(quantity="600", limit_price="100.00", client_order_id="free")["outcome"] == "APPROVED"  # fmt: skip
+
+
+def test_daily_prices_are_asked_for_only_when_a_budget_compares_them(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+    real = world.h.market.days
+
+    async def days_(tenant_id: str, instrument_id: str, now: Any) -> list[Day]:
+        asked.append(instrument_id)
+        return await real(tenant_id, instrument_id, now)
+
+    monkeypatch.setattr(world.h.market, "days", days_)
+    other = world.h.market.add("SECOND")
+    world.set_policy(budgets={"max_venue_exposure_pct": "90"})
+    fill(world, world.reserve(quantity="100", limit_price="100.00"))
+    asked.clear()
+    order = {"instrument_id": other, "quantity": "100", "limit_price": "100.00"}
+    assert world.reserve(**order)["outcome"] == "APPROVED"
+    assert world.instrument not in asked
+    world.set_policy(version=1, budgets={"max_correlated_exposure_pct": "90"})
+    assert world.reserve(**order, client_order_id="compared")["outcome"] == "APPROVED"
+    assert world.instrument in asked
+
+
+# -- the change to a database that is in use -------------------------------------------------
+
+
+def test_what_strategies_held_before_the_budgets_is_counted(tmp_path: Path) -> None:
+    """The migration runs as the service's own role, which row-level security shows no rows of
+    any tenant. It must fill in what every tenant's strategies hold all the same, and leave the
+    security as strict as it was."""
+    database = testing.postgres().create_database()
+    dsn = database.service_dsn("risk")
+    files = sorted(migrations_directory().glob("*.sql"))
+    for file in files:
+        if file.name < "0011":
+            shutil.copy(file, tmp_path)
+    asyncio.run(migrate(dsn, service="risk", directory=tmp_path))
+
+    tenants = [new_id("tenant"), new_id("tenant")]
+    plain, split, undone = new_id("instrument"), new_id("instrument"), new_id("instrument")
+    bot, other = new_id("strategy_version"), new_id("strategy_version")
+    account = {tenant: new_id("account") for tenant in tenants}
+    with psycopg.connect(database.admin_dsn, autocommit=True) as conn:
+        conn.execute("SET search_path = risk, shared")
+
+        def filled(tenant: str, strategy: str | None, instrument: str, side: str, *sizes: int) -> None:  # fmt: skip
+            rid = new_id("reservation")
+            total = sum(sizes)
+            conn.execute(
+                "INSERT INTO reservations (tenant_id, reservation_id, account_id, instrument_id, "
+                "intent_id, intent_hash, side, currency, unit_price, multiplier, reserved_quantity, "
+                "remaining_quantity, reserved_notional, remaining_notional, status, "
+                "strategy_version_id, expires_at, created_at, updated_at) VALUES "
+                "(%s, %s, %s, %s, %s, 'h', %s, 'INR', 100, 1, %s, 0, %s, 0, 'CONSUMED', %s, now(), now(), now())",
+                [tenant, rid, account[tenant], instrument, new_id("intent"), side, total, total * 100, strategy],
+            )  # fmt: skip
+            for size in sizes:
+                conn.execute(
+                    "INSERT INTO reservation_fills VALUES (%s, %s, %s, %s, 100, now())",
+                    [tenant, rid, new_id("fill"), size],
+                )
+
+        def position(tenant: str, instrument: str, quantity: int) -> None:
+            conn.execute(
+                "INSERT INTO positions (tenant_id, account_id, instrument_id, currency, quantity, mark_price) "
+                "VALUES (%s, %s, %s, 'INR', %s, 100)", [tenant, account[tenant], instrument, quantity],
+            )  # fmt: skip
+
+        for tenant, size in zip(tenants, (300, 50), strict=True):
+            filled(tenant, bot, plain, "BUY", size, size)
+            filled(tenant, bot, plain, "SELL", size // 2)
+            filled(tenant, None, plain, "BUY", 1000)  # by hand
+            position(tenant, plain, size * 3 // 2 + 1000)
+        filled(tenants[0], other, split, "BUY", 100)
+        filled(tenants[0], other, split, "SELL", 150)  # new shares, after a ten-for-one split
+        position(tenants[0], split, 850)
+        filled(tenants[0], other, undone, "BUY", 70)
+        position(tenants[0], undone, 70)
+        for instrument, removed in ((split, False), (undone, True)):
+            conn.execute(
+                "INSERT INTO share_changes VALUES (%s, %s, %s, now() - interval '1 day', 10, 1, %s, now(), now())",
+                [tenants[0], new_id("event"), instrument, removed],
+            )
+
+    assert asyncio.run(migrate(dsn, service="risk", directory=migrations_directory()))
+    with psycopg.connect(database.admin_dsn, autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT tenant_id, account_id, strategy_version_id, instrument_id, quantity "
+            "FROM risk.strategy_positions"
+        ).fetchall()
+        open_ = conn.execute(
+            "SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'risk' AND relrowsecurity AND NOT relforcerowsecurity"
+        ).fetchall()
+    first, second = tenants
+    assert set(rows) == {
+        (first, account[first], bot, plain, D(450)), (second, account[second], bot, plain, D(75)),
+        (first, account[first], other, split, D(850)), (first, account[first], other, undone, D(70)),
+    }  # fmt: skip
+    assert open_ == []

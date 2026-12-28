@@ -364,9 +364,12 @@ _Facts = tuple[
 of them move together with the order's. None where the data service did not answer."""
 
 
-async def _outside_facts(risk: Risk, intent: models.OrderIntent, held: list[str]) -> _Facts:
+async def _outside_facts(
+    risk: Risk, intent: models.OrderIntent, held: list[str], compared: bool
+) -> _Facts:
     """Ask the data service and the ledger. Whatever does not arrive is simply missing, and
-    the engine refuses for want of it."""
+    the engine refuses for want of it. The daily prices of what is held are asked for only
+    when they are ``compared``, which a budget for positions that move together does."""
     tenant = intent.tenant_id
 
     async def instrument() -> models.Instrument | None:
@@ -388,7 +391,7 @@ async def _outside_facts(risk: Risk, intent: models.OrderIntent, held: list[str]
 
     async def history() -> dict[str, list[Day] | None]:
         others = sorted({*held} - {intent.instrument_id})
-        if risk.market is None or not others:
+        if risk.market is None or not others or not compared:
             return dict.fromkeys(others)
         market, now = risk.market, risk.clock()
         found = await asyncio.gather(
@@ -612,14 +615,19 @@ async def _evaluate(
     return verdict, policy
 
 
-async def _held_instruments(conn: Connection, account_id: str) -> list[str]:
+async def _held_instruments(conn: Connection, account_id: str) -> tuple[list[str], bool]:
+    """What the account holds, and whether its policy limits what moves together. Read before
+    the lock: if such a budget is set in between, the daily prices are missing from the
+    decision and everything held counts as moving with the order."""
     rows = await (
         await conn.execute(
             "SELECT instrument_id FROM positions WHERE account_id = %s AND quantity <> 0",
             [account_id],
         )
     ).fetchall()
-    return [row["instrument_id"] for row in rows]
+    policy = await policies.latest_policy(conn, account_id)
+    share = policy and (policy["limits"].get("budgets") or {}).get("max_correlated_exposure_pct")
+    return [row["instrument_id"] for row in rows], bool(share) and Decimal(share) < 100
 
 
 def _checks(verdict: engine.Verdict) -> list[dict[str, Any]]:
@@ -657,8 +665,8 @@ async def preview_risk(
     if intent.tenant_id != tenant:
         raise ApiError.forbidden("The intent belongs to another tenant.")
     async with risk.db.tenant(tenant) as conn:
-        held = await _held_instruments(conn, intent.account_id)
-    facts = await _outside_facts(risk, intent, held)
+        held, compared = await _held_instruments(conn, intent.account_id)
+    facts = await _outside_facts(risk, intent, held, compared)
     async with risk.db.tenant(tenant) as conn:
         now = risk.clock()
         book = await lock_account(conn, tenant, intent.account_id, now)
@@ -696,10 +704,10 @@ async def reserve_risk(
     key = idempotency.key_of(request)
     async with risk.db.tenant(tenant) as conn:
         earlier = await _stored(conn, intent)
-        held_instruments = await _held_instruments(conn, intent.account_id)
+        held_instruments, compared = await _held_instruments(conn, intent.account_id)
     if earlier is not None:
         return Response(models.RiskDecision.model_validate(earlier).model_dump_json(), media_type="application/json")  # fmt: skip
-    facts = await _outside_facts(risk, intent, held_instruments)
+    facts = await _outside_facts(risk, intent, held_instruments, compared)
 
     async with risk.db.tenant(tenant) as conn:
         replay = await idempotency.begin(conn, tenant, key, "reserveRisk", intent)

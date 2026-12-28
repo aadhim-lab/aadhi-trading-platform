@@ -24,3 +24,37 @@ ALTER TABLE strategy_positions FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON strategy_positions
   USING (tenant_id = shared.current_tenant_id())
   WITH CHECK (tenant_id = shared.current_tenant_id());
+
+-- What strategies hold already, from the fills of their orders so far. A migration belongs to
+-- no tenant, so row-level security would show it no rows and this would silently do nothing.
+-- For these statements alone, inside the migration's transaction, the owner of the tables is
+-- let past it; every row keeps the tenant it had.
+ALTER TABLE reservations NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE reservation_fills NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE positions NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE share_changes NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE strategy_positions NO FORCE ROW LEVEL SECURITY;
+
+-- After a split or bonus issue the old fills are in old shares and their sum means nothing.
+-- There the strategy is taken to hold all the account does: too much, never too little.
+INSERT INTO strategy_positions (tenant_id, account_id, strategy_version_id, instrument_id, quantity)
+SELECT f.tenant_id, r.account_id, r.strategy_version_id, r.instrument_id,
+       CASE WHEN EXISTS (
+              SELECT 1 FROM share_changes c
+               WHERE c.tenant_id = f.tenant_id AND c.instrument_id = r.instrument_id
+                 AND NOT c.removed AND c.effective_at <= now())
+            THEN coalesce(max(p.quantity), 0)
+            ELSE sum(CASE WHEN r.side = 'BUY' THEN f.quantity ELSE -f.quantity END)
+       END
+  FROM reservation_fills f
+  JOIN reservations r ON r.tenant_id = f.tenant_id AND r.reservation_id = f.reservation_id
+  LEFT JOIN positions p ON p.tenant_id = f.tenant_id AND p.account_id = r.account_id
+                       AND p.instrument_id = r.instrument_id
+ WHERE r.strategy_version_id IS NOT NULL
+ GROUP BY f.tenant_id, r.account_id, r.strategy_version_id, r.instrument_id;
+
+ALTER TABLE reservations FORCE ROW LEVEL SECURITY;
+ALTER TABLE reservation_fills FORCE ROW LEVEL SECURITY;
+ALTER TABLE positions FORCE ROW LEVEL SECURITY;
+ALTER TABLE share_changes FORCE ROW LEVEL SECURITY;
+ALTER TABLE strategy_positions FORCE ROW LEVEL SECURITY;

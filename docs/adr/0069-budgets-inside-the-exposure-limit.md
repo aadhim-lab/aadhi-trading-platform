@@ -37,7 +37,12 @@ instruments that are in effect one position.
 - **A strategy's part of a position** is kept from the fills of its own orders
   (`strategy_positions`), follows splits with the position, and is never taken as more than
   the account holds on the same side, since a person may sell by hand what a bot bought.
-  Orders placed by hand belong to no strategy.
+  Orders placed by hand belong to no strategy. What strategies held before this change is
+  worked out by the migration from the fills of their orders; where an instrument was split
+  since, its strategies are taken to hold all the account does.
+- **Budgets are not lost by leaving them out.** A policy is replaced as a whole, and an app
+  that does not know budgets sends none. The ones already set then stay. An empty `budgets`
+  object clears them.
 - The rules are a module of their own (`aadhi_risk/budgets.py`), pure, called once from
   `engine.evaluate`. Every budget that a policy sets is recorded as a check in every decision.
   One that is left out is the gross limit, which has its own check.
@@ -47,7 +52,8 @@ instruments that are in effect one position.
 - Up to five more checks in a decision record, one for each budget that is set: `venue_budget`, `asset_class_budget`,
   `currency_budget`, `strategy_budget` (orders of a strategy only) and `correlated_budget`.
 - A decision asks the data service for the daily prices of every other instrument the
-  account holds. They are kept for five minutes in the risk service, as before.
+  account holds, but only when the policy has a budget for positions that move together. They
+  are kept for five minutes in the risk service, as before.
 - Positions opened before this change do not know their venue until an order in them is
   decided or filled. Until then they count in every venue, which only matters to an account
   whose policy sets a budget.

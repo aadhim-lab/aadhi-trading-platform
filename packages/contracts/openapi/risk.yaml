@@ -231,7 +231,7 @@ components:
         price_collar_pct: { $ref: '#/components/schemas/DecimalString' }
         max_losing_streak: { type: integer, minimum: 1, description: 'Losing trades in a row after which the account adds no exposure for 24 hours. An order that closed a position is one trade; its result is before costs. Any trade that did not lose ends the run.' }
         max_volatility_ratio: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'How many times its usual daily movement an instrument may move before orders that add exposure to it are refused.' }
-        budgets: { $ref: '#/components/schemas/RiskBudgets' }
+        budgets: { allOf: [{ $ref: '#/components/schemas/RiskBudgets' }], description: 'Left out, the budgets already set stay as they are; an empty object clears them.' }
     RiskBudgets:
       type: object
       description: >-
