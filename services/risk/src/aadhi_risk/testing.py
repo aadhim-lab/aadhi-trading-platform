@@ -69,6 +69,8 @@ class FakeMarket:
         gives none of them is the default."""
         self.history: dict[str, list[Day]] = {}
         """Finished trading days per instrument. None are the default."""
+        self.finals: dict[str, models.FinalSettlement] = {}
+        """Final settlement prices of contracts that have ended."""
         self.quote_age = timedelta(0)
         self.down = False
 
@@ -118,6 +120,15 @@ class FakeMarket:
         if self.down:
             raise Unavailable("data service")
         return self.history.get(instrument_id, [])
+
+    async def final_settlements(
+        self, tenant_id: str, instrument_ids: Sequence[str]
+    ) -> dict[str, models.FinalSettlement] | None:
+        if self.down:
+            raise Unavailable("data service")
+        if any(i not in self.instruments for i in instrument_ids):
+            return None  # the data service answers for all that were asked, or for none
+        return {i: self.finals[i] for i in instrument_ids if i in self.finals}
 
     async def quotes(
         self, tenant_id: str, instrument_ids: Sequence[str]
