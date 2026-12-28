@@ -213,8 +213,11 @@ def test_a_halt_refuses_new_orders_and_cancels_resting_ones(world: World) -> Non
     assert halt.status_code in (200, 201), halt.text
     refused = world.submit(type="MARKET")
     assert refused["state"] == "RISK_REJECTED" and "HALTED" in refused["reason_codes"]
+    # The price reaches the order before the next pass: the halt comes first.
+    world.h.market.set_price(world.instrument, "98.90", "98.95")
     world.h.pump()
     assert world.get(resting["order_id"])["state"] == "CANCELED"
+    assert world.position() == 0
     world.h.pump()
     assert world.held() == []
 
@@ -494,9 +497,12 @@ def test_at_a_loss_limit_resting_orders_that_add_exposure_are_cancelled_and_the_
     assert world.get(more["order_id"])["state"] == "WORKING", "no limit is reached yet"
 
     world.h.risk.portfolio.set(world.account, "900000")
+    # The fall that cost the money reaches the resting purchase too: it must not fill.
+    world.h.market.set_price(world.instrument, "98.90", "98.95")
     world.h.pump()
     world.h.pump()
     assert world.get(more["order_id"])["state"] == "CANCELED"
+    assert world.position() == 10
     assert world.get(way_out["order_id"])["state"] == "WORKING"
     refused = world.submit(type="MARKET")
     assert refused["state"] == "RISK_REJECTED" and "RISK_LIMIT" in refused["reason_codes"]

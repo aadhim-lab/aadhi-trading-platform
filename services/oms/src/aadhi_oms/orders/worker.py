@@ -2,12 +2,18 @@
 
 One pass (``pump``) does, in order:
 
-1. lets the simulated venue match resting orders against the latest quotes and applies
-   what changed;
-2. for every tenant with open orders or undelivered follow-ups: ends orders that were never
+1. cancels the resting orders that may no longer fill: those of every active halt, and those
+   that would add exposure where a loss limit is reached or a connector or legal rule is no
+   longer in force;
+2. lets the simulated venue match the resting orders that are left against the latest quotes
+   and applies what changed;
+3. for every tenant with open orders or undelivered follow-ups: ends orders that were never
    sent and have expired, turns a submission that never came back into UNKNOWN, asks the
-   venue about UNKNOWN orders, repeats cancels the venue has not confirmed, cancels the
-   resting orders of every active halt, and delivers follow-ups to risk and the Passport.
+   venue about UNKNOWN orders, repeats cancels the venue has not confirmed, and delivers
+   follow-ups to risk and the Passport.
+
+The first comes before the second because prices do not wait: an order must not fill at the
+very moment its permission is found to have ended.
 
 Halts do not wait for that pass, which takes as long as its slowest order: ``watch_halts``
 looks for them on its own, four times a second, so a stop reaches resting orders within a
@@ -233,11 +239,22 @@ async def _tenant_pass(oms: Oms, tenant_id: str) -> None:
     # What risk must know comes first: an UNKNOWN order locks its reservation before the
     # venue is asked about it, whether or not the venue or the prices can be reached.
     await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))
-    await _guarded(f"enforcing halts of {tenant_id}", enforce_halts(oms, tenant_id))
-    await _guarded(f"enforcing loss limits of {tenant_id}", enforce_loss_limits(oms, tenant_id))
     for row in await _open_orders(oms, tenant_id):
         await _guarded(f"looking after order {row['order_id']}", _look_after(oms, tenant_id, row))
     await _guarded(f"delivering follow-ups of {tenant_id}", deliver(oms, tenant_id))
+
+
+async def _enforce_stops(oms: Oms) -> None:
+    """Halts, loss limits and permissions of every tenant with work, several at once, so that
+    one slow answer holds up the matching of everybody's orders as little as possible."""
+    at_once = asyncio.Semaphore(HALT_CHECKS_AT_ONCE)
+
+    async def check(tenant_id: str) -> None:
+        async with at_once:
+            await _guarded(f"enforcing halts of {tenant_id}", enforce_halts(oms, tenant_id))
+            await _guarded(f"enforcing loss limits of {tenant_id}", enforce_loss_limits(oms, tenant_id))  # fmt: skip
+
+    await asyncio.gather(*(check(t) for t in await _tenants_with_work(oms)))
 
 
 async def pump(oms: Oms) -> None:
@@ -245,6 +262,7 @@ async def pump(oms: Oms) -> None:
     Passport being out of reach stops only the step that needs it, never halts or follow-ups."""
     if oms.database is None or oms.venue is None:
         return
+    await _guarded("cancelling what may no longer fill", _enforce_stops(oms))
     await _guarded("matching resting orders", _match(oms))
     for tenant_id in await _tenants_with_work(oms):
         await _guarded(f"the pass for {tenant_id}", _tenant_pass(oms, tenant_id))
