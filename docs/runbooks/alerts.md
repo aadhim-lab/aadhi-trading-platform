@@ -180,6 +180,25 @@ Running bots rest on a permission that has ended or ends within three days. Noth
 after its end date a bot buys nothing more and still sells what it holds by its own rules. Tell the
 workspace, so that its owner makes a new bot with a new permission, or sells and stops the bot.
 
+## AutopilotTestMissed
+
+An autopilot repeats the tests of its strategies once a day, and one was due more than an hour ago
+without being made. The checker inside research looks every five minutes. `docker compose logs
+--since 2h research | grep 'daily check'` shows an attempt that broke off. If there is none, restart
+research: the checker starts with it and makes the missed test. Nothing unsafe happens meanwhile:
+three days after the last completed test the autopilot's bots stop buying, and still sell by their own rules.
+
+## AutopilotTestFailed
+
+The last attempt to repeat the tests could not be completed, so the choice stands as it was and is not
+made to last longer. The usual cause is missing prices: look at PricesStale and at the log of data.
+The autopilot's own page gives the reason for each strategy. It is tried again every six hours, and the
+alert ends with the first test that completes. That no strategy passes is a result and raises nothing.
+
+`status.sh` prints the numbers behind both alerts: when the oldest last test was completed
+(`aadhi_autopilot_last_test_timestamp_seconds`, in seconds since 1970) and for how many autopilots a
+strategy passed, runs as practice, or none may trade (`aadhi_autopilot_choices`).
+
 ## PermitEnding
 
 A connector or a legal rule has reached its end date or does so within 14 days. On that date new
