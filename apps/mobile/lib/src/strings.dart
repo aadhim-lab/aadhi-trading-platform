@@ -274,9 +274,9 @@ abstract final class Strings {
   static const comparedWithOthers = 'For comparing ideas';
   static const score = 'Score';
   static String scenario(api.OpportunityScenarioNameEnum name, String price) => switch (name) {
-    api.OpportunityScenarioNameEnum.ADVERSE => 'After costs, at the low forecast ($price)',
+    api.OpportunityScenarioNameEnum.ADVERSE => 'After costs, at the worst forecast price ($price)',
     api.OpportunityScenarioNameEnum.EXPECTED => 'After costs, at the expected price ($price)',
-    api.OpportunityScenarioNameEnum.FAVOURABLE => 'After costs, at the high forecast ($price)',
+    api.OpportunityScenarioNameEnum.FAVOURABLE => 'After costs, at the best forecast price ($price)',
   };
   static const liquidityHeadroom = 'Room in the quoted size, from 0 to 1';
   static const basedOn = 'What it was based on';

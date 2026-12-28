@@ -209,14 +209,16 @@ void main() {
         (s) => serve(s, [
           {
             ...candidate(),
+            // For a sale a higher price is the worse one.
+            'side': 'SELL',
             'opportunity_score': {
               'version': 'score@1',
               'score': '-0.0125',
               'scenarios': [
                 for (final (name, price, edge) in [
-                  ('ADVERSE', '1190.00', '-1402.96'),
+                  ('ADVERSE', '1260.00', '-1402.96'),
                   ('EXPECTED', '1230.00', '2597.04'),
-                  ('FAVOURABLE', '1260.00', '5597.04'),
+                  ('FAVOURABLE', '1190.00', '5597.04'),
                 ])
                   {'name': name, 'price': price, 'net_edge': inr(edge), 'net_edge_rate': '0.01'},
               ],
@@ -227,8 +229,9 @@ void main() {
           },
         ]),
       );
-      await tap(tester, find.text('Buy RELIANCE'));
-      expect(find.text('After costs, at the low forecast (1190.00)'), findsOneWidget);
+      await tap(tester, find.text('Sell RELIANCE'));
+      expect(find.text('After costs, at the worst forecast price (1260.00)'), findsOneWidget);
+      expect(find.text('After costs, at the best forecast price (1190.00)'), findsOneWidget);
       expect(find.text('\u22121402.96 INR'), findsOneWidget);
       expect(find.text('+5597.04 INR'), findsOneWidget);
       expect(find.text('\u22121.25%'), findsOneWidget);
