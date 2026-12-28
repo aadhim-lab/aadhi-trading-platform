@@ -23,9 +23,11 @@ from aadhi_data.instruments import InstrumentMaster, load_seed
 from aadhi_data.main import create_app
 from aadhi_data.market import MarketService
 from aadhi_data.quality import QualityMonitor
-from aadhi_data.synthetic import ANCHOR, SyntheticFeed, SyntheticMarket, pricing
+from aadhi_data.synthetic import ANCHOR, SyntheticFeed, SyntheticMarket
+from aadhi_sdk import contract_prices as pricing
 from aadhi_sdk import eligibility
 from aadhi_sdk.calendars import get_calendar
+from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.safety import is_simulated
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
@@ -912,3 +914,38 @@ def test_the_option_chain_over_http(served: dict[str, Any], trader: dict[str, st
     ).json()
     assert flat["rows"] == [] and flat["expiries"] == [] and flat["simulated"] is True
     assert flat["price_source"] is not None
+
+
+def test_no_price_of_a_contract_changes_without_a_new_pricing_version() -> None:
+    """The quotes and candles of a future, a call and a put on fixed days. The hash was taken
+    before the formula moved to the SDK. A change that alters any price fails here, and needs
+    a new ``PRICING_VERSION`` with a new hash next to it."""
+    now = datetime(2026, 12, 15, 6, 0, tzinfo=UTC)
+    master, market = load_seed(), SyntheticMarket()
+    Listing(master, market).roll(now)
+    feed = SyntheticFeed(master, market, clock=lambda: now)
+    contracts = [c for c in master.all() if c.underlying_instrument_id is not None and c.expiry is not None and c.expiry > now]  # fmt: skip
+    expiry = min(c.expiry for c in contracts if c.expiry is not None)
+    near = sorted((c for c in contracts if c.expiry == expiry), key=lambda c: c.symbol)
+    options = [c for c in near if c.asset_class is models.AssetClass.OPTION]
+    chosen = [
+        *(c for c in near if c.asset_class is models.AssetClass.FUTURE),
+        *(c for c in options if c.option_type is models.OptionType.CALL),
+        *(c for c in options if c.option_type is models.OptionType.PUT),
+    ]
+
+    async def read() -> list[Any]:
+        seen: list[Any] = []
+        for contract in chosen:
+            [quote] = await feed.get_quotes([contract.instrument_id])
+            seen.append([contract.symbol, quote.bid, quote.ask, quote.last, quote.volume])
+            for interval, days in ((models.CandleInterval.field_1d, 40), (models.CandleInterval.field_1m, 1)):  # fmt: skip
+                candles = await feed.get_candles(contract.instrument_id, interval, now - timedelta(days=days), now)  # fmt: skip
+                assert candles
+                seen.extend([c.start.isoformat(), c.open, c.high, c.low, c.close, c.volume] for c in candles)  # fmt: skip
+        return seen
+
+    assert (pricing.PRICING_VERSION, sha256_hex(asyncio.run(read()))) == (
+        1,
+        "0500c74aa3edb4434b188c924abf6922d426f5fd23cf1ac7bba94b3f6f4c6bcd",
+    )

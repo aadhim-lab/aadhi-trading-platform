@@ -252,3 +252,13 @@ def test_what_a_market_covers() -> None:
     assert "X is not in the market" in (outside(written, models.AssetClass.CRYPTO_SPOT, "X") or "")
     assert outside(written, models.AssetClass.OPTION, "X") is not None
     assert outside(None, models.AssetClass.OPTION, "X") is None
+
+
+def test_an_option_can_lose_more_than_its_stop_and_a_future_not() -> None:
+    def said(kind: str, limit: str) -> list[str]:
+        rules = spec(goal=goal(max_loss=inr(limit)), contracts={"kind": kind})
+        return cautions(parse_spec(rules))
+
+    future, option = said("FUTURE", "1"), said("CALL", "1")
+    assert any("sold at its stop" in line for line in future)
+    assert any("before its stop is met, also after earlier ones lost" in line for line in option)

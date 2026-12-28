@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -28,6 +28,7 @@ from aadhi_sdk.ids import new_id
 from aadhi_research import marks
 from aadhi_research.backtest import ENGINE_VERSION
 from aadhi_research.backtest.confined import run_backtest
+from aadhi_research.backtest.contracts import ContractMarket, candle_ends
 from aadhi_research.backtest.costs import COST_MODELS, CostModel, get_cost_model
 from aadhi_research.backtest.data import MarketData
 from aadhi_research.backtest.runner import (
@@ -39,6 +40,7 @@ from aadhi_research.backtest.runner import (
     planned_work,
 )
 from aadhi_research.strategy.access import page, request_hash, require_read, require_write
+from aadhi_research.strategy.contracts import rules_of
 from aadhi_research.strategy.goal import outside
 from aadhi_research.strategy.sdk import Bar, InstrumentRules
 from aadhi_research.strategy.service import StrategyService
@@ -71,16 +73,19 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _rules(instrument: models.Instrument) -> InstrumentRules:
-    return InstrumentRules(
-        instrument_id=instrument.instrument_id,
-        tick_size=instrument.tick_size,
-        lot_size=instrument.lot_size,
-        min_quantity=instrument.min_quantity if instrument.min_quantity is not None else instrument.lot_size,
-        min_notional=instrument.min_notional.amount if instrument.min_notional is not None else None,
-        asset_class=instrument.asset_class,
-        currency=instrument.quote_currency,
-    )  # fmt: skip
+_CONTRACT_COSTS: Final = {
+    "FUTURE": "sim-futures-v1", "CALL": "sim-options-v1", "PUT": "sim-options-v1",
+}  # fmt: skip
+BASELINE_COST: Final = "sim-conservative-v1"
+"""What holding the underlying is charged when a strategy trades contracts on it."""
+
+
+def _traded(spec: StrategySpec) -> models.AssetClass | None:
+    """What the strategy trades when it is not the instrument its rules read."""
+    if spec.contracts is None:
+        return None
+    future = spec.contracts.kind == "FUTURE"
+    return models.AssetClass.FUTURE if future else models.AssetClass.OPTION
 
 
 def _bars(candles: list[models.Candle]) -> list[Bar]:
@@ -192,6 +197,8 @@ class BacktestService:
             raise ApiError.validation("The starting capital must be above zero.")
         if len(set(body.instrument_ids)) != len(body.instrument_ids) or len(body.instrument_ids) > MAX_INSTRUMENTS:  # fmt: skip
             raise ApiError.validation(f"Give 1 to {MAX_INSTRUMENTS} different instruments.")
+        if spec.contracts is not None and len(body.instrument_ids) != 1:
+            raise ApiError.validation("A strategy in futures or options reads exactly one instrument.")  # fmt: skip
         walk_forward = body.mode.value == "WALK_FORWARD"
         if walk_forward and body.walk_forward_folds is None:
             raise ApiError.validation("A walk-forward test needs walk_forward_folds.")
@@ -223,8 +230,9 @@ class BacktestService:
                 raise ApiError.validation(reason)
             if instrument.quote_currency != currency:
                 raise ApiError.validation(f"{instrument.symbol} is priced in {instrument.quote_currency}, not {currency}.")  # fmt: skip
-            if not cost.accepts(instrument.asset_class, currency):
-                raise ApiError.validation(f"Cost model {cost.version} does not cover {instrument.symbol}.")  # fmt: skip
+            charged = _traded(spec) or instrument.asset_class
+            if not cost.accepts(charged, currency):
+                raise ApiError.validation(f"Cost model {cost.version} does not cover {instrument.symbol}." if spec.contracts is None else f"Cost model {cost.version} does not cover what this strategy trades. Use {_CONTRACT_COSTS[spec.contracts.kind]}.")  # fmt: skip
 
         earlier = await self._store.list_backtests(tenant, strategy.strategy_id)
         everything = [
@@ -388,6 +396,7 @@ class BacktestService:
             series[-1].start < end - newest_within for series in bars.values()
         ):
             raise BacktestError("The price history of one of the instruments stops before the newest prices.")  # fmt: skip
+        contracts = await self.contract_market(token, spec, bars, start, end)
         total = sum(len(series) for series in bars.values())
         if planned_work(spec, request.mode.value, request.walk_forward_folds, total) > MAX_WORK:
             raise BacktestError("The test is too large. Use larger candles, a shorter period, fewer folds or fewer tunable values.")  # fmt: skip
@@ -395,13 +404,15 @@ class BacktestService:
             spec=spec, rules=rules, bars=bars, currency=request.initial_capital.currency,
             initial_capital=request.initial_capital.amount, cost=cost, mode=request.mode.value,
             folds=request.walk_forward_folds, seed=request.seed or 0, start=start, end=end,
+            contracts=contracts,
         )  # fmt: skip
         data_hash = dataset_hash(bars, backtest.interval.value, sources, adjusted.hashes)
-        print_ = self._fingerprint(version.spec_hash, data_hash, backtest, cost, spec)
+        print_ = self._fingerprint(version.spec_hash, data_hash, backtest, cost, contracts)
         outcome = await asyncio.get_running_loop().run_in_executor(self._pool, run_backtest, inputs)
         # One label for the run: synthetic if any price was synthetic.
         seen = sorted(set(sources.values()))
-        label = "SYNTHETIC" if "SYNTHETIC" in seen else seen[0]
+        # The prices of a contract come from a formula, also when the underlying's are real.
+        label = "SYNTHETIC" if "SYNTHETIC" in seen or contracts is not None else seen[0]
         return outcome, data_hash, print_, models.DataSource(label), adjusted.action_ids
 
     async def load(
@@ -415,7 +426,7 @@ class BacktestService:
         bars: dict[str, list[Bar]] = {}
         sources: dict[str, str] = {}
         for instrument_id in instrument_ids:
-            rules[instrument_id] = _rules(await self._market.instrument(token, instrument_id))
+            rules[instrument_id] = rules_of(await self._market.instrument(token, instrument_id))
             history = await self._market.adjusted_history(
                 token, instrument_id, interval, start, end
             )
@@ -430,12 +441,41 @@ class BacktestService:
                 raise BacktestError("There is no price history for one of the instruments in this period.")  # fmt: skip
         return rules, bars, sources, adjusted
 
+    async def contract_market(
+        self, token: str, spec: StrategySpec, prices: Mapping[str, Sequence[Bar]],
+        start: datetime, end: datetime,
+    ) -> ContractMarket | None:  # fmt: skip
+        """The contracts a strategy in futures or options can trade in this period."""
+        traded = _traded(spec)
+        if traded is None:
+            return None
+        [(underlying_id, bars)] = prices.items()
+        underlying = await self._market.instrument(token, underlying_id)
+        found = await self._market.contracts(token, underlying_id, traded)
+        listed = [
+            c for c in (found.listed if found is not None else [])
+            if c.expiry is not None and c.listed_at is not None
+            and c.expiry > start and c.listed_at < end
+        ]  # fmt: skip
+        if found is None or not listed:
+            raise BacktestError(f"There are no simulated futures or options on {underlying.symbol} in this period.")  # fmt: skip
+        baseline = get_cost_model(BASELINE_COST)
+        assert baseline is not None
+        return ContractMarket(
+            listed=tuple(sorted(listed, key=lambda c: c.instrument_id)),
+            volatility=found.volatility,
+            ends=candle_ends(
+                underlying.calendar, timedelta(seconds=_SECONDS[spec.interval.value]), bars
+            ),
+            baseline_cost=baseline,
+        )
+
     async def in_pool[T](self, work: Callable[[], T]) -> T:
         """Run ``work`` in turn with the backtests, off the event loop."""
         return await asyncio.get_running_loop().run_in_executor(self._pool, work)
 
     @staticmethod
-    def _fingerprint(spec_digest: str, data_hash: str, backtest: models.Backtest, cost: CostModel, spec: StrategySpec) -> str:  # fmt: skip
+    def _fingerprint(spec_digest: str, data_hash: str, backtest: models.Backtest, cost: CostModel, contracts: ContractMarket | None) -> str:  # fmt: skip
         request = backtest.request
         assert backtest.interval is not None and backtest.effective_to is not None
         return fingerprint(
@@ -450,6 +490,7 @@ class BacktestService:
                 "walk_forward_folds": request.walk_forward_folds,
                 "seed": request.seed or 0,
                 "interval": backtest.interval.value,
+                **({"contracts": contracts.terms()} if contracts is not None else {}),
             },
             cost_model_hash=cost.to_contract().model_hash,
         )

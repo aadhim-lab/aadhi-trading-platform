@@ -18,19 +18,22 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 
 from aadhi_contracts import models
 from aadhi_sdk.canonical import sha256_hex
 
 from aadhi_research.backtest import ENGINE_VERSION
+from aadhi_research.backtest.contracts import ContractMarket, run_contracts
 from aadhi_research.backtest.costs import CostModel
 from aadhi_research.backtest.engine import RunResult, run
 from aadhi_research.backtest.gate import assess
 from aadhi_research.backtest.metrics import Segment, build_metrics, round_trips
-from aadhi_research.strategy.builtin import BuyAndHold, build_strategy
+from aadhi_research.strategy.builtin import BuyAndHold, RuleStrategy, build_strategy
+from aadhi_research.strategy.contracts import ContractStrategy
 from aadhi_research.strategy.sdk import Bar, InstrumentRules
 from aadhi_research.strategy.spec import (
+    RulesParams,
     Scalar,
     StrategySpec,
     tuning_combinations,
@@ -60,6 +63,8 @@ class Inputs:
     seed: int
     start: datetime
     end: datetime
+    contracts: ContractMarket | None = None
+    """Given exactly when the specification trades futures or options."""
 
 
 @dataclass(slots=True)
@@ -118,8 +123,14 @@ def dataset_hash(
     return sha256_hex(content)
 
 
+CONTRACT_WORK: Final = 8
+"""How many ordinary bars one bar takes when contracts are priced and chosen (measured)."""
+
+
 def planned_work(spec: StrategySpec, mode: str, folds: int | None, bars: int) -> int:
     """Bars the engine will step through, counting every run. Used to refuse oversized jobs."""
+    if spec.contracts is not None:
+        bars *= CONTRACT_WORK
     if mode != "WALK_FORWARD" or not folds:
         return bars * 3
     return bars * (folds * (len(tuning_combinations(spec)) + 2) + 4)
@@ -150,14 +161,27 @@ class _Runner:
         end: datetime | None,
     ) -> RunResult:
         spec = with_parameters(self.inputs.spec, chosen)
+        market = self.inputs.contracts
+        if spec.contracts is not None:
+            assert market is not None and isinstance(spec.params, RulesParams)
+            [underlying] = self.ids
+            inner = build_strategy(spec, self.ids)
+            assert isinstance(inner, RuleStrategy)
+            return run_contracts(
+                ContractStrategy(inner, spec.params, spec.risk, spec.contracts, underlying, market.listed, market.closes),
+                underlying, self.inputs.bars[underlying], self.inputs.rules[underlying], market, cost,
+                initial_cash=cash, currency=self.inputs.currency, trade_from=trade_from, end=end,
+            )  # fmt: skip
         return run(
             build_strategy(spec, self.ids), self.inputs.bars, self.inputs.rules, cost,
             initial_cash=cash, currency=self.inputs.currency, trade_from=trade_from, end=end,
         )  # fmt: skip
 
     def baseline_run(self, *, cash: Decimal, trade_from: datetime | None, end: datetime | None) -> RunResult:  # fmt: skip
+        market = self.inputs.contracts
         return run(
-            BuyAndHold(self.ids), self.inputs.bars, self.inputs.rules, self.inputs.cost,
+            BuyAndHold(self.ids), self.inputs.bars, self.inputs.rules,
+            market.baseline_cost if market is not None else self.inputs.cost,
             initial_cash=cash, currency=self.inputs.currency, trade_from=trade_from, end=end,
         )  # fmt: skip
 
@@ -197,6 +221,15 @@ class _Runner:
         )
 
 
+def _enough_money(runs: Sequence[RunResult]) -> None:
+    """An empty test because the money never paid for one lot is no result about the rules."""
+    if any(run_.too_small for run_ in runs) and not any(run_.fills for run_ in runs):
+        raise BacktestError(
+            "One lot of the contract costs more than the money of this test, so nothing could be "
+            "bought. Use more starting capital."
+        )
+
+
 def _curve(
     runs: Sequence[RunResult], baseline: RunResult | None, currency: str
 ) -> tuple[list[models.EquityPoint], list[models.BacktestFill]]:
@@ -227,6 +260,8 @@ def execute(inputs: Inputs) -> Outcome:
             f"Only {len(timeline)} bars of price history in this period; at least "
             f"{MIN_BARS_PER_WINDOW} are needed."
         )
+    if inputs.spec.contracts is not None and len(runner.ids) != 1:
+        raise BacktestError("A strategy in futures or options reads exactly one instrument.")
     try:
         build_strategy(inputs.spec, runner.ids)
     except ValueError as error:
@@ -234,6 +269,7 @@ def execute(inputs: Inputs) -> Outcome:
 
     if inputs.mode != "WALK_FORWARD":
         main = runner.strategy_run({}, inputs.cost, cash=capital, trade_from=None, end=inputs.end)
+        _enough_money([main])
         baseline = runner.baseline_run(cash=capital, trade_from=None, end=inputs.end)
         stressed = runner.strategy_run({}, runner.stress_cost, cash=capital, trade_from=None, end=inputs.end)  # fmt: skip
         in_sample = runner.metrics(
@@ -293,6 +329,7 @@ def execute(inputs: Inputs) -> Outcome:
         cash, stress_cash = test.final_equity, stress.final_equity
         if cash <= 0:
             break
+    _enough_money(tests)
     first_test = timeline[size]
     baseline = runner.baseline_run(cash=capital, trade_from=first_test, end=inputs.end)
     out_of_sample = runner.metrics(
@@ -321,6 +358,8 @@ def evaluate(
     tuned: this is the single look at held-out data that a locked evaluation allows.
     """
     runner = _Runner(inputs)
+    if inputs.spec.contracts is not None and len(runner.ids) != 1:
+        raise BacktestError("A strategy in futures or options reads exactly one instrument.")
     try:
         build_strategy(inputs.spec, runner.ids)
     except ValueError as error:
@@ -329,6 +368,7 @@ def evaluate(
         raise BacktestError("There is no price history in the held-out period.")
     kwargs: dict[str, Any] = {"cash": inputs.initial_capital, "trade_from": trade_from, "end": inputs.end}  # fmt: skip
     main = runner.strategy_run({}, inputs.cost, **kwargs)
+    _enough_money([main])
     figures = runner.metrics(
         [main], initial=inputs.initial_capital, start=trade_from, end=inputs.end,
         stressed=[runner.strategy_run({}, runner.stress_cost, **kwargs)],

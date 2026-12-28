@@ -16,6 +16,7 @@ from aadhi_research.strategy.spec import (
     AnyOf,
     Comparison,
     Condition,
+    ContractUse,
     DcaParams,
     GridParams,
     Not,
@@ -86,6 +87,20 @@ def _risk(risk: Risk) -> list[str]:
     return parts
 
 
+def _contracts(use: ContractUse) -> list[str]:
+    what = {"FUTURE": "the future", "CALL": "a call at the money", "PUT": "a put at the money"}[use.kind]  # fmt: skip
+    parts = [
+        f"The rules read the instrument itself. What is bought is {what} on it, the one that ends next in {use.min_days} days or later.",
+        f"It is sold {use.close_days} days before its end, and the next one is bought if the exit rule does not hold.",
+        "Stops and targets count from the price of the contract, not of the instrument, and what earlier contracts of the same position made or lost counts too.",
+    ]
+    if use.kind == "FUTURE":
+        parts.append("Its full value is set aside.")
+    else:
+        parts.append("An option can end worthless, and then all that was paid for it is lost.")
+    return parts
+
+
 def summarise(spec: StrategySpec) -> str:
     params = spec.params
     interval = spec.interval.value
@@ -132,6 +147,8 @@ def summarise(spec: StrategySpec) -> str:
         parts.append(f"Trade back to these shares when any one is {_n(params.threshold_pct)} points away from its target.")  # fmt: skip
         if params.every_bars is not None:
             parts.append(f"Also rebalance every {params.every_bars} bars.")
+    if spec.contracts is not None:
+        parts += _contracts(spec.contracts)
     if spec.tunable:
         parts.append(
             f"A walk-forward test may choose between values for: {', '.join(sorted(spec.tunable))}."

@@ -149,6 +149,10 @@ def _at_risk(spec: StrategySpec, capital: Decimal) -> Decimal | None:
     else:
         assert isinstance(params, RulesParams)
         used = capital * params.allocation_pct / 100
+        if spec.contracts is not None and spec.contracts.kind != "FUTURE":
+            # The contracts before may have lost almost up to the stop, and the option bought
+            # then can lose all that was paid for it before the stop is met.
+            return min(capital, used + used * min(stops) / 100)
     return used * min(stops) / 100
 
 
@@ -169,5 +173,8 @@ def cautions(spec: StrategySpec) -> list[str]:
         found.append(f"Nothing in these rules sells a holding because it has lost money, so what is held can lose more than {limit}.")  # fmt: skip
     elif lost > goal.max_loss.amount:
         shown = lost.quantize(Decimal("0.01"))
-        found.append(f"If everything these rules can hold is sold at its stop, about {_money(shown, goal.capital.currency)} is lost before costs. That is more than your largest loss of {limit}.")  # fmt: skip
+        if spec.contracts is not None and spec.contracts.kind != "FUTURE":
+            found.append(f"An option can lose all that was paid for it before its stop is met, also after earlier ones lost. About {_money(shown, goal.capital.currency)} can be lost that way before costs. That is more than your largest loss of {limit}.")  # fmt: skip
+        else:
+            found.append(f"If everything these rules can hold is sold at its stop, about {_money(shown, goal.capital.currency)} is lost before costs. That is more than your largest loss of {limit}.")  # fmt: skip
     return found

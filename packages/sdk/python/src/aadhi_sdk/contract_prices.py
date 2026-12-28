@@ -24,27 +24,37 @@ All arithmetic is ``Decimal`` under one fixed context. The normal distribution i
 five-term formula 26.2.17 of Abramowitz and Stegun, whose error is below 7.5e-8, far inside
 one tick of any contract.
 
+The simulated exchange and a backtest both use these functions, so what a strategy was tested
+on is what it would have been quoted: ``price`` for a moment, ``bar`` for a candle.
+
 These prices are made up. They say nothing about any real market.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_EVEN, Context, Decimal
+from datetime import datetime
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from typing import Final
 
 from aadhi_contracts import models
 
 __all__ = [
+    "OPTION_SPREAD_BPS",
     "PRICING_VERSION",
     "RATE",
+    "ContractBar",
     "Greeks",
     "annual_volatility",
+    "bar",
     "call_value",
     "future_value",
     "greeks",
+    "price",
     "put_value",
+    "to_tick",
     "value",
+    "volume",
     "years",
 ]
 
@@ -53,6 +63,14 @@ PRICING_VERSION: Final = 1
 
 RATE: Final = Decimal("0.065")
 """Yearly interest, continuously compounded. ASSUMED: a placeholder for the simulation."""
+
+OPTION_SPREAD_BPS: Final = Decimal(100)
+"""Options are quoted wider than what they are written on: one per cent of the premium."""
+
+_FUTURE_TURNOVER: Final = 5
+_OPTION_TURNOVER: Final = 2
+"""A contract trades this many times the underlying's volume, in whole lots. The same for
+every strike: how busy a strike is on a real exchange is not modelled."""
 
 _CTX: Final = Context(prec=28, rounding=ROUND_HALF_EVEN)
 _YEAR_SECONDS: Final = Decimal(365 * 86400)
@@ -154,6 +172,65 @@ def value(instrument: models.Instrument, spot: Decimal, volatility: Decimal, t: 
 def rises_with_underlying(instrument: models.Instrument) -> bool:
     """False for a put, whose value falls as the underlying rises."""
     return instrument.option_type is not models.OptionType.PUT
+
+
+def to_tick(instrument: models.Instrument, raw: Decimal) -> Decimal:
+    """A whole number of ticks and never below one: an option far from its strike is still
+    quoted at the smallest price, not at nothing."""
+    tick = instrument.tick_size
+    return max(tick, (raw / tick).to_integral_value(ROUND_HALF_EVEN) * tick)
+
+
+def price(contract: models.Instrument, spot: Decimal, volatility: Decimal, at: datetime) -> Decimal:
+    """What the contract is quoted at when the underlying is at ``spot``, in whole ticks."""
+    if contract.expiry is None:
+        raise ValueError(f"{contract.venue}:{contract.symbol} has no end")
+    with localcontext(_CTX):  # whatever precision the caller works with
+        t = years((contract.expiry - at).total_seconds())
+        return to_tick(contract, value(contract, spot, volatility, t))
+
+
+@dataclass(frozen=True, slots=True)
+class ContractBar:
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+
+
+def bar(
+    contract: models.Instrument,
+    volatility: Decimal,
+    underlying: ContractBar,
+    *,
+    starts: datetime,
+    closes: datetime,
+) -> ContractBar:
+    """The candle of a contract, worked out from the underlying's candle of the same time."""
+    rising = rises_with_underlying(contract)
+    opened = price(contract, underlying.open, volatility, starts)
+    closed = price(contract, underlying.close, volatility, closes)
+    # Time usually takes value away, so the dearest moment of the bar is priced at its start and
+    # the cheapest at its end. A put deep in the money is the exception: it gains a little as
+    # its end comes nearer, so its high can be served slightly too low and its low slightly too
+    # high, by about one day's interest on the strike on a daily candle.
+    top = price(contract, underlying.high if rising else underlying.low, volatility, starts)
+    bottom = price(contract, underlying.low if rising else underlying.high, volatility, closes)
+    return ContractBar(
+        open=opened,
+        high=max(top, opened, closed),
+        low=min(bottom, opened, closed),
+        close=closed,
+        volume=volume(contract, underlying.volume),
+    )
+
+
+def volume(contract: models.Instrument, underlying: Decimal | None) -> Decimal:
+    option = contract.asset_class is models.AssetClass.OPTION
+    times = _OPTION_TURNOVER if option else _FUTURE_TURNOVER
+    lots = int((underlying or _ZERO) * times / contract.lot_size)
+    return contract.lot_size * lots
 
 
 @dataclass(frozen=True, slots=True)

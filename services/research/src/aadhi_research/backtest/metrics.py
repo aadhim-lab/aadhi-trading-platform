@@ -17,6 +17,7 @@ from aadhi_contracts import models
 from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
 
 from aadhi_research.backtest.engine import RunResult
+from aadhi_research.strategy.contracts import FORCED
 from aadhi_research.strategy.indicators import CONTEXT, exact
 
 __all__ = ["MIN_DAYS_FOR_STATISTICS", "Segment", "build_metrics", "daily_returns", "round_trips"]
@@ -303,7 +304,8 @@ def build_metrics(
                     _pct(Decimal(sum(1 for r in closed if r > 0)), Decimal(len(closed)))
                     if closed else None
                 ),
-                "trades": len(fills),
+                # Moving to the next contract and settling one are no decisions of the rules.
+                "trades": sum(1 for fill in fills if fill.tag not in FORCED),
                 "closed_trades": len(closed),
                 "from": segment.start,
                 "to": segment.end,
@@ -341,5 +343,6 @@ def build_metrics(
                 ),
                 "peak_participation_pct": peak_pct,
                 "capacity_estimate": _money(room, currency) if room is not None else None,
+                "unpaid_purchases": sum(run.too_small for run in segment.runs) or None,
             }
         )  # fmt: skip

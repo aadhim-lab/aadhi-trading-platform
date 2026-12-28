@@ -719,6 +719,14 @@ def test_a_bot_needs_a_real_version_real_instruments_and_a_strategy_that_fits(wo
     assert post(world.body(version_id, mandate_id)).status_code == 503
 
 
+@pytest.mark.req("V3-02.04")
+@pytest.mark.parametrize("kind", ["FUTURE", "CALL", "PUT"])
+def test_a_strategy_in_futures_or_options_is_not_run_by_a_bot_yet(world: BotWorld, kind: str) -> None:  # fmt: skip
+    always = {"left": {"price": "close"}, "op": "GT", "right": {"value": "0"}}
+    rules = {"kind": "TREND_FOLLOWING", "params": {"entry": always}, "contracts": {"kind": kind}}
+    assert "Bots cannot trade futures and options yet" in str(world.create(rules, expect=422))
+
+
 def test_every_change_of_a_bot_is_published_as_a_simulated_event(world: BotWorld) -> None:
     world.history("100", "100")
     bot_id = world.started(DCA)["bot_id"]

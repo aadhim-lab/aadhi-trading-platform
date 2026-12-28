@@ -10,13 +10,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Final, Protocol
 
 import httpx
 from aadhi_contracts import models
 from aadhi_sdk.errors import ApiError
 
-__all__ = ["History", "HttpMarketData", "MarketData", "UnavailableMarketData"]
+__all__ = ["ContractData", "History", "HttpMarketData", "MarketData", "UnavailableMarketData"]
 
 _PAGE: Final = 500
 _MAX_PAGES: Final = 600
@@ -51,6 +52,20 @@ class MarketData(Protocol):
         """Candles with ``start <= candle.start < end``, oldest first."""
         ...
 
+    async def contracts(
+        self, token: str, underlying_id: str, asset_class: models.AssetClass
+    ) -> ContractData | None:
+        """What was ever listed on ``underlying_id``. None when nothing on it is priced."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ContractData:
+    """The futures or options ever listed on an instrument, and the formula's fixed volatility."""
+
+    listed: list[models.Instrument]
+    volatility: Decimal
+
 
 class UnavailableMarketData:
     """Used when no data service address is configured. Every call fails closed."""
@@ -68,6 +83,11 @@ class UnavailableMarketData:
         self, token: str, instrument_id: str, interval: models.CandleInterval,
         start: datetime, end: datetime,
     ) -> History:  # fmt: skip
+        raise ApiError.dependency_unavailable(_NAME)
+
+    async def contracts(
+        self, token: str, underlying_id: str, asset_class: models.AssetClass
+    ) -> ContractData | None:
         raise ApiError.dependency_unavailable(_NAME)
 
 
@@ -100,6 +120,32 @@ class HttpMarketData:
     async def instrument(self, token: str, instrument_id: str) -> models.Instrument:
         body = await self._get(token, f"/v1/markets/instruments/{instrument_id}")
         return models.Instrument.model_validate(body)
+
+    async def contracts(
+        self, token: str, underlying_id: str, asset_class: models.AssetClass
+    ) -> ContractData | None:
+        chain = models.OptionChain.model_validate(
+            await self._get(token, f"/v1/markets/instruments/{underlying_id}/option-chain")
+        )
+        if chain.volatility is None:
+            return None
+        listed: list[models.Instrument] = []
+        for status in ("ACTIVE", "SUSPENDED", "DELISTED"):
+            params: dict[str, Any] = {
+                "underlying_instrument_id": underlying_id, "asset_class": asset_class.value,
+                "status": status, "limit": _PAGE,
+            }  # fmt: skip
+            for _ in range(_MAX_PAGES):
+                page = models.InstrumentPage.model_validate(
+                    await self._get(token, "/v1/markets/instruments", params)
+                )
+                listed.extend(page.items)
+                if not page.next_cursor:
+                    break
+                params["cursor"] = page.next_cursor
+            else:
+                raise ApiError.dependency_unavailable(_NAME)
+        return ContractData(listed, chain.volatility)
 
     async def candles(
         self, token: str, instrument_id: str, interval: models.CandleInterval,

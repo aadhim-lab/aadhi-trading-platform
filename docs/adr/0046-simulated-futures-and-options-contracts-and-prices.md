@@ -37,7 +37,7 @@ table is changed, every futures and options order is still refused.
 5. **An expired contract is `DELISTED` and stays.** A past position or a backtest can still
    name it; it has a final value and no bid or ask, `fresh_quotes` leaves it out, and its
    candles stop at expiry.
-6. **Prices are worked out from the underlying** (`aadhi_data.synthetic.pricing`), in
+6. **Prices are worked out from the underlying** (`aadhi_data.synthetic.pricing`, now `aadhi_sdk.contract_prices`), in
    `Decimal` under one fixed context, so they are as reproducible as every generated price:
    a future is the underlying plus interest to expiry, an option is the Black-Scholes value,
    a put follows from the call by parity, and at expiry each is worth what it pays. A quote
