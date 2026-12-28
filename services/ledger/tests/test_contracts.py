@@ -18,6 +18,7 @@ from aadhi_sdk.ids import new_id
 from .conftest import (
     ACCOUNT,
     EXPIRY,
+    OTHER_ACCOUNT,
     SIMBANK,
     SIMCALL,
     SIMFUT,
@@ -503,3 +504,27 @@ def test_the_charge_at_the_end_is_fixed_to_the_schedule_in_force_when_it_was_rec
     (final,) = world.client.portal.call(read)  # type: ignore[union-attr]
     assert final.kind == "FINAL" and final.fee_schedule == fees.SIM_CONTRACTS.version
     assert fees.SIM_CONTRACTS.basis == "ASSUMED"
+
+
+@pytest.mark.req("V3-13.03", "V3-12.01")
+def test_the_charge_at_the_end_is_decided_for_each_account_not_by_who_read_first(
+    world: World,
+) -> None:
+    """Two accounts of one workspace hold the same contract to its end: one from an imported
+    trade, one from simulated fills. The final price is recorded once for both, when the
+    first of them is read. The simulated account pays the simulated exchange's charge
+    (78.34 on 156,685) and the imported one does not, whichever is read first."""
+    open_account(world)
+    world.apply(world.imported(SIMFUT, "BUY", "500", "310", account=OTHER_ACCOUNT))
+    world.apply(world.fill(SIMFUT, "BUY", "500", "310"))
+    world.market.settle(SIMFUT, LAST, "313.37", final=True)
+    world.clock.now = EXPIRY + timedelta(minutes=5)
+    other = world.user(accounts=(OTHER_ACCOUNT,))
+    imported = world.get(
+        f"/v1/accounts/{OTHER_ACCOUNT}/positions", headers=other, params={"include_closed": True}
+    )["items"]
+    assert [(p["quantity"], money(p["fees_paid"])) for p in imported] == [("0", D(0))]
+    assert money(imported[0]["realized_pnl"]) == D("1685.00")
+    mine = position(world, SIMFUT)
+    assert mine["quantity"] == "0" and money(mine["fees_paid"]) == D("78.34")
+    assert cash(world) == OPENING + D("1685.00") - D("78.34")

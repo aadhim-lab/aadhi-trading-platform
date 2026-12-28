@@ -41,6 +41,8 @@ a share. A contract ends, is worth quantity x price x multiplier, and is charged
 ## What is not modelled
 
 - Brokerage on a contract that expires or is exercised.
+- Cost analysis does not see the charge at the end of a contract, because no fill carries
+  it. Its summary of an order in a contract held to its end is short by that charge.
 - Margin. The venue does not hold or call margin; it belongs to the risk service, in the part that follows.
 - A real exchange rounds some taxes on the day's total. Each fill is rounded on its own
   here, so a day of many fills can differ from a contract note by a rupee or so.

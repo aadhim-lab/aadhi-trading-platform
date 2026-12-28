@@ -134,7 +134,7 @@ _CORPORATE: Final = (book.ActionType.SPLIT, book.ActionType.BONUS, book.ActionTy
 
 
 def _settlement_actions(
-    records: Sequence[SettlementRecord], margined: bool, now: datetime
+    records: Sequence[SettlementRecord], margined: bool, now: datetime, *, charged: bool
 ) -> list[book.Action]:
     """The recorded settlement prices of a contract as steps of the booking replay: each
     completed day's price for a future, and the final price at expiry for every contract.
@@ -146,7 +146,9 @@ def _settlement_actions(
         rates: tuple[tuple[str, Decimal, Decimal], ...] = ()
         if record.kind == "FINAL":
             kind = book.ActionType.SETTLEMENT
-            if record.fee_schedule is not None:
+            # The row says which schedule was in force; whether this position pays by it
+            # is its own matter (``charged``): only what was traded on the simulated exchange.
+            if charged and record.fee_schedule is not None:
                 # A version is never removed, so a recorded one is always found.
                 rates = fee_schedules.CONTRACT_SCHEDULES[record.fee_schedule].settlement_rates(
                     "FUTURE" if margined else "OPTION"
@@ -658,7 +660,10 @@ class LedgerService:
             held = positions.get(order.instrument_id)
             if held is not None and held.settles:
                 acted += _settlement_actions(
-                    await tx.settlement_prices(order.instrument_id), held.margined, now
+                    await tx.settlement_prices(order.instrument_id),
+                    held.margined,
+                    now,
+                    charged=held.simulated,
                 )
             posted: Decimal | None = _ZERO
             expected: Decimal | None = None
@@ -788,7 +793,13 @@ class LedgerService:
                 if r.settled_at <= now
             }
             due |= {
-                a.action_id: a for a in _settlement_actions(list(settled.values()), margined, now)
+                a.action_id: a
+                for a in _settlement_actions(
+                    list(settled.values()),
+                    margined,
+                    now,
+                    charged=any(r.simulated for r in records),
+                )
             }
             if checked_at is None:
                 checked_at = next(
@@ -1036,9 +1047,10 @@ class LedgerService:
                     settled_at=p.settled_at, kind=p.kind.value, price=p.price,
                     currency=p.currency, underlying_price=p.underlying_price,
                     data_source=p.data_source.value, recorded_at=now,
-                    # Charges of the simulated exchange, for what was traded on it.
+                    # The schedule of the simulated exchange in force now: a fact about the
+                    # exchange, kept with the price whoever asked first.
                     fee_schedule=fee_schedules.SIM_CONTRACTS.version
-                    if p.kind.value == "FINAL" and wanted[instrument_id].simulated
+                    if p.kind.value == "FINAL"
                     else None,
                 )
                 for p in answer
@@ -1234,7 +1246,7 @@ class LedgerService:
                 if record.settles:
                     due += _settlement_actions(
                         await tx.settlement_prices(record.instrument_id), record.margined,
-                        record.updated_at,
+                        record.updated_at, charged=record.simulated,
                     )  # fmt: skip
                 abroad[record.instrument_id] = fx.converted(
                     book.replay(trades, method, due), trades, record.currency, rates
@@ -1834,6 +1846,9 @@ class LedgerService:
                         _settlement_actions(
                             await tx.settlement_prices(instrument_id),
                             any(t.margined for t in mine), self._clock(),
+                            charged=any(
+                                t.simulated for t in trades if t.instrument_id == instrument_id
+                            ),
                         )
                         if any(t.settles for t in trades if t.instrument_id == instrument_id)
                         else []
