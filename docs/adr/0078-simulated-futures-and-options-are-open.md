@@ -19,7 +19,7 @@ platform, and the cash agrees with the published final prices.
 - **Real prices stay closed**, for the same reason as for shares: the regulator's warning
   about simulated trading at the real prices of listed companies.
 - **Only a person may order them** (`contract_by_person`). An order of a bot, a mandate or a
-  strategy version is refused, because a mandate does not see what a contract realises at its
+  strategy version is refused, and so is one that was made from an AI idea, because a mandate does not see what a contract realises at its
   end, so its loss budget would not hold.
 - **An option has its own limit on the gap between bid and ask**, 10 percent. Everything else
   keeps 2 percent. The limit protects against a bad quote and a costly fill, and 2 percent of
@@ -32,7 +32,8 @@ platform, and the cash agrees with the published final prices.
   options need with the free cash. If it is more, the account gets one notice
   (`MARGIN_SHORT`), which ends when the cash covers it again. Open orders that would add to a
   position are cancelled, as for a loss limit. Nothing is closed for the person, and the
-  notice says so. When a price is missing, nothing opens and nothing ends.
+  notice says so. Waiting purchases count in what is needed. If only they make it short, they
+  are cancelled and the notice ends at the next check. When a price is missing, nothing opens and nothing ends.
 
 ## Consequences
 

@@ -143,6 +143,18 @@ describe("futures and options (V3-02.03, V3-02.04)", () => {
     expect(screen.queryByRole("link", { name: "Open the future" })).not.toBeInTheDocument();
   });
 
+  it("leads back to the nearest expiry when the chosen one cannot be loaded", async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi();
+    api.state.optionChain = CHAIN;
+    renderScreen(<InstrumentScreen instrumentId={IDS.instrument} />, api);
+    await screen.findByRole("table", { name: "Calls by strike" });
+    api.failNext("GET", `/v1/markets/instruments/${IDS.instrument}/option-chain`, { status: 400, code: "VALIDATION_FAILED" });
+    await user.selectOptions(screen.getByLabelText("Expiry"), "2027-02-25");
+    await user.click(await screen.findByRole("button", { name: "Show the nearest expiry" }));
+    expect(await screen.findByRole("table", { name: "Calls by strike" })).toBeInTheDocument();
+  });
+
   it("says that the largest loss of a contract cannot be worked out, instead of showing the platform's own rule", async () => {
     const user = userEvent.setup();
     const api = createFakeApi();

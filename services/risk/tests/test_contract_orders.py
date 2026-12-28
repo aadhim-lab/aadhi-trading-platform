@@ -247,6 +247,25 @@ def test_margin_that_is_no_longer_covered_is_told_once_and_ends(desk: Desk) -> N
     assert (ended["breach_id"], ended["state"], ended["cleared_reason"]) == (breach["breach_id"], "CLEARED", "RECOVERED")  # fmt: skip
 
 
+def test_a_short_margin_alone_names_the_waiting_purchases_and_never_the_way_out(desk: Desk) -> None:
+    """No loss limit is near here, so it is the margin itself that names the order."""
+    desk.w.set_policy(1, max_order_notional="900000", max_position_notional="900000",
+                      max_gross_exposure="9000000", max_concentration_pct="100",
+                      max_leverage="2")  # fmt: skip
+    desk.cash("320000")
+    desk.fill(desk.order("BUY", desk.w.instrument, "100.00", "2820"), "100.00")
+    desk.fill(desk.order("BUY", desk.future, "310.00"), "310.00")
+    more = desk.order("BUY", desk.future, "310.00")
+    out = desk.order("SELL", desk.future, "310.05")
+    assert (failed(more), failed(out)) == (set(), set())
+    assert reached(desk.w) == []
+
+    desk.cash("319000")  # 37,000 is free of the shares, and the two futures need 37,200
+    [account] = reached(desk.w)
+    assert account["limits"] == [], "no other limit is reached"
+    assert account["intent_ids"] == [more["intent_id"]]
+
+
 def test_what_a_covered_sale_can_lose_counts_in_the_limits(desk: Desk) -> None:
     """Sold for 5,000 in all and able to lose 45,000: the limits hold the second figure."""
     near, far = desk.call("310", "10.00", "10.05"), desk.call("400", "9.95", "10.00")

@@ -5,7 +5,7 @@ import type { Route } from "next";
 import Link from "next/link";
 import { useState } from "react";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
-import { buttonClass } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DataList, type Column } from "@/components/ui/data-list";
 import { SelectField } from "@/components/ui/field";
@@ -45,6 +45,11 @@ export function OptionChainCard({ instrument }: { instrument: Schemas["Instrumen
     return (
       <Card title="Futures and options">
         <Failure error={chain.error} onRetry={() => void chain.refetch()} what="futures and options" />
+        {expiry ? (
+          <Button size="sm" onClick={() => setExpiry("")}>
+            Show the nearest expiry
+          </Button>
+        ) : null}
       </Card>
     );
   }
