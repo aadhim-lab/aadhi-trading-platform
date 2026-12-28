@@ -1397,7 +1397,7 @@ abstract final class Strings {
     'account_state' => 'Account value is known',
     'asset_class_budget' => 'Share in one kind of market',
     'connector_in_force' => 'Connection to the market is in force',
-    'contract_by_person' => 'Contract is ordered by a person',
+    'contract_by_person' => 'Contract is ordered by a person or their bot',
     'contract_open' => 'Contract has not ended',
     'contract_positions' => 'Contracts held are known',
     'correlated_budget' => 'Share of positions that move together',
@@ -1438,8 +1438,7 @@ abstract final class Strings {
 
   /// What a failed check means for the person, where its name does not say it (ADR 0049).
   static String? riskCheckHelp(String check) => switch (check) {
-    'contract_by_person' =>
-      'Only an order you enter yourself is taken here. Bots and AI ideas cannot trade futures and options yet.',
+    'contract_by_person' => 'Only an order you enter yourself or an order of a bot you started is taken here. AI ideas and rebalancing cannot trade futures and options.',
     'contract_open' => 'This contract has ended, or its terms are not known.',
     'contract_positions' => 'What the account holds in contracts could not be read, so no order is taken. Try again.',
     'cover_kept' => 'This option covers one you sold. Buy back the one you sold first, or sell less.',

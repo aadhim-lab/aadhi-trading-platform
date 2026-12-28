@@ -364,6 +364,33 @@ void main() {
     });
   });
 
+  testWidgets('the goal starts from what a template says it is for, where its kind usually is for something else', (
+    tester,
+  ) async {
+    final first = (templates['items']! as List<Object?>).first! as Map<String, Object?>;
+    await start(
+      tester,
+      prepare: (s) => s.answers['/v1/strategy-templates'] = (_) => {
+        ...withGoals,
+        'items': [
+          {...first, 'objective': 'OWN_RULES'},
+        ],
+        'objectives': [
+          ...withGoals['objectives']! as List<Object?>,
+          {
+            'objective': 'OWN_RULES',
+            'title': 'Something of my own',
+            'description': 'Rules that follow none of these.',
+            'kinds': ['TREND_FOLLOWING'],
+          },
+        ],
+      },
+    );
+    await useTemplate(tester, 0);
+    expect(find.text('Something of my own'), findsOneWidget);
+    expect(find.text('Follow a rise'), findsNothing);
+  });
+
   testWidgets('the goal is read from the words, and what is missing is asked for (V3-08.01)', (tester) async {
     await start(
       tester,

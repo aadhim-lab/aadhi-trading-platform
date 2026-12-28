@@ -317,7 +317,7 @@ const RISK_CHECK: Record<string, string> = {
   account_state: "Account value is known",
   asset_class_budget: "Share in one kind of market",
   books_reconciled: "The books match statements and fills",
-  contract_by_person: "Contract is ordered by a person",
+  contract_by_person: "Contract is ordered by a person or their bot",
   contract_open: "Contract has not ended",
   contract_positions: "Contracts held are known",
   connector_in_force: "Connection to the market is in force",
@@ -363,7 +363,7 @@ export function riskCheckText(check: string): string {
 
 /** What the failed checks of futures and options mean for the person, in the words of the phone app. */
 const RISK_CHECK_HELP: Record<string, string> = {
-  contract_by_person: "Only an order you enter yourself is taken here. Bots and AI ideas cannot trade futures and options yet.",
+  contract_by_person: "Only an order you enter yourself or an order of a bot you started is taken here. AI ideas and rebalancing cannot trade futures and options.",
   contract_open: "This contract has ended, or its terms are not known.",
   contract_positions: "What the account holds in contracts could not be read, so no order is taken. Try again.",
   cover_kept: "This option covers one you sold. Buy back the one you sold first, or sell less.",

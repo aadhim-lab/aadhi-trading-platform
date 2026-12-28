@@ -21,7 +21,7 @@ from aadhi_sdk.safety import LIVE_TRADING_ENABLED, is_simulated
 
 __all__ = ["ORDER_MODES", "VERSION", "Rule", "has_real_prices", "matrix", "rule"]
 
-VERSION: Final = 2
+VERSION: Final = 3
 """Goes up with every change of the table."""
 
 A = models.AssetClass
@@ -110,7 +110,7 @@ def rule(
         why = "Simulated orders at real prices, for our own testers only."
     elif asset_class in _CONTRACTS:
         why = (
-            "Simulated orders at generated prices, placed by a person. Only positions whose "
+            "Simulated orders at generated prices, of a person or a bot. Only positions whose "
             "largest loss is known: no short futures, and no option sold without a bought one."
         )
     else:

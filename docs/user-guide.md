@@ -85,6 +85,19 @@ After the last day the bot buys nothing more and still sells what it holds by it
 
 A bot of your own is not tested again each day. You decide when it stops.
 
+## Futures and options
+
+These are contracts on the simulated broad market fund, SIMINDEXETF. They end on a fixed day and are then settled in cash. Everything about them is simulated, and the prices are made up by this platform.
+
+- **By hand**: open **Markets**, choose SIMINDEXETF and look at its option chain. Before you confirm an order you see the most it can lose.
+- **With a bot**: under **New strategy**, start from one of the templates for futures or options. One buys the future, one buys calls while the trend is up, one buys puts while the trend is down. Then go on as for any strategy of your own. A test needs SIMINDEXETF as its instrument.
+
+A bot only buys and later sells what it bought. It moves to the next contract before one ends. An option can end worth nothing, and then all that was paid for it is lost, so the permission of an options bot must allow a loss of at least one purchase. Several in a row can end that way. The guided start does not use futures or options.
+
+A bot buys no more than is on offer at that moment and does not add to it later. With much money it can hold far less than the test did, and so get another result.
+
+If you stop a bot that holds a contract, nobody sells it for you. The bot names the contract and the day it ends.
+
 ## How the balance goes up or down
 
 A made-up example. A bot buys for 10,000 rupees and pays 20 in charges. Later it sells for 10,400 and pays 21 in charges. The balance grows by 359 rupees: 400 gained, less 41 in charges.

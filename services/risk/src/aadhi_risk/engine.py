@@ -129,8 +129,9 @@ class Underlying:
 
 
 CONTRACTS: Final = frozenset({models.AssetClass.FUTURE, models.AssetClass.OPTION})
-CONTRACT_SOURCES: Final = frozenset({models.IntentSource.MANUAL})
-"""Where an order in a future or option may come from: today only from a person."""
+CONTRACT_SOURCES: Final = frozenset({models.IntentSource.MANUAL, models.IntentSource.BOT})
+"""Where an order in a future or option may come from: a person, or a bot under its own
+permission (ADR 0081). An AI idea and a rebalancing are refused."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -607,9 +608,14 @@ def evaluate(inputs: Inputs) -> Verdict:
         lines = inputs.contracts.lines
     if instrument.asset_class in CONTRACTS:
         terms = _contract(instrument)
-        # Who may order contracts (ADR 0078, ADR 0080). The order manager states the source;
-        # a person's request has no field for it.
-        run.add("contract_by_person", _may_order_contracts(intent), R.INELIGIBLE,
+        # Who may order contracts (ADR 0078, ADR 0081). The order manager states the source;
+        # a person's request has no field for it. A bot that is no longer let in may still sell
+        # what its own permission holds: switching bots off locks nobody in.
+        may_order = _may_order_contracts(intent) or (
+            intent.source is models.IntentSource.BOT and _names_all(intent)
+            and inputs.mandate is not None and _leaves(inputs, inputs.mandate)
+        )  # fmt: skip
+        run.add("contract_by_person", may_order, R.INELIGIBLE,
                 limit=", ".join(sorted(s.value for s in CONTRACT_SOURCES)),
                 observed=intent.source.value)  # fmt: skip
         demand = contracts.check(
@@ -762,12 +768,15 @@ def evaluate(inputs: Inputs) -> Verdict:
 
 def _may_order_contracts(intent: models.OrderIntent) -> bool:
     """A person's order names nothing that acts for them. A bot's names all of it."""
-    names = (intent.bot_id, intent.mandate_id, intent.strategy_version_id)
     if intent.source not in CONTRACT_SOURCES:
         return False
     if intent.source is models.IntentSource.MANUAL:
-        return not any(names)
-    return all(names)
+        return not any((intent.bot_id, intent.mandate_id, intent.strategy_version_id))
+    return _names_all(intent)
+
+
+def _names_all(intent: models.OrderIntent) -> bool:
+    return all((intent.bot_id, intent.mandate_id, intent.strategy_version_id))
 
 
 def _contract(instrument: InstrumentFacts) -> contracts.Contract:
