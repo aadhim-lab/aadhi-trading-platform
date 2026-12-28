@@ -189,6 +189,7 @@ class Platform:
     passport_keys: dict[str, Any]
     restart_passport: Callable[[dict[str, Any]], Awaitable[None]]
     restart_oms: Callable[[], Awaitable[None]]
+    another_oms: Callable[..., Any]
     restart_assistant: Callable[..., Awaitable[None]]
 
     def __init__(self, database: testing.TestDatabase, wall: list[float]) -> None:
