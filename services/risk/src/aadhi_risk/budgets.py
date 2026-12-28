@@ -199,9 +199,11 @@ def check(
     adds_exposure: bool,
     facts: Facts | None,
 ) -> None:
-    """Record one check per budget through ``add`` (the engine's own recorder). ``before``
-    is every instrument of the account before the order, ``after`` the order's instrument
-    with the order pending. An order that adds no exposure passes every one of them."""
+    """Record one check for each budget that is set, through ``add`` (the engine's own
+    recorder). ``before`` is every instrument of the account before the order, ``after`` the
+    order's instrument with the order pending. An order that adds no exposure passes every
+    one of them. A share of 100 is the gross limit itself, which has its own check, so it is
+    not recorded a second time."""
     known = facts if facts is not None else Facts()
     reason = models.ReasonCode.RISK_LIMIT
     exposures = {**before, instrument_id: after}
@@ -213,13 +215,16 @@ def check(
         ("asset_class_budget", "asset_class", member.asset_class, budgets.asset_class_pct),
         ("currency_budget", "currency", member.currency, budgets.currency_pct),
     ):  # fmt: skip
+        if pct >= _HUNDRED:
+            continue
         limit = _share(gross_limit, pct)
         total = _part(exposures, members, attribute, key)
         add(name, not adds_exposure or total <= limit, reason,
             limit=limit, observed=f"{key or _UNKNOWN} {total}")  # fmt: skip
 
-    if strategy_id is not None:
-        limit = _share(gross_limit, budgets.strategies.get(strategy_id, budgets.strategy_pct))
+    strategy_pct = budgets.strategies.get(strategy_id or "", budgets.strategy_pct)
+    if strategy_id is not None and strategy_pct < _HUNDRED:
+        limit = _share(gross_limit, strategy_pct)
         if known.strategy is None:
             # Its own positions are not known: hold it against everything the account has.
             total = sum((worst_case(e) for e in exposures.values()), _ZERO)
@@ -235,6 +240,8 @@ def check(
         add("strategy_budget", not adds_exposure or total <= limit, reason,
             limit=limit, observed=total)  # fmt: skip
 
+    if budgets.correlated_pct >= _HUNDRED:
+        return
     limit = _share(gross_limit, budgets.correlated_pct)
     was = _together(before, instrument_id, known.together)
     now = _together(exposures, instrument_id, known.together)

@@ -39,11 +39,12 @@ instruments that are in effect one position.
   the account holds on the same side, since a person may sell by hand what a bot bought.
   Orders placed by hand belong to no strategy.
 - The rules are a module of their own (`aadhi_risk/budgets.py`), pure, called once from
-  `engine.evaluate`. Every budget is recorded as a check in every decision.
+  `engine.evaluate`. Every budget that a policy sets is recorded as a check in every decision.
+  One that is left out is the gross limit, which has its own check.
 
 ## Consequences
 
-- Five more checks in each decision record: `venue_budget`, `asset_class_budget`,
+- Up to five more checks in a decision record, one for each budget that is set: `venue_budget`, `asset_class_budget`,
   `currency_budget`, `strategy_budget` (orders of a strategy only) and `correlated_budget`.
 - A decision asks the data service for the daily prices of every other instrument the
   account holds. They are kept for five minutes in the risk service, as before.

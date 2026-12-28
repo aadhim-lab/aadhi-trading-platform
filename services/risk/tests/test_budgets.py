@@ -115,12 +115,14 @@ def refused(**given_: Any) -> set[str]:
     return {name for name, (passed, _, _) in run(**given_).items() if not passed}
 
 
-def test_left_out_every_budget_is_the_gross_limit_itself() -> None:
-    held = {"b": Exposure(position=D(900))}
-    assert refused(before=held) == set()
-    # Nothing is known about "b", so it counts in every part; past the gross limit all fail.
-    assert refused(before={"b": Exposure(position=D(901))}) == {
-        "venue_budget", "asset_class_budget", "currency_budget", "correlated_budget",
+def test_left_out_a_budget_is_the_gross_limit_itself_and_is_not_checked_twice() -> None:
+    assert run(before={"b": Exposure(position=D(901))}, strategy_id="s") == {}
+    # Set just below it, each one is checked. Nothing is known about "b", so it counts in
+    # every part.
+    near = Budgets(D("99.9"), D("99.9"), D("99.9"), D("99.9"), D("99.9"))
+    assert refused(budgets=near, before={"b": Exposure(position=D(899))}, strategy_id="s") == set()
+    assert refused(budgets=near, before={"b": Exposure(position=D(900))}, strategy_id="s") == {
+        "venue_budget", "asset_class_budget", "currency_budget", "strategy_budget", "correlated_budget",
     }  # fmt: skip
 
 
@@ -269,6 +271,9 @@ def test_the_engine_records_every_budget_and_refuses_on_any() -> None:
     clean = engine.evaluate(inputs())
     names = {check.name for check in clean.checks}
     assert clean.approved
+    assert not {n for n in names if n.endswith("_budget")}  # none is set, none is recorded
+    every = replace(LIMITS, budgets=Budgets(D(90), D(90), D(90), D(90), D(90)))
+    names = {check.name for check in engine.evaluate(inputs(limits=every)).checks}
     assert {"venue_budget", "asset_class_budget", "currency_budget", "correlated_budget"} <= names
     assert "strategy_budget" not in names  # an order by hand belongs to no strategy
     other = new_id("instrument")

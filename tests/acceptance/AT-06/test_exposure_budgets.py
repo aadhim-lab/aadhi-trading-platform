@@ -45,7 +45,7 @@ async def test_a_venue_takes_no_more_than_its_share_of_the_exposure_limit(
     # With no budget set, the venue may take the whole limit.
     free = await ws.reserve(**as_large)
     assert free["outcome"] == "APPROVED", failed(free)
-    assert {"venue_budget", "asset_class_budget", "currency_budget", "correlated_budget"} <= {c["check"] for c in free["checks"]}  # fmt: skip
+    assert not {c["check"] for c in free["checks"] if c["check"].endswith("_budget")}
     oms = await p.service("oms", ws.tenant_id)
     await p.call(
         "releaseRiskReservation", oms, reservation_id=free["reservation"]["reservation_id"],
