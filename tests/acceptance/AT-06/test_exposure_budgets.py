@@ -1,7 +1,7 @@
-"""AT-06.21 to AT-06.24, budgets inside the exposure limit: a venue, a strategy, a kind of
+"""AT-06.21 to AT-06.24 and AT-06.26, budgets inside the exposure limit: a venue, a strategy, a kind of
 market, a currency and the positions that move together may each take only their share of the
 account's gross limit. The shares are checked by the risk service on the whole platform's own
-path for an order, and never hold back a sale. Everything here is simulated."""
+path for an order, and never hold back an order that only gets out. Everything here is simulated."""
 
 from __future__ import annotations
 
@@ -239,22 +239,17 @@ async def test_a_kind_of_market_and_a_currency_take_no_more_than_their_shares(
     assert (await ws.reserve(**coin))["outcome"] == "APPROVED"
 
 
-@pytest.mark.scenario("AT-06.24")
-async def test_positions_that_move_together_share_one_part_of_the_limit(
-    platform: Any, organisation: Any, monkeypatch: pytest.MonkeyPatch
+def moves_like(
+    ws: Any, p: Any, monkeypatch: pytest.MonkeyPatch, twin: str, without_history: str = ""
 ) -> None:
-    ws, p = organisation, platform
-    held = await buy(ws, p)
-    twin, apart, new = [await as_large_as(ws, p, held, s) for s in ("ETHINR", "SOLINR", "XRPINR")]
-
-    # The simulated coins move independently. For this test the market is one in which the
-    # second coin has moved with the first every day, and the last was only just listed.
+    """The simulated coins move independently. From here on the market is one in which ``twin``
+    has moved with the workspace's instrument every day."""
     real = p.feed.get_candles_page
 
     async def candles(instrument_id: str, *args: Any, **more: Any) -> Any:
-        if instrument_id == new["instrument_id"]:
+        if instrument_id == without_history:
             return [], None
-        if instrument_id != twin["instrument_id"]:
+        if instrument_id != twin:
             return await real(instrument_id, *args, **more)
         items, following = await real(ws.instrument, *args, **more)
         own, _ = await real(instrument_id, *args, **more)
@@ -269,6 +264,18 @@ async def test_positions_that_move_together_share_one_part_of_the_limit(
 
     monkeypatch.setattr(p.feed, "get_candles_page", candles, raising=False)
 
+
+@pytest.mark.scenario("AT-06.24")
+async def test_positions_that_move_together_share_one_part_of_the_limit(
+    platform: Any, organisation: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws, p = organisation, platform
+    held = await buy(ws, p)
+    twin, apart, new = [await as_large_as(ws, p, held, s) for s in ("ETHINR", "SOLINR", "XRPINR")]
+
+    # The last one was only just listed.
+    moves_like(ws, p, monkeypatch, twin["instrument_id"], without_history=new["instrument_id"])
+
     await set_budgets(ws, p, 1, {"max_correlated_exposure_pct": part(held * Decimal("1.5"))})
     refused = await ws.reserve(**twin)
     assert refused["outcome"] == "REJECTED" and failed(refused) == {"correlated_budget"}, refused
@@ -280,3 +287,64 @@ async def test_positions_that_move_together_share_one_part_of_the_limit(
     assert failed(await ws.reserve(**new)) == {"correlated_budget"}
     out = await ws.reserve(side="SELL", limit_price=None, type="MARKET")
     assert out["outcome"] == "APPROVED", failed(out)
+
+
+async def filled(ws: Any, p: Any, price: str, **order: Any) -> None:
+    """Take an order through risk to its fill, as the order manager does."""
+    decision = await ws.reserve(**order)
+    assert decision["outcome"] == "APPROVED", failed(decision)
+    oms = await p.service("oms", ws.tenant_id)
+    held = {"reservation_id": decision["reservation"]["reservation_id"]}
+    await p.call("confirmRiskReservation", oms, **held, json={"intent_hash": decision["intent_hash"]})  # fmt: skip
+    await p.call("releaseRiskReservation", oms, **held, json={
+        "reason": "FILLED", "fill_quantity": decision["reservation"]["reserved_quantity"],
+        "fill_price": price, "venue_execution_id": new_id("fill"),
+    })  # fmt: skip
+
+
+@pytest.mark.scenario("AT-06.26")
+async def test_an_order_that_turns_a_position_round_is_held_to_the_budgets(
+    platform: Any, organisation: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account is no larger after such an order than before it, only on the other side. The
+    strategy that sends it, or the group it belongs to, is."""
+    ws, p = organisation, platform
+    p.market_standing_still()
+    sample = await ws.intent()
+    price, quantity = sample["limit_price"], Decimal(sample["quantity"])
+    one = Decimal(price) * quantity
+    market: dict[str, Any] = {"limit_price": None, "type": "MARKET"}
+
+    strategy = new_id("strategy_version")
+    made = await p.call("createMandate", ws.manager, json={
+        "account_id": ws.account, "strategy_version_ids": [strategy],
+        "instrument_ids": [ws.instrument], "venue_ids": ["PAPER"], "mode": "PAPER",
+        "max_capital": {"amount": "90000", "currency": "INR"},
+        "max_loss": {"amount": "1000", "currency": "INR"},
+        "expires_at": (p.market_clock() + timedelta(hours=1)).isoformat(),
+    })  # fmt: skip
+    await p.call("approveMandate", ws.officer, mandate_id=made["mandate_id"])
+    bot = {"source": "BOT", "bot_id": new_id("bot"), "strategy_version_id": strategy,
+           "mandate_id": made["mandate_id"]}  # fmt: skip
+
+    # Two sold short by hand. The strategy may take one and a half.
+    await filled(ws, p, price, side="SELL", quantity=str(quantity * 2), **market)
+    await set_budgets(ws, p, 1, {"max_strategy_exposure_pct": part(one * Decimal("1.5"))})
+    turned = await ws.reserve(**bot, quantity=str(quantity * 3))
+    assert turned["outcome"] == "REJECTED" and failed(turned) == {"strategy_budget"}, turned
+    assert turned["reason_codes"] == ["RISK_LIMIT"]
+    # As much as the account is short only reduces, and passes.
+    await filled(ws, p, price, **bot, quantity=str(quantity * 2))
+
+    # Long one coin and short as much of another that moves with it: nothing, net.
+    twin = await as_large_as(ws, p, one * 2, "ETHINR")
+    moves_like(ws, p, monkeypatch, twin["instrument_id"])
+    await filled(ws, p, price, quantity=str(quantity * 2))
+    await filled(ws, p, twin["limit_price"], side="SELL", **(twin | market))
+    await set_budgets(ws, p, 2, {"max_correlated_exposure_pct": part(one)})
+    turned = await ws.reserve(side="SELL", quantity=str(quantity * 3), **market)
+    assert turned["outcome"] == "REJECTED" and failed(turned) == {"correlated_budget"}, turned
+    # Selling what is held leaves the other side of the hedge, and is still never refused.
+    out = await ws.reserve(side="SELL", quantity=str(quantity * 2), **market)
+    assert out["outcome"] == "APPROVED", failed(out)
+    assert Decimal(seen(out, "correlated_budget")["observed"]) > one

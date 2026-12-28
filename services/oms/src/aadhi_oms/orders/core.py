@@ -45,6 +45,7 @@ from aadhi_sdk.money import Rounding, currency_exponent, quantize_to_step
 from psycopg.types.json import Jsonb
 
 from aadhi_oms import pricing
+from aadhi_oms.orders.followups import tell_risk_first
 from aadhi_oms.orders.leader import Leadership
 from aadhi_oms.orders.ports import MarketPort, PassportPort, Refused, RiskPort, Unavailable
 
@@ -401,6 +402,7 @@ class Oms:
                 log.warning("order %s: no record could be started: %s", order_id, exc)
                 return await self._end_unsent(tenant_id, order_id, "REJECTED", ["INCOMPLETE_EVIDENCE"], release=False)  # fmt: skip
 
+        await tell_risk_first(self, intent)
         try:
             decision = await self.risk.reserve(intent, f"oms-{order_id}-reserve")
         except (Unavailable, Refused) as exc:  # risk cannot answer: the answer is no
@@ -691,7 +693,9 @@ class Oms:
         try:
             if self.risk is None:
                 raise Unavailable("risk is not configured")
-            preview = await self.risk.preview(self._intent(tenant_id, request, source="MANUAL", replaces=order_id))  # fmt: skip
+            asked = self._intent(tenant_id, request, source="MANUAL", replaces=order_id)
+            await tell_risk_first(self, asked)
+            preview = await self.risk.preview(asked)
         except (Unavailable, Refused) as exc:
             await self._restore(tenant_id, order_id)
             raise ApiError.dependency_unavailable("The risk service") from exc
