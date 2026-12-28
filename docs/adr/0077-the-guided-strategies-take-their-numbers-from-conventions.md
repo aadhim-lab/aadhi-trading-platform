@@ -34,6 +34,12 @@ Rules version `guided-start@5`:
   at most three quarters for 30 percent.
 - **Nothing was run to choose these numbers**, on any prices. Nothing is claimed for them:
   conventions are old and widely known, which is no reason to expect a gain after costs.
+- **But the channel breakout is no stranger to those files.** Its channels of 55 and 20 bars
+  at 1 percent per usual move were among the rules tried on Binance's files before (the first
+  of the seven sized rules below), and version 4's breakout is the same channels at 0.75
+  percent. So its numbers are those of a published convention, no price file was used to set
+  them now, and the result of the same rule on those files was known when it was taken; only
+  the stop differs. The 50 and 200 bar averages were never run on them.
 - **Everything tried before counts.** Whoever chose the conventions had seen the earlier
   results, so a strategy of this version is held against 77 earlier attempts besides the
   plan's own. The check says so in words. A plan of version 4 keeps its 20. The 77 are:

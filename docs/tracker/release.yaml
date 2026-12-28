@@ -19,8 +19,9 @@ issues:
       The numbers of the two guided strategies of rules version 4 (ADR 0073, 0074) were chosen
       on Binance's public price files, whose terms allow personal non-production research and
       forbid use in commercial products. Version 4 stays for the plans and bots that have it,
-      and its two templates stay in the list. New plans use version 5, whose numbers rest on
-      no price file (ADR 0077). CoinDCX's API terms forbid passing on works based on its market
+      and its two templates stay in the list. New plans use version 5, whose numbers are
+      published conventions set without a price file (ADR 0077). One of its two rules, the
+      channels of 55 and 20 bars, had been tried on those files before, with its result known. CoinDCX's API terms forbid passing on works based on its market
       data. So no source in use clearly covers choosing strategy settings for other people
       (ADR 0075).
     remediation: >-
