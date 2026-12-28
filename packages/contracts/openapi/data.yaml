@@ -97,7 +97,7 @@ paths:
       x-req: [V3-02.04]
       parameters:
         - { name: instrument_id, in: path, required: true, description: The underlying., schema: { $ref: '#/components/schemas/Id' } }
-        - { name: expiry, in: query, required: false, description: "The expiry day, as one of `expiries` gives it.", schema: { type: string, format: date } }
+        - { name: expiry, in: query, required: false, description: "The expiry day: the UTC date of one of `expiries`.", schema: { type: string, format: date } }
       responses:
         '200': { description: The option chain., content: { application/json: { schema: { $ref: '#/components/schemas/OptionChain' } } } }
   /v1/markets/connectors:
@@ -571,7 +571,7 @@ components:
         bid_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         ask_size: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
         intrinsic_value: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "What exercising would pay at the underlying's price now, per unit. Never negative." }
-        time_value: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "`last` less `intrinsic_value`." }
+        time_value: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "`last` less `intrinsic_value`. It can be below zero: an option that can only be exercised at expiry pays its strike then and not today, so a put deep in the money is worth less than its strike less the price." }
         delta: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "Change in the option's value for a rise of 1 in the underlying's price. Between 0 and 1 for a call, between -1 and 0 for a put." }
         gamma: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "Change in delta for a rise of 1 in the underlying's price." }
         theta: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: "Change in the option's value over one calendar day with everything else unchanged. Usually negative: an option loses value as time passes." }
@@ -601,6 +601,8 @@ components:
         volatility: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'The yearly volatility in the formula, as a fraction. One fixed figure for the underlying.' }
         model: { type: string, nullable: true, description: 'How the prices and Greeks were worked out, for example BLACK_SCHOLES_EUROPEAN@1.' }
         rows: { type: array, items: { $ref: '#/components/schemas/OptionChainRow' } }
+        price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
         data_source: { $ref: '#/components/schemas/DataSource' }
         simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
     SettlementPrice:

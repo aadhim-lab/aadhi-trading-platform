@@ -245,7 +245,7 @@ class MarketService:
             )  # fmt: skip
         if expiry is not None and chain.expiry is None and chain.expiries:
             raise ApiError.validation("No options on this instrument end on that day.")
-        return chain
+        return chain.model_copy(update=marks(instrument))
 
     async def list_settlement_prices(
         self, principal: Principal, *, instrument_id: str, first: date, last: date

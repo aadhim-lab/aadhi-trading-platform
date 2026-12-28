@@ -778,7 +778,10 @@ def test_the_greeks_are_the_slopes_of_the_price_formula(
 
     h = D("0.01")
     slope = (price(spot + h) - price(spot - h)) / (2 * h)
-    curve = (price(spot + h) - 2 * price() + price(spot - h)) / (h * h)
+    # A second difference divides by the step squared, so at a step of 0.01 it would show the
+    # last digits of the approximated normal curve and not the curve. 0.3 is wide enough.
+    wide = D("0.3")
+    curve = (price(spot + wide) - 2 * price() + price(spot - wide)) / (wide * wide)
     # Time is moved an hour each way and stated per day, as theta is: over a whole day the
     # price of an option near its end does not move in a straight line.
     hour = 3600
@@ -787,7 +790,7 @@ def test_the_greeks_are_the_slopes_of_the_price_formula(
     ) / 2 * 24  # fmt: skip
     a_point = (price(v=vol + D("0.0001")) - price(v=vol - D("0.0001"))) / 2 * 100
     assert abs(found.delta - slope) < D("0.0005")
-    assert abs(found.gamma - curve) < D("0.0005")
+    assert abs(found.gamma - curve) < max(D("0.0005"), curve * D("0.01"))
     assert abs(found.vega - a_point) < D("0.0005")
     assert abs(found.theta - a_day) < max(D("0.0005"), abs(a_day) * D("0.01"))
     # What must hold for any option of this kind.
@@ -834,7 +837,8 @@ def test_the_chain_lists_every_strike_of_the_nearest_expiry_with_quotes_and_gree
             assert (leg.bid, leg.ask, leg.last) == (quote.bid, quote.ask, quote.last)
             assert leg.implied_volatility == found.volatility
             assert leg.intrinsic_value is not None and leg.time_value is not None
-            assert leg.intrinsic_value >= 0 and leg.time_value >= 0
+            assert leg.last is not None and leg.intrinsic_value >= 0
+            assert leg.time_value == leg.last - leg.intrinsic_value
             assert None not in (leg.delta, leg.gamma, leg.theta, leg.vega)
         assert call.delta is not None and put.delta is not None
         assert 0 <= call.delta <= 1 and -1 <= put.delta <= 0
@@ -842,6 +846,24 @@ def test_the_chain_lists_every_strike_of_the_nearest_expiry_with_quotes_and_gree
     deltas = [r.call.delta for r in found.rows if r.call and r.call.delta is not None]
     assert deltas == sorted(deltas, reverse=True)
     assert chain(World()) == found, "the same moment gives the same chain"
+
+
+def test_a_put_deep_in_the_money_is_worth_less_than_exercising_now_would_pay(world: World) -> None:
+    """It can only be exercised at the end, so its strike counts at today's value. The time
+    value says so with its sign, and never falls below the interest on the strike. A call
+    pays its strike later too, which only helps it."""
+    below = 0
+    for day in chain(world).expiries:
+        found = chain(world, day.date())
+        assert found.as_of is not None
+        t = pricing.years((day - found.as_of).total_seconds())
+        for row in found.rows:
+            assert row.call is not None and row.put is not None
+            assert row.call.time_value is not None and row.put.time_value is not None
+            assert row.call.time_value >= -FAMILY.tick_size, "at most the rounding to a tick"
+            assert row.put.time_value >= -(row.strike * pricing.RATE * t + FAMILY.tick_size)
+            below += row.put.time_value < -FAMILY.tick_size
+    assert below > 0
 
 
 def test_the_chain_of_another_expiry_and_of_an_instrument_without_options(world: World) -> None:
@@ -868,6 +890,11 @@ def test_the_option_chain_over_http(served: dict[str, Any], trader: dict[str, st
     body = answer.json()
     assert body["simulated"] is True and body["data_source"] == "SYNTHETIC"
     assert body["expiry"] == "2026-12-31T10:00:00Z" and len(body["rows"]) == 17
+    quotes = client.get(
+        "/v1/markets/quotes", params={"instrument_ids": w.under.instrument_id}, headers=trader
+    ).json()
+    source = quotes["items"][0]["price_source"]
+    assert source is not None and body["price_source"] == source and body["sharing_notice"] is None
     leg = body["rows"][8]["call"]
     assert isinstance(leg["delta"], str) and 0 < D(leg["delta"]) < 1, "figures are decimal strings"
     assert D(leg["theta"]) < 0 < D(leg["vega"])
@@ -882,3 +909,4 @@ def test_the_option_chain_over_http(served: dict[str, Any], trader: dict[str, st
         f"/v1/markets/instruments/{share.instrument_id}/option-chain", headers=trader
     ).json()
     assert flat["rows"] == [] and flat["expiries"] == [] and flat["simulated"] is True
+    assert flat["price_source"] is not None

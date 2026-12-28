@@ -31,12 +31,21 @@ Nothing is tradable yet; this is reading only.
    on an underlying with a scheduled corporate action is not priced (record 0046), so it has
    none either. Nothing is guessed.
 
+6. **Time value keeps its sign.** It is the price less the intrinsic value. A European put
+   deep in the money is worth less than its strike less the price, because the strike is
+   paid only at expiry, so its time value is below zero and is shown so.
+
 ## What is not modelled
 
 - A volatility that differs by strike or expiry (smile, term structure).
 - Dividends before expiry and early exercise: the options are European and cash settled.
 - Rho. The rate is an assumed constant.
 - Greeks for a real exchange's options. They would come with that exchange's own prices.
+
+- Stale prices. The chain takes its quotes from the feed itself, without the quality monitor
+  that `getQuotes` goes through, so it can differ from it while a quote is held back. That is
+  acceptable for generated prices only. Before a real exchange's options are served, each leg
+  must pass the monitor and carry its own stale mark.
 
 ## Consequences
 
