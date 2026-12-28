@@ -101,7 +101,7 @@ const OUT_OF_DATE_AFTER_MS = 4 * 86_400_000;
  */
 export function EnterRate({ accountId, from, base }: { accountId: string; from: string; base: string }) {
   const [step, setStep] = useState<"closed" | "open" | "saved" | "saved-old">("closed");
-  if (step === "saved") return <p role="status">The rate was saved. This decision stays as it was; new ideas use the rate.</p>;
+  if (step === "saved") return <p role="status">The rate was saved. This decision stays as it was; new ideas use the rate with the latest time.</p>;
   if (step === "open") {
     const done = (asOf?: string) => setStep(!asOf ? "closed" : Date.now() - Date.parse(asOf) > OUT_OF_DATE_AFTER_MS ? "saved-old" : "saved");
     return <RateForm accountId={accountId} currencies={[from]} base={base} onDone={done} />;
@@ -109,7 +109,7 @@ export function EnterRate({ accountId, from, base }: { accountId: string; from: 
   return (
     <>
       {step === "saved-old" ? (
-        <p role="status">The rate was saved, but the time it applies from is more than four days ago. New ideas need a newer one.</p>
+        <p role="status">The rate was saved, but the time it applies from is more than four days ago. New ideas need a newer one, unless you have entered it already.</p>
       ) : null}
       <Button size="sm" onClick={() => setStep("open")}>
         Enter a rate
