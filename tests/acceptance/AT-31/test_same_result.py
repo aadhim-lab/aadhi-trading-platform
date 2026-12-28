@@ -432,7 +432,7 @@ async def test_the_risk_of_an_account_is_watched_from_every_client(
     await expect(card.get_by_text("Within the limits")).to_be_visible()
     await phone.sign_in(ws.officer)
 
-    for factor, words in (("0.93", "Near a limit"), ("0.88", "Limit reached")):
+    for factor, words in (("0.925", "Near a limit"), ("0.88", "Limit reached")):
         p.feed.move(ws.instrument, D(factor))
         await expect(card.get_by_text(words, exact=True)).to_be_visible()
         await phone.section("Home")
