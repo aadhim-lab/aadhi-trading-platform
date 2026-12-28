@@ -8,6 +8,8 @@ same answer on any machine, as for every other generated price.
 - An option is valued by the Black-Scholes formula for an option exercised only at expiry.
   A put follows from the call (put-call parity), so the two never disagree.
 - At expiry a future is worth the underlying and an option what exercising it would pay.
+- The Greeks of an option are the derivatives of that same formula, so they describe the
+  prices served here exactly and say nothing more than the formula does.
 
 What is assumed, and so what cannot be learned here:
 
@@ -27,6 +29,7 @@ These prices are made up. They say nothing about any real market.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context, Decimal
 from typing import Final
 
@@ -35,9 +38,11 @@ from aadhi_contracts import models
 __all__ = [
     "PRICING_VERSION",
     "RATE",
+    "Greeks",
     "annual_volatility",
     "call_value",
     "future_value",
+    "greeks",
     "put_value",
     "value",
     "years",
@@ -149,3 +154,55 @@ def value(instrument: models.Instrument, spot: Decimal, volatility: Decimal, t: 
 def rises_with_underlying(instrument: models.Instrument) -> bool:
     """False for a put, whose value falls as the underlying rises."""
     return instrument.option_type is not models.OptionType.PUT
+
+
+@dataclass(frozen=True, slots=True)
+class Greeks:
+    """How the value of one unit of an option changes, by the formula its price comes from."""
+
+    delta: Decimal
+    """Change in value for a rise of 1 in the underlying's price."""
+    gamma: Decimal
+    """Change in delta for a rise of 1 in the underlying's price."""
+    theta: Decimal
+    """Change in value over one calendar day with everything else unchanged. Usually negative."""
+    vega: Decimal
+    """Change in value for a rise of one percentage point in volatility."""
+
+
+_GREEK_PLACES: Final = Decimal("0.000001")
+_DAYS: Final = Decimal(365)
+
+
+def greeks(
+    instrument: models.Instrument, spot: Decimal, volatility: Decimal, t: Decimal
+) -> Greeks | None:
+    """The Greeks of a simulated option, to six places. None for anything that is not an
+    option and at expiry, where the value has a kink and the derivatives say nothing."""
+    if instrument.asset_class is not models.AssetClass.OPTION or instrument.strike is None:
+        return None
+    if instrument.option_type is None or t <= 0:
+        return None
+    strike = instrument.strike
+    if spot <= 0 or strike <= 0 or volatility <= 0:
+        raise ValueError("price, strike and volatility must be positive")
+    root = _CTX.sqrt(t)
+    deviation = _CTX.multiply(volatility, root)
+    d1 = _CTX.divide(
+        _CTX.ln(_CTX.divide(spot, strike)) + (RATE + volatility * volatility / 2) * t, deviation
+    )
+    d2 = d1 - deviation
+    density = _CTX.multiply(_INV_SQRT_2PI, _exp(-d1 * d1 / 2))
+    discounted = _CTX.multiply(strike, _exp(-RATE * t))
+    call = instrument.option_type is models.OptionType.CALL
+    delta = _normal(d1) if call else _normal(d1) - _ONE
+    gamma = _CTX.divide(density, _CTX.multiply(spot, deviation))
+    decay = -_CTX.divide(_CTX.multiply(_CTX.multiply(spot, density), volatility), 2 * root)
+    carry = _CTX.multiply(RATE, discounted)
+    yearly = decay - carry * _normal(d2) if call else decay + carry * _normal(-d2)
+    vega = _CTX.multiply(_CTX.multiply(spot, density), root) / 100
+
+    def six(x: Decimal) -> Decimal:
+        return x.quantize(_GREEK_PLACES, rounding=ROUND_HALF_EVEN)
+
+    return Greeks(six(delta), six(gamma), six(_CTX.divide(yearly, _DAYS)), six(vega))

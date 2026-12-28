@@ -26,6 +26,8 @@ from aadhi_sdk import canonical, eligibility
 from aadhi_sdk.money import Money, Rounding, divide
 from aadhi_sdk.safety import is_simulated
 
+from aadhi_risk import budgets
+from aadhi_risk.budgets import Exposure, worst_case
 from aadhi_risk.limits import Limits
 from aadhi_risk.triggers import NO_STREAK, Day, Streak, movement_ratio
 
@@ -112,15 +114,6 @@ class AccountFacts:
 
 
 @dataclass(frozen=True, slots=True)
-class Exposure:
-    """One instrument of the account, in the account's currency."""
-
-    position: Decimal = _ZERO  # signed: long above zero, short below
-    pending_buys: Decimal = _ZERO
-    pending_sells: Decimal = _ZERO
-
-
-@dataclass(frozen=True, slots=True)
 class HaltFacts:
     halt_id: str
     scope: str
@@ -193,6 +186,9 @@ class Inputs:
     instrument_answered: bool = True
     """False when the data service did not say whether the instrument exists."""
     exposures: Mapping[str, Exposure] = field(default_factory=dict)
+    groups: budgets.Facts | None = None
+    """Where the account's other instruments belong, for the budgets. None: nothing is
+    known, and everything the account has counts against each budget."""
     halts: Sequence[HaltFacts] = ()
     permits: Sequence[PermitFacts] = ()
     """Every connector and legal rule on record. What is not on record permits nothing."""
@@ -280,13 +276,6 @@ def drawdown_pct(account: AccountFacts) -> Decimal:
             (account.peak_equity - account.equity) * _HUNDRED, account.peak_equity, 4, Rounding.UP
         )
     return _HUNDRED
-
-
-def worst_case(exposure: Exposure) -> Decimal:
-    return max(
-        abs(exposure.position + exposure.pending_buys),
-        abs(exposure.position - exposure.pending_sells),
-    )
 
 
 def adds_exposure(side: str, quantity: Decimal, held: Decimal) -> bool:
@@ -611,6 +600,22 @@ def evaluate(inputs: Inputs) -> Verdict:
     run.add("max_gross_exposure",
             not adds_exposure or gross_after <= limits.max_gross_exposure, R.RISK_LIMIT,
             limit=limits.max_gross_exposure, observed=gross_after)  # fmt: skip
+    budgets.check(
+        run.add,
+        budgets=limits.budgets,
+        gross_limit=limits.max_gross_exposure,
+        instrument_id=intent.instrument_id,
+        member=budgets.Member(
+            venue=instrument.venue,
+            asset_class=instrument.asset_class.value,
+            currency=instrument.quote_currency,
+        ),
+        strategy_id=intent.strategy_version_id,
+        before=inputs.exposures,
+        after=after,
+        adds_exposure=adds_exposure,
+        facts=inputs.groups,
+    )
 
     margin: Margin | None = None
     if have_account and account is not None and currency_ok:

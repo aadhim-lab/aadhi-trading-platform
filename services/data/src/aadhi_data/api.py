@@ -101,6 +101,18 @@ def build_router(service: MarketService) -> APIRouter:
             ) from None
         return await service.list_final_settlements(principal, ids)
 
+    @router.get(
+        "/instruments/{instrument_id}/option-chain",
+        response_model=models.OptionChain,
+        operation_id="getOptionChain",
+    )
+    async def get_option_chain(
+        principal: CurrentPrincipal,
+        instrument_id: IdStr,
+        expiry: Annotated[date | None, Query()] = None,
+    ) -> models.OptionChain:
+        return await service.option_chain(principal, instrument_id=instrument_id, expiry=expiry)
+
     @router.get("/quotes", response_model=models.QuoteList, operation_id="getQuotes")
     async def get_quotes(
         principal: CurrentPrincipal,

@@ -231,6 +231,37 @@ components:
         price_collar_pct: { $ref: '#/components/schemas/DecimalString' }
         max_losing_streak: { type: integer, minimum: 1, description: 'Losing trades in a row after which the account adds no exposure for 24 hours. An order that closed a position is one trade; its result is before costs. Any trade that did not lose ends the run.' }
         max_volatility_ratio: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'How many times its usual daily movement an instrument may move before orders that add exposure to it are refused.' }
+        budgets: { allOf: [{ $ref: '#/components/schemas/RiskBudgets' }], description: 'Left out, the budgets already set stay as they are; an empty object clears them.' }
+    RiskBudgets:
+      type: object
+      description: >-
+        How much of `max_gross_exposure` one part of the account may take, in percent of that limit.
+        A share that is left out is 100, the gross limit itself, so a budget is never looser than the
+        limit. Pending orders count. What risk cannot place, such as a position whose venue it does not
+        know or an instrument with too little history to compare, counts against the order.
+      additionalProperties: false
+      properties:
+        max_venue_exposure_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: The share any one venue may take. }
+        max_asset_class_exposure_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'The share any one kind of market may take, such as EQUITY or CRYPTO_SPOT.' }
+        max_currency_exposure_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: The share instruments quoted in any one currency may take. }
+        max_strategy_exposure_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: The share the positions and pending orders of any one strategy version may take. Orders placed by hand belong to no strategy. }
+        max_correlated_exposure_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'The share the instrument of an order may take together with the positions that move with it or against it, net. Two instruments move together when the correlation of their daily returns is 0.7 or more.' }
+        venue_budgets: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/VenueBudget' }, description: 'The share of one venue, where it differs from `max_venue_exposure_pct`. A venue is listed once.' }
+        strategy_budgets: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/StrategyBudget' }, description: 'The share of one strategy version, where it differs from `max_strategy_exposure_pct`. A strategy version is listed once.' }
+    VenueBudget:
+      type: object
+      required: [venue, max_exposure_pct]
+      additionalProperties: false
+      properties:
+        venue: { type: string, minLength: 1, maxLength: 64, example: SIM }
+        max_exposure_pct: { $ref: '#/components/schemas/DecimalString' }
+    StrategyBudget:
+      type: object
+      required: [strategy_version_id, max_exposure_pct]
+      additionalProperties: false
+      properties:
+        strategy_version_id: { $ref: '#/components/schemas/Id' }
+        max_exposure_pct: { $ref: '#/components/schemas/DecimalString' }
     RiskPolicyLimits:
       type: object
       description: The limits of a policy as they were set, apart from the two in `pauses`. Clients read this object as closed, so a new limit is answered beside it.
@@ -262,6 +293,7 @@ components:
         version: { type: integer, minimum: 1 }
         limits: { $ref: '#/components/schemas/RiskPolicyLimits' }
         pauses: { $ref: '#/components/schemas/RiskPauseLimits' }
+        budgets: { allOf: [{ $ref: '#/components/schemas/RiskBudgets' }], description: The budgets as they were set. Absent when none was set. }
         effective_from: { $ref: '#/components/schemas/Timestamp' }
         created_by: { $ref: '#/components/schemas/Id' }
     RiskEventBatch:
