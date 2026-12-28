@@ -112,6 +112,7 @@ def run(**given_: Any) -> dict[str, tuple[bool, str | None, str | None]]:
         "before": {},
         "after": Exposure(pending_buys=D(100)),
         "adds_exposure": True,
+        "only_reduces": False,
         "facts": None,
     }
     budgets.check(add, **(base | given_))
@@ -163,12 +164,42 @@ def test_a_position_risk_cannot_place_counts_in_every_part() -> None:
     assert seen["venue_budget"] == (False, "400", "UNKNOWN 450")
 
 
-def test_an_order_that_adds_no_exposure_passes_every_budget() -> None:
+def test_an_order_that_only_reduces_passes_every_budget() -> None:
     held = {"a": Exposure(position=D(5000)), "b": Exposure(position=D(5000))}
     tight = Budgets(D(1), D(1), D(1), D(1), D(1))
     selling = Exposure(position=D(5000), pending_sells=D(100))
-    assert refused(budgets=tight, before=held, after=selling, adds_exposure=False, strategy_id="s") == set()  # fmt: skip
-    assert len(run(budgets=tight, before=held, after=selling, adds_exposure=False, strategy_id="s")) == 5  # fmt: skip
+    out: dict[str, Any] = {"budgets": tight, "before": held, "after": selling, "strategy_id": "s"}
+    assert refused(**out, adds_exposure=False, only_reduces=True) == set()
+    assert len(run(**out, adds_exposure=False, only_reduces=True)) == 5
+
+
+def test_an_order_that_turns_a_position_round_is_held_to_the_budgets_like_a_new_one() -> None:
+    """As large after as before, on the other side: the account's size has not grown, the
+    strategy's part and the group's net have."""
+    half = Budgets(strategy_pct=D(35), correlated_pct=D(35))
+    held = {"a": Exposure(position=D(300)), "b": Exposure(position=D(-300))}
+    turned = Exposure(position=D(300), pending_sells=D(600))
+    facts = Facts(together={"b": 1}, strategy={})
+    round_: dict[str, Any] = {"budgets": half, "before": held, "after": turned, "strategy_id": "s"}
+    seen = run(**round_, adds_exposure=False, facts=facts)
+    assert seen["correlated_budget"] == (False, "350", "600")  # from nothing, net, to 600
+    assert seen["strategy_budget"] == (False, "350", "600")  # the 300 long were not its own
+    # Two orders that each fit, but not together, turn it round as well.
+    waiting = {**held, "a": Exposure(position=D(300), pending_sells=D(300))}
+    seen = run(**(round_ | {"before": waiting}), adds_exposure=False, facts=facts)
+    assert seen["correlated_budget"] == (False, "350", "600")
+
+
+def test_a_strategy_over_its_share_may_close_what_it_holds_and_not_turn_it_round() -> None:
+    """The account is flat: by hand it is short what the strategy is long. The strategy's sale
+    adds exposure to the account and takes the strategy's own away."""
+    own = {"a": Exposure(position=D(500))}
+    sale: dict[str, Any] = {"budgets": Budgets(strategy_pct=D(20)), "strategy_id": "s",
+                            "before": {}, "after": Exposure(pending_sells=D(500))}  # fmt: skip
+    assert refused(**sale, facts=Facts(strategy=own, strategy_reduces=True)) == set()
+    assert refused(**sale, facts=Facts(strategy=own)) == {"strategy_budget"}
+    turn = sale | {"after": Exposure(pending_sells=D(1000))}
+    assert refused(**turn, facts=Facts(strategy=own)) == {"strategy_budget"}
 
 
 def test_a_strategy_takes_no_more_than_its_share() -> None:
@@ -232,7 +263,8 @@ def test_no_stream_of_approved_orders_takes_a_part_past_its_budget(
 ) -> None:
     """Whatever is asked in whatever order, with every approved order left pending or
     filled: no venue, no strategy and no group of positions that move together is ever
-    larger than its share, unless the order made it smaller."""
+    larger than its share, unless the order made it no larger. That holds for an order that
+    turns a position round too; only one that fits within the position may raise a group's net."""
     members = {"a": Member("X", "EQUITY", "INR"), "b": Member("X", "EQUITY", "INR"),
                "c": Member("Y", "CRYPTO_SPOT", "INR"), "d": Member(None, None, None)}  # fmt: skip
     together = {"a": {"b": 1, "c": -1, "d": None}, "b": {"a": 1, "c": 0, "d": None},
@@ -245,10 +277,20 @@ def test_no_stream_of_approved_orders_takes_a_part_past_its_budget(
         before = book.get(instrument_id, Exposure())
         after = replace(before, pending_buys=before.pending_buys + size) if buying else replace(before, pending_sells=before.pending_sells + size)  # fmt: skip
         adds = budgets.worst_case(after) > budgets.worst_case(before)
-        facts = Facts(members=members, together=together[instrument_id], strategy=own)
+        side = "BUY" if buying else "SELL"
+        waiting = before.pending_buys if buying else before.pending_sells
+        reduces = engine.only_reduces(side, D(size), before.position, waiting)
+        closes = engine.only_reduces(
+            side, D(size), own.get(instrument_id, Exposure()).position, D(0)
+        )
+        facts = Facts(members=members, together=together[instrument_id], strategy=own,
+                      strategy_reduces=closes)  # fmt: skip
+        venue = members[instrument_id].venue
+        venue_was = budgets._part(book, members, "venue", venue)
+        mine_was = sum((budgets.worst_case(e) for e in own.values()), D(0))
         seen = run(budgets=set_, gross_limit=gross, instrument_id=instrument_id,
                    member=members[instrument_id], strategy_id="s", before=book, after=after,
-                   adds_exposure=adds, facts=facts)  # fmt: skip
+                   adds_exposure=adds, only_reduces=reduces, facts=facts)  # fmt: skip
         if not all(passed for passed, _, _ in seen.values()):
             continue
         was = budgets._together(book, instrument_id, together[instrument_id])
@@ -260,15 +302,13 @@ def test_no_stream_of_approved_orders_takes_a_part_past_its_budget(
         else:
             book[instrument_id] = after
             own[instrument_id] = replace(mine, pending_buys=mine.pending_buys + size) if buying else replace(mine, pending_sells=mine.pending_sells + size)  # fmt: skip
-        if not adds:
-            continue
-        venue = members[instrument_id].venue
         # A share of 100 is the gross limit itself, which the engine checks and not this module.
         mine_now = sum((budgets.worst_case(e) for e in own.values()), D(0))
         now = budgets._together(book, instrument_id, together[instrument_id])
-        assert venue_pct == 100 or budgets._part(book, members, "venue", venue) <= gross * venue_pct / 100  # fmt: skip
-        assert strategy_pct == 100 or mine_now <= gross * strategy_pct / 100
-        assert together_pct == 100 or now <= gross * together_pct / 100 or now <= was
+        venue_now = budgets._part(book, members, "venue", venue)
+        assert venue_pct == 100 or venue_now <= max(gross * venue_pct / 100, venue_was)
+        assert strategy_pct == 100 or mine_now <= max(gross * strategy_pct / 100, mine_was)
+        assert together_pct == 100 or reduces or now <= max(gross * together_pct / 100, was)
 
 
 # -- in the engine ---------------------------------------------------------------------------

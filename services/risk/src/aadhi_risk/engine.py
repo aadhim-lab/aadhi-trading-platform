@@ -306,7 +306,9 @@ def drawdown_pct(account: AccountFacts) -> Decimal:
 def adds_exposure(side: str, quantity: Decimal, held: Decimal) -> bool:
     """Whether an order for ``quantity`` on ``side``, filled in full, leaves the position
     larger than it is. A sale of what is held, or a purchase of what is short, only reduces
-    it. This is the rule a decision uses for one order: larger after than before."""
+    it. The monitor uses it for orders that already rest: one that has become too large for
+    the position, such as a stop after part was sold, is not taken away at a loss limit. A
+    decision on a new order is stricter: it may not open a position on the other side."""
     after = held + (quantity if side == "BUY" else -quantity)
     return abs(after) > abs(held)
 
@@ -608,7 +610,11 @@ def evaluate(inputs: Inputs) -> Verdict:
     )
     worst_before = worst_case(before) + near
     worst_after = worst_case(after) + near + at_risk
-    adds_exposure = worst_after > worst_before
+    # An order that is larger than what it goes against opens a position on the other side.
+    # That is new exposure, also when the account is no larger after it than before.
+    adds_exposure = worst_after > worst_before or not only_reduces(
+        intent.side.value, intent.quantity, inputs.held, _ZERO
+    )
     way_out = only_reduces(intent.side.value, intent.quantity, inputs.held, inputs.closing)
     if instrument.asset_class in CONTRACTS and way_out and at_risk == 0:
         # Buying back a cheap option can cost more than twice what it is marked at, and still
@@ -676,6 +682,7 @@ def evaluate(inputs: Inputs) -> Verdict:
         before=inputs.exposures,
         after=after,
         adds_exposure=adds_exposure,
+        only_reduces=way_out,
         facts=inputs.groups,
     )
 
