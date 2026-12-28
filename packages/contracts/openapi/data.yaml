@@ -77,6 +77,17 @@ paths:
         - { name: to, in: query, required: true, description: "Last trading date. At most 400 days after the first.", schema: { type: string, format: date } }
       responses:
         '200': { description: Settlement prices., content: { application/json: { schema: { $ref: '#/components/schemas/SettlementPriceList' } } } }
+  /v1/markets/settlement-prices/final:
+    get:
+      operationId: listFinalSettlements
+      summary: What each of up to 100 futures and options ended at, for those that have expired.
+      description: "One item for every contract asked for that has a final settlement price. A contract that has not expired, or whose final price is not known yet, is simply absent: ask again later. A final price is stated once and is never changed, so a service may close a position from it. It is the same fact as the FINAL item of listSettlementPrices."
+      x-phase: beta
+      x-req: [V3-02.03, V3-02.04]
+      parameters:
+        - { name: instrument_ids, in: query, required: true, style: form, explode: false, schema: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/Id' } } }
+      responses:
+        '200': { description: Final settlement prices., content: { application/json: { schema: { $ref: '#/components/schemas/FinalSettlementList' } } } }
   /v1/markets/connectors:
     get:
       operationId: listConnectors
@@ -547,6 +558,26 @@ components:
         currency: { $ref: '#/components/schemas/Currency' }
         underlying_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The closing price of the underlying that a FINAL price was worked out from. }
         data_source: { $ref: '#/components/schemas/DataSource' }
+    FinalSettlement:
+      type: object
+      description: What a future or option ended at on its expiry day.
+      required: [instrument_id, trading_date, settled_at, price, currency, data_source, simulated]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        trading_date: { type: string, format: date, description: "The expiry session, in the time zone of the exchange." }
+        settled_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], description: The expiry time of the contract. }
+        price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: "Per unit of the underlying, in the quote currency. Zero for an option that expired worthless." }
+        currency: { $ref: '#/components/schemas/Currency' }
+        underlying_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The closing price of the underlying that the final price was worked out from. }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        simulated: { type: boolean, description: True when the price is generated and not from a real market. }
+        price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose price this is and whether it may be shown to third parties. }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with this price wherever it is shown or exported. Absent when it may be shared.' }
+    FinalSettlementList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/FinalSettlement' } }
     SettlementPriceList:
       type: object
       required: [instrument_id, data_source, simulated, items]
