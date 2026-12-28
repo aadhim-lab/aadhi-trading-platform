@@ -172,13 +172,40 @@ async def enforce_halts(oms: Oms, tenant_id: str) -> int:
     return asked
 
 
+async def _ways_out_risk_cannot_see(oms: Oms, tenant_id: str) -> set[tuple[str, str, str]]:
+    """Account, instrument and side of the orders that would close what the fills still to be
+    reported to risk have bought or sold, all of them together."""
+    async with oms.db.tenant(tenant_id) as conn:
+        cursor = await conn.execute(
+            """
+            SELECT o.account_id, o.intent->>'instrument_id' AS instrument_id,
+                   sum((f.payload->>'fill_quantity')::numeric
+                       * CASE o.intent->>'side' WHEN 'BUY' THEN 1 ELSE -1 END) AS net
+            FROM follow_ups f JOIN orders o USING (order_id)
+            WHERE f.done_at IS NULL AND f.kind = 'RISK' AND f.payload ? 'fill_quantity'
+            GROUP BY 1, 2
+            """
+        )
+        return {
+            (r["account_id"], r["instrument_id"], "SELL" if r["net"] > 0 else "BUY")
+            for r in await cursor.fetchall()
+            if r["net"] != 0
+        }
+
+
 async def enforce_loss_limits(oms: Oms, tenant_id: str, *, not_in_force_only: bool = False) -> int:
     """Cancel the resting orders that would add exposure to an account that has reached a
     loss limit, or, on request, only those whose connector or legal rule is no longer in
     force. Risk says which: an order that only reduces a position is left alone, and nothing
-    is halted. Returns how many were asked."""
+    is halted. Returns how many were asked.
+
+    Risk goes by the fills it has heard of, and a fill reaches it a moment later, or much later
+    while it or the Passport cannot be reached. Until then the sale of what was just bought
+    looks to it like a sale that opens a short. Such an order is left alone until risk knows of
+    the fill: nobody loses the way out of a position by mistake."""
     if oms.risk is None:
         return 0
+    ways_out = await _ways_out_risk_cannot_see(oms, tenant_id)
     try:
         ask = oms.risk.not_in_force if not_in_force_only else oms.risk.loss_limits_reached
         reached = await ask(tenant_id)
@@ -187,10 +214,15 @@ async def enforce_loss_limits(oms: Oms, tenant_id: str, *, not_in_force_only: bo
     adding = {intent_id for account in reached for intent_id in account.intent_ids}
     if not adding:
         return 0
+    # Read again: a fill may have come while risk was answering.
+    ways_out |= await _ways_out_risk_cannot_see(oms, tenant_id)
     asked = 0
     for row in await _open_orders(oms, tenant_id):
         waiting = row["state"] == "CANCEL_PENDING" or row["cancel_requested"]
-        if row["state"] in AT_VENUE and not waiting and row["intent"]["intent_id"] in adding:
+        intent = row["intent"]
+        if (row["account_id"], intent["instrument_id"], intent["side"]) in ways_out:
+            continue
+        if row["state"] in AT_VENUE and not waiting and intent["intent_id"] in adding:
             await oms.cancel(tenant_id, row["order_id"])
             asked += 1
     return asked

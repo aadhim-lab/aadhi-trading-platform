@@ -483,7 +483,7 @@ def test_late_fills_book_the_earlier_days_of_a_contract_that_is_no_longer_held(
     assert len(world.market.settlement_calls) == asked
 
 
-@pytest.mark.req("V3-13.03", "V3-12.01")
+@pytest.mark.req("V3-02.03", "V3-02.04", "V3-12.01")
 def test_the_charge_at_the_end_is_fixed_to_the_schedule_in_force_when_it_was_recorded(
     world: World,
 ) -> None:
@@ -506,7 +506,7 @@ def test_the_charge_at_the_end_is_fixed_to_the_schedule_in_force_when_it_was_rec
     assert fees.SIM_CONTRACTS.basis == "ASSUMED"
 
 
-@pytest.mark.req("V3-13.03", "V3-12.01")
+@pytest.mark.req("V3-02.03", "V3-02.04", "V3-12.01")
 def test_the_charge_at_the_end_is_decided_for_each_account_not_by_who_read_first(
     world: World,
 ) -> None:

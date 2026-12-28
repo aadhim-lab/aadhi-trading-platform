@@ -28,6 +28,11 @@ log = logging.getLogger("aadhi.risk.expiry")
 AT_ONCE = 100
 """The most contracts the data service answers for in one request."""
 _ZERO = Decimal(0)
+_UNPLACED = (
+    "(asset_class IS NULL OR (asset_class IN ('FUTURE', 'OPTION') "
+    "AND (expiry IS NULL OR underlying_instrument_id IS NULL)))"
+)
+"""A position that does not say where it belongs or, for a contract, its terms."""
 
 
 async def _finals(risk: Risk, tenant: str, ids: list[str]) -> dict[str, models.FinalSettlement]:
@@ -60,8 +65,8 @@ async def place(risk: Risk, tenant: str) -> int:
     async with risk.db.tenant(tenant) as conn:
         rows = await (
             await conn.execute(
-                "SELECT DISTINCT instrument_id FROM positions WHERE quantity <> 0 "
-                "AND (asset_class IS NULL OR (asset_class IN ('FUTURE', 'OPTION') AND expiry IS NULL)) "
+                "SELECT DISTINCT instrument_id FROM positions WHERE quantity <> 0 "  # noqa: S608 - a fixed condition
+                f"AND {_UNPLACED} "
                 "AND instrument_id > %s ORDER BY instrument_id LIMIT %s",
                 [risk.placed_up_to.get(tenant, ""), AT_ONCE],
             )
@@ -81,10 +86,15 @@ async def place(risk: Risk, tenant: str) -> int:
             continue
         async with risk.db.tenant(tenant) as conn:
             done = await conn.execute(
-                "UPDATE positions SET venue = COALESCE(venue, %s), asset_class = %s, "
-                "expiry = COALESCE(expiry, %s) WHERE instrument_id = %s "
-                "AND (asset_class IS NULL OR (asset_class IN ('FUTURE', 'OPTION') AND expiry IS NULL))",
+                "UPDATE positions SET venue = COALESCE(venue, %s), asset_class = %s, "  # noqa: S608 - a fixed condition
+                "expiry = COALESCE(expiry, %s), "
+                "underlying_instrument_id = COALESCE(underlying_instrument_id, %s), "
+                "option_type = COALESCE(option_type, %s), strike = COALESCE(strike, %s) "
+                "WHERE instrument_id = %s "
+                f"AND {_UNPLACED}",
                 [instrument.venue, instrument.asset_class.value, instrument.expiry,
+                 instrument.underlying_instrument_id,
+                 instrument.option_type.value if instrument.option_type else None, instrument.strike,
                  row["instrument_id"]],
             )  # fmt: skip
             placed += done.rowcount

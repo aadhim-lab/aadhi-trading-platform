@@ -9,14 +9,14 @@ import { SelectField, TextField } from "@/components/ui/field";
 import { More } from "@/components/ui/more";
 import { Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
-import { formatDateTime, formatQuantity, fromLocalInput, isPositiveDecimal, plainDecimal, toLocalInput } from "@/lib/format";
+import { formatDateTime, formatQuantity, fromLocalInput, isPositiveDecimal, toLocalInput } from "@/lib/format";
 import { useFxRates, usePortfolio, useRecordFxRate } from "@/lib/queries";
 
 type Portfolio = Schemas["Portfolio"];
 type Origin = Schemas["FxRateOrigin"];
 
 /** Neither is market data, and neither may read as if it were confirmed. */
-const ORIGIN: Record<Origin, string> = { USER_PROVIDED: "Entered by hand, not confirmed", SIMULATED: "Made up for simulation" };
+export const RATE_ORIGIN: Record<Origin, string> = { USER_PROVIDED: "Entered by hand, not confirmed", SIMULATED: "Made up for simulation" };
 
 function Rate({ rate }: { rate: Schemas["FxRateUsed"] | Schemas["FxRate"] }) {
   return (
@@ -25,7 +25,7 @@ function Rate({ rate }: { rate: Schemas["FxRateUsed"] | Schemas["FxRate"] }) {
         <span className="num font-medium">
           1 {rate.from_currency} = {formatQuantity(rate.rate)} {rate.to_currency}
         </span>
-        <Badge tone="warning">{ORIGIN[rate.origin]}</Badge>
+        <Badge tone="warning">{RATE_ORIGIN[rate.origin]}</Badge>
         {"stale" in rate && rate.stale ? <Badge tone="warning">Out of date</Badge> : null}
       </p>
       <p className="text-xs text-fg-muted">
@@ -92,6 +92,32 @@ export function FxRatesCard({ accountId }: { accountId: string }) {
   );
 }
 
+/** After this long the ledger calls a rate out of date, and no idea is costed with it. */
+const OUT_OF_DATE_AFTER_MS = 4 * 86_400_000;
+
+/**
+ * Enters the rate one idea lacked, where the person reads that it was lacking. The card above
+ * is not there for an account that has never held the other currency.
+ */
+export function EnterRate({ accountId, from, base }: { accountId: string; from: string; base: string }) {
+  const [step, setStep] = useState<"closed" | "open" | "saved" | "saved-old">("closed");
+  if (step === "saved") return <p role="status">The rate was saved. This decision stays as it was; new ideas use the rate with the latest time.</p>;
+  if (step === "open") {
+    const done = (asOf?: string) => setStep(!asOf ? "closed" : Date.now() - Date.parse(asOf) > OUT_OF_DATE_AFTER_MS ? "saved-old" : "saved");
+    return <RateForm accountId={accountId} currencies={[from]} base={base} onDone={done} />;
+  }
+  return (
+    <>
+      {step === "saved-old" ? (
+        <p role="status">The rate was saved, but the time it applies from is more than four days ago. New ideas need a newer one, unless you have entered it already.</p>
+      ) : null}
+      <Button size="sm" onClick={() => setStep("open")}>
+        Enter a rate
+      </Button>
+    </>
+  );
+}
+
 function History({ accountId }: { accountId: string }) {
   const query = useFxRates(accountId);
   const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
@@ -112,14 +138,15 @@ function History({ accountId }: { accountId: string }) {
   );
 }
 
-function RateForm({ accountId, currencies, base, onDone }: { accountId: string; currencies: string[]; base: string; onDone: () => void }) {
+function RateForm({ accountId, currencies, base, onDone }: { accountId: string; currencies: string[]; base: string; onDone: (savedAsOf?: string) => void }) {
   const [from, setFrom] = useState(currencies[0]!);
   const [rate, setRate] = useState("");
   const [asOf, setAsOf] = useState(() => toLocalInput(new Date()));
   const [origin, setOrigin] = useState<Origin>("USER_PROVIDED");
   const record = useRecordFxRate(accountId);
   const { keyFor } = useIdempotencyKey();
-  const value = plainDecimal(rate);
+  // A comma is refused, not taken out: 88,25 would become 8825.
+  const value = rate.trim();
   const time = fromLocalInput(asOf);
   const ready = isPositiveDecimal(value) && time !== null;
 
@@ -127,7 +154,7 @@ function RateForm({ accountId, currencies, base, onDone }: { accountId: string; 
     event.preventDefault();
     if (!ready) return;
     const body: Schemas["FxRateDraft"] = { from_currency: from, rate: value, as_of: time, origin };
-    record.mutate({ body, key: keyFor(body) }, { onSuccess: onDone });
+    record.mutate({ body, key: keyFor(body) }, { onSuccess: () => onDone(time) });
   }
 
   return (
@@ -142,7 +169,7 @@ function RateForm({ accountId, currencies, base, onDone }: { accountId: string; 
           label={`${base} for 1 ${from}`}
           inputMode="decimal"
           value={rate}
-          error={rate && !isPositiveDecimal(value) ? "Enter a number above zero." : undefined}
+          error={rate && !isPositiveDecimal(value) ? "Enter a number above zero, without commas." : undefined}
           onChange={(event) => setRate(event.target.value)}
         />
         <TextField label="Applies from" type="datetime-local" step={1} hint="Enter the time of the oldest trade to convert it too." value={asOf} onChange={(event) => setAsOf(event.target.value)} />
@@ -154,7 +181,7 @@ function RateForm({ accountId, currencies, base, onDone }: { accountId: string; 
       <p className="text-xs text-fg-muted">A rate is never changed. To correct one, enter another for the same time.</p>
       <FormError error={record.error} />
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button onClick={onDone}>Cancel</Button>
+        <Button onClick={() => onDone()}>Cancel</Button>
         <Button type="submit" variant="primary" busy={record.isPending} disabled={!ready}>
           Save rate
         </Button>

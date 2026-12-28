@@ -13,6 +13,7 @@ import { useIdempotencyKey } from "@/lib/api";
 import { formatDateTime, formatQuantity, isPositiveDecimal } from "@/lib/format";
 import { useMe, useRiskPolicy, useUpdateRiskPolicy } from "@/lib/queries";
 import { canSetLimits } from "@/lib/roles";
+import { BUDGET_LABELS, BudgetFields, BudgetsList, budgetDraft, budgetsComplete, budgetsToSend } from "./risk-budgets";
 
 type Limits = Schemas["RiskLimits"];
 type Policy = Schemas["RiskPolicy"];
@@ -107,6 +108,7 @@ function LimitsList({ policy }: { policy: Policy }) {
           );
         })}
       </dl>
+      <BudgetsList budgets={policy.budgets} />
       <p className="mt-3 text-xs text-fg-muted">
         Version {policy.version}, in force since <span className="num">{formatDateTime(policy.effective_from)}</span>.
       </p>
@@ -128,6 +130,7 @@ function LimitsForm({ account, policy, onDone }: { account: Account; policy: Pol
   // refuses this version instead of overwriting theirs.
   const [version] = useState(policy?.version ?? 0);
   const [values, setValues] = useState(() => initial(policy ? allLimits(policy) : undefined));
+  const [budgets, setBudgets] = useState(() => budgetDraft(policy?.budgets));
   const update = useUpdateRiskPolicy();
   const { keyFor, reset } = useIdempotencyKey();
   const currency = policy?.limits.max_order_notional.currency ?? account.base_currency;
@@ -141,7 +144,7 @@ function LimitsForm({ account, policy, onDone }: { account: Account; policy: Pol
     return isPositiveDecimal(value) ? undefined : "Enter a number above zero.";
   };
   const required = [...names(AMOUNTS), ...names(RATIOS)];
-  const complete = required.every((name) => text(name) !== "") && names(LABELS).every((name) => !errorOf(name));
+  const complete = required.every((name) => text(name) !== "") && names(LABELS).every((name) => !errorOf(name)) && budgetsComplete(budgets);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -158,6 +161,8 @@ function LimitsForm({ account, policy, onDone }: { account: Account; policy: Pol
     };
     for (const name of names(OPTIONAL_RATIOS)) if (text(name)) body[name] = text(name);
     for (const name of names(OPTIONAL_COUNTS)) if (text(name)) body[name] = Number.parseInt(text(name), 10);
+    const shares = budgetsToSend(budgets);
+    if (shares) body.budgets = shares;
     update.mutate(
       { accountId: account.account_id, version, body, key: keyFor({ version, body }) },
       {
@@ -197,7 +202,8 @@ function LimitsForm({ account, policy, onDone }: { account: Account; policy: Pol
         {names(OPTIONAL_RATIOS).map((name) => field(name))}
         {names(OPTIONAL_COUNTS).map((name) => field(name))}
       </fieldset>
-      <FormError error={update.error} labels={LABELS} />
+      <BudgetFields draft={budgets} onChange={setBudgets} />
+      <FormError error={update.error} labels={{ ...LABELS, ...BUDGET_LABELS }} />
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button onClick={onDone}>Cancel</Button>
         <Button type="submit" variant="primary" busy={update.isPending} disabled={!complete}>

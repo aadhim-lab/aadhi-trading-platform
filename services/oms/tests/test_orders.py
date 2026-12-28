@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
 from aadhi_contracts import models
 from aadhi_oms.orders import core
+from aadhi_oms.orders.ports import Unavailable
+from aadhi_risk import cli
 
 from .conftest import World
 
@@ -332,6 +336,34 @@ def test_a_preview_estimates_cost_and_keeps_nothing(world: World) -> None:
     assert world.h.rows(world.tenant, "SELECT order_id FROM orders") == [] and world.held() == []
 
 
+@pytest.mark.req("V3-02.03", "V3-02.04")
+def test_the_preview_of_a_contract_shows_the_most_it_can_lose(world: World) -> None:
+    """Shown although the platform still refuses the order itself (ADR 0073)."""
+    market = world.h.market
+    future = market.add(bid="309.95", ask="310.05", lot_size="500")
+    market.instruments[future] = market.instruments[future].model_copy(
+        update={
+            "asset_class": models.AssetClass.FUTURE,
+            "underlying_instrument_id": world.instrument,
+            "expiry": world.h.clock() + timedelta(days=20),
+        }
+    )
+
+    def preview(instrument: str, quantity: str, price: str) -> dict[str, Any]:
+        body = world.h.request(world.account, instrument, type="LIMIT", limit_price=price, quantity=quantity)  # fmt: skip
+        answer = world.h.client.post("/v1/orders/preview", headers=world.trader, json=body)
+        assert answer.status_code == 200, answer.text
+        seen: dict[str, Any] = answer.json()
+        return seen
+
+    seen = preview(future, "500", "310.00")
+    assert seen["would_be_accepted"] is False and "INELIGIBLE" in seen["reason_codes"]
+    assert seen["contract"]["largest_loss"] == {"amount": "155000.00", "currency": "INR"}
+    assert seen["contract"]["margin"] == {"amount": "18600.00", "currency": "INR"}
+    assert seen["contract"]["basis"] == "ASSUMED" and seen["contract"]["simulated"] is True
+    assert preview(world.instrument, "1", "100.00")["contract"] is None
+
+
 @pytest.mark.req("V3-13.09")
 def test_orders_are_seen_only_by_their_tenant_and_by_those_with_the_account(world: World) -> None:
     from aadhi_contracts import models
@@ -522,6 +554,53 @@ def test_the_fall_that_reaches_a_loss_limit_fills_what_it_went_through_first(wor
     assert world.get(below["order_id"])["state"] == "CANCELED"
     world.h.pump()
     assert world.position() == 20 and world.held() == []
+
+
+@pytest.mark.req("V3-11.09", "V3-10.02")
+@pytest.mark.parametrize("outage", [False, True], ids=["just filled", "risk cannot be told"])
+def test_the_way_out_stays_while_risk_has_not_heard_of_the_purchase(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    outage: bool,
+) -> None:
+    """The connector is suspended before risk has heard of a fill, as after every purchase, or
+    for longer because it cannot be told. Risk would take the sale of what was bought for one
+    that opens a short. The sale stays, and the order that would buy more is cancelled before
+    the falling price can fill it. Once risk knows of the fill, the sale still stays."""
+    risk = world.h.oms.risk
+    assert risk is not None
+    real = risk.reservation
+
+    async def not_told(tenant: str, reservation: str, action: str, *more: Any) -> Any:
+        if action == "release":
+            raise Unavailable("risk")
+        return await real(tenant, reservation, action, *more)
+
+    assert world.submit(type="MARKET")["state"] == "FILLED"
+    way_out = world.submit(side="SELL", limit_price="101.00")
+    more = world.submit(limit_price="99.00")
+    assert {way_out["state"], more["state"]} == {"WORKING"} and world.position() == 0
+    if outage:
+        monkeypatch.setattr(risk, "reservation", not_told)
+    monkeypatch.setenv("AADHI_DATABASE_URL", world.h.risk.database.service_dsn("risk"))
+    who = ("--connector", "SIM", "--reason", "test", "--by", "test")
+    assert cli.main(["permits", "suspend", *who]) == 0
+    try:
+        world.h.market.set_price(world.instrument, "98.90", "98.95")
+        world.h.pump()
+        assert world.get(more["order_id"])["state"] == "CANCELED"
+        assert world.get(way_out["order_id"])["state"] == "WORKING"
+        assert world.position() == (0 if outage else 10)
+        monkeypatch.setattr(risk, "reservation", real)
+        world.h.pump()
+        world.h.pump()
+        assert world.position() == 10
+        assert world.get(way_out["order_id"])["state"] == "WORKING"
+    finally:
+        capsys.readouterr()
+        with psycopg.connect(world.h.risk.database.admin_dsn) as conn:
+            conn.execute("DELETE FROM risk.permits WHERE decided_by = 'test'")
 
 
 @pytest.mark.req("V3-11.12")

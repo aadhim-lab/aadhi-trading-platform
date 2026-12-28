@@ -1,5 +1,5 @@
 import type { Schemas } from "@aadhi/contracts";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { OpportunitiesScreen, OpportunityScreen } from "@/features/opportunities";
@@ -132,6 +132,130 @@ describe("opportunities (V3-13.16)", () => {
     expect(screen.queryByText("Slippage")).not.toBeInTheDocument();
     expect(screen.getByText("Simulated")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "See the signed decision record" })).toHaveAttribute("href", "/decisions/dec_1");
+  });
+
+  it("shows every line of the total, and which costs only some trades have (V3-09.17)", async () => {
+    const user = userEvent.setup();
+    const fake = api();
+    fake.state.opportunities = [
+      evidence(
+        "cnd_1",
+        {
+          cost_breakdown: { currency: "INR", brokerage: "20.00", funding: "1.50", execution_failure: "0.35", total: "21.85" },
+          cost_coverage: [
+            { component: "BORROW", applies: true, reason: "SHORT_SALE", amount: "1.50" },
+            { component: "FX", applies: false, reason: "SETTLES_IN_THE_SAME_CURRENCY", amount: "0" },
+          ],
+        },
+        "Proposed to risk.",
+      ),
+    ];
+    renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
+    expect((await screen.findByText("Allowance for sending the order again")).closest("div")).toHaveTextContent("₹0.35");
+    // One line of the total holds all three, so its name must not say that only funding was charged.
+    expect(screen.getByText("Funding, borrowing and interest").closest("div")).toHaveTextContent("₹1.50");
+    await user.click(screen.getByText("Costs that only some trades have"));
+    expect(screen.getByText("These amounts are already in the total above.")).toBeInTheDocument();
+    expect(screen.getByText("What is sold has to be borrowed").closest("div")).toHaveTextContent("₹1.50");
+    expect(screen.getByText("There is no conversion to another currency").closest("div")).toHaveTextContent("Does not apply");
+  });
+
+  it("shows the three scenarios only together with the statement that they are no forecast of profit (V3-09.12)", async () => {
+    const fake = api();
+    const statement = "A measure for comparing candidates. It is not a forecast of profit, not a guarantee and not an approval.";
+    const scenario = (name: Schemas["OpportunityScenario"]["name"], price: string, amount: string) => ({ name, price, net_edge: money(amount), net_edge_rate: "0" });
+    fake.state.opportunities = [
+      evidence(
+        "cnd_1",
+        {
+          opportunity_score: {
+            version: "voro-score@1",
+            score: "0.0012345678",
+            scenarios: [scenario("ADVERSE", "2900", "-75.05"), scenario("EXPECTED", "2980", "274.95"), scenario("FAVOURABLE", "3010.5", "579.95")],
+            confidence: "0.7",
+            liquidity_headroom: "0.85",
+            statement,
+          },
+        },
+        "Proposed to risk.",
+      ),
+      declined,
+    ];
+    const shown = renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
+    const card = within((await screen.findByRole("heading", { name: "At three prices of the forecast" })).closest("section")!);
+    expect(card.getByText(statement)).toBeInTheDocument();
+    expect(card.getByText("Unfavourable end of the forecast").closest("div")).toHaveTextContent(/Price 2,900.*75\.05/);
+    expect(card.getByText("Favourable end of the forecast").closest("div")).toHaveTextContent("₹579.95");
+    expect(card.getByText("0.0012345678")).toBeInTheDocument();
+    shown.unmount();
+    renderScreen(<OpportunityScreen candidateId="cnd_2" />, fake);
+    await screen.findByText("Confidence is too low");
+    expect(screen.queryByRole("heading", { name: "At three prices of the forecast" })).not.toBeInTheDocument();
+  });
+
+  it("lets the person enter the exchange rate an idea lacked, where it says so (V3-09.17)", async () => {
+    const user = userEvent.setup();
+    const fake = api();
+    const other = { currency: "USDT", settlement_currency: "INR" };
+    fake.state.opportunities = [
+      evidence("cnd_1", { ...other, decision_code: "NO_TRADE", decision_reason: "INCOMPLETE_EVIDENCE", absences: [{ field: "fx_quote", reason: "NOT_PROVIDED" }] }, "No trade."),
+    ];
+    renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
+    expect(await screen.findByText(/in USDT and the account settles in INR/)).toHaveTextContent("No rate between them had been entered");
+    expect(screen.getByText("Exchange rate of the account: Not in the source")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Enter a rate" }));
+    await user.type(screen.getByLabelText("INR for 1 USDT"), "88.25");
+    await user.click(screen.getByRole("button", { name: "Save rate" }));
+    expect(await screen.findByText(/This decision stays as it was/)).toBeInTheDocument();
+    const sent = fake.requests.find((item) => item.method === "POST" && item.path.endsWith("/fx-rates"));
+    expect(sent?.path).toContain(IDS.paper);
+    expect(sent?.body).toMatchObject({ from_currency: "USDT", rate: "88.25" });
+  });
+
+  it("refuses a comma in a rate, and says when a saved one is too old for new ideas (V3-09.17)", async () => {
+    const user = userEvent.setup();
+    const fake = api();
+    fake.state.opportunities = [
+      evidence("cnd_1", { currency: "USDT", settlement_currency: "INR", decision_code: "NO_TRADE", decision_reason: "INCOMPLETE_EVIDENCE", absences: [{ field: "fx_quote", reason: "NOT_PROVIDED" }] }, "No trade."),
+    ];
+    renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
+    await user.click(await screen.findByRole("button", { name: "Enter a rate" }));
+    const rate = screen.getByLabelText("INR for 1 USDT");
+    await user.type(rate, "88,25");
+    expect(screen.getByText("Enter a number above zero, without commas.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save rate" })).toBeDisabled();
+    await user.clear(rate);
+    await user.type(rate, "88.25");
+    fireEvent.change(screen.getByLabelText("Applies from"), { target: { value: "2020-01-01T10:00:00" } });
+    await user.click(screen.getByRole("button", { name: "Save rate" }));
+    expect(await screen.findByText(/more than four days ago\. New ideas need a newer one/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enter a rate" })).toBeInTheDocument();
+  });
+
+  it("shows the rate an idea was costed at, and that nobody confirmed it (V3-09.17)", async () => {
+    const fake = api();
+    const quote = { bid: "88.25", ask: "88.25", as_of: "2026-12-24T09:00:00Z", basis: "RECORDED_RATE", origin: "USER_PROVIDED" } as const;
+    fake.state.opportunities = [
+      evidence("cnd_1", { currency: "USDT", settlement_currency: "INR", fx_quote: { ...quote, stale: false } }, "Proposed to risk."),
+      evidence("cnd_2", { currency: "USDT", settlement_currency: "INR", fx_quote: { ...quote, stale: true }, decision_code: "NO_TRADE", decision_reason: "STALE_DATA" }, "No trade."),
+    ];
+    const shown = renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
+    expect((await screen.findByText("Exchange rate used")).closest("div")).toHaveTextContent("1 USDT = 88.25 INREntered by hand, not confirmed");
+    expect(screen.queryByRole("button", { name: "Enter a rate" })).not.toBeInTheDocument();
+    shown.unmount();
+    renderScreen(<OpportunityScreen candidateId="cnd_2" />, fake);
+    expect(await screen.findByText(/too old to decide on/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enter a rate" })).toBeInTheDocument();
+  });
+
+  it("says why an order of that size cannot be placed", async () => {
+    const fake = api();
+    fake.state.opportunities = [
+      evidence("cnd_1", { decision_code: "REJECTED", decision_reason: "INELIGIBLE", reason_codes: ["INELIGIBLE"], size_breaches: ["LOT_SIZE", "INVENTORY"] }, "Rejected."),
+    ];
+    renderScreen(<OpportunityScreen candidateId="cnd_1" />, fake);
+    expect(await screen.findByText("The quantity is not a whole number of lots")).toBeInTheDocument();
+    expect(screen.getByText("Less is held than would be sold")).toBeInTheDocument();
   });
 
   it("names every reason and everything that was missing", async () => {

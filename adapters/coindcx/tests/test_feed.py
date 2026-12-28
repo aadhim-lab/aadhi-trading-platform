@@ -462,3 +462,45 @@ async def test_the_live_check_reports_without_prices_and_only_reads(exchange: Ex
     # The exchange is left alone after the failures, so the next check fails without a call.
     assert not any(c["passed"] for c in down["checks"][:3])
     assert len(check.MARKETS) == 6 and len(check._instruments()) == 6
+
+
+async def test_the_history_report_counts_days_and_gaps_and_holds_no_prices(
+    exchange: Exchange,
+) -> None:
+    from aadhi_adapter_coindcx import check
+
+    today = NOW.replace(hour=0, minute=0, second=0, microsecond=0)
+    # 1,500 finished days, two of them missing: more than one page of the exchange.
+    listed = [today - timedelta(days=n) for n in range(1, 1501) if n not in (700, 701)]
+
+    def answer(request: httpx.Request) -> str:
+        if request.url.params["pair"] == "I-ETH_INR":
+            return "[]"
+        first, last = (int(request.url.params[k]) for k in ("startTime", "endTime"))
+        stamps = (int(d.timestamp() * 1000) for d in listed)
+        return join("{" + PLAIN + f',"time":{t}' + "}" for t in stamps if first <= t <= last)
+
+    exchange.candles = answer
+    pauses = 0
+
+    async def pause() -> None:
+        nonlocal pauses
+        pauses += 1
+
+    report = await check.history(
+        exchange.feed(BTC, ETH), [BTC, ETH], clock=exchange.clock, pause=pause
+    )
+    btc, eth = report["markets"]
+    assert btc == {
+        "market": "BTCINR", "passed": True, "days": 1498, "days_missing_between": 2,
+        "first_day": (today - timedelta(days=1500)).date().isoformat(),
+        "last_day": (today - timedelta(days=1)).date().isoformat(),
+    }  # fmt: skip
+    assert eth == {"market": "ETHINR", "passed": False, "problem": "no candles came back"}
+    assert report["passed"] is False and pauses >= 3
+    assert {r.method for r in exchange.requests} == {"GET"}
+    assert not {"open", "high", "low", "close", "volume"} & set(btc)
+
+    exchange.candles = httpx.Response(503)
+    down = await check.history(exchange.feed(BTC), [BTC], clock=exchange.clock, pause=pause)
+    assert "no usable answer" in down["markets"][0]["problem"]

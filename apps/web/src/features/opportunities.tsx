@@ -15,9 +15,10 @@ import { PageHeader } from "@/components/ui/page";
 import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Empty, Failure, Loading } from "@/components/ui/states";
 import { isProblem } from "@/lib/api";
-import { ABSENCE, COST_COMPONENT, DECISION, SIDE, copy, ideaField, reasonText } from "@/lib/copy";
+import { ABSENCE, COST_COMPONENT, COVERAGE_REASON, DECISION, SCENARIO, SIDE, SIZE_BREACH, SOMETIMES_COST, copy, ideaField, reasonText } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useOpportunities, useOpportunity, useOpportunitySnapshot } from "@/lib/queries";
+import { EnterRate, RATE_ORIGIN } from "./fx-rates";
 import { InstrumentName } from "./instrument-name";
 import { BackToStrategies } from "./strategy-builder";
 
@@ -174,6 +175,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
   const { candidate, attestation, plain_reason: reason, simulated, sharing_notice: notice } = query.data;
   const reasons = (candidate.reason_codes ?? []).filter((code) => code !== "OK");
   const absences = candidate.absences ?? [];
+  const breaches = candidate.size_breaches ?? [];
   const empty = query.data.empty_fields ?? [];
   return (
     <>
@@ -195,6 +197,16 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
                 ))}
               </ul>
             ) : null}
+            {breaches.length > 0 ? (
+              <div>
+                <p className="font-medium">Why an order of this size cannot be placed</p>
+                <ul className="list-disc space-y-1 pl-5">
+                  {breaches.map((breach) => (
+                    <li key={breach}>{SIZE_BREACH[breach]}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {absences.length > 0 ? (
               <div className="rounded-lg bg-warning-soft px-3 py-2 text-warning">
                 <p className="font-medium">Missing when it was decided</p>
@@ -207,6 +219,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
                 </ul>
               </div>
             ) : null}
+            <ConversionProblem candidate={candidate} />
             <Link href={`/decisions/${candidate.decision_id}`} className="inline-block font-medium text-accent-text hover:underline">
               See the signed decision record
             </Link>
@@ -228,8 +241,10 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
               <Estimate value={candidate.threshold} />
             </Row>
           </dl>
+          <Coverage items={candidate.cost_coverage ?? []} currency={candidate.cost_breakdown?.currency} />
           <p className="mt-3 text-xs text-fg-muted">An estimate, not a result and not a promise.</p>
         </Card>
+        {candidate.opportunity_score ? <Scenarios score={candidate.opportunity_score} /> : null}
         <Card title="What it was based on">
           <dl className="space-y-2 text-sm">
             <Row label="Side">{candidate.side ? SIDE[candidate.side] : "Not given"}</Row>
@@ -240,6 +255,7 @@ export function OpportunityScreen({ candidateId }: { candidateId: string }) {
                 {`${formatQuantity(candidate.forecast_range.expected)} (${formatQuantity(candidate.forecast_range.low)} to ${formatQuantity(candidate.forecast_range.high)})`}
               </Row>
             ) : null}
+            <Conversion candidate={candidate} />
             <Row label="Confidence, from 0 to 1">{candidate.confidence ? formatQuantity(candidate.confidence) : "Not given"}</Row>
             <Row label="Seen at">{formatDateTime(candidate.observation_time)}</Row>
             <Row label="Valid until">{formatDateTime(candidate.expiry_time)}</Row>
@@ -334,12 +350,100 @@ function FrozenCopy({ candidateId }: { candidateId: string }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b border-line pb-2 last:border-0">
       <dt className="text-fg-muted">{label}</dt>
       <dd className="num text-right font-medium">{children}</dd>
     </div>
+  );
+}
+
+/** The idea is in one currency and the account settles in another. */
+function currencies({ currency, settlement_currency: base }: Candidate): { from: string; base: string } | null {
+  return currency && base && currency !== base ? { from: currency, base } : null;
+}
+
+/** The person can put this right, so it is said here and not only in the list of what was missing. */
+function ConversionProblem({ candidate }: { candidate: Candidate }) {
+  const pair = currencies(candidate);
+  const missing = (candidate.absences ?? []).some((absence) => absence.field === "fx_quote");
+  if (!pair || (!missing && !candidate.fx_quote?.stale)) return null;
+  return (
+    <div className="space-y-2">
+      <p>
+        This trade is in {pair.from} and the account settles in {pair.base}.{" "}
+        {missing ? "No rate between them had been entered, so the costs could not be worked out." : "The rate entered for them was too old to decide on."}
+      </p>
+      <EnterRate accountId={candidate.account_scope} from={pair.from} base={pair.base} />
+    </div>
+  );
+}
+
+function Conversion({ candidate }: { candidate: Candidate }) {
+  const pair = currencies(candidate);
+  const quote = candidate.fx_quote;
+  if (!pair || !quote) return null;
+  const rate = quote.bid === quote.ask ? formatQuantity(quote.bid) : `${formatQuantity(quote.bid)} to ${formatQuantity(quote.ask)}`;
+  return (
+    <Row label="Exchange rate used">
+      1 {pair.from} = {rate} {pair.base}
+      {quote.origin ? <span className="block text-xs font-normal text-fg-muted">{RATE_ORIGIN[quote.origin]}</span> : null}
+      {quote.stale ? <span className="block text-xs text-warning">Out of date</span> : null}
+    </Row>
+  );
+}
+
+/** For each cost that only some trades have: what it came to, or why it does not apply. */
+function Coverage({ items, currency }: { items: ReadonlyArray<Schemas["CostCoverage"]>; currency: string | undefined }) {
+  if (items.length === 0 || !currency) return null;
+  return (
+    <details className="mt-3 text-sm">
+      <summary className="cursor-pointer font-medium text-accent-text">Costs that only some trades have</summary>
+      <p className="mt-2 text-xs text-fg-muted">These amounts are already in the total above.</p>
+      <dl className="mt-2 space-y-2">
+        {items.map((item) => (
+          <Row
+            key={item.component}
+            label={
+              <>
+                {SOMETIMES_COST[item.component]}
+                <span className="block text-xs">{COVERAGE_REASON[item.reason]}</span>
+              </>
+            }
+          >
+            {item.applies ? <MoneyText value={{ amount: item.amount, currency }} /> : <span className="font-normal text-fg-muted">Does not apply</span>}
+          </Row>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+/** What would be left at three points of the forecast. The service's statement always stays with the figures. */
+function Scenarios({ score }: { score: Schemas["OpportunityScore"] }) {
+  return (
+    <Card title="At three prices of the forecast">
+      <p className="mb-3 text-sm">{score.statement}</p>
+      <dl className="space-y-2 text-sm">
+        {score.scenarios.map((scenario) => (
+          <Row
+            key={scenario.name}
+            label={
+              <>
+                {SCENARIO[scenario.name]}
+                <span className="num block text-xs">Price {formatQuantity(scenario.price)}</span>
+              </>
+            }
+          >
+            <MoneyText value={scenario.net_edge} />
+          </Row>
+        ))}
+        <Row label="Unused share of the liquidity limit, from 0 to 1">{formatQuantity(score.liquidity_headroom)}</Row>
+        <Row label="Score for comparing ideas">{formatQuantity(score.score)}</Row>
+      </dl>
+      <p className="mt-3 text-xs text-fg-muted">The amounts are estimates after all costs.</p>
+    </Card>
   );
 }
 
