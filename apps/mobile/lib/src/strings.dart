@@ -200,6 +200,40 @@ abstract final class Strings {
     api.OptionType.PUT => 'A put is the right to sell at the strike price.',
   };
 
+  // What one lot comes to at its end.
+
+  static const payoffTitle = 'What one lot comes to at its end';
+  static const payoffNoPrice =
+      'There is no current asking price for this contract or no price of its market, as when the market is closed. '
+      'So there is no result to show. It returns with the next prices.';
+  static String payoffOf(String units, String price, String? when) =>
+      'One lot is $units units. This is for a lot bought at $price per unit, the last price asked'
+      '${when == null ? '' : ' ($when)'}, and held to the end.';
+  static const underlyingNow = 'The market now';
+  static const payoffLargestLoss = 'Largest loss';
+  static String payoffLossHint(api.AssetClass kind) =>
+      kind == api.AssetClass.FUTURE ? 'If the market falls to zero.' : 'All that was paid, if it ends worth nothing.';
+  static const evenAt = 'Comes out even at';
+  static const noEndPrice = 'No end price';
+  static const neverEven = 'It costs more than it can ever pay.';
+  static String endsAt(String price) => 'Ends at $price';
+  static const payoffNow = 'now';
+  static const payoffEven = 'comes out even';
+  static String awayFromNow(String wire) {
+    final text = percent(wire);
+    return Decimal.isValid(wire) && !wire.startsWith('-') ? '+$text' : text;
+  }
+
+  static String payoffResult(String result, String worth) => 'Gained or lost $result. The lot is worth $worth.';
+  static const payoffNote =
+      'Before charges and tax, which make every result worse. The end prices are examples that lie closer together '
+      'the less time is left. They are not a forecast. If you sell before the end, the price at that moment decides '
+      'instead.';
+  static String payoffChart(String symbol, String from, String to) =>
+      'Gain or loss of one lot of $symbol at its end, for end prices from $from to $to. The list below has the figures.';
+  static String payoffKey({required bool even}) =>
+      'Upright line: the market now. Dashed line: no gain and no loss.${even ? ' Dot: comes out even.' : ''}';
+
   static const chargesTotal = 'Charges in total';
   static const brokerage = 'Brokerage';
   static const exchangeCharges = 'Exchange charges';
@@ -1876,6 +1910,9 @@ abstract final class Strings {
   static const sellsAfterRise = 'Sells after a rise of';
   static const noStopLoss = 'The rules have no stop loss, so a position can keep falling until the rules sell it.';
   static const judgedOnTuned = 'It was judged on prices it may have been tuned to, which proves little.';
+  static String unpaidPurchases(int count) =>
+      '${count == 1 ? '1 time' : '$count times'} the rules wanted to buy and the money left did not pay for one lot. '
+      'Those purchases are missing here, so this result says little about the rules.';
   static const pastIsPast = 'Past results do not tell what comes next.';
   static String restsOnTrades(int trades) =>
       'It rests on $trades ${trades == 1 ? 'trade' : 'trades'}. Fewer trades prove less.';

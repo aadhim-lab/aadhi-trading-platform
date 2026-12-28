@@ -135,6 +135,84 @@ void main() {
     expect(find.text(Strings.futuresAndOptions), findsNothing, reason: 'nothing is written on an option');
   });
 
+  group('V3-29.03: what one lot comes to at its end', () {
+    Map<String, dynamic> inr(String amount) => {'amount': amount, 'currency': 'INR'};
+    Map<String, dynamic> point(String price, String change, String worth, String result) => {
+      'underlying_price': price,
+      'change_pct': change,
+      'worth': inr(worth),
+      'result': inr(result),
+    };
+    final payoff = <String, dynamic>{
+      'instrument_id': callId,
+      'currency': 'INR',
+      'units': '250',
+      'price': '71.25',
+      'price_as_of': '2026-12-28T10:00:00Z',
+      'underlying_price': '2456.70',
+      'largest_loss': inr('17812.50'),
+      'break_even': '2471.25',
+      'points': [
+        point('2400', '-2.3', '0.00', '-17812.50'),
+        point('2456.70', '0.0', '14175.00', '-3637.50'),
+        point('2471.25', '0.6', '17812.50', '0.00'),
+        point('2600', '5.8', '50000.00', '32187.50'),
+      ],
+      'data_source': 'SYNTHETIC',
+      'simulated': true,
+    };
+    const at = '/v1/markets/instruments/$callId/payoff';
+
+    Future<FakeServer> openCall(WidgetTester tester, Map<String, dynamic>? answer) async {
+      final server = await open(tester, (s) {
+        s.answers[path] = chain;
+        if (answer != null) s.answers[at] = (_) => answer;
+        s.answers['/v1/markets/instruments/$callId'] = (_) => {
+          ...instrumentJson(id: callId, symbol: 'RELIANCE CE', assetClass: 'OPTION'),
+          'underlying_instrument_id': relianceId,
+        };
+      });
+      await tap(tester, find.text(Strings.futuresAndOptions));
+      await tap(tester, find.text('Strike 2400 INR'));
+      await tap(tester, find.text(Strings.openContract('RELIANCE CE')));
+      return server;
+    }
+
+    testWidgets('every figure is the server\'s, with a sign, the price now and the break-even', (tester) async {
+      await openCall(tester, payoff);
+      expect(find.text('17812.50 INR'), findsOneWidget);
+      expect(find.text('2471.25 INR'), findsOneWidget);
+      expect(find.text('Ends at 2400 · \u22122.3%'), findsOneWidget);
+      expect(find.text('Ends at 2456.70 · now'), findsOneWidget);
+      expect(find.text('Ends at 2471.25 · +0.6% · comes out even'), findsOneWidget);
+      expect(find.text(Strings.payoffResult('+32187.50 INR', '50000.00 INR')), findsOneWidget);
+      expect(find.text(Strings.payoffNote), findsOneWidget);
+      expect(find.bySemanticsLabel(Strings.payoffChart('RELIANCE CE', '2400', '2600')), findsOneWidget);
+    });
+
+    testWidgets('an option that can never come out even says so', (tester) async {
+      await openCall(tester, {...payoff, 'break_even': null});
+      expect(find.text(Strings.noEndPrice), findsOneWidget);
+      expect(find.text(Strings.neverEven), findsOneWidget);
+    });
+
+    testWidgets('without a price there is a reason and no figure', (tester) async {
+      await openCall(tester, {
+        ...payoff,
+        for (final field in ['price', 'price_as_of', 'underlying_price', 'largest_loss', 'break_even']) field: null,
+        'points': <Object>[],
+      });
+      expect(find.text(Strings.payoffNoPrice), findsOneWidget);
+      expect(find.text(Strings.payoffLargestLoss), findsNothing);
+    });
+
+    testWidgets('a server from before this shows nothing about it', (tester) async {
+      await openCall(tester, null);
+      expect(find.text(Strings.aboutContract), findsOneWidget);
+      expect(find.text(Strings.payoffTitle), findsNothing);
+    });
+  });
+
   testWidgets('an instrument without options, or an older server, shows no way to them', (tester) async {
     await open(tester, (_) {});
     expect(find.text(Strings.futuresAndOptions), findsNothing);

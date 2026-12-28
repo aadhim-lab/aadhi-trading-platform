@@ -186,6 +186,8 @@ class _BacktestScreenState extends State<BacktestScreen> {
             const SizedBox(height: 8),
             Text(Strings.capacityNote, style: small),
           ],
+          if ((test.outOfSample ?? inSample).unpaidPurchases case final unpaid? when unpaid > 0)
+            WarningNote(Strings.unpaidPurchases(unpaid)),
         ],
       ),
       _trades(),

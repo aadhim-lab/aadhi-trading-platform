@@ -161,6 +161,32 @@ void main() {
     expect(row(Strings.costsAssumed, 'in-equity-delivery-v1'), findsOneWidget);
   });
 
+  testWidgets('V3-02.04: purchases the money did not pay for are said to be missing', (tester) async {
+    Map<String, dynamic> unpaid(int? count) {
+      final test = testJson();
+      return {
+        ...test,
+        'out_of_sample': {...test['out_of_sample'] as Map<String, dynamic>, 'unpaid_purchases': count},
+      };
+    }
+
+    await show(
+      tester,
+      tests: [unpaid(3)],
+      prepare: (s) => s.answers['/v1/backtests/${testJson()['backtest_id']}'] = (_) => unpaid(3),
+    );
+    expect(find.text(Strings.unpaidPurchases(3)), findsOneWidget);
+    await tester.ensureVisible(find.text(Strings.seeAllResults));
+    await tester.tap(find.text(Strings.seeAllResults));
+    await settle(tester);
+    await tester.pumpAndSettle();
+    expect(find.byType(EvidenceCard), findsNothing, reason: 'the page with all results is open');
+    expect(find.text(Strings.unpaidPurchases(3)), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await show(tester, tests: [unpaid(null)]);
+    expect(find.textContaining('did not pay for one lot'), findsNothing);
+  });
+
   testWidgets('a final check says what it had to beat and how it ended', (tester) async {
     await show(
       tester,
