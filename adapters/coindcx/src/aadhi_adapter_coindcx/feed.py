@@ -54,6 +54,10 @@ _BUILT_FROM: dict[models.CandleInterval, models.CandleInterval] = {
 _MAX_WINDOWS = 8  # empty windows skipped before a page is returned as it is
 
 
+# Instrument, interval, and the starts of the first and the last candle that can be in it.
+_Span = tuple[str, models.CandleInterval, datetime, datetime]
+
+
 class FeedUnavailable(Exception):
     """The exchange did not give a usable answer. Carries no response content."""
 
@@ -68,6 +72,8 @@ class Settings:
     backoff_longest: timedelta = timedelta(minutes=2)
     rate_limit_longest: timedelta = timedelta(minutes=10)
     poll_seconds: float = 2.0
+    candles_max_age: timedelta = timedelta(minutes=10)  # or one candle, if that is shorter
+    candles_kept: int = 20_000  # over all remembered answers
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -134,6 +140,8 @@ class CoinDCXFeed:
         self._ticker_at: datetime | None = None
         self._pairs: dict[str, str] = {}
         self._pairs_at: datetime | None = None
+        self._answers: dict[_Span, tuple[datetime, list[models.Candle]]] = {}
+        self._on_grid: dict[tuple[str, models.CandleInterval], bool] = {}
         self._failures = 0
         self._closed_until: datetime | None = None
         self._lock = asyncio.Lock()
@@ -329,6 +337,10 @@ class CoinDCXFeed:
 
         The exchange returns the newest candles of a time window. To page forward, each
         request asks for a window that can hold at most ``limit`` candles.
+
+        A finished candle does not change, and a running bot asks for the same ones every few
+        seconds. So a whole answer is remembered for a short time, and the exchange is not
+        asked again until another candle can have finished.
         """
         instrument = self._instrument(instrument_id)
         _, step = _INTERVALS[interval]
@@ -338,6 +350,9 @@ class CoinDCXFeed:
         limit = max(1, min(limit, _PAGE // parts))
         now = self._clock()
         end = min(end, now)
+        span = _span(instrument_id, interval, step, start, end, now)
+        if (known := self._remembered(span, step, now)) is not None and len(known) <= limit:
+            return known, None
         for _ in range(_MAX_WINDOWS):
             if start >= end:
                 return [], None
@@ -372,9 +387,42 @@ class CoinDCXFeed:
                 found[candle.start] = candle
             following = window_end if window_end < end else None
             if found or following is None:
-                return [found[key] for key in sorted(found)], following
+                items = [found[key] for key in sorted(found)]
+                self._remember(span, step, items, now, whole=following is None)
+                return items, following
             start = window_end
         return [], start
+
+    def _remembered(self, span: _Span, step: timedelta, now: datetime) -> list[models.Candle] | None:  # fmt: skip
+        """The finished candles of ``span`` without asking the exchange, or None."""
+        instrument_id, interval, first, last = span
+        if not self._on_grid.get((instrument_id, interval)):
+            return None
+        if first > last:
+            return []  # no candle both starts in this range and has finished
+        at, items = self._answers.get(span, (None, []))
+        if at is None or not timedelta(0) <= now - at < min(step, self._settings.candles_max_age):
+            return None
+        return list(items)
+
+    def _remember(
+        self, span: _Span, step: timedelta, items: list[models.Candle], now: datetime, *, whole: bool
+    ) -> None:  # fmt: skip
+        instrument_id, interval, _, last = span
+        if items:
+            # Remembering relies on candles that start on whole steps, as the exchange's do.
+            # If one ever does not, every request goes to the exchange again.
+            on_grid = all((c.start - _EPOCH) % step == timedelta(0) for c in items)
+            seen = self._on_grid.get((instrument_id, interval), True)
+            self._on_grid[instrument_id, interval] = seen and on_grid
+        # The last candle can be late. An answer without it is not remembered.
+        if not whole or not items or items[-1].start != last:
+            return
+        self._answers.pop(span, None)
+        self._answers[span] = (now, list(items))
+        kept = sum(len(held) for _, held in self._answers.values())
+        while kept > self._settings.candles_kept:
+            kept -= len(self._answers.pop(next(iter(self._answers)))[1])
 
     async def health(self) -> bool:
         return self._closed_until is None or self._clock() >= self._closed_until
@@ -389,6 +437,17 @@ def _is_pair(pair: str) -> bool:
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _span(
+    instrument_id: str, interval: models.CandleInterval, step: timedelta,
+    start: datetime, end: datetime, now: datetime,
+) -> _Span:  # fmt: skip
+    """What a request comes down to: the first and the last candle that can answer it. Two
+    requests with the same span have the same answer."""
+    first = start + (_EPOCH - start) % step
+    latest = min(end - timedelta(microseconds=1), now - step)
+    return instrument_id, interval, first, latest - (latest - _EPOCH) % step
 
 
 def _joined(fine: Mapping[datetime, models.Candle], step: timedelta) -> list[models.Candle]:

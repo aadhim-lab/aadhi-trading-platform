@@ -339,6 +339,82 @@ def test_long_ranges_are_read_page_by_page_from_the_start(exchange: Exchange) ->
     assert (page, following, len(exchange.requests) - before) == ([], minute(80), 8)
 
 
+def asked_for_candles(exchange: Exchange) -> int:
+    return sum(r.url.path == "/market_data/candles" for r in exchange.requests)
+
+
+def test_finished_candles_are_asked_for_once(exchange: Exchange) -> None:
+    """Forty bots on daily candles asked the exchange for the same history all day long."""
+    feed, iid = exchange.feed(), BTC.instrument_id
+    exchange.candles = join(candle_json(n) for n in range(56, 60))
+    exchange.now = minute(60) + timedelta(seconds=5)
+
+    def read(start: datetime | None = None) -> list[datetime]:
+        page, following = run(
+            feed.get_candles_page(iid, M1, start or minute(56), exchange.now, limit=500)
+        )
+        assert following is None
+        return [c.start for c in page]
+
+    whole = [minute(n) for n in range(56, 60)]
+    assert read() == whole and asked_for_candles(exchange) == 1
+    exchange.now += timedelta(seconds=20)
+    assert read() == whole and read(minute(56) - timedelta(seconds=9)) == whole
+    assert asked_for_candles(exchange) == 1, "the same four candles, whatever the seconds"
+    # What is handed out is the caller's own list.
+    run(feed.get_candles_page(iid, M1, minute(56), exchange.now, limit=500))[0].clear()
+    assert read() == whole
+
+    # No candle can both start in this range and have finished: nothing to ask for.
+    assert read(exchange.now - timedelta(seconds=30)) == []
+    assert asked_for_candles(exchange) == 1
+
+    # The next candle has finished but the exchange does not send it yet: ask until it does.
+    exchange.now = minute(61) + timedelta(seconds=1)
+    assert read() == whole and read() == whole
+    assert asked_for_candles(exchange) == 3
+    exchange.candles = join(candle_json(n) for n in range(56, 61))
+    assert read() == [*whole, minute(60)] == read()
+    assert asked_for_candles(exchange) == 4
+
+    # Another range is another question, and so is a page that would be cut.
+    assert len(read(minute(58))) == 3
+    assert asked_for_candles(exchange) == 5
+    page, following = run(feed.get_candles_page(iid, M1, minute(56), exchange.now, limit=2))
+    assert len(page) <= 2 or following is not None
+    assert asked_for_candles(exchange) > 5
+
+
+def test_remembered_candles_do_not_last_and_do_not_pile_up(exchange: Exchange) -> None:
+    H1 = models.CandleInterval.field_1h
+    feed = exchange.feed(candles_kept=2)
+    hour = minute(0)
+    exchange.now = hour + timedelta(minutes=61)
+    exchange.candles = join(candle_json(-60 * n) for n in range(3))
+
+    def read(back: int) -> int:
+        start = hour - timedelta(hours=back)
+        return len(run(feed.get_candles(BTC.instrument_id, H1, start, exchange.now)))
+
+    assert (read(0), read(0), asked_for_candles(exchange)) == (1, 1, 1)
+    exchange.now += timedelta(minutes=11)
+    assert (read(0), asked_for_candles(exchange)) == (1, 2)  # a correction is seen in time
+    # Two candles are kept at most: the older answer makes room for the newer one.
+    assert (read(1), read(1), asked_for_candles(exchange)) == (2, 2, 3)
+    assert (read(0), asked_for_candles(exchange)) == (1, 4)
+
+
+def test_candles_off_the_whole_step_are_never_remembered(exchange: Exchange) -> None:
+    H1 = models.CandleInterval.field_1h
+    feed = exchange.feed()
+    exchange.now = minute(200)
+    exchange.candles = join([candle_json(30)])  # an hour that starts at half past
+    for _ in range(3):
+        got = run(feed.get_candles(BTC.instrument_id, H1, minute(0), minute(121)))
+        assert [c.start for c in got] == [minute(30)]
+    assert asked_for_candles(exchange) == 3
+
+
 def test_five_minute_candles_are_built_from_one_minute_candles(exchange: Exchange) -> None:
     """The exchange answers 422 for its own 5m interval, so it is never asked for it."""
     exchange.now = minute(60)
