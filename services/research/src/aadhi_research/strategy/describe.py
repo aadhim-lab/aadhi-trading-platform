@@ -85,7 +85,8 @@ def _risk(risk: Risk) -> list[str]:
     if risk.breakeven_after_pct is not None:
         parts.append(
             f"Once the price has closed {_n(risk.breakeven_after_pct)}% above the average cost, sell if it "
-            "falls back to the average cost. A fall that jumps past that price is sold lower."
+            "falls back to the average cost. Selling has its own costs, so that sale ends a little "
+            "below even, and a fall that jumps past that price is sold lower."
         )
     if risk.take_profit_pct is not None:
         parts.append(f"Sell if the price rises {_n(risk.take_profit_pct)}% above the average cost.")

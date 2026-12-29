@@ -109,7 +109,7 @@ class Risk(_Strict):
     trailing_stop_pct: Percent | None = None
     breakeven_after_pct: Positive | None = None
     """Once the close has been this far above the average cost, the stop is never below
-    the average cost again."""
+    the average cost again. For rule strategies only, which do not add to what they hold."""
 
     @model_validator(mode="after")
     def _bounds(self) -> Risk:
@@ -420,9 +420,11 @@ class StrategySpec(_Strict):
             if self.params.sizing is not None:
                 raise ValueError("sizing by movement reads the underlying, so it does not fit futures or options")  # fmt: skip
         if self.risk.breakeven_after_pct is not None and (
-            self.contracts is not None or not isinstance(self.params, RulesParams | DcaParams)
+            self.contracts is not None or not isinstance(self.params, RulesParams)
         ):
-            raise ValueError("breakeven_after_pct moves the stop of a held instrument, so it fits rule strategies and regular buying only")  # fmt: skip
+            # Regular buying adds to what it holds. Each buy moves the average cost, so a high
+            # from before the buy would count as a rise above the new cost.
+            raise ValueError("breakeven_after_pct needs a position that is bought once and then held, so it fits rule strategies only")  # fmt: skip
         count = 1
         for path, values in self.tunable.items():
             if not path.startswith(("params.", "risk.")):

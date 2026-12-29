@@ -220,15 +220,18 @@ def test_the_moving_stop_is_checked_said_in_words_and_leaves_older_rules_as_they
     assert "breakeven_after_pct" not in parse_spec(_dip_buyer(stop_loss_pct="10")).to_wire()["risk"], "so every older hash is unchanged"  # fmt: skip
     sentence = summarise(parse_spec(_dip_buyer(breakeven_after_pct="7.5")))
     assert "Once the price has closed 7.5% above the average cost, sell if it falls back to the average cost." in sentence  # fmt: skip
-    assert "A fall that jumps past that price is sold lower." in sentence
+    assert "ends a little below even" in sentence and "a fall that jumps past that price is sold lower." in sentence  # fmt: skip
     with pytest.raises(SpecError, match="below take_profit_pct"):
         parse_spec(_dip_buyer(breakeven_after_pct="10", take_profit_pct="10"))
     with pytest.raises(SpecError):
         parse_spec(_dip_buyer(breakeven_after_pct="0"))
-    with pytest.raises(SpecError, match="rule strategies and regular buying only"):
+    with pytest.raises(SpecError, match="rule strategies only"):
         parse_spec({"kind": "GRID", "params": {"lower": "90", "upper": "110", "levels": 5, "order_amount": "1000"}, "risk": {"breakeven_after_pct": "5"}})  # fmt: skip
-    regular = parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 2}, "risk": {"breakeven_after_pct": "5"}})  # fmt: skip
-    assert regular.risk.breakeven_after_pct == D(5)
+    # Regular buying adds to what it holds: a buy in a dip lowers the cost, and the high from
+    # before that buy would then count as a rise and sell the dip at once.
+    with pytest.raises(SpecError, match="bought once and then held"):
+        parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 4}, "risk": {"breakeven_after_pct": "10"}})  # fmt: skip
+    assert not [p for t in TEMPLATES if t.kind.value in ("DCA", "GRID", "REBALANCING") for p in t.parameters if p.path == "risk.breakeven_after_pct"]  # fmt: skip
 
 
 def test_momentum_and_breakout_templates_trade_on_a_trending_path() -> None:

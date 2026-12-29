@@ -112,6 +112,11 @@ def _fits(risk: dict[str, Any]) -> bool:
     return "breakeven_after_pct" not in risk or "take_profit_pct" not in risk or Decimal(risk["breakeven_after_pct"]) < Decimal(risk["take_profit_pct"])  # fmt: skip
 
 
+def _held_once(risk: dict[str, Any]) -> dict[str, Any]:
+    """Only rule strategies take the stop that moves to the cost."""
+    return {k: v for k, v in risk.items() if k != "breakeven_after_pct"}
+
+
 risk = st.fixed_dictionaries({}, optional={"stop_loss_pct": percent, "trailing_stop_pct": percent, "take_profit_pct": percent, "breakeven_after_pct": percent}).filter(_fits)  # fmt: skip
 rules = st.fixed_dictionaries(
     {
@@ -155,10 +160,10 @@ specs = st.one_of(
         {
             "kind": st.just("GRID"),
             "params": grid,
-            "risk": risk.map(lambda r: {k: v for k, v in r.items() if k != "breakeven_after_pct"}),
+            "risk": risk.map(_held_once),
         }
     ),
-    st.fixed_dictionaries({"kind": st.just("DCA"), "params": dca, "risk": risk}),
+    st.fixed_dictionaries({"kind": st.just("DCA"), "params": dca, "risk": risk.map(_held_once)}),
     st.fixed_dictionaries({"kind": st.just("REBALANCING"), "params": rebalance}),
 )
 walks = st.lists(st.tuples(st.integers(30, 180), st.integers(30, 180)), min_size=2, max_size=30)

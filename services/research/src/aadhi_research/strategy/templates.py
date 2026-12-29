@@ -25,7 +25,8 @@ _STOP = P(path="risk.stop_loss_pct", label="Stop loss", value_type="PERCENT", mi
 _EVEN = P(path="risk.breakeven_after_pct", label="Move the stop to the cost after a rise of", value_type="PERCENT",
           minimum="0.5", maximum="100",
           help="Optional. Once the price has closed this far above the average cost, it is sold if it falls "
-               "back to the average cost. A fall that jumps past that price is sold lower.")  # fmt: skip
+               "back to the average cost. Selling has its own costs, so that sale ends a little below even, "
+               "and a fall that jumps past that price is sold lower.")  # fmt: skip
 _ALLOCATION = P(path="params.allocation_pct", label="Share of the account to use", value_type="PERCENT",
                 minimum="1", maximum="100")  # fmt: skip
 _SIZING = P(path="params.sizing.move_pct", label="Usual daily move of a holding, in percent of the account",
