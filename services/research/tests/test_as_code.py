@@ -109,15 +109,17 @@ indicator = st.one_of(
 
 def _fits(risk: dict[str, Any]) -> bool:
     """A stop that moves to the cost only after the take profit would never move."""
-    return "breakeven_after_pct" not in risk or "take_profit_pct" not in risk or Decimal(risk["breakeven_after_pct"]) < Decimal(risk["take_profit_pct"])  # fmt: skip
+    take = Decimal(risk.get("take_profit_pct", "100000"))
+    return Decimal(risk.get("breakeven_after_pct", "0")) < take and Decimal(risk.get("first_target", {}).get("rise_pct", "0")) < take  # fmt: skip
 
 
 def _held_once(risk: dict[str, Any]) -> dict[str, Any]:
     """Only rule strategies take the stop that moves to the cost."""
-    return {k: v for k, v in risk.items() if k != "breakeven_after_pct"}
+    return {k: v for k, v in risk.items() if k not in ("breakeven_after_pct", "first_target")}
 
 
-risk = st.fixed_dictionaries({}, optional={"stop_loss_pct": percent, "trailing_stop_pct": percent, "take_profit_pct": percent, "breakeven_after_pct": percent}).filter(_fits)  # fmt: skip
+first_target = st.fixed_dictionaries({"rise_pct": percent, "sell_pct": st.sampled_from(["10", "33.3", "50", "90"])})  # fmt: skip
+risk = st.fixed_dictionaries({}, optional={"stop_loss_pct": percent, "trailing_stop_pct": percent, "take_profit_pct": percent, "breakeven_after_pct": percent, "first_target": first_target}).filter(_fits)  # fmt: skip
 rules = st.fixed_dictionaries(
     {
         "indicators": st.fixed_dictionaries({
@@ -189,6 +191,22 @@ def test_every_kind_trades_in_the_comparison() -> None:
         assert result.fills, template.kind
         kinds.add(template.kind.value)
     assert {"GRID", "DCA", "REBALANCING", "TREND_FOLLOWING"} <= kinds
+
+
+def test_the_code_sells_a_part_at_the_first_target_exactly_as_the_built_in_strategy_does() -> None:
+    """The first target needs a memory, so it is compared on a path that is sure to reach it: bought low, up past the target, down through the stop, and bought again."""
+    spec = parse_spec({
+        "kind": "MEAN_REVERSION",
+        "params": {"entry": {"left": {"price": "close"}, "op": "LT", "right": {"value": "100"}}, "exit": {"left": {"price": "close"}, "op": "GT", "right": {"value": "150"}}},
+        "risk": {"stop_loss_pct": "10", "first_target": {"rise_pct": "10", "sell_pct": "50"}},
+    })  # fmt: skip
+    rows = [
+        (c, c) for c in (101, 99, 99, 112, 112, 80, 80, 95, 95, 112, 112, 155, 155, 90, 90, 120)
+    ]
+    _, result = both(spec, rows, [A, B])
+    reasons = [f.reason for f in result.fills]
+    assert reasons.count("first target") >= 4 and "stop loss" in reasons and "exit rule" in reasons
+    assert 'tag=f"part:{instrument_id}"' in as_code(spec) and "self.parted = []" in as_code(spec)
 
 
 @settings(max_examples=100, deadline=None)

@@ -88,6 +88,12 @@ def _risk(risk: Risk) -> list[str]:
             "falls back to the average cost. Selling has its own costs, so that sale ends a little "
             "below even, and a fall that jumps past that price is sold lower."
         )
+    if risk.first_target is not None:
+        parts.append(
+            f"Sell {_n(risk.first_target.sell_pct)}% of what is held, once, at the next price after a close "
+            f"{_n(risk.first_target.rise_pct)}% above the average cost, in whole lots. The rest stays held "
+            "under the other rules."
+        )
     if risk.take_profit_pct is not None:
         parts.append(f"Sell if the price rises {_n(risk.take_profit_pct)}% above the average cost.")
     return parts

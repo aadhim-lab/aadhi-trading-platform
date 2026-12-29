@@ -37,6 +37,7 @@ __all__ = [
     "Condition",
     "DcaParams",
     "Dip",
+    "FirstTarget",
     "Goal",
     "GridParams",
     "IndicatorSpec",
@@ -101,6 +102,23 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class FirstTarget(_Strict):
+    """Sell a part of a position once, at a first rise, and hold the rest."""
+
+    rise_pct: Positive
+    """How far above the average cost a close must be for the part to be sold at the next price."""
+    sell_pct: Percent
+    """The part of what is held that is sold there. Above 0 and below 100."""
+
+    @model_validator(mode="after")
+    def _bounds(self) -> FirstTarget:
+        if self.rise_pct > 1000:
+            raise ValueError("rise_pct must be at most 1000")
+        if self.sell_pct >= 100:
+            raise ValueError("sell_pct must be below 100: to sell everything, use take_profit_pct")
+        return self
+
+
 class Risk(_Strict):
     """Protective exits, applied by the runtime to every position the strategy opens."""
 
@@ -111,8 +129,26 @@ class Risk(_Strict):
     """Once the close has been this far above the average cost, the stop is never below
     the average cost again. For rule strategies only, which do not add to what they hold."""
 
+    first_target: FirstTarget | None = None
+    """A part is sold once at a first rise. The rest stays under the other exits."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _left_empty(cls, data: Any) -> Any:
+        """A form that leaves both values of the first target empty sends an empty object.
+        That is no first target. One value without the other is still an error."""
+        if isinstance(data, Mapping) and data.get("first_target") == {}:
+            return {k: v for k, v in data.items() if k != "first_target"}
+        return data
+
     @model_validator(mode="after")
     def _bounds(self) -> Risk:
+        if (
+            self.first_target is not None
+            and self.take_profit_pct is not None
+            and self.first_target.rise_pct >= self.take_profit_pct
+        ):
+            raise ValueError("first_target.rise_pct must be below take_profit_pct, or everything is sold before the part")  # fmt: skip
         if self.breakeven_after_pct is not None:
             if self.breakeven_after_pct > 1000:
                 raise ValueError("breakeven_after_pct must be at most 1000")
@@ -425,6 +461,10 @@ class StrategySpec(_Strict):
             # Regular buying adds to what it holds. Each buy moves the average cost, so a high
             # from before the buy would count as a rise above the new cost.
             raise ValueError("breakeven_after_pct needs a position that is bought once and then held, so it fits rule strategies only")  # fmt: skip
+        if self.risk.first_target is not None and (
+            self.contracts is not None or not isinstance(self.params, RulesParams)
+        ):
+            raise ValueError("first_target needs a position that is bought once and then held, so it fits rule strategies only")  # fmt: skip
         count = 1
         for path, values in self.tunable.items():
             if not path.startswith(("params.", "risk.")):
@@ -453,6 +493,8 @@ class StrategySpec(_Strict):
             del wire["params"]["dip"]
         if self.risk.breakeven_after_pct is None:
             del wire["risk"]["breakeven_after_pct"]
+        if self.risk.first_target is None:
+            del wire["risk"]["first_target"]
         return wire
 
 

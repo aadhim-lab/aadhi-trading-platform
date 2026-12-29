@@ -144,12 +144,30 @@ def _rules(params: RulesParams, risk: Risk) -> tuple[list[str], list[str]]:
         for name, i in params.indicators.items()
     ]
     held = ["orders += protect(instrument_id, position)"] if protect else ["pass  # held until the end: there is no stop"]  # fmt: skip
+    first = risk.first_target
+    if first is not None:
+        held = [
+            "quantity = Decimal(0)",
+            f"if instrument_id not in self.parted and view.close >= position.average_cost * {_more(first.rise_pct)}:",
+            f"    # closed {format_decimal(first.rise_pct)}% above the average cost: {format_decimal(first.sell_pct)}% of what is held, in whole lots",
+            "    quantity = quantize_to_step(",
+            f"        position.quantity * {_dec(fraction(first.sell_pct))}, context.rules[instrument_id].lot_size, Rounding.DOWN",
+            "    )",
+            "if quantity > 0:  # sold once; the stop is put back on the next bar for what is left",
+            f"    cancel += {_TAGS}",
+            "    orders.append(OrderRequest(",
+            '        instrument_id, "SELL", quantity=quantity, tag=f"part:{instrument_id}", reason="first target",',
+            "    ))",
+            "else:",
+            *_indent(held, 4),
+        ]
+    protect_or_part = bool(protect) or first is not None
     if params.exit is not None:
         leave = [
             "if exit(view):",
             f"    cancel += {_TAGS}" if protect else "",
             '    orders.append(OrderRequest(instrument_id, "SELL", sell_all=True, reason="exit rule"))',
-            *(["else:", *_indent(held, 4)] if protect else []),
+            *(["else:", *_indent(held, 4)] if protect_or_part else []),
         ]
         held = [line for line in leave if line]
     amount = ["amount = context.equity * self.share"]
@@ -173,11 +191,37 @@ def _rules(params: RulesParams, risk: Risk) -> tuple[list[str], list[str]]:
         "def __init__(self, instrument_ids):",
         f"    # {format_decimal(params.allocation_pct)}% of the account, in equal parts",
         f"    self.share = CONTEXT.divide({_dec(fraction(params.allocation_pct))}, Decimal(len(instrument_ids)))",
+        *(
+            [
+                "    self.parted = []  # instruments whose first target was sold from the position held now"
+            ]
+            if first is not None
+            else []
+        ),
         "",
+        *(
+            [
+                "def on_fill(self, fill):",
+                '    if fill.tag == f"part:{fill.instrument_id}":',
+                "        if fill.instrument_id not in self.parted:",
+                "            self.parted.append(fill.instrument_id)  # once for a position",
+                "",
+            ]
+            if first is not None
+            else []
+        ),
         "def on_bar(self, context):",
         "    orders, cancel = [], []",
         "    for instrument_id, view in context.views.items():",
         "        position = context.positions.get(instrument_id)",
+        *(
+            [
+                "        if position is None and instrument_id in self.parted:",
+                "            self.parted.remove(instrument_id)  # the next position has its own first target",
+            ]
+            if first is not None
+            else []
+        ),
         "        if position is not None:",
         *_indent(held, 12),
         "        elif entry(view):",

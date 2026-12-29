@@ -114,11 +114,37 @@ def _protective_tags(instrument_id: str) -> tuple[str, str]:
     return (f"stop:{instrument_id}", f"take:{instrument_id}")
 
 
+def _part_tag(instrument_id: str) -> str:
+    return f"part:{instrument_id}"
+
+
 class RuleStrategy:
     def __init__(self, params: RulesParams, risk: Risk, instrument_ids: Sequence[str]) -> None:
         self._params = params
         self._risk = risk
         self._share = CONTEXT.divide(fraction(params.allocation_pct), Decimal(len(instrument_ids)))
+        # Instruments whose first target was sold from the position held now.
+        self._parted: set[str] = set()
+
+    def _first_target(
+        self, context: Context, instrument_id: str, view: View, position: Position
+    ) -> OrderRequest | None:
+        """The sale of a part at the next price, once the close is far enough above the cost.
+        Whole lots only. It is asked for on every such bar until some of it is filled."""
+        target = self._risk.first_target
+        if target is None or instrument_id in self._parted:
+            return None
+        if view.close < position.average_cost * (1 + fraction(target.rise_pct)):
+            return None
+        quantity = quantize_to_step(
+            position.quantity * fraction(target.sell_pct),
+            context.rules[instrument_id].lot_size, Rounding.DOWN,
+        )  # fmt: skip
+        if quantity <= 0:
+            return None  # the part is less than one lot, so nothing is sold early
+        return OrderRequest(
+            instrument_id, "SELL", quantity=quantity, tag=_part_tag(instrument_id), reason="first target"
+        )  # fmt: skip
 
     def _part(self, view: View) -> Decimal | None:
         """The part of the account one purchase uses, or None while it cannot be sized."""
@@ -136,13 +162,16 @@ class RuleStrategy:
         return self._params.indicators
 
     def on_fill(self, fill: Fill) -> None:
-        return None
+        if fill.tag == _part_tag(fill.instrument_id):
+            # Once for a position, also when only some of the part was filled.
+            self._parted.add(fill.instrument_id)
 
     def snapshot(self) -> dict[str, Any]:
-        return {}
+        # Rules without a first target keep nothing, as before it existed.
+        return {} if self._risk.first_target is None else {"parted": sorted(self._parted)}
 
     def restore(self, state: Mapping[str, Any]) -> None:
-        return None
+        self._parted = {str(one) for one in state.get("parted", [])}
 
     def purchase(self, context: Context, instrument_id: str) -> OrderRequest:
         """What an entry buys, without asking whether the entry rule holds."""
@@ -153,12 +182,19 @@ class RuleStrategy:
         cancel: list[str] = []
         for instrument_id, view in context.views.items():
             position = context.positions.get(instrument_id)
+            if position is None:
+                self._parted.discard(instrument_id)  # the next position has its own first target
             if position is not None:
                 if self._params.exit is not None and evaluate(self._params.exit, view):
                     cancel.extend(_protective_tags(instrument_id))
                     orders.append(
                         OrderRequest(instrument_id, "SELL", sell_all=True, reason="exit rule")
                     )
+                elif (early := self._first_target(context, instrument_id, view, position)) is not None:  # fmt: skip
+                    # The resting stop and target speak for everything held. They leave the
+                    # market for this bar and are put back for what is left on the next.
+                    cancel.extend(_protective_tags(instrument_id))
+                    orders.append(early)
                 else:
                     orders.extend(_protective(self._risk, instrument_id, position))
             elif evaluate(self._params.entry, view):
