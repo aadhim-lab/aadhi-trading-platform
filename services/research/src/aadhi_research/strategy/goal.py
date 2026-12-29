@@ -145,7 +145,9 @@ def _at_risk(spec: StrategySpec, capital: Decimal) -> Decimal | None:
             Decimal(0),
         )  # fmt: skip
     if isinstance(params, DcaParams):
-        used = capital if params.max_buys is None else min(capital, params.amount * params.max_buys)
+        # Every buy can be the larger one: a price that only falls stays below its average.
+        most = params.amount * (params.dip.multiple if params.dip is not None else 1)
+        used = capital if params.max_buys is None else min(capital, most * params.max_buys)
     else:
         assert isinstance(params, RulesParams)
         used = capital * params.allocation_pct / 100

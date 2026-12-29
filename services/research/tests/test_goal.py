@@ -232,6 +232,24 @@ def test_a_value_that_may_be_tuned_has_to_stay_inside_the_money() -> None:
         parse_spec(rules | {"tunable": {"params.amount": ["5000", "50000"]}})
 
 
+@pytest.mark.req("V3-08.01")
+def test_the_larger_buy_of_a_dip_counts_against_the_money_and_the_loss() -> None:
+    """A price that only falls is bought at the larger amount every time, so the money and what can be lost are worked out with it."""
+    dip = {"average_bars": 20, "below_pct": "10", "multiple": "3"}
+    rules = spec("DCA", goal=goal(objective="BUY_REGULARLY", capital=inr("10000"), max_loss=inr("5000")))  # fmt: skip
+    rules = rules | {"params": rules["params"] | {"amount": "3000", "max_buys": 2}, "risk": {"stop_loss_pct": "10"}}  # fmt: skip
+    assert cautions(parse_spec(rules)) == [], "two buys of 3,000 lose 600 at the stop"
+    parse_spec(rules | {"params": rules["params"] | {"dip": dip}})
+    with pytest.raises(SpecError, match="One buy in a dip takes 12000 INR"):
+        parse_spec(rules | {"params": rules["params"] | {"amount": "4000", "dip": dip}})
+    tight = rules | {"goal": goal(objective="BUY_REGULARLY", capital=inr("10000"), max_loss=inr("700")), "params": rules["params"] | {"dip": dip}}  # fmt: skip
+    assert cautions(parse_spec(rules | {"goal": tight["goal"]})) == []
+    [caution] = cautions(parse_spec(tight))
+    assert "1000.00 INR" in caution, (
+        "the whole 10,000 can be in holdings: two buys of 9,000 do not fit"
+    )
+
+
 def test_a_share_of_the_account_is_not_the_money() -> None:
     drafted = draft("Buy when the price is above the 50-day average, use 50% of the account")
     assert "capital" not in drafted.goal

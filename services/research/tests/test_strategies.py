@@ -67,6 +67,53 @@ def test_dca_buys_the_same_amount_on_schedule_whatever_the_price() -> None:
     assert [(f.at.day - T0.day, f.quantity) for f in buys] == [(1, D(10)), (3, D(20)), (5, D(5))]
 
 
+@pytest.mark.req("V3-02.02", "V3-08.01")
+def test_dca_buys_more_while_the_price_is_well_below_its_average_and_only_then() -> None:
+    """Twice the amount while the close is 10 percent or more below the average of three bars, the usual amount otherwise, also while the average has no value yet."""
+    spec = {"kind": "DCA", "params": {"amount": "1000", "every_bars": 1, "max_buys": 50, "dip": {"average_bars": 3, "below_pct": "10", "multiple": "2"}}}  # fmt: skip
+    result = play(spec, {A: path("100", "100", "100", "80", "80", "80", "100")})
+    buys = [f for f in result.fills if f.side == "BUY"]
+    # Decided at 100, 100, 100 (no dip), at 80 against an average of 93.3 (a dip), at 80
+    # against 86.7 (not 10 percent below) and at 80 against 80.
+    assert [f.reason for f in buys] == ["scheduled buy"] * 3 + ["larger buy in a dip"] + ["scheduled buy"] * 2  # fmt: skip
+    assert buys[4].quantity == 12 and buys[3].quantity == 25, (
+        "2,000 and 1,000 at 80, in whole units"
+    )
+
+
+@given(
+    closes=st.lists(st.integers(20, 200), min_size=4, max_size=25),
+    below=st.integers(1, 40), multiple=st.sampled_from(["1.5", "2", "4"]), bars=st.integers(2, 5),
+)  # fmt: skip
+def test_a_dip_only_ever_makes_a_buy_larger_and_never_adds_or_drops_one(closes: list[int], below: int, multiple: str, bars: int) -> None:  # fmt: skip
+    """With the dip option the same buys are made on the same bars; each costs the usual amount or its multiple, never anything else."""
+    plain = {"kind": "DCA", "params": {"amount": "1000", "every_bars": 1}}
+    dips = {"kind": "DCA", "params": {**plain["params"], "max_buys": 1000, "dip": {"average_bars": bars, "below_pct": str(below), "multiple": multiple}}}  # fmt: skip
+    bars_ = {A: path(*map(str, closes))}
+    usual, larger = play(plain, bars_, cash="100000000"), play(dips, bars_, cash="100000000")
+    usual_buys, larger_buys = ([f for f in r.fills if f.side == "BUY"] for r in (usual, larger))
+    assert [f.at for f in usual_buys] == [f.at for f in larger_buys]
+    for one, other in zip(usual_buys, larger_buys, strict=True):
+        times = D(multiple) if other.reason == "larger buy in a dip" else D(1)
+        assert other.reason in ("scheduled buy", "larger buy in a dip")
+        # Whole units: the larger buy is the multiple of the usual one, less than a unit apart.
+        assert one.quantity * times - 1 < other.quantity <= one.quantity * times + times
+
+
+def test_a_dip_setting_is_checked_and_rules_without_one_are_stored_as_before() -> None:
+    plain = parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 2}})
+    assert "dip" not in plain.to_wire()["params"], "so the hash of every older DCA is unchanged"
+    for wrong in ({"multiple": "1"}, {"multiple": "6"}, {"below_pct": "100"}, {"average_bars": 1}, {"average_bars": 201}):  # fmt: skip
+        dip = {"average_bars": 20, "below_pct": "10", "multiple": "2"} | wrong
+        with pytest.raises(SpecError):
+            parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 2, "max_buys": 5, "dip": dip}})  # fmt: skip
+    with pytest.raises(SpecError, match="needs max_buys"):
+        parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 2, "dip": {"average_bars": 20, "below_pct": "10", "multiple": "2"}}})  # fmt: skip
+    sentence = summarise(parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 2, "max_buys": 5, "dip": {"average_bars": 20, "below_pct": "10", "multiple": "2"}}}))  # fmt: skip
+    assert "2 times as much" in sentence and "10% below its average of 20 bars" in sentence
+    assert "keeps falling" in sentence and "at most 10000 is spent" in sentence
+
+
 def test_dca_take_profit_sells_everything_and_starts_again() -> None:
     spec = {"kind": "DCA", "params": {"amount": "1000", "every_bars": 1, "take_profit_pct": "20"}}
     result = play(spec, {A: path("100", "100", "100", "130", "130", "130")})
