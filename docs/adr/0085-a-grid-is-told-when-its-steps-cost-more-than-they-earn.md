@@ -1,4 +1,4 @@
-# 0084. A grid is told when its steps cost more than they earn
+# 0085. A grid is told when its steps cost more than they earn
 
 Status: Accepted, 29 December 2026
 
