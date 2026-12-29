@@ -139,7 +139,7 @@ On a computer the sections are at the side. On a phone, the first ones are at th
 - **Home**: the state of your account or workspace.
 - **Markets**: prices, charts, your own lists and price alerts.
 - **Trade**: place an order by hand and see your orders.
-- **Portfolio**: what you hold and what it is worth. For an imported account, the web also has a trade check-up here. It describes your past trades: the result after estimated charges, how large your gains and losses were, how long you held, and what you did after a loss compared with after a gain. It is a description and not advice.
+- **Portfolio**: what you hold and what it is worth. For an imported account, there is also a trade check-up here. It describes your past trades: the result after estimated charges, how large your gains and losses were, how long you held, and what you did after a loss compared with after a gain. It is a description and not advice.
 - **Strategies**: write rules, test them and approve them.
 - **Bots**: start, watch and stop bots.
 - **Accounts**: make an account, or import your past trades from a file of your broker. For a broker other than Zerodha you say which column is which. If the file has a trade number, choose it: it keeps a trade from being added twice when two files overlap. Imported trades are for looking back only.
