@@ -95,6 +95,7 @@ put_back() {
 }
 
 # The window is over only when its last line has reached the log and whoever called this.
+# shellcheck disable=SC2317  # the trap in window calls it
 finish() {
   put_back
   exec >&- 2>&-
