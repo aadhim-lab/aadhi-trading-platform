@@ -66,9 +66,9 @@ report() {
 put_back() {
   local commit now failed=0
   [ -e "$MARK" ] || return 0
+  timers start # first: if this stops half way, the next look for a release tries it again
   troubles || true
   say "Putting the real platform back"
-  timers start # first: if this stops half way, the next look for a release tries it again
   docker rm -f aadhi-load-test >/dev/null 2>&1 || true
   stop_everything
   docker volume rm -f "${VOLUMES[@]}" >/dev/null
@@ -111,9 +111,9 @@ window() {
   commit="$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2)"
   mkdir -p "$RESULTS"
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-  # The writer lives on when this script is stopped: without it the script could not even say
+  # The writer lives on when this script is stopped or its reader goes away: without it the script could not even say
   # that it puts the real platform back.
-  exec > >(trap '' INT TERM HUP; exec tee -a "$RESULTS/$stamp.log") 2>&1
+  exec > >(trap '' INT TERM HUP PIPE; exec tee -a "$RESULTS/$stamp.log") 2>&1
   WRITER=$!
   "$HERE/../backup/backup.sh"
 
