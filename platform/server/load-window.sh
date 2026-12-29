@@ -31,8 +31,28 @@ LIMIT="${AADHI_LOAD_MINUTES:-16}m" # the test stops itself before this
 
 stop_everything() { containers -aq | xargs -r docker rm -f >/dev/null; } # the volumes stay
 
+# used <name> <id>: the processor time of a container since it started, how long it was held back
+# by a limit of its own, how often it had to read its own pages again from the disk because its
+# memory was full, and how long it waited for a processor, for memory and for the disk.
+used() {
+  local group="/sys/fs/cgroup/system.slice/docker-$2.scope"
+  [ -r "$group/cpu.stat" ] || return 0
+  awk -v name="$1" '
+    FILENAME ~ /cpu.stat$/ { cpu[$1] = $2 }
+    FILENAME ~ /memory.stat$/ { memory[$1] = $2 }
+    FILENAME ~ /memory.events$/ { event[$1] = $2 }
+    FILENAME ~ /pressure$/ && $1 == "some" { kind = FILENAME; gsub(/.*\/|\.pressure$/, "", kind); sub(/.*total=/, ""); waited[kind] = $0 }
+    END {
+      printf "%s: used %.1f s of processor, held back %.1f s, at its memory limit %d times, reread %d pages, waited %.1f s for a processor, %.1f s for memory, %.1f s for the disk\n",
+        name, cpu["usage_usec"] / 1e6, cpu["throttled_usec"] / 1e6, event["max"], memory["workingset_refault_file"],
+        waited["cpu"] / 1e6, waited["memory"] / 1e6, waited["io"] / 1e6
+    }' "$group/cpu.stat" "$group/memory.stat" "$group/memory.events" \
+    "$group/cpu.pressure" "$group/memory.pressure" "$group/io.pressure"
+}
+
 # What the containers of the empty platform had to say, before they are deleted: whether one was
-# killed or started again, its memory, its warnings, and every kind of request that failed.
+# killed or started again, its memory, its warnings, every kind of request that failed, the kinds
+# that took longest and how long, and how busy the machine was meanwhile.
 # Services write no secrets in their logs, and the proxy hides what follows a question mark.
 troubles() {
   local id name
@@ -40,6 +60,7 @@ troubles() {
   timeout 30 docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' | grep '^aadhi-quant-'
   containers -a --format '{{.ID}} {{.Label "com.docker.compose.service"}}' | sort -k2 | while read -r id name; do
     docker inspect -f "$name: {{.State.Status}}, exit {{.State.ExitCode}}, out of memory {{.State.OOMKilled}}, started again {{.RestartCount}} times" "$id"
+    used "$name" "$(docker inspect -f '{{.Id}}' "$id")"
     if [ "$name" = edge ]; then
       timeout 60 docker logs "$id" 2>&1 | jq -rR 'fromjson? | select((.status // 0) >= 400)
         | "\(.status) \(.request.method) \(.request.uri | split("?")[0] | gsub("_01[0-9a-z]{24}"; "_*"))"' \
@@ -47,21 +68,27 @@ troubles() {
     elif [[ " $AADHI_SERVICES " = *" $name "* ]]; then
       timeout 60 docker logs "$id" 2>&1 | grep -E '"level": "(WARNING|ERROR|CRITICAL)"|^[A-Za-z.]*(Error|Exception)\b' \
         | cut -c1-300 | tail -n 5
+      # Of every kind of request: how often, the middle one and 95 of 100, in milliseconds.
+      timeout 60 docker logs "$id" 2>&1 | grep '"duration_ms"' | jq -rRn --arg service "$name" '
+        reduce (inputs | fromjson? | select(.message == "request" and .path != "/healthz" and .path != "/readyz")) as $r
+          ({}; .["\($r.method) \($r.path | gsub("[a-z]+_[0-9a-zA-Z]{20,}"; "*"))"] += [$r.duration_ms])
+        | to_entries | map(.value |= sort | .n = (.value | length)) | sort_by(-(.value | add)) | .[:6][]
+        | "\($service) \(.key): \(.n) times, middle \(.value[.n / 2 | floor]) ms, 95 of 100 \(.value[.n * 0.95 | floor]) ms"'
     fi
   done
+  "$HERE/machine.sh" --load-test
 }
 
 # Puts the newest log where it can be read without a terminal on this server.
 report() {
-  local id log
+  local log
   log="$(find "$RESULTS" -name '*.log' 2>/dev/null | sort | tail -n 1)"
-  id="$(containers -q --filter label=com.docker.compose.service=alertmanager | head -n 1)"
-  [ -n "$log" ] && [ -n "$id" ] || return 0
+  [ -n "$log" ] || return 0
   sleep 1 # the last lines are still on their way into the file
   # Without what docker compose says about every container, which is most of the log: the panel
   # shows only the newest lines.
-  { printf 'LOAD TEST %s\n' "$(basename "$log" .log)"; grep -vE '^( |NOTICE:)' "$log" | tail -n 200 | cut -c1-12000; } \
-    | timeout 20 docker exec -i "$id" sh -c 'cat > /proc/1/fd/1'
+  { printf 'LOAD TEST %s\n' "$(basename "$log" .log)"; grep -vE '^( |NOTICE:)' "$log" | tail -n 260 | cut -c1-12000; } \
+    | to_panel
 }
 
 # Runs in the end, whatever happened. It can be run again after an interruption.

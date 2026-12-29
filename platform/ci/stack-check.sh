@@ -494,7 +494,8 @@ grep -q "Every table of the real database is as it was" "$WORK/load.log" || die 
 docker logs "$(docker ps -q --filter label=com.docker.compose.project=aadhi-quant \
   --filter label=com.docker.compose.service=alertmanager)" 2>&1 | sed -n '/^LOAD TEST /,$p' > "$WORK/load-panel.log"
 for line in "The empty platform at the end of the test" "control: running, exit 0, out of memory false" \
-  "Every table of the real database is as it was" "every service is ready"; do
+  "Every table of the real database is as it was" "every service is ready" \
+  "risk POST /internal/v1/risk/reservations: [0-9]* times, middle [0-9.]* ms" "processors: steal  *[0-9.]* %"; do
   grep -q "$line" "$WORK/load-panel.log" \
     || die "the log of the load test cannot be read without a terminal: $line"
 done

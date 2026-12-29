@@ -129,3 +129,8 @@ if ! compgen -G "${AADHI_BACKUP_DIR:-/var/backups/aadhi}/log/base/20*Z" >/dev/nu
     || say "WARNING: no full copy of the database yet, so recovery reaches the last hourly backup only."
 fi
 say "Release $COMMIT is running and every service is ready."
+# What the machine went through during the newest load test, where it can be read without a
+# terminal. Only figures of the machine; a release does not depend on them.
+if [ -z "$MODE" ]; then
+  "$AADHI_REPO/platform/server/machine.sh" --load-test 2>&1 | to_panel || true
+fi

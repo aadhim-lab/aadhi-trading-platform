@@ -62,3 +62,11 @@ timers() {
     esac >/dev/null 2>&1
   done
 }
+# to_panel: standard input goes to the log of the running alertmanager container, where the
+# hosting panel shows it to whoever may read there. So nobody has to copy it out of a terminal.
+to_panel() {
+  local id
+  id="$(containers -q --filter label=com.docker.compose.service=alertmanager | head -n 1)"
+  if [ -z "$id" ]; then cat >/dev/null; return 1; fi
+  timeout 20 docker exec -i "$id" sh -c 'cat > /proc/1/fd/1'
+}
