@@ -40,6 +40,20 @@ const rebalancing: Schemas["StrategyTemplate"] = {
   parameters: [{ path: "params.weights", label: "Weights", value_type: "PERCENT" }],
   risks: ["It sells what has risen."],
 };
+const grid: Schemas["StrategyTemplate"] = {
+  template_id: "grid",
+  kind: "GRID",
+  title: "Grid",
+  description: "Buy a step lower, sell a step higher.",
+  spec: { kind: "GRID", interval: "1d", params: { lower: "100", upper: "120", levels: 5, order_amount: "10000" } },
+  parameters: [
+    { path: "params.lower", label: "Lowest price", value_type: "DECIMAL" },
+    { path: "params.upper", label: "Highest price", value_type: "DECIMAL" },
+    { path: "params.levels", label: "Levels", value_type: "INTEGER", minimum: "2", maximum: "200" },
+    { path: "params.order_amount", label: "Money at each level", value_type: "AMOUNT" },
+  ],
+  risks: ["A price that leaves the range leaves the grid holding what it bought."],
+};
 const version: Schemas["StrategyVersion"] = {
   strategy_version_id: "stv_1",
   strategy_id: "stg_1",
@@ -349,6 +363,57 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
     );
     expect(await screen.findByLabelText(/Starting money/)).toHaveValue("7000");
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Matching instruments" })).queryByText("RELIANCE")).not.toBeInTheDocument());
+  });
+
+  it("fills a grid's values from the service's suggestion, with its sentence that it is no forecast", async () => {
+    const user = userEvent.setup();
+    const { api: fake } = renderScreen(<NewStrategyScreen />, api((state) => void state.templates.push(grid)));
+    await user.click(await screen.findByRole("button", { name: "Use this: Grid" }));
+    await sayWhatItIsFor(user);
+    expect(screen.getByRole("button", { name: "Suggest a range" })).toBeDisabled();
+    const list = screen.getByRole("list", { name: "Matching instruments" });
+    await user.click((await within(list).findAllByRole("button"))[0]!);
+    expect(screen.getByLabelText("Money for the whole grid")).toHaveValue("1,00,000");
+    await user.click(screen.getByRole("button", { name: "Suggest a range" }));
+    expect(await screen.findByText(/2400.00 to 3000.00 INR, 13 levels, 8333.33 INR at each level/)).toBeInTheDocument();
+    expect(screen.getByText("It describes the past and is not a forecast.")).toBeInTheDocument();
+    expect(screen.getByText(/Fees and taxes come on top, so give a bot that runs this grid a little more than 100000 INR/)).toBeInTheDocument();
+    const asked = fake.requests.find((item) => item.path === "/v1/grid-suggestion")!;
+    expect(Object.fromEntries(asked.query)).toEqual({ instrument_id: IDS.instrument, interval: "1d", amount: "100000" });
+    // Nothing is filled in until the author says so.
+    expect(screen.getByLabelText("Lowest price")).toHaveValue("100");
+    await user.click(screen.getByRole("button", { name: "Use these values" }));
+    expect(screen.getByLabelText("Lowest price")).toHaveValue("2400.00");
+    expect(screen.getByLabelText("Highest price")).toHaveValue("3000.00");
+    expect(screen.getByLabelText("Levels")).toHaveValue("13");
+    expect(screen.getByLabelText("Money at each level")).toHaveValue("8333.33");
+    // The fake offers no aim of its own for a grid, so one is chosen by hand.
+    await user.selectOptions(screen.getByLabelText("What it should do"), "FOLLOW_RISES");
+    await user.click(screen.getByRole("button", { name: "Check the rules" }));
+    await screen.findByText("This is how the rules read");
+    const sent = posts(fake, "/v1/strategies/preview")[0]!.body as { spec: { params: unknown } };
+    expect(sent.spec.params).toEqual({ lower: "2400.00", upper: "3000.00", levels: 13, order_amount: "8333.33" });
+  });
+
+  it("says why no range is suggested, keeps the form as it was and shows the provider's notice", async () => {
+    const user = userEvent.setup();
+    const none = { suggested: false, grid: null, reason: "RANGE_TOO_NARROW", message: "Even two levels do not leave it.", sharing_notice: "Contains figures derived from CoinDCX prices. Not for sharing." } as const;
+    renderScreen(<NewStrategyScreen />, api((state) => void (state.templates.push(grid), (state.gridSuggestion = none))));
+    await user.click(await screen.findByRole("button", { name: "Use this: Grid" }));
+    await sayWhatItIsFor(user);
+    await user.click((await within(screen.getByRole("list", { name: "Matching instruments" })).findAllByRole("button"))[0]!);
+    await user.click(screen.getByRole("button", { name: "Suggest a range" }));
+    expect(await screen.findByText("No range is suggested. Even two levels do not leave it.")).toBeInTheDocument();
+    expect(screen.getByText("Contains figures derived from CoinDCX prices. Not for sharing.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use these values" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Lowest price")).toHaveValue("100");
+  });
+
+  it("offers no suggestion to a template that is not a grid", async () => {
+    const user = userEvent.setup();
+    renderScreen(<NewStrategyScreen />, api());
+    await user.click(await screen.findByRole("button", { name: "Use this: Trend following" }));
+    expect(screen.queryByRole("button", { name: "Suggest a range" })).not.toBeInTheDocument();
   });
 
   it("never sends a template's placeholder instruments", async () => {

@@ -19,6 +19,7 @@ import { parameterError, parameterText, parameterValue, readTunable, readWeights
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
 import { StrategyCode } from "./strategy-code";
+import { GridSuggestion } from "./grid-suggestion";
 import { GoalFields } from "./strategy-goal";
 
 type Template = Schemas["StrategyTemplate"];
@@ -214,6 +215,9 @@ function WordsForm({ children, options, goalNeeded, ...saving }: Saving) {
   );
 }
 
+/** The four values of a grid. A template that offers all of them can have them suggested. */
+const GRID_PATHS = ["params.lower", "params.upper", "params.levels", "params.order_amount"] as const;
+
 /** A form drawn from the template's list of editable values. It knows nothing about strategy kinds. */
 export function SpecForm({ template, initial, children, options, goalNeeded, ...saving }: Saving & { template: Template; initial: Spec }) {
   const [goal, setGoal] = useState<GoalText>(() => {
@@ -263,6 +267,22 @@ export function SpecForm({ template, initial, children, options, goalNeeded, ...
           assetClasses={market?.asset_classes}
           onChange={(next) => {
             setWeights(next);
+            preview.reset();
+          }}
+        />
+      ) : null}
+      {GRID_PATHS.every((path) => parameters.some((parameter) => parameter.path === path)) ? (
+        <GridSuggestion
+          assetClasses={market?.asset_classes}
+          money={goal.capital}
+          onUse={(grid) => {
+            setTexts((current) => ({
+              ...current,
+              "params.lower": grid.lower,
+              "params.upper": grid.upper,
+              "params.levels": String(grid.levels),
+              "params.order_amount": grid.order_amount,
+            }));
             preview.reset();
           }}
         />

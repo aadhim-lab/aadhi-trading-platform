@@ -1068,6 +1068,15 @@ export function usePreviewStrategy() {
   });
 }
 
+/** A grid's range, levels and amount from past candles and costs. Asked for by a button, so nothing is fetched unasked. */
+export function useSuggestGridRange() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async (query: { instrument_id: string; interval: Schemas["CandleInterval"]; amount: string }) =>
+      unwrap(await api.GET("/v1/grid-suggestion", { params: { query } })),
+  });
+}
+
 export function useCreateStrategy() {
   const api = useApi();
   const queries = useQueryClient();
