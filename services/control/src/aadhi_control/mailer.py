@@ -1,4 +1,4 @@
-"""Sends the emails of ``email_alerts`` (ADR 0082). Nothing here runs in a request.
+"""Sends the emails of ``email_alerts`` (ADR 0083). Nothing here runs in a request.
 
 One loop makes emails out of what waits, makes the daily summaries that are due, and hands
 emails to the mail provider. An email is claimed before it is sent and marked after, so a crash

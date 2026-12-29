@@ -1,4 +1,4 @@
-"""Alerts and the daily summary by email (ADR 0082), through the real service and database. The
+"""Alerts and the daily summary by email (ADR 0083), through the real service and database. The
 last tests hand a message to a real mail server, through the relay and with TLS."""
 
 from __future__ import annotations

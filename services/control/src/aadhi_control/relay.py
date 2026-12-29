@@ -1,4 +1,4 @@
-"""The one way out: ``python -m aadhi_control.relay`` (ADR 0065, ADR 0082).
+"""The one way out: ``python -m aadhi_control.relay`` (ADR 0065, ADR 0083).
 
 The control service holds the keys of the platform and has no route to the internet. This small
 program has a route and holds nothing. It opens a connection to an identity provider on its list,

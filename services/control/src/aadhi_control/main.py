@@ -49,7 +49,7 @@ def outbox_relay(control: Control, client: httpx.AsyncClient | None = None) -> O
 
 def attach_mailer(app: FastAPI, control: Control) -> None:
     """Send customers' alerts by email for as long as the app runs, if there is a mailbox
-    (ADR 0082). Without one the choices can be read and nothing is sent."""
+    (ADR 0083). Without one the choices can be read and nothing is sent."""
     settings = control.settings
     if control.database is None or settings.signing_key is None or not settings.can_send_email:
         return

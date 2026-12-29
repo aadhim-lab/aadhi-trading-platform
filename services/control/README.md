@@ -28,7 +28,7 @@ who allow it ([0038](../../docs/adr/0038-product-analytics-by-consent.md)).
 Decisions: [`docs/adr/0012`](../../docs/adr/0012-sign-in-sessions-and-service-identity.md).
 
 Alerts and a daily summary by email, for people who ask for them and confirm their address, are in
-`email_alerts.py` and `mailer.py` ([0082](../../docs/adr/0082-alerts-by-email-only-when-asked-for.md)).
+`email_alerts.py` and `mailer.py` ([0083](../../docs/adr/0083-alerts-by-email-only-when-asked-for.md)).
 
 Not built yet: open sign-up, email verification at sign-up, password reset by email, passkeys, provisioning
 by SCIM, an organization's sign-in inside the phone apps.

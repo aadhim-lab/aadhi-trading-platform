@@ -51,7 +51,7 @@ async def count(conn: Connection, tenant_id: str, events: Sequence[models.EventE
             """,
             [tenant_id, day, meter, quantity],
         )
-    # Fills per account, kept a few days for the daily summary (ADR 0082).
+    # Fills per account, kept a few days for the daily summary (ADR 0083).
     filled: Counter[tuple[str, datetime]] = Counter(
         (str(e.payload["account_id"]), _quarter(e.event_time))
         for e in new

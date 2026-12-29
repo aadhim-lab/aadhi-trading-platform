@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The mailbox that sends customers the alerts they asked for by email (ADR 0082). It must not
+# The mailbox that sends customers the alerts they asked for by email (ADR 0083). It must not
 # be the one of the server's own alarms (finish-setup.sh): a sending limit reached by customers'
 # mail would silence those. From your own computer:
 #
