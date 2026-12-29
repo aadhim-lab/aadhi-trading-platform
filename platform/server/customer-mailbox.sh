@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The mailbox that sends customers the alerts they asked for by email (ADR 0083). It must not
+# The mailbox that sends customers the alerts they asked for by email (ADR 0087). It must not
 # be the one of the server's own alarms (finish-setup.sh): a sending limit reached by customers'
 # mail would silence those. From your own computer:
 #
@@ -84,6 +84,19 @@ mv "$settings.new" "$settings"
 if [ -s "$AADHI_STATE/releases.log" ]; then
   say "Saved. Starting the running release again with it"
   "$HERE/deploy.sh" "$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2)"
+  # A new password behind the same settings is no change to compose, and a running container
+  # keeps the file it was started with.
+  control="$(containers -q --filter label=com.docker.compose.service=control)"
+  docker restart "$control" > /dev/null
+  ready=""
+  for _ in $(seq 1 60); do
+    if docker exec "$control" python -c \
+      "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).status == 200 else 1)" \
+      > /dev/null 2>&1; then ready=1; break; fi
+    sleep 2
+  done
+  [ -n "$ready" ] || die "the control service did not come back. Look at: docker logs $control"
+  say "The control service uses the new mailbox settings."
 else
   say "Saved. The first release will use it."
 fi

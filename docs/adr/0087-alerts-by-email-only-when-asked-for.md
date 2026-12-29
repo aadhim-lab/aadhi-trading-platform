@@ -1,4 +1,4 @@
-# 0083. Alerts by email, only for people who ask for them
+# 0087. Alerts by email, only for people who ask for them
 
 Status: Accepted, 29 December 2026
 
@@ -35,7 +35,8 @@ passes through a provider, shows on a locked phone and cannot be taken back.
 - **Never in a request.** The item is stored in the transaction of its event. A loop in the control
   service sends, tries again four times within three hours and then gives up. An email is claimed
   before and marked after it is sent, so a crash can send it twice, with the same Message-ID, and
-  never loses it. The text is deleted once it is sent.
+  never loses it. The text is deleted once it is sent. When the provider cannot be used at all,
+  nothing more is tried for a minute, and codes go first after that.
 - **One way out.** The control service still has no route to the internet. The relay of ADR 0065
   also passes the one mail server in `AADHI_SMTP_HOST`, on port 465 and no other. TLS runs from the
   control service to the provider, so the relay sees neither the password nor the text.

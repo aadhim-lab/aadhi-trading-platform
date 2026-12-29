@@ -1,4 +1,4 @@
-"""Sends the emails of ``email_alerts`` (ADR 0083). Nothing here runs in a request.
+"""Sends the emails of ``email_alerts`` (ADR 0087). Nothing here runs in a request.
 
 One loop makes emails out of what waits, makes the daily summaries that are due, and hands
 emails to the mail provider. An email is claimed before it is sent and marked after, so a crash
@@ -36,7 +36,7 @@ from aadhi_control.context import Control, now_utc
 from aadhi_control.email_alerts import next_summary
 from aadhi_control.settings import Settings
 
-__all__ = ["Mailer", "Refused", "portfolio_reader", "smtp_sender"]
+__all__ = ["Mailer", "Refused", "Unreachable", "portfolio_reader", "smtp_sender"]
 
 log = logging.getLogger("aadhi.control.mailer")
 
@@ -52,14 +52,23 @@ SUMMARY_PATIENCE: Final = timedelta(minutes=30)
 """How long a summary waits for a ledger that does not answer."""
 SUMMARY_TOO_LATE: Final = timedelta(hours=6)
 
+PROVIDER_PAUSE: Final = timedelta(minutes=1)
+"""How long nothing is tried after the provider could not be used at all. The other emails keep
+their tries, and a code is the first thing sent afterwards."""
+
 Send = Callable[[str, EmailMessage], Awaitable[None]]
 """Hands one message for one address to the provider. Raises ``Refused`` when trying again is
-useless, and anything else when it is not."""
+useless, ``Unreachable`` when no other email would leave now either, and anything else when only
+this one failed."""
 ReadPortfolio = Callable[[str, str], Awaitable[models.Portfolio | None]]
 
 
 class Refused(Exception):
     """The provider does not take mail for this address."""
+
+
+class Unreachable(Exception):
+    """The provider cannot be reached or does not let this mailbox in. The cause says why."""
 
 
 # The provider ---------------------------------------------------------------------------------
@@ -100,8 +109,11 @@ def smtp_sender(settings: Settings, *, port: int = SMTP_PORT, context: ssl.SSLCo
         client = _ThroughRelay(timeout=20, context=context or ssl.create_default_context())
         client.relay = (relay.hostname or "", relay.port or 80) if relay else None
         try:
-            client.connect(host, port)
-            client.login(username, password)
+            try:
+                client.connect(host, port)
+                client.login(username, password)
+            except OSError as error:  # what smtplib raises is one too
+                raise Unreachable from error
             try:
                 client.send_message(message, from_addr=settings.smtp_from, to_addrs=[address])
             except smtplib.SMTPRecipientsRefused as error:
@@ -109,6 +121,8 @@ def smtp_sender(settings: Settings, *, port: int = SMTP_PORT, context: ssl.SSLCo
                 if 500 <= code < 600:
                     raise Refused(f"refused with {code}") from error
                 raise
+            except (TimeoutError, smtplib.SMTPServerDisconnected) as error:
+                raise Unreachable from error
             with contextlib.suppress(OSError, smtplib.SMTPException):
                 client.quit()
         finally:
@@ -155,6 +169,7 @@ class Mailer:
         self._send = send
         self._portfolio = read_portfolio
         self._clock = clock
+        self._pause_until: datetime | None = None
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
@@ -396,8 +411,12 @@ class Mailer:
         )
 
     async def deliver(self) -> int:
-        """Send what is due, oldest first, one at a time."""
+        """Send what is due, codes first and then the oldest, one at a time. When the provider
+        cannot be used the pass ends, so that nothing waits behind a row of timeouts."""
         now, sent = self._clock(), 0
+        if self._pause_until is not None and now < self._pause_until:
+            return 0
+        self._pause_until = None
         for due in await self._find(
             "SELECT tenant_id, email_id FROM emails WHERE sent_at IS NULL "
             "AND given_up_at IS NULL AND next_try_at <= %s "
@@ -405,6 +424,8 @@ class Mailer:
             now,
         ):
             sent += await self._deliver_one(due["tenant_id"], due["email_id"], now)
+            if self._pause_until is not None:
+                break
         return sent
 
     async def _deliver_one(self, tenant_id: str, email_id: str, now: datetime) -> bool:
@@ -435,6 +456,9 @@ class Mailer:
             await self._send(address, self._message(row, address))
         except Refused as error:
             problem, final = str(error), True
+        except Unreachable as error:
+            problem = type(error.__cause__ or error).__name__
+            self._pause_until = self._clock() + PROVIDER_PAUSE
         except Exception as error:
             # The type only: what a mail server answers can hold the person's address.
             problem = type(error).__name__

@@ -320,7 +320,7 @@ def test_customer_mail_is_switched_off_with_one_word(tmp_path: Path) -> None:
 
 
 def test_a_load_window_sends_no_customer_mail() -> None:
-    left_out = re.search(r"grep -vE '(\^\([^']*)'", (SERVER / "load-window.sh").read_text())
+    left_out = re.search(r"grep -vE '(\^\(AADHI_[^']*)'", (SERVER / "load-window.sh").read_text())
     assert left_out
     for name in ("AADHI_SMTP_HOST", "AADHI_SMTP_USERNAME", "AADHI_SMTP_FROM"):
         assert re.match(left_out[1], f"{name}=x"), name

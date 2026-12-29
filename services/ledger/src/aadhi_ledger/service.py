@@ -71,7 +71,7 @@ READER_SCOPES: Final = frozenset({"service:risk", "service:tca"})
 """Services that may read an account's portfolio and positions. They change nothing."""
 SUMMARY_SCOPES: Final = frozenset({"service:control"})
 """The service that may read the portfolio and nothing else of an account, for a person's daily
-summary by email (ADR 0083)."""
+summary by email (ADR 0087)."""
 SETTLEMENT_SCOPES: Final = frozenset({"service:research"})
 """The service that may read an account's currency and its conversion rate, and nothing else
 of the account."""

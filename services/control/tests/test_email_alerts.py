@@ -1,4 +1,4 @@
-"""Alerts and the daily summary by email (ADR 0083), through the real service and database. The
+"""Alerts and the daily summary by email (ADR 0087), through the real service and database. The
 last tests hand a message to a real mail server, through the relay and with TLS."""
 
 from __future__ import annotations
@@ -393,6 +393,32 @@ def test_an_address_that_is_refused_is_not_tried_again(post: Post) -> None:
     assert post.run(after=timedelta(hours=1)) == []
 
 
+def test_while_the_provider_is_down_one_email_is_tried_and_a_code_goes_first(post: Post) -> None:
+    people = [post.world.new_workspace("INDIVIDUAL") for _ in range(3)]
+    for person in people:
+        account = open_account(post.world, person)
+        post.switch_on(person)
+        lose(post, person, account)
+    newcomer = post.world.new_workspace("INDIVIDUAL")
+    post.run("gather", after=timedelta(minutes=2))
+    post.fails = [mailer.Unreachable()]
+
+    async def go() -> None:
+        control = Control(post.settings)
+        sender = mailer.Mailer(control, post._send, post._read, clock=post.now)
+        tries = "SELECT coalesce(sum(tries), 0) FROM emails WHERE kind = 'ALERTS'"
+        assert await sender.deliver() == 0
+        assert post.world.admin_sql(tries) == [(1,)], "the others keep their tries"
+        assert await sender.deliver() == 0 and post.sent == [], "not again at once"
+        assert post.ask_code(newcomer).status_code == 200
+        post.later += timedelta(minutes=2)
+        assert await sender.deliver() == 4
+        await control.close()
+
+    asyncio.run(go())
+    assert post.sent[0][0] == newcomer.email
+
+
 def test_two_senders_at_once_send_one_email(post: Post) -> None:
     person = post.world.new_workspace("INDIVIDUAL")
     account = open_account(post.world, person)
@@ -672,8 +698,9 @@ def test_a_server_with_another_certificate_learns_no_password(tmp_path: Path, se
     _, trusting_another = certificate(tmp_path, "other.example.com")
 
     async def use(outside: Settings) -> None:
-        with pytest.raises(ssl.SSLCertVerificationError):
+        with pytest.raises(mailer.Unreachable) as told:
             await mailer.smtp_sender(outside, context=trusting_another)("p@example.com", a_message())  # fmt: skip
+        assert isinstance(told.value.__cause__, ssl.SSLCertVerificationError)
 
     through_the_relay(monkeypatch, settings, server, tls, use)
     assert server.commands == []

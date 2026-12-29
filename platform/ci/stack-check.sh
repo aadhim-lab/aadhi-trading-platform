@@ -279,6 +279,21 @@ grep -q "^aadhi_release_not_running 1$" "$AADHI_STATE/metrics/release.prom" || d
 "$AADHI_REPO/platform/server/follow-release.sh" # does not try the broken one again
 [ "$(wc -l < "$AADHI_STATE/releases.log")" = 3 ] || die "the broken release was tried again"
 
+say "A NEW PASSWORD FOR THE SAME MAILBOX"
+# Only the file changes and no setting, so compose alone would leave the old one in use.
+control_reads() {
+  docker exec "$(containers -q --filter label=com.docker.compose.service=control)" cat /run/secrets/smtp_password
+}
+printf 'an-earlier-one' > "$AADHI_SECRETS_DIR/smtp_password.new"
+chown 10001:10001 "$AADHI_SECRETS_DIR/smtp_password.new"
+chmod 0400 "$AADHI_SECRETS_DIR/smtp_password.new"
+mv "$AADHI_SECRETS_DIR/smtp_password.new" "$AADHI_SECRETS_DIR/smtp_password"
+docker restart "$(containers -q --filter label=com.docker.compose.service=control)" > /dev/null
+[ "$(control_reads)" = an-earlier-one ] || die "control does not read the password that was put there"
+"$AADHI_REPO/platform/server/customer-mailbox.sh" --off
+[ "$(control_reads)" = not-set ] || die "control still has the earlier mailbox password"
+working
+
 say "ROLL BACK"
 export AADHI_RELEASE="$first"
 "$AADHI_REPO/platform/server/rollback.sh"

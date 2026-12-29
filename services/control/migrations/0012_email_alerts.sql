@@ -1,4 +1,4 @@
--- Alerts and a daily summary by email, only for people who asked for them (ADR 0083).
+-- Alerts and a daily summary by email, only for people who asked for them (ADR 0087).
 CREATE TABLE email_choices (
   tenant_id        text NOT NULL REFERENCES tenants (tenant_id),
   user_id          text NOT NULL REFERENCES users (user_id),

@@ -106,7 +106,7 @@ FROM (SELECT DISTINCT ON (kind, subject) suspended, valid_until
       FROM risk.permits ORDER BY kind, subject, version DESC) p
 WHERE NOT p.suspended AND p.valid_until < now() + interval '14 days';
 
--- Customers' alerts by email (ADR 0083): the age of the oldest email that was tried and has not
+-- Customers' alerts by email (ADR 0087): the age of the oldest email that was tried and has not
 -- left. An email is given up within three hours, so while the mailbox fails there is always one.
 SELECT 'aadhi_email_oldest_waiting_seconds ' || coalesce(round(extract(epoch FROM now() - min(created_at))), 0)
 FROM control.emails

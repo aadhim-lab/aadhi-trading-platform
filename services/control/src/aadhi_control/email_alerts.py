@@ -1,5 +1,5 @@
 """Alerts by email: what a person chose, their proven address, and what they are to be told
-(ADR 0083).
+(ADR 0087).
 
 Everything is off until the person switches it on and types back a code that was sent to their
 address. An email never holds a figure worked out from prices whose provider forbids passing

@@ -114,7 +114,7 @@ services:
       AADHI_CONTROL_SERVICE_SECRET_HASHES_FILE: /run/secrets/control_service_secret_hashes
       AADHI_WEB_URL: https://${AADHI_DOMAIN:?}
       AADHI_SIGN_IN_RELAY: http://sign-in-relay:8000
-      # Alerts by email for customers who ask for them (ADR 0083). Without a host none is sent.
+      # Alerts by email for customers who ask for them (ADR 0087). Without a host none is sent.
       # Set by platform/server/customer-mailbox.sh.
       AADHI_SMTP_HOST: ${AADHI_SMTP_HOST:-}
       AADHI_SMTP_USERNAME: ${AADHI_SMTP_USERNAME:-}
@@ -137,7 +137,7 @@ services:
   # The control service's one way out: encrypted connections to the identity providers of
   # organizations that are on this list, by name, and to the one mail server that is set. It
   # holds no key and no password. Until an organization is connected and a mailbox is set, both
-  # are empty and nothing passes (ADR 0065, ADR 0083).
+  # are empty and nothing passes (ADR 0065, ADR 0087).
   sign-in-relay:
     <<: *hardened
     image: ${AADHI_REGISTRY:?}/control:${AADHI_RELEASE:?}

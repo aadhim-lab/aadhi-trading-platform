@@ -56,7 +56,7 @@ class Settings:
     provider_relay: str | None = None
     """The way out to identity providers. Outside development there is no other (ADR 0065)."""
     ledger_url: str | None = None
-    """Where the daily summary asks what an account is worth (ADR 0083)."""
+    """Where the daily summary asks what an account is worth (ADR 0087)."""
     smtp_host: str | None = None
     """The mail server that customers' alerts leave through. None: no email is sent."""
     smtp_username: str | None = None

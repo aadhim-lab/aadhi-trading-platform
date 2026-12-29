@@ -39,6 +39,7 @@ would undo that.
 - **A database password or service secret**: delete the file, run `init-secrets.sh`, then
   `deploy.sh <current commit>`. The service restarts with the new value.
 - **The mailbox password**: change it at the provider, then run `customer-mailbox.sh` again.
+  It restarts the control service, which otherwise keeps the old password.
 - **The sign-in signing key**: publish the old public key as retired first
   (`AADHI_CONTROL_RETIRED_KEYS`, see `services/control/README.md`), replace
   `control_signing_key`, deploy. Tokens signed with the old key stay valid for at most ten

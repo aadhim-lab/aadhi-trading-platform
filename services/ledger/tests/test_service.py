@@ -603,7 +603,7 @@ def test_the_risk_service_reads_a_portfolio_with_its_own_identity(world: World) 
 
 
 def test_the_control_service_reads_the_portfolio_and_nothing_else(world: World) -> None:
-    """For the daily summary by email (ADR 0083)."""
+    """For the daily summary by email (ADR 0087)."""
     open_account(world, cash="500000")
     control = world.service_caller("control")
     read = world.get(f"/v1/accounts/{ACCOUNT}/portfolio", headers=control)
