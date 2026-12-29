@@ -183,16 +183,30 @@ class _PgTx:
         return {r.subject_id for r in records if r.subject_id is not None}
 
     async def list_current(
-        self, account_id: str, start: datetime | None, end: datetime | None
-    ) -> list[Analysis]:
+        self, account_id: str, start: datetime | None, end: datetime | None,
+        *, after: str | None = None, limit: int | None = None,
+    ) -> list[Analysis] | None:  # fmt: skip
+        last = None
+        if after is not None:
+            last = await (
+                await self._c.execute(
+                    "SELECT sort_at, tca_id FROM tca.analyses WHERE account_id = %s AND tca_id = %s",
+                    [account_id, after],
+                )
+            ).fetchone()
+            if last is None:
+                return None
         rows = await (
             await self._c.execute(
                 "SELECT record FROM tca.analyses WHERE is_current AND account_id = %s "
                 "AND (%s::timestamptz IS NULL OR sort_at >= %s) "
-                "AND (%s::timestamptz IS NULL OR sort_at < %s) ORDER BY sort_at DESC, tca_id DESC",
-                [account_id, start, start, end, end],
+                "AND (%s::timestamptz IS NULL OR sort_at < %s) "
+                "AND (%s::timestamptz IS NULL OR (sort_at, tca_id) < (%s, %s)) "
+                "ORDER BY sort_at DESC, tca_id DESC LIMIT %s",
+                [account_id, start, start, end, end, last and last["sort_at"],
+                 last and last["sort_at"], last and last["tca_id"], limit],
             )
-        ).fetchall()
+        ).fetchall()  # fmt: skip
         return [Analysis.model_validate(row["record"]) for row in rows]
 
     async def reserve_sequences(self, partition_key: str, count: int) -> int:
