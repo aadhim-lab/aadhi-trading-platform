@@ -6,6 +6,7 @@ times mean nothing here, so none is a condition: AT-10.01 needs the run on the s
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import os
 import secrets
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from aadhi_control import cli as control_cli
+from aadhi_risk.limits import COUNT_CEILINGS, MAX_UNFILLED_ORDERS_PER_HOUR
 from aadhi_sdk.db import Database
 
 from ._browser import serving_api
@@ -79,10 +81,24 @@ async def test_the_load_test_stops_itself_when_requests_fail(platform: Any) -> N
 
     losing = asyncio.create_task(lose_it())
     try:
-        code, report, _ = await run(platform, "--people", "16", "--seconds", "120", "--orders", "2")
+        code, report, _ = await run(platform, "--people", "16", "--seconds", "120", "--orders", "1")
     finally:
         losing.cancel()
         platform.down.discard("oms")
     assert code == 1 and report["met"] is False
     assert "requests failed" in report["stopped"]
     assert report["took_seconds"] < 110
+
+
+def test_no_account_of_the_full_load_comes_to_a_limit() -> None:
+    """The first full run was ended by the pause after losing trades, not by the server."""
+    spec = importlib.util.spec_from_file_location("load_test", PROGRAM)
+    assert spec is not None and spec.loader is not None
+    program = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = program  # its dataclasses look themselves up
+    spec.loader.exec_module(program)
+    assert COUNT_CEILINGS["max_losing_streak"] == program.MOST_LOSING_TRADES
+    assert program.MOST_UNFILLED_ORDERS == MAX_UNFILLED_ORDERS_PER_HOUR
+    assert program.refused_by_a_limit(people=100, seconds=480, orders=2) is None
+    assert "losing trades" in program.refused_by_a_limit(people=16, seconds=480, orders=2)
+    assert "unfilled orders" in program.refused_by_a_limit(people=16, seconds=300, orders=0.1)

@@ -64,7 +64,11 @@ STOP_MEMORY_PCT = 10.0
 OPEN_SCREENS = 0.25
 """The part of the people whose app is open in front of them. An app in the background asks
 for nothing."""
-HALTED_ACCOUNTS = 5
+HALTED_ACCOUNTS = 10
+"""One is stopped every second, in turn. A small workspace has fewer, so that half its
+accounts can still trade."""
+MOST_LOSING_TRADES = 20  # the highest pause a risk policy may set
+MOST_UNFILLED_ORDERS = 60  # of an account in one instrument within an hour, for everybody
 SCREEN_TURN_SECONDS = 60
 
 
@@ -74,6 +78,23 @@ class Stopped(Exception):
 
 class Never(Stopped):
     """Something that had to follow did not come."""
+
+
+def halted_accounts(people: int) -> int:
+    return min(HALTED_ACCOUNTS, people // 4)
+
+
+def refused_by_a_limit(people: int, seconds: float, orders: float) -> str | None:
+    """Why risk would rightly refuse orders of this load, or ``None``. Buying and selling in
+    turn loses the spread each time, and an order cancelled by a stop is never filled. Both are
+    counted per account, so a long run needs enough accounts: past them it would measure the
+    limits and not the server."""
+    halted = halted_accounts(people)
+    if math.ceil(seconds * orders / (people // 2 - halted) / 2) >= MOST_LOSING_TRADES:
+        return f"an account would come to {MOST_LOSING_TRADES} losing trades in a row"
+    if math.ceil(seconds / halted) >= MOST_UNFILLED_ORDERS:
+        return f"an account would come to {MOST_UNFILLED_ORDERS} unfilled orders in an hour"
+    return None
 
 
 def say(text: str) -> None:
@@ -252,6 +273,7 @@ class Load:
             "max_gross_exposure": {"amount": "500000", **rupees},
             "max_concentration_pct": "100", "max_leverage": "1", "max_orders_per_minute": 600,
             "max_daily_loss": {"amount": "20000", **rupees}, "max_drawdown_pct": "20",
+            "max_losing_streak": MOST_LOSING_TRADES,
         }  # fmt: skip
         await self.call(
             "updateRiskPolicy", officer, account_id=person.account, body=limits,
@@ -395,7 +417,7 @@ class Load:
         officer, everybody = await self.people(people, admin)
         found = await self.call("listInstruments", everybody[0], params={"q": "BTCINR", "venue": "SIM"})  # fmt: skip
         instrument = found["items"][0]  # its market never closes
-        halted = everybody[:HALTED_ACCOUNTS]
+        halted = everybody[: halted_accounts(people)]
         traders = [p for p in everybody if p.book not in [h.book for h in halted]]
         screens = max(1, round(people * OPEN_SCREENS))
         say(
@@ -425,7 +447,7 @@ class Load:
         async def stopping(person: Person, offset: float) -> None:
             await asyncio.sleep(offset)
             while time.monotonic() < started + seconds:
-                again = time.monotonic() + HALTED_ACCOUNTS
+                again = time.monotonic() + len(halted)
                 await self.halt(person, officer, instrument)
                 await asyncio.sleep(max(0.0, again - time.monotonic()))
 
@@ -586,6 +608,8 @@ if __name__ == "__main__":
     parser.add_argument("--orders", type=float, default=2, help="orders a second")
     parser.add_argument("--at-most", type=float, default=840, help="seconds for everything")
     options = parser.parse_args()
-    if options.people % 2 or not 2 * HALTED_ACCOUNTS < options.people <= 100:
-        parser.error(f"--people is an even number above {2 * HALTED_ACCOUNTS}, at most 100")
+    if options.people % 2 or not 4 <= options.people <= 100:
+        parser.error("--people is an even number from 4 to 100")
+    if refused := refused_by_a_limit(options.people, options.seconds, options.orders):
+        parser.error(f"too long or too many orders for so few people: {refused}")
     sys.exit(asyncio.run(main(options)))
