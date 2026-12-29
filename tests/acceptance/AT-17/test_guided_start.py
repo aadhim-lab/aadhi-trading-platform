@@ -165,13 +165,14 @@ def buy_everything_at_once(budget: str) -> dict[str, Any]:
 
 @pytest.mark.scenario("AT-17.16")
 @pytest.mark.req("V3-08.10", "V3-11.10")
-@pytest.mark.parametrize("budget, state", [("bot_capital", "FILLED"), ("capital", "RISK_REJECTED")])
+@pytest.mark.parametrize("budget, whole", [("bot_capital", True), ("capital", False)])
 async def test_the_bots_budget_from_the_plan_lets_its_first_full_buy_pass_the_risk_check(
-    platform: Any, budget: str, state: str
+    platform: Any, budget: str, whole: bool
 ) -> None:
     """Risk counts a market order at the worst price it allows. A bot that buys with the
-    budget the plan gives fits inside a permission for the amount; one given the whole
-    amount as its budget is refused, which is why the plan gives the smaller figure."""
+    budget the plan gives fits inside a permission for the amount and spends all of it. One
+    given the whole amount as its budget has its purchase made smaller until it fits, and
+    says so (record 0083)."""
     p = platform
     person, account = await newcomer(p)
     accepted = await p.call(
@@ -216,5 +217,12 @@ async def test_the_bots_budget_from_the_plan_lets_its_first_full_buy_pass_the_ri
         await worker.pump(p.apps["oms"].state.bots)
         await p.deliver()
     [order] = (await p.call("listOrders", person, params={"account_id": account}))["items"]
-    assert order["state"] == state and order["simulated"] is True, order
+    assert order["state"] == "FILLED" and order["simulated"] is True, order
     assert order["intent"]["mandate_id"] == mandate["mandate_id"]
+    paid = sum(Decimal(f["quantity"]) * Decimal(f["price"]["amount"]) for f in order["fills"])
+    worst, capital = paid * Decimal("1.05"), Decimal(limits_["capital"]["amount"])
+    shown = await p.call("getBot", person, bot_id=bot["bot_id"])
+    assert any("made smaller to stay inside" in r["summary"] for r in shown["recent_activity"]) is not whole
+    assert worst <= capital and paid > Decimal(money["amount"]) * Decimal(
+        "0.98" if whole else "0.93"
+    )
