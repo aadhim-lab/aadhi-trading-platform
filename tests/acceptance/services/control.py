@@ -19,6 +19,9 @@ async def start(kit: Kit) -> None:
         signing_key=Ed25519PrivateKey.generate(), data_key=secrets.token_bytes(32),
         environment="test", database_url=kit.database.service_dsn("control"),
         service_secret_hashes=hashes, password_time_cost=1, password_memory_kib=64,
+        # A mailbox, so that the choices are open. Nothing starts the loop that would use it.
+        smtp_host="smtp.example.com", smtp_username="alerts@example.com",
+        smtp_from="alerts@example.com", smtp_password=secrets.token_hex(8),
     )  # fmt: skip
     kit.issuer = settings.issuer
     app = p.apps["control"] = create_app(settings)

@@ -99,9 +99,11 @@ def test_the_server_shares_no_network_database_or_volume() -> None:
     assert database["networks"] == ["backend"] and not database.get("ports")
     way_out = {n for n, c in containers.items() if {"egress", "public"} & set(c["networks"])}
     assert way_out == {"edge", "data", "alertmanager", "blackbox", "sign-in-relay"}
-    # The relay to organizations' identity providers lets nothing through until one is listed.
+    # The relay to organizations' identity providers and to the one mail server for customers'
+    # alerts lets nothing through until one is listed.
     assert containers["sign-in-relay"]["environment"] == {
-        "AADHI_SIGN_IN_HOSTS": "${AADHI_SIGN_IN_HOSTS:-}"
+        "AADHI_SIGN_IN_HOSTS": "${AADHI_SIGN_IN_HOSTS:-}",
+        "AADHI_SMTP_HOST": "${AADHI_SMTP_HOST:-}",
     }
     folder = "${AADHI_SECRETS_DIR:-/etc/aadhi/secrets}/"
     assert all(s["file"].startswith(folder) for s in STACK["secrets"].values())
@@ -131,6 +133,8 @@ def test_a_server_makes_its_own_keys_and_uses_its_own_database(tmp_path: Path) -
     the database of its own stack."""
     one, other = make_secrets(tmp_path / "one"), make_secrets(tmp_path / "other")
     assert set(one) == set(other) and len(one) > 2 * len(SERVICES)
+    # The mailbox password is the owner's to type. The script makes none, only the word for that.
+    assert one.pop("smtp_password") == other.pop("smtp_password") == b"not-set"
     shared = [name for name in one if one[name].strip() == other[name].strip()]
     assert not shared, f"the same on both servers: {shared}"
     for service in SERVICES:

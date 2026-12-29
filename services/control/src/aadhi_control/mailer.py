@@ -383,7 +383,7 @@ class Mailer:
         self, conn: Connection, tenant_id: str, user_id: str, kind: str, subject: str,
         text: str, page: str, now: datetime,
     ) -> None:  # fmt: skip
-        web = self._control.settings.web_url or f"https://{self._control.brand().domain}"
+        web = self._control.settings.web_url or self._control.brand().domain
         body = (
             f"{text}\n\nOpen the app: {web}{page}\n\n--\n"
             f"Simulated trading. Not investment advice.\n"

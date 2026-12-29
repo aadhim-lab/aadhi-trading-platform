@@ -67,12 +67,16 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         if answer.is_success:
             allowed.add(name)
             continue
-        assert answer.status_code in DENIED, f"{name}: {answer.status_code} {answer.text}"
+        # Somebody else's code is refused as a wrong code, which every person may type.
+        wrong_code = name in RULES.own_code
+        refused, codes = ({422}, {"VALIDATION_FAILED"}) if wrong_code else (DENIED, {"FORBIDDEN", "NOT_FOUND"})  # fmt: skip
+        assert answer.status_code in refused, f"{name}: {answer.status_code} {answer.text}"
         assert answer.headers["content-type"].startswith("application/problem+json"), name
         problem = models.Problem.model_validate(answer.json())
         assert problem.status == answer.status_code and problem.trace_id, name
-        assert problem.code.value in {"FORBIDDEN", "NOT_FOUND"}, name
+        assert problem.code.value in codes, name
     open_to_all = RULES.everyone
+    assert not allowed & RULES.own_code, "somebody else's code worked"
     assert allowed <= open_to_all, (
         f"open to a role that should not have it: {allowed - open_to_all}"
     )
