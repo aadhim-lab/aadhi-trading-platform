@@ -131,7 +131,9 @@ async def as_large_as(ws: Any, p: Any, amount: Decimal, symbol: str) -> dict[str
 
 
 async def set_budgets(ws: Any, p: Any, version: int, budgets: dict[str, Any] | None) -> Any:
-    changes = {} if budgets is None else {"budgets": budgets}
+    changes: dict[str, Any] = {} if budgets is None else {"budgets": budgets}
+    # A generated coin has a wild day now and then. That limit has its own test, test_jump.py.
+    changes["max_volatility_ratio"] = "20"
     return await p.call(
         "updateRiskPolicy", ws.officer, account_id=ws.account, json=limits(**changes),
         headers={"If-Match": f'"{version}"'},

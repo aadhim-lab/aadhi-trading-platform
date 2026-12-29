@@ -337,7 +337,9 @@ def _no_new_candle_yet(row: Row, interval: timedelta, now: datetime) -> bool:
     """Whether no candle after the last decided one can have closed. Candles of an instrument
     do not overlap, so the next one closes two intervals after the last one started. A trading
     day can start an hour earlier when clocks change. The candles of several instruments need
-    not start together, so for them the history is read."""
+    not start together, so for them the history is read. Every calendar here has one opening
+    time. A session at another hour, such as Diwali evening trading, would bring two daily
+    candles closer together, and this rule would then hold a decision back."""
     last = row["last_bar_at"]
     if last is None or len(row["instrument_ids"]) != 1:
         return False
