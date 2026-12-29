@@ -16,10 +16,12 @@ passes through a provider, shows on a locked phone and cannot be taken back.
   the confirmation are in the audit trail.
 - **The address is proven first.** An administrator can create a member with any address (ADR 0012),
   so nothing is sent before the person types back a code that was sent to it: six digits, 15
-  minutes, five tries, three codes an hour.
+  minutes, five tries, three codes an hour. A code that ended, was replaced or was used is not
+  sent any more, and it proves only the address it was made for.
 - **Who is told what** follows the list in the app: the same accounts, and a price alert only its
-  owner. This is checked again just before sending, so a removed person or a kind switched off
-  stops what waits.
+  owner. This is checked again just before sending, and an email of alerts is only written then: what
+  belongs to a removed person, to a kind switched off or to an account taken away stays out. A
+  summary that names such an account is not sent.
 - **What an email never holds.** No figure or name in the subject. No market price: a price alert
   names the level that the person set. No amount of a loss, because the event does not say whether
   it was worked out from prices that may not be passed on (ADR 0044). The summary leaves out the

@@ -25,6 +25,8 @@ from aadhi_control import policy
 from aadhi_control.context import now_utc
 
 __all__ = [
+    "CODE_TRIES",
+    "KINDS",
     "bot_stopped",
     "confirm",
     "forget",
@@ -49,15 +51,16 @@ CODE_PAUSE: Final = timedelta(minutes=1)
 SUMMARY_AT: Final = time(8, 0)
 """When a daily summary is made, on the person's own clock."""
 
-_KINDS: Final = {
+KINDS: Final = {
     "BOT_STOPPED": "bot_stopped",
     "LOSS_LIMIT": "loss_limit",
     "PRICE_REACHED": "price_reached",
 }
 
 
-def _digest(user_id: str, code: str) -> str:
-    return hashlib.sha256(f"email-code:{user_id}:{code}".encode()).hexdigest()
+def _digest(user_id: str, address: str, code: str) -> str:
+    """A code proves the one address it was sent to."""
+    return hashlib.sha256(f"email-code:{user_id}:{address}:{code}".encode()).hexdigest()
 
 
 def next_summary(zone: str, now: datetime) -> datetime:
@@ -131,7 +134,7 @@ async def save(
         ],
     )  # fmt: skip
     # What waits is not sent any more once its kind is off.
-    off = [kind for kind, name in _KINDS.items() if not getattr(choice, name)]
+    off = [kind for kind, name in KINDS.items() if not getattr(choice, name)]
     await conn.execute(
         "DELETE FROM email_items WHERE user_id = %s AND kind = ANY(%s) AND gathered_at IS NULL",
         [user_id, off],
@@ -160,20 +163,21 @@ async def send_code(conn: Connection, tenant_id: str, user_id: str, *, product: 
         if free > now:
             raise ApiError.rate_limited(int((free - now).total_seconds()) + 1)
     code = f"{secrets.randbelow(1_000_000):06d}"
+    digest = _digest(user_id, row["email"], code)
     await conn.execute(
         "UPDATE email_choices SET code_hash = %s, code_expires_at = %s, code_tries = 0 "
         "WHERE user_id = %s",
-        [_digest(user_id, code), now + CODE_LIFETIME, user_id],
+        [digest, now + CODE_LIFETIME, user_id],
     )
     await conn.execute(
-        "INSERT INTO emails (email_id, tenant_id, user_id, kind, subject, body, created_at, "
-        "next_try_at) VALUES (%s, %s, %s, 'CODE', %s, %s, %s, %s)",
+        "INSERT INTO emails (email_id, tenant_id, user_id, kind, subject, body, code_hash, "
+        "created_at, next_try_at) VALUES (%s, %s, %s, 'CODE', %s, %s, %s, %s, %s)",
         [
             new_id("email"), tenant_id, user_id, "Confirm your email address",
             f"Your code is {code}\n\nType it in {product}, under Settings, to get alerts at this "
             "address. It works for 15 minutes.\n\nIf you did not ask for this, ignore this email. "
             "Nothing more will be sent to you.\n",
-            now, now,
+            digest, now, now,
         ],
     )  # fmt: skip
 
@@ -191,7 +195,9 @@ async def confirm(
         and row["code_tries"] < CODE_TRIES
         and row["code_expires_at"] > now_utc()
     )
-    if not usable or not hmac.compare_digest(row["code_hash"], _digest(user_id, code)):
+    if not usable or not hmac.compare_digest(
+        row["code_hash"], _digest(user_id, row["email"], code)
+    ):
         await conn.execute(
             "UPDATE email_choices SET code_tries = code_tries + 1 WHERE user_id = %s", [user_id]
         )
@@ -227,12 +233,13 @@ async def _tell(
     rule as the list in the app, or for the one person it belongs to."""
     await conn.execute(
         f"""
-        INSERT INTO email_items (tenant_id, user_id, kind, dedupe_key, title, detail, happened_at)
-        SELECT m.tenant_id, m.user_id, %(kind)s, %(key)s, %(title)s, %(detail)s, %(at)s
+        INSERT INTO email_items
+          (tenant_id, user_id, kind, dedupe_key, account_id, title, detail, happened_at)
+        SELECT m.tenant_id, m.user_id, %(kind)s, %(key)s, %(account)s, %(title)s, %(detail)s, %(at)s
         FROM email_choices c
         JOIN memberships m USING (tenant_id, user_id)
         JOIN users u USING (user_id)
-        WHERE c.{_KINDS[kind]} AND c.confirmed_email = u.email
+        WHERE c.{KINDS[kind]} AND c.confirmed_email = u.email
           AND m.status = 'ACTIVE' AND u.status = 'ACTIVE'
           AND (m.user_id = %(user)s
                OR (%(user)s::text IS NULL

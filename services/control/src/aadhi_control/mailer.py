@@ -17,7 +17,7 @@ import logging
 import smtplib
 import socket
 import ssl
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
 from email.message import EmailMessage
@@ -33,7 +33,7 @@ from aadhi_sdk.ids import new_id
 
 from aadhi_control import policy
 from aadhi_control.context import Control, now_utc
-from aadhi_control.email_alerts import next_summary
+from aadhi_control.email_alerts import CODE_TRIES, KINDS, next_summary
 from aadhi_control.settings import Settings
 
 __all__ = ["Mailer", "Refused", "Unreachable", "portfolio_reader", "smtp_sender"]
@@ -43,6 +43,8 @@ log = logging.getLogger("aadhi.control.mailer")
 SMTP_PORT: Final = 465
 RETRY_AFTER: Final = tuple(timedelta(minutes=m) for m in (1, 5, 30, 120))
 """How long to wait after each failed try. After the last one the email is given up."""
+CLAIM_FOR: Final = timedelta(minutes=5)
+"""How long an email belongs to the process that is sending it. Longer than a send can take."""
 TOO_OLD: Final = timedelta(hours=12)
 """Older than this an alert or a summary is not news. It is still in the app."""
 GATHER_FOR: Final = timedelta(minutes=1)
@@ -246,20 +248,19 @@ class Mailer:
                 [now, user_id],
             )
         ).fetchall()
-        fresh = sorted((i for i in items if i["created_at"] > now - TOO_OLD), key=lambda i: i["item"])  # fmt: skip
-        if not fresh:
-            return False
-        zone = ZoneInfo(person["time_zone"])
-        lines = [
-            f"{i['title']}\n{i['detail']}\n{_moment(i['happened_at'], zone)}" for i in fresh[:50]
-        ]
-        if len(fresh) > 50:
-            lines.append(f"And {len(fresh) - 50} more, which you find in the app.")
-        subject = fresh[0]["title"] if len(fresh) == 1 else f"{len(fresh)} alerts"
-        await self._store(
-            conn, tenant_id, user_id, "ALERTS", subject, "\n\n".join(lines), "/alerts", now
+        fresh = [i for i in items if i["created_at"] > now - TOO_OLD]
+        told = [i["item"] for i in await _still_told(conn, person, fresh)]
+        if told:
+            email_id = await self._store(conn, tenant_id, user_id, "ALERTS", now)
+            await conn.execute(
+                "UPDATE email_items SET email_id = %s WHERE item = ANY(%s)", [email_id, told]
+            )
+        await conn.execute(
+            "DELETE FROM email_items WHERE user_id = %s AND gathered_at IS NOT NULL "
+            "AND email_id IS NULL",
+            [user_id],
         )
-        return True
+        return bool(told)
 
     # Daily summary ---------------------------------------------------------------------------
 
@@ -323,8 +324,8 @@ class Mailer:
             )  # fmt: skip
             parts.append(f"Your price alerts that were reached: {prices}")
             await self._store(
-                conn, tenant_id, user_id, "SUMMARY", f"Your summary of {_day(start)}",
-                "\n\n".join(parts), "/", now,
+                conn, tenant_id, user_id, "SUMMARY", now, f"Your summary of {_day(start)}",
+                self._letter("\n\n".join(parts), "/"), [a["account_id"] for a in accounts],
             )  # fmt: skip
         return True
 
@@ -395,20 +396,59 @@ class Mailer:
     # Sending ---------------------------------------------------------------------------------
 
     async def _store(
-        self, conn: Connection, tenant_id: str, user_id: str, kind: str, subject: str,
-        text: str, page: str, now: datetime,
-    ) -> None:  # fmt: skip
+        self, conn: Connection, tenant_id: str, user_id: str, kind: str, now: datetime,
+        subject: str | None = None, body: str | None = None, account_ids: Sequence[str] = (),
+    ) -> str:  # fmt: skip
+        email_id = new_id("email")
+        await conn.execute(
+            "INSERT INTO emails (email_id, tenant_id, user_id, kind, subject, body, account_ids, "
+            "created_at, next_try_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            [email_id, tenant_id, user_id, kind, subject, body, list(account_ids), now, now],
+        )
+        return email_id
+
+    def _letter(self, text: str, page: str) -> str:
         web = self._control.settings.web_url or self._control.brand().domain
-        body = (
+        return (
             f"{text}\n\nOpen the app: {web}{page}\n\n--\n"
             f"Simulated trading. Not investment advice.\n"
             f"You get this because you switched it on. Switch it off: {web}/settings\n"
         )
-        await conn.execute(
-            "INSERT INTO emails (email_id, tenant_id, user_id, kind, subject, body, created_at, "
-            "next_try_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            [new_id("email"), tenant_id, user_id, kind, subject, body, now, now],
-        )
+
+    async def _content(
+        self, conn: Connection, email: dict[str, Any], person: dict[str, Any], now: datetime
+    ) -> tuple[str, str] | None:
+        """Subject and text, by what holds as the email leaves and not when it was made. None:
+        there is nothing left to tell."""
+        if email["kind"] == "CODE":
+            works = (
+                email["code_hash"] == person["code_hash"]
+                and person["code_tries"] < CODE_TRIES
+                and person["code_expires_at"] > now
+            )
+            return (email["subject"], email["body"]) if works else None
+        if person["confirmed_email"] != person["email"]:
+            return None
+        if email["kind"] == "SUMMARY":
+            seen = await _sees(conn, person)
+            wanted = person["daily_summary"] and all(seen(a) for a in email["account_ids"])
+            return (email["subject"], email["body"]) if wanted else None
+        items = await (
+            await conn.execute(
+                "SELECT * FROM email_items WHERE email_id = %s ORDER BY item", [email["email_id"]]
+            )
+        ).fetchall()
+        told = await _still_told(conn, person, items)
+        if not told:
+            return None
+        zone = ZoneInfo(person["time_zone"])
+        lines = [
+            f"{i['title']}\n{i['detail']}\n{_moment(i['happened_at'], zone)}" for i in told[:50]
+        ]
+        if len(told) > 50:
+            lines.append(f"And {len(told) - 50} more, which you find in the app.")
+        subject = told[0]["title"] if len(told) == 1 else f"{len(told)} alerts"
+        return subject, self._letter("\n\n".join(lines), "/alerts")
 
     async def deliver(self) -> int:
         """Send what is due, codes first and then the oldest, one at a time. When the provider
@@ -423,12 +463,13 @@ class Mailer:
             "ORDER BY kind = 'CODE' DESC, created_at LIMIT 50",
             now,
         ):
-            sent += await self._deliver_one(due["tenant_id"], due["email_id"], now)
+            sent += await self._deliver_one(due["tenant_id"], due["email_id"])
             if self._pause_until is not None:
                 break
         return sent
 
-    async def _deliver_one(self, tenant_id: str, email_id: str, now: datetime) -> bool:
+    async def _deliver_one(self, tenant_id: str, email_id: str) -> bool:
+        now = self._clock()  # not the start of the pass, which can be long ago
         async with self._control.db.tenant(tenant_id) as conn:
             await conn.execute(
                 "DELETE FROM emails WHERE created_at < %s", [now - timedelta(days=30)]
@@ -440,20 +481,22 @@ class Mailer:
                 await conn.execute(
                     "UPDATE emails SET tries = tries + 1, next_try_at = %s WHERE email_id = %s "
                     "AND sent_at IS NULL AND given_up_at IS NULL AND next_try_at <= %s RETURNING *",
-                    [now + RETRY_AFTER[0], email_id, now],
+                    [now + CLAIM_FOR, email_id, now],
                 )
             ).fetchone()
             if row is None:
                 return False
-            address = await _address(conn, row)
-            old = row["created_at"] < now - TOO_OLD
-            if address is None or old:
+            person = await _person(conn, row["user_id"])
+            content = None
+            if person is not None and row["created_at"] >= now - TOO_OLD:
+                content = await self._content(conn, row, person, now)
+            if person is None or content is None:
                 await _finish(conn, email_id, "given_up_at", now)
                 return False
         problem: str | None = None
         final = False
         try:
-            await self._send(address, self._message(row, address))
+            await self._send(person["email"], self._message(row, person["email"], *content))
         except Refused as error:
             problem, final = str(error), True
         except Unreachable as error:
@@ -462,6 +505,7 @@ class Mailer:
         except Exception as error:
             # The type only: what a mail server answers can hold the person's address.
             problem = type(error).__name__
+        now = self._clock()
         async with self._control.db.tenant(tenant_id) as conn:
             if problem is None:
                 await _finish(conn, email_id, "sent_at", now)
@@ -477,17 +521,17 @@ class Mailer:
                 )
         return False
 
-    def _message(self, row: dict[str, Any], address: str) -> EmailMessage:
+    def _message(self, row: dict[str, Any], address: str, subject: str, body: str) -> EmailMessage:
         name = self._control.brand().product_name
         sender = self._control.settings.smtp_from or ""
         message = EmailMessage()
         message["From"] = formataddr((name, sender))
         message["To"] = address
-        message["Subject"] = f"{row['subject']} · {name}"
+        message["Subject"] = f"{subject} · {name}"
         message["Date"] = format_datetime(row["created_at"])
         message["Message-ID"] = f"<{row['email_id']}@{sender.rpartition('@')[2]}>"
         message["Auto-Submitted"] = "auto-generated"
-        message.set_content(row["body"])
+        message.set_content(body)
         return message
 
 
@@ -496,25 +540,9 @@ async def _finish(conn: Connection, email_id: str, column: str, now: datetime) -
         f"UPDATE emails SET {column} = %s, body = NULL WHERE email_id = %s",  # noqa: S608
         [now, email_id],
     )
-
-
-async def _address(conn: Connection, email: dict[str, Any]) -> str | None:
-    """Where the email goes, worked out at the last moment: nowhere if the person left, was
-    disabled, or switched its kind off since it was made."""
-    person = await _person(conn, email["user_id"])
-    if person is None:
-        return None
-    if email["kind"] != "CODE":
-        if person["confirmed_email"] != person["email"]:
-            return None
-        wanted = (
-            person["daily_summary"]
-            if email["kind"] == "SUMMARY"
-            else person["bot_stopped"] or person["loss_limit"] or person["price_reached"]
-        )
-        if not wanted:
-            return None
-    return str(person["email"])
+    await conn.execute(
+        "UPDATE email_items SET title = '', detail = '' WHERE email_id = %s", [email_id]
+    )
 
 
 async def _person(conn: Connection, user_id: str, *, lock: bool = False) -> dict[str, Any] | None:
@@ -537,16 +565,42 @@ async def _recipient(
     return person if person and person["confirmed_email"] == person["email"] else None
 
 
+def _oversees(person: dict[str, Any]) -> bool:
+    return not policy.ACCOUNT_OVERSEERS.isdisjoint(models.Role(r) for r in person["roles"])
+
+
+async def _sees(conn: Connection, person: dict[str, Any]) -> Callable[[str], bool]:
+    """Which accounts the person may see at this moment, by the same rule as the app."""
+    if _oversees(person):
+        return lambda _: True
+    rows = await (
+        await conn.execute(
+            "SELECT account_id FROM membership_accounts WHERE user_id = %s", [person["user_id"]]
+        )
+    ).fetchall()
+    return {row["account_id"] for row in rows}.__contains__
+
+
+async def _still_told(
+    conn: Connection, person: dict[str, Any], items: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The items whose kind is still on and whose account the person may still see."""
+    seen = await _sees(conn, person)
+    return [
+        i for i in items
+        if person[KINDS[i["kind"]]] and (i["account_id"] is None or seen(i["account_id"]))
+    ]  # fmt: skip
+
+
 async def _paper_accounts(conn: Connection, person: dict[str, Any]) -> list[dict[str, Any]]:
     """The simulated accounts the person may see, by the same rule as the list of accounts."""
-    overseer = not policy.ACCOUNT_OVERSEERS.isdisjoint(models.Role(r) for r in person["roles"])
     return await (
         await conn.execute(
             "SELECT a.account_id, a.name FROM accounts a WHERE a.kind = 'PAPER' "
             "AND a.status = 'ACTIVE' AND (%s OR EXISTS (SELECT 1 FROM membership_accounts ma "
             "WHERE ma.account_id = a.account_id AND ma.user_id = %s)) "
             "ORDER BY a.created_at LIMIT 20",
-            [overseer, person["user_id"]],
+            [_oversees(person), person["user_id"]],
         )
     ).fetchall()
 

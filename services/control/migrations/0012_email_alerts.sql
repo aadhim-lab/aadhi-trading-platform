@@ -26,23 +26,33 @@ CREATE TABLE email_items (
   user_id     text NOT NULL REFERENCES users (user_id),
   kind        text NOT NULL CHECK (kind IN ('BOT_STOPPED', 'LOSS_LIMIT', 'PRICE_REACHED')),
   dedupe_key  text NOT NULL,
+  -- Whose alert it is: checked again when the email leaves. A price alert has none.
+  account_id  text,
+  -- Emptied as soon as the email has left or was given up.
   title       text NOT NULL,
   detail      text NOT NULL,
   happened_at timestamptz NOT NULL,
   created_at  timestamptz NOT NULL DEFAULT now(),
   gathered_at timestamptz,
+  email_id    text,
   UNIQUE (tenant_id, user_id, dedupe_key)
 );
 CREATE INDEX email_items_waiting ON email_items (created_at) WHERE gathered_at IS NULL;
+CREATE INDEX email_items_by_email ON email_items (email_id) WHERE email_id IS NOT NULL;
 
 CREATE TABLE emails (
   email_id     text PRIMARY KEY,
   tenant_id    text NOT NULL REFERENCES tenants (tenant_id),
   user_id      text NOT NULL REFERENCES users (user_id),
   kind         text NOT NULL CHECK (kind IN ('CODE', 'ALERTS', 'SUMMARY')),
-  subject      text NOT NULL,
+  -- Alerts have neither: they are written from their items as they leave.
+  subject      text,
   -- Emptied as soon as the email has left or was given up.
   body         text,
+  -- The accounts a summary tells about.
+  account_ids  text[] NOT NULL DEFAULT '{}',
+  -- The code that a code email holds, as in email_choices.
+  code_hash    text,
   created_at   timestamptz NOT NULL DEFAULT now(),
   next_try_at  timestamptz NOT NULL DEFAULT now(),
   tries        integer NOT NULL DEFAULT 0,

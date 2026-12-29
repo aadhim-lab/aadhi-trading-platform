@@ -75,6 +75,9 @@ async def test_a_role_without_the_permission_is_refused(platform: Any, busy: Any
         problem = models.Problem.model_validate(answer.json())
         assert problem.status == answer.status_code and problem.trace_id, name
         assert problem.code.value in codes, name
+        if name == "confirmEmail":
+            still = await platform.call("getEmailAlerts", who)
+            assert still["confirmed"] is False, "the refused code confirmed the address"
     open_to_all = RULES.everyone
     assert not allowed & RULES.own_code, "somebody else's code worked"
     assert allowed <= open_to_all, (

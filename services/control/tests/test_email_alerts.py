@@ -356,6 +356,120 @@ def test_switching_off_or_leaving_stops_what_waits(post: Post) -> None:
         assert left == [(0,)], table
 
 
+@pytest.fixture
+def trader(post: Post) -> tuple[Person, Person, str]:
+    """An administrator, and a trader of theirs who sees one account and gets its alerts."""
+    admin = post.world.new_workspace()
+    account = open_account(post.world, admin)
+    person = post.world.invite(admin, ["TRADER_OPERATOR"])
+    post.world.step_up(admin)
+    replace(post, admin, person, "accounts", {"account_ids": [account]})
+    post.world.sign_in(person)
+    post.switch_on(person, daily_summary=True)
+    return admin, person, account
+
+
+def replace(post: Post, admin: Person, person: Person, what: str, body: dict[str, Any]) -> None:
+    done = post.world.client.put(f"/v1/members/{person.user_id}/{what}", headers=admin.auth | key(), json=body)  # fmt: skip
+    assert done.status_code == 200, done.text
+
+
+WITHDRAWN = [("accounts", {"account_ids": []}), ("roles", {"roles": ["RESEARCHER"]})]
+
+
+@pytest.mark.req("V3-01.01")
+@pytest.mark.parametrize(("what", "body"), WITHDRAWN)
+@pytest.mark.parametrize("made", [False, True])
+def test_an_account_taken_away_is_in_no_email(post: Post, trader: tuple[Person, Person, str], what: str, body: dict[str, Any], made: bool) -> None:  # fmt: skip
+    admin, person, account = trader
+    lose(post, person, account)
+    deliver(post.world, "data", person.tenant_id, price_alert(person, new_id("price_alert")))
+    if made:  # the provider is down when it is first tried
+        post.fails = [OSError("down")]
+        assert post.run(after=timedelta(minutes=2)) == [] and post.fails == []
+    replace(post, admin, person, what, body)
+    [text] = post.run(after=timedelta(minutes=3))
+    assert "A price alert was reached" in text, "their own alert still comes"
+    assert "Main" not in text and "loss" not in text
+    lose(post, person, account)
+    assert post.run(after=timedelta(hours=1)) == []
+
+
+@pytest.mark.req("V3-01.01")
+@pytest.mark.parametrize(("what", "body"), WITHDRAWN)
+def test_a_summary_of_an_account_taken_away_is_not_sent(post: Post, trader: tuple[Person, Person, str], what: str, body: dict[str, Any]) -> None:  # fmt: skip
+    admin, person, account = trader
+    post.portfolios[account] = portfolio(account, "5")
+    post.fails = [OSError("down")]
+    assert post.run(after=at_the_next_summary(post, person)) == [] and post.fails == []
+    replace(post, admin, person, what, body)
+    assert post.run("deliver", after=timedelta(minutes=5)) == []
+
+
+def test_a_kind_switched_off_leaves_an_email_that_was_made(post: Post) -> None:
+    person = post.world.new_workspace("INDIVIDUAL")
+    account = open_account(post.world, person)
+    post.switch_on(person)
+    lose(post, person, account)
+    deliver(post.world, "data", person.tenant_id, price_alert(person, new_id("price_alert")))
+    post.fails = [OSError("down")]
+    assert post.run(after=timedelta(minutes=2)) == [] and post.fails == []
+    post.choose(person, loss_limit=False)
+    [text] = post.run(after=timedelta(minutes=2))
+    assert "A price alert was reached" in text and "loss limit" not in text
+    left = post.world.admin_sql(
+        "SELECT count(*) FROM email_items WHERE user_id = %s AND title || detail <> ''",
+        [person.user_id],
+    )
+    assert left == [(0,)], "no text is kept"
+
+
+def test_a_code_that_ended_or_was_replaced_is_not_sent(post: Post) -> None:
+    late, eager = (post.world.new_workspace("INDIVIDUAL") for _ in range(2))
+    assert post.ask_code(eager).status_code == 200
+    post.world.admin_sql("UPDATE emails SET created_at = created_at - interval '2 minutes'")
+    assert post.ask_code(eager).status_code == 200
+    [text] = post.run("deliver")
+    found = re.search(r"Your code is (\d{6})", text)
+    assert found and post.confirm(eager, found[1]).status_code == 200, "only the newer one left"
+    assert post.ask_code(late).status_code == 200
+    assert post.run("deliver", after=timedelta(minutes=16)) == []
+
+
+def test_a_code_is_not_sent_again_once_the_address_is_confirmed(post: Post) -> None:
+    person = post.world.new_workspace("INDIVIDUAL")
+    code = post.code(person)
+    # As after a crash between sending it and marking it as sent.
+    post.world.admin_sql(
+        "UPDATE emails SET sent_at = NULL, body = 'again' WHERE user_id = %s", [person.user_id]
+    )
+    assert post.confirm(person, code).status_code == 200
+    assert post.run("deliver", after=timedelta(minutes=6)) == []
+
+
+@pytest.mark.req("V3-01.01")
+def test_a_code_works_for_one_person_and_one_address(post: Post) -> None:
+    people = [post.world.new_workspace("INDIVIDUAL") for _ in range(2)]
+    codes = [post.code(person) for person in people]
+    assert codes[0] != codes[1], "one in a million"
+
+    def confirmed(person: Person) -> bool:
+        return bool(post.world.client.get(URL, headers=person.auth).json()["confirmed"])
+
+    for person, code in zip(people, reversed(codes), strict=True):
+        assert post.confirm(person, code).status_code == 422 and not confirmed(person)
+    first, second = people
+    assert post.confirm(first, codes[0]).status_code == 200 and confirmed(first)
+    post.world.admin_sql(
+        "UPDATE users SET email = 'new-' || email WHERE user_id = %s", [second.user_id]
+    )
+    assert post.confirm(second, codes[1]).status_code == 422, "it proved the earlier address"
+    post.world.admin_sql(
+        "UPDATE users SET email = substr(email, 5) WHERE user_id = %s", [second.user_id]
+    )
+    assert post.confirm(second, codes[1]).status_code == 200 and confirmed(second)
+
+
 # Sending --------------------------------------------------------------------------------------
 
 
