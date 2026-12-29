@@ -265,8 +265,25 @@ def _dca(params: DcaParams, risk: Risk) -> tuple[list[str], list[str]]:
         "    orders += protect(instrument_id, position)",
     ]
     buy = f'OrderRequest(instrument_id, "BUY", quote_amount={_dec(params.amount)}, reason="scheduled buy")'
+    indicators = ["indicators = {}"]
+    place = [f"orders.append({buy})"]
+    if params.dip is not None:
+        dip = params.dip
+        larger = f'OrderRequest(instrument_id, "BUY", quote_amount={_dec(params.amount * dip.multiple)}, reason="larger buy in a dip")'
+        indicators = [
+            "# Worked out for every instrument, from closed bars only.",
+            f'indicators = {{"average": IndicatorSpec(type="SMA", period={dip.average_bars}, source="close")}}',
+        ]
+        place = [
+            'average = view.indicator("average")',
+            f"# {format_decimal(dip.below_pct)}% or more below the average: {format_decimal(dip.multiple)} times the usual amount",
+            f"if average is not None and view.close <= average * {_less(dip.below_pct)}:",
+            f"    orders.append({larger})",
+            "else:",
+            f"    orders.append({buy})",
+        ]
     return protect, [
-        "indicators = {}",
+        *indicators,
         "",
         "def __init__(self, instrument_ids):",
         "    self.buys = {}  # how many were made, by instrument" if limited else "    pass",
@@ -287,7 +304,7 @@ def _dca(params: DcaParams, risk: Risk) -> tuple[list[str], list[str]]:
             if limited
             else ["        if due:"]
         ),
-        f"            orders.append({buy})",
+        *_indent(place, 12),
         "    return Decision(orders, cancel)",
     ]
 
