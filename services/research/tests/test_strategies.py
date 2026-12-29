@@ -100,6 +100,20 @@ def test_a_dip_only_ever_makes_a_buy_larger_and_never_adds_or_drops_one(closes: 
         assert one.quantity * times - 1 < other.quantity <= one.quantity * times + times
 
 
+def test_what_the_description_says_can_be_spent_holds_for_each_instrument_when_prices_only_fall() -> None:  # fmt: skip
+    """Two instruments, prices that only fall: every buy after the first few is the larger one. Each instrument spends up to the stated figure and not more, so two spend up to twice it."""
+    params = {"amount": "1000", "every_bars": 1, "max_buys": 5, "dip": {"average_bars": 2, "below_pct": "1", "multiple": "3"}}  # fmt: skip
+    spec = {"kind": "DCA", "params": params}
+    assert "at most 15000 is spent on each instrument, until a take profit starts the count again" in summarise(parse_spec(spec))  # fmt: skip
+    falling = [str(1000 - 60 * k) for k in range(12)]
+    result = play(spec, {A: path(*falling), B: path(*falling)}, cash="10000000")
+    for instrument in (A, B):
+        buys = [f for f in result.fills if f.instrument_id == instrument and f.side == "BUY"]
+        spent = sum((f.quantity * f.price for f in buys), D(0))
+        assert len(buys) == 5 and D(9000) < spent <= D(15000)
+    assert sum((f.quantity * f.price for f in result.fills), D(0)) > D(15000), "both together spend more than the figure for one"  # fmt: skip
+
+
 def test_a_dip_setting_is_checked_and_rules_without_one_are_stored_as_before() -> None:
     plain = parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 2}})
     assert "dip" not in plain.to_wire()["params"], "so the hash of every older DCA is unchanged"
@@ -111,7 +125,8 @@ def test_a_dip_setting_is_checked_and_rules_without_one_are_stored_as_before() -
         parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 2, "dip": {"average_bars": 20, "below_pct": "10", "multiple": "2"}}})  # fmt: skip
     sentence = summarise(parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 2, "max_buys": 5, "dip": {"average_bars": 20, "below_pct": "10", "multiple": "2"}}}))  # fmt: skip
     assert "2 times as much" in sentence and "10% below its average of 20 bars" in sentence
-    assert "keeps falling" in sentence and "at most 10000 is spent" in sentence
+    assert "keeps falling" in sentence and "at most 10000 is spent on each instrument" in sentence
+    assert "whatever the price" not in sentence
 
 
 def test_dca_take_profit_sells_everything_and_starts_again() -> None:

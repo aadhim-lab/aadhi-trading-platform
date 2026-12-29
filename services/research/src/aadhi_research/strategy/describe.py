@@ -133,13 +133,15 @@ def summarise(spec: StrategySpec) -> str:
             )
     elif isinstance(params, DcaParams):
         every = "every bar" if params.every_bars == 1 else f"every {params.every_bars} bars"
-        parts = [f"On {interval} candles: buy {_n(params.amount)} worth of each instrument {every}, whatever the price."]  # fmt: skip
+        whatever = "" if params.dip is not None else ", whatever the price"
+        parts = [f"On {interval} candles: buy {_n(params.amount)} worth of each instrument {every}{whatever}."]  # fmt: skip
         if params.dip is not None:
             parts.append(
                 f"Buy {_n(params.dip.multiple)} times as much while the price is at least "
                 f"{_n(params.dip.below_pct)}% below its average of {params.dip.average_bars} bars. "
                 "A price that keeps falling is bought at the larger amount every time, so at most "
-                f"{_n(params.amount * params.dip.multiple * (params.max_buys or 0))} is spent."
+                f"{_n(params.amount * params.dip.multiple * (params.max_buys or 0))} is spent on "
+                "each instrument, until a take profit starts the count again."
             )
         if params.max_buys is not None:
             parts.append(f"Stop after {params.max_buys} buys.")

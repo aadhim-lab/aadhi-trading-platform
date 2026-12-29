@@ -17,9 +17,12 @@ forms, some of them with every buy larger than the last.
   also while the average has no value yet. It changes only the size of a buy: the same buys
   are made on the same bars.
 - **The money is capped, always.** A dip needs `max_buys`. A price that only falls is bought at
-  the larger amount every time, so the most that can be spent is the amount times the multiple
-  times the number of buys. The description says that figure, the goal's money and largest loss
-  are checked against it, and one larger buy must fit in the money set aside.
+  the larger amount every time, so the most that can be spent on one instrument is the amount
+  times the multiple times the number of buys, until a take profit starts the count again. The
+  buys are counted for each instrument, so several instruments spend that much each. The
+  description says the figure and that it is for each instrument. One larger buy must fit in
+  the money set aside. For the largest loss the whole of that money is counted as in holdings,
+  because the rules do not know how many instruments there will be.
 - **No buy grows on the last one.** The multiple is fixed. Sizing in which every buy is larger
   than the one before (martingale) is left out on purpose: it has no bound short of the money.
 - **It is hashed, versioned, described and shown as code** with the rest of the rules. Rules
@@ -35,6 +38,8 @@ forms, some of them with every buy larger than the last.
 
 - A release from before this record cannot read rules that have a dip. After going back to
   one, such strategies cannot be tested or run until the newer release returns.
+- Plain regular buying still works out its largest loss from the amount times the number of
+  buys, as if for one instrument. That was so before this record and is not changed by it.
 - The count of buys still starts again only after a take profit. After a stop the count goes
   on, so a strategy that has made all its buys buys no more, as its description says.
 - A bot reads 200 bars at most for the average, well inside what it loads.
