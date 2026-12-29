@@ -109,6 +109,10 @@ IN_PIECES: Final = (
     "A sale was larger than the largest order the account's limits allow, so it was sent in "
     "several orders."
 )
+TOO_MANY_PIECES: Final = (
+    "The largest order the account's limits allow is so small that {left} units did not fit in "
+    f"{MAX_PIECES} orders. They have no order now. They get one once the limit is raised."
+)
 OWN_ORDER_IN_THE_WAY: Final = (
     "A purchase was left out: the account has a sale waiting at that price, and an account "
     "does not trade with itself."
@@ -1583,6 +1587,7 @@ class Bots:
                 )
             resting = book.by_tag(request.tag) if request.tag else []
             replaces: list[str] = []
+            piece = 1
             if request.side == "BUY":
                 cash += sum((w.remaining * w.reserve for w in resting), _ZERO)
                 reference = price if request.order_type == "LIMIT" and price is not None else close * BUY_BUFFER  # fmt: skip
@@ -1600,16 +1605,28 @@ class Bots:
                 rule.min_notional is not None and quantity * (price or close) < rule.min_notional
             )
             if resting:
-                same = sum((w.remaining for w in resting), _ZERO) == quantity and all(
+                covers = sum((w.remaining for w in resting), _ZERO)
+                alike = all(
                     w.side == request.side and w.order_type == request.order_type and w.price == price
                     for w in resting
                 )  # fmt: skip
-                if same and not too_small:
+                if alike and covers == quantity and not too_small:
                     if request.side == "BUY":
                         cash -= sum((w.remaining * w.reserve for w in resting), _ZERO)
                     continue  # what rests already is what the strategy wants
-                replaces = [w.order_id for w in resting]
-                cancels += [i for i in replaces if i not in cancels]
+                if alike and request.side == "SELL" and len(resting) >= MAX_PIECES and covers < quantity:  # fmt: skip
+                    # Even the most pieces do not cover all of it. They stay, because sending
+                    # them again would cover no more, and the rest is tried as one more order:
+                    # it goes once the account's limits let it.
+                    piece, quantity = len(resting) + 1, quantity - covers
+                    too_small = quantity < rule.min_quantity or (
+                        rule.min_notional is not None and quantity * (price or close) < rule.min_notional
+                    )  # fmt: skip
+                    if too_small:
+                        continue
+                else:
+                    replaces = [w.order_id for w in resting]
+                    cancels += [i for i in replaces if i not in cancels]
             if quantity <= 0 or too_small:
                 holding = book.holdings.get(request.instrument_id)
                 if request.sell_all and holding is not None and held == holding.quantity:
@@ -1633,7 +1650,8 @@ class Bots:
                     "limit_price": format(price, "f") if kind == "LIMIT" and price is not None else None,
                     "stop_price": format(price, "f") if kind == "STOP" and price is not None else None,
                     "time_in_force": "IOC" if kind == "MARKET" else "GTC",
-                    "tag": request.tag,
+                    "tag": request.tag if piece == 1 else piece_tag(request.tag, piece),
+                    "piece": piece,
                     "reason": request.reason,
                     "reserve": format(reserve, "f"),
                     # What it must keep to, should risk's figures change it before it goes.
@@ -1792,6 +1810,10 @@ class Bots:
                     notes.append(STANDING_BY)
                     continue
                 book.rejections += 1
+                # A sale in pieces is one sale and one refusal. What is left of it is asked for
+                # again on the next candle.
+                while queue and queue[0].get("piece", 1) > planned.get("piece", 1):
+                    queue.pop(0)
                 if _STOPPING.intersection(reasons):
                     stopping = stopping or f"Risk refused the bot's order ({', '.join(reasons)}). Check its mandate and any halt."  # fmt: skip
                 continue
@@ -1857,12 +1879,17 @@ class Bots:
         nothing is sent."""
         assert self.oms.risk is not None
         origin = Origin(source, row["bot_id"], row["strategy_version_id"], row["mandate_id"])
-        intent = self.oms._intent(row["tenant_id"], _request(row, planned), source=source, replaces=None, origin=origin)  # fmt: skip
-        try:
-            preview = await self.oms.risk.preview(intent)
-        except Refused as refused:
-            raise Unavailable(f"risk preview: {refused.status}") from refused
-        failed = {check.check: check for check in preview.checks if not check.passed}
+
+        async def ask(order: dict[str, Any]) -> tuple[models.RiskPreview, dict[str, models.RiskCheck]]:  # fmt: skip
+            assert self.oms.risk is not None
+            intent = self.oms._intent(row["tenant_id"], _request(row, order), source=source, replaces=None, origin=origin)  # fmt: skip
+            try:
+                preview = await self.oms.risk.preview(intent)
+            except Refused as refused:
+                raise Unavailable(f"risk preview: {refused.status}") from refused
+            return preview, {check.check: check for check in preview.checks if not check.passed}
+
+        preview, failed = await ask(planned)
         least = {name: Decimal(value) for name, value in planned["least"].items()}
         if planned["side"] == "SELL":
             far = failed.get("price_collar")
@@ -1870,6 +1897,8 @@ class Bots:
                 # The price may move a little between this answer and the order.
                 price = quantize_to_step(Decimal(far.limit) * BUY_BUFFER, least["tick_size"], Rounding.UP)  # fmt: skip
                 planned = {**planned, "limit_price": format(price, "f")}
+                # Asked once more: at the higher price the order counts for more.
+                preview, failed = await ask(planned)
             return self._in_pieces(planned, failed.get("max_order_notional"), least)
         if "self_trade" in failed:
             return None, OWN_ORDER_IN_THE_WAY, None
@@ -1888,12 +1917,14 @@ class Bots:
 
     def _in_pieces(
         self, planned: dict[str, Any], over: models.RiskCheck | None, least: dict[str, Decimal]
-    ) -> tuple[dict[str, Any], str | None, dict[str, Any] | None]:
+    ) -> tuple[dict[str, Any] | None, str | None, dict[str, Any] | None]:
         """A sale, and what is left of it when it is larger than risk's largest order. The rest
         is an order of its own, with its own record, and is measured again before it goes."""
         number = int(planned.get("piece", 1))
-        if over is None or over.limit is None or over.observed is None or number >= MAX_PIECES:
+        if over is None or over.limit is None or over.observed is None:
             return planned, None, None
+        if number > MAX_PIECES:
+            return None, None, None  # said when the others were sent, and tried on every candle
         quantity = Decimal(planned["quantity"])
         # The price may move a little between this answer and the order.
         fits = indicators.CONTEXT.divide(quantity * Decimal(over.limit), Decimal(over.observed) * BUY_BUFFER)  # fmt: skip
@@ -1908,6 +1939,9 @@ class Bots:
             fits = quantity - quantize_to_step(short, least["lot_size"], Rounding.UP)
         if fits >= quantity or fits <= 0 or not sellable(fits):
             return planned, None, None  # risk refuses it, and says why
+        piece = {"whole": planned["quantity"], **planned, "quantity": format(fits, "f")}
+        if number >= MAX_PIECES:
+            return piece, TOO_MANY_PIECES.format(left=format(quantity - fits, "f")), None
         first = planned["client_order_id"]
         if number > 1:
             first = first.rpartition("-")[0]
@@ -1917,7 +1951,7 @@ class Bots:
             "decision_id": new_id("decision"), "candidate_id": new_id("candidate"),
             "decided_at": self.clock().isoformat(), "tag": piece_tag(planned["tag"], number + 1),
         }  # fmt: skip
-        return {**planned, "quantity": format(fits, "f")}, IN_PIECES, rest
+        return piece, IN_PIECES, rest
 
     async def _store_plan(self, tenant: str, run_id: int, plan: dict[str, Any]) -> None:
         async with self.oms.db.tenant(tenant) as conn:
@@ -1986,6 +2020,8 @@ class Bots:
         try:
             async with asyncio.timeout(SIGNAL_TIMEOUT):
                 for planned in orders:
+                    if planned.get("piece", 1) > 1:
+                        continue  # one sale is told once, with its first piece and all its units
                     instrument = await self.prices.instrument(tenant, planned["instrument_id"])
                     if instrument is None:
                         continue
@@ -1996,7 +2032,7 @@ class Bots:
                         "venue_id": VENUE,
                         "asset_class": instrument.asset_class.value,
                         "side": planned["side"],
-                        "quantity": planned["quantity"],
+                        "quantity": planned.get("whole", planned["quantity"]),
                         "currency": instrument.quote_currency,
                         "bar_time": closed.isoformat(),
                         "expiry_time": (closed + candle).isoformat(),

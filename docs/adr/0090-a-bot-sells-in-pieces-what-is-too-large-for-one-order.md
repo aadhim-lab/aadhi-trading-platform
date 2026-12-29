@@ -20,7 +20,13 @@ risk refused it on every candle. Two things followed.
   another price. Each piece is an order of its own with its own Passport record, and risk
   decides it like any other. The limit itself is unchanged and holds for every piece.
 - **The pieces go in the same pass**, one after the other, at most 20. What a sale of
-  everything still leaves is asked for again on the next candle, as before.
+  everything still leaves is asked for again on the next candle, as before. Where 20 resting
+  pieces do not cover the holding, the pass says how many units have no order. The 20 stay,
+  and the rest gets an order of its own on the first candle on which the limits let it.
+- **One sale is one sale.** When risk refuses a piece, what is left of the sale is dropped and
+  it counts as one refusal. Research is told of it once, with all its units.
+- **It is measured at the price it goes at.** Where the price of a limit sale had to be raised
+  to what risk takes, the preview is asked again at that price.
 - **The pieces of a resting order are one order to the rules.** They carry the tag the rules
   gave with a number after it. They stay while together they are what the rules want, are
   replaced together when the price or the size changes, and are cancelled together. A strategy
