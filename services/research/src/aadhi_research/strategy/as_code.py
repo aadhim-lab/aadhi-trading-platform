@@ -98,23 +98,24 @@ def _protection(risk: Risk) -> list[str]:
         stops.append((f"position.average_cost * {_less(risk.stop_loss_pct)}", f"{format_decimal(risk.stop_loss_pct)}% below the average cost"))  # fmt: skip
     if risk.trailing_stop_pct is not None:
         stops.append((f"position.highest_close * {_less(risk.trailing_stop_pct)}", f"{format_decimal(risk.trailing_stop_pct)}% below the highest close since buying"))  # fmt: skip
-    if not stops and risk.take_profit_pct is None:
+    even = risk.breakeven_after_pct
+    if not stops and risk.take_profit_pct is None and even is None:
         return []
     lines = ["def protect(instrument_id, position):", '    """Orders that wait in the market for as long as the position is open."""', "    orders = []"]  # fmt: skip
-    if stops:
-        if len(stops) == 1:
-            lines.append(f"    stop = {stops[0][0]}  # {stops[0][1]}")
-        else:
+    if stops or even is not None:
+        lines.append("    stops = []")
+        lines += [f"    stops.append({price})  # {says}" for price, says in stops]
+        if even is not None:
             lines += [
-                "    stop = max([  # the higher of these is reached first",
-                *(f"        {price},  # {says}" for price, says in stops),
-                "    ])",
+                f"    if position.highest_close >= position.average_cost * {_more(even)}:  # has closed {format_decimal(even)}% above the average cost",
+                "        stops.append(position.average_cost)  # never sell below what was paid again",
             ]
         lines += [
-            "    orders.append(OrderRequest(",
-            '        instrument_id, "SELL", "STOP", sell_all=True, price=stop,',
-            '        tag=f"stop:{instrument_id}", reason="stop loss",',
-            "    ))",
+            "    if stops:",
+            "        orders.append(OrderRequest(",
+            '            instrument_id, "SELL", "STOP", sell_all=True, price=max(stops),  # the highest is reached first',
+            '            tag=f"stop:{instrument_id}", reason="stop loss",',
+            "        ))",
         ]
     if risk.take_profit_pct is not None:
         lines += [

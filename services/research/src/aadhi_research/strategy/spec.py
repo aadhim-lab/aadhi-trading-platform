@@ -107,9 +107,17 @@ class Risk(_Strict):
     stop_loss_pct: Percent | None = None
     take_profit_pct: Positive | None = None
     trailing_stop_pct: Percent | None = None
+    breakeven_after_pct: Positive | None = None
+    """Once the close has been this far above the average cost, the stop is never below
+    the average cost again."""
 
     @model_validator(mode="after")
     def _bounds(self) -> Risk:
+        if self.breakeven_after_pct is not None:
+            if self.breakeven_after_pct > 1000:
+                raise ValueError("breakeven_after_pct must be at most 1000")
+            if self.take_profit_pct is not None and self.breakeven_after_pct >= self.take_profit_pct:  # fmt: skip
+                raise ValueError("breakeven_after_pct must be below take_profit_pct, or the position is sold before the stop moves")  # fmt: skip
         if self.stop_loss_pct is not None and self.stop_loss_pct >= 100:
             raise ValueError("stop_loss_pct must be below 100")
         if self.trailing_stop_pct is not None and self.trailing_stop_pct >= 100:
@@ -411,6 +419,10 @@ class StrategySpec(_Strict):
                 raise ValueError(f"a {self.kind.value} strategy cannot trade futures or options")
             if self.params.sizing is not None:
                 raise ValueError("sizing by movement reads the underlying, so it does not fit futures or options")  # fmt: skip
+        if self.risk.breakeven_after_pct is not None and (
+            self.contracts is not None or not isinstance(self.params, RulesParams | DcaParams)
+        ):
+            raise ValueError("breakeven_after_pct moves the stop of a held instrument, so it fits rule strategies and regular buying only")  # fmt: skip
         count = 1
         for path, values in self.tunable.items():
             if not path.startswith(("params.", "risk.")):
@@ -437,6 +449,8 @@ class StrategySpec(_Strict):
             del wire["params"]["sizing"]
         if isinstance(self.params, DcaParams) and self.params.dip is None:
             del wire["params"]["dip"]
+        if self.risk.breakeven_after_pct is None:
+            del wire["risk"]["breakeven_after_pct"]
         return wire
 
 

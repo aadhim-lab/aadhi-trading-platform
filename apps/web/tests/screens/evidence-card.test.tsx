@@ -141,4 +141,13 @@ describe("Evidence Card (V3-04.15)", () => {
     expect(screen.getByText(/The rules have no stop loss/)).toBeInTheDocument();
     expect(screen.queryByText("−1.2%")).not.toBeInTheDocument();
   });
+
+  it("shows a stop that only moves after a rise, and still says that there is no stop loss before it (V3-08.01)", async () => {
+    const api = createFakeApi();
+    api.state.backtests = [backtest("bkt_1")];
+    renderScreen(<EvidenceCard strategyId="stg_1" versions={[version(2, { breakeven_after_pct: "10" })]} />, api);
+    await screen.findByRole("region", { name: "Risk" });
+    expect(screen.getByText("Moves the stop up to the cost after a rise of")).toBeInTheDocument();
+    expect(screen.getByText(/The rules have no stop loss/)).toBeInTheDocument();
+  });
 });

@@ -82,6 +82,11 @@ def _risk(risk: Risk) -> list[str]:
         parts.append(f"Sell if the price falls {_n(risk.stop_loss_pct)}% below the average cost.")
     if risk.trailing_stop_pct is not None:
         parts.append(f"Sell if the price falls {_n(risk.trailing_stop_pct)}% below its highest close since buying.")  # fmt: skip
+    if risk.breakeven_after_pct is not None:
+        parts.append(
+            f"Once the price has closed {_n(risk.breakeven_after_pct)}% above the average cost, sell if it "
+            "falls back to the average cost. A fall that jumps past that price is sold lower."
+        )
     if risk.take_profit_pct is not None:
         parts.append(f"Sell if the price rises {_n(risk.take_profit_pct)}% above the average cost.")
     return parts
