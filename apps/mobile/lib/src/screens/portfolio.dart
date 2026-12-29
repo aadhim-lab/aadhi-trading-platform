@@ -11,6 +11,7 @@ import '../widgets/form_parts.dart';
 import 'adjustments.dart';
 import 'fx_rates.dart';
 import 'journal.dart';
+import 'trade_checkup.dart';
 
 /// What an account holds and what it has made or lost, as the ledger service reports it.
 ///
@@ -109,6 +110,9 @@ class _PortfolioSectionState extends State<PortfolioSection> {
     () async => (await _backend.portfolio(accountId), (await _backend.positions(accountId)).items),
   );
 
+  bool _imported(String accountId) =>
+      _accounts.any((a) => a.accountId == accountId && a.kind == api.AccountKind.IMPORTED);
+
   /// Positions carry an instrument ID. The symbol is looked up; a failed lookup leaves the ID.
   Future<void> _nameInstruments(List<api.Position> positions) async {
     final unknown = {for (final p in positions) p.instrumentId}.difference(_symbols.keys.toSet());
@@ -156,6 +160,18 @@ class _PortfolioSectionState extends State<PortfolioSection> {
           if (portfolio != null) ...[
             _Totals(portfolio: portfolio),
             FxRatesCard(session: widget.session, portfolio: portfolio, onRecorded: _load),
+            if (_imported(portfolio.accountId))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => TradeCheckupScreen(session: widget.session, accountId: portfolio.accountId),
+                    ),
+                  ),
+                  child: const Text(Strings.checkup),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
               child: Text(Strings.openPositions, style: theme.textTheme.titleSmall),

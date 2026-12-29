@@ -838,6 +838,17 @@ class Backend {
 
   // Reports: files of trades, gains and the ledger.
 
+  /// A description of an imported account's past trades, all of them or from a moment on. Null
+  /// from a server that does not work it out.
+  Future<api.TradeCheckup?> tradeCheckup(String accountId, {DateTime? from}) async {
+    try {
+      return await _signedIn(() => _ledger.getTradeCheckup(accountId, from: from));
+    } on ApiFailure catch (failure) {
+      if (failure.status == HttpStatus.notFound) return null;
+      rethrow;
+    }
+  }
+
   Future<api.ReportPage> reports({int limit = 25}) => _signedIn(() => _ledger.listReports(limit: limit));
 
   Future<api.Report> createReport(api.ReportRequest request, {required String key}) =>

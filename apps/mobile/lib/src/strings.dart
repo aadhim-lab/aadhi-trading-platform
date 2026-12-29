@@ -1619,6 +1619,106 @@ abstract final class Strings {
     return rounded.isNegative || rounded.isZero ? text : '+$text';
   }
 
+  // The check-up of imported trades. It describes: no wording says what to do, gives a score or names a cause.
+
+  static const checkup = 'Trade check-up';
+  static const checkupPeriods = {0: 'Everything you imported', 365: 'The last 12 months', 90: 'The last 90 days'};
+  static const checkupUnavailable = 'The server cannot work this out yet.';
+  static const checkupNoTrades = 'No trades yet';
+  static const checkupNoTradesDetail = 'Add the trade file of your broker to see what it shows.';
+  static const checkupNothingInPeriod = 'No trades in this period';
+  static const checkupLongerPeriod = 'Choose a longer period.';
+  static const noClosedTrade = 'No closed trade yet';
+  static const noClosedTradeDetail = 'A trade has a result once what was bought is sold, or the other way round.';
+  static String _orders(int count) => count == 1 ? '1 order' : '$count orders';
+  static String checkupOrders(int count, DateTime? first, DateTime? last) =>
+      first == null || last == null ? _orders(count) : '${_orders(count)}, ${indianDay(first)} to ${indianDay(last)}';
+
+  /// The Indian calendar day of a moment, wherever the reader is.
+  static String indianDay(DateTime time) => day(time.toUtc().add(const Duration(hours: 5, minutes: 30)));
+
+  static String resultsIn(String currency) => 'Results in $currency';
+  static const afterCharges = 'After estimated charges';
+  static const result = 'Result';
+  static const chargesNotTakenOff = 'The charges of some trades are not known, so none are taken off.';
+  static const beforeCharges = 'Before charges';
+  static const chargesNotKnown = 'Not known';
+  static const chargesEstimate = 'An estimate, for buying and selling.';
+  static const closedTrades = 'Closed trades';
+  static String gainedAndLost(int gains, int losses) => '$gains gained, $losses lost';
+  static String turnedByCharges(int count) => '${trades(count)} gained before charges and did not after them.';
+  static const sideBySide = 'Gains and losses side by side';
+  static const gains = 'Gains';
+  static const losses = 'Losses';
+  static const tradesHead = 'Trades';
+  static const average = 'Average';
+  static const largest = 'Largest';
+  static const checkupNone = 'None';
+  static const typicalTimeHeld = 'Typical time held';
+  static const typicalMeans = 'Typical means the middle one: half were held for longer and half for less.';
+
+  /// `45 min`, `3 h 5 min` or `12 days`.
+  static String held(int? seconds) {
+    if (seconds == null) return 'Not known';
+    if (seconds < 60) return 'under 1 min';
+    final minutes = seconds ~/ 60;
+    if (minutes < 60) return '$minutes min';
+    if (seconds < Duration.secondsPerDay) {
+      return minutes % 60 == 0 ? '${minutes ~/ 60} h' : '${minutes ~/ 60} h ${minutes % 60} min';
+    }
+    final days = (seconds + Duration.secondsPerDay ~/ 2) ~/ Duration.secondsPerDay;
+    return days == 1 ? '1 day' : '$days days';
+  }
+
+  static const byTimeHeld = 'By how long you held';
+  static String checkupGroup(api.CheckupGroupKind group) => switch (group) {
+    api.CheckupGroupKind.SAME_DAY => 'The same day',
+    api.CheckupGroupKind.UP_TO_7_DAYS => '1 to 7 days',
+    api.CheckupGroupKind.UP_TO_30_DAYS => '8 to 30 days',
+    api.CheckupGroupKind.OVER_30_DAYS => 'More than 30 days',
+    api.CheckupGroupKind.OPENED_SOON_AFTER_LOSS => 'Opened within an hour after a loss',
+  };
+  static String tradesGained(int count, int gains) => '${trades(count)}, $gains gained';
+  static const afterLossAndGain = 'After a loss and after a gain';
+  static const afterLoss = 'After a loss';
+  static const afterGain = 'After a gain';
+  static String checkupHabit(api.CheckupHabit habit) => switch (habit) {
+    api.CheckupHabit.QUICK_REENTRY => 'Bought or opened again within an hour',
+    api.CheckupHabit.POSITION_SIZE => 'Typical size of the next order that opened or added',
+    api.CheckupHabit.ORDERS_NEXT_DAY => 'Orders on the next day you traded, on average',
+  };
+  static String checkupFigure(api.CheckupUnit unit, String value, String currency) => switch (unit) {
+    api.CheckupUnit.SHARE => percent(switch (Decimal.tryParse(value)) {
+      final share? => '${share * Decimal.fromInt(100)}',
+      null => null,
+    }),
+    api.CheckupUnit.AMOUNT => money(api.Money(amount: value, currency: currency)),
+    api.CheckupUnit.ORDERS => value.contains('.') ? value.replaceFirst(RegExp(r'\.?0+$'), '') : value,
+  };
+  static const tooFew = 'Too few';
+  static String cases(int count) => count == 1 ? '1 case' : '$count cases';
+  static String openedSoonAfterLoss(int count, int gains, String result) =>
+      '${trades(count)} opened within an hour after a loss: $gains gained. Together they came to $result.';
+  static String casesNeeded(int minimum) =>
+      'A figure is shown only with at least $minimum cases on both sides. A difference does not show that one thing '
+      'caused the other.';
+  static const largestResults = 'Largest results, gains and losses';
+  static String largestOf(int shown, int all) => 'The $shown largest of $all.';
+  static const notCounted = 'What is not counted';
+  static String salesWithoutPurchase(int count) =>
+      '${_orders(count)} sold shares that were not bought in the file. What they cost is not known, so that part has '
+      'no result. Adding the earlier file completes it.';
+  static String endedContracts(int count) =>
+      '${count == 1 ? '1 future or option' : '$count futures or options'} ended with no closing trade in the file. An '
+      'option that ended worthless is one of these, so some losses may be missing.';
+  static String stillHeld(int count) =>
+      '${count == 1 ? '1 position is' : '$count positions are'} still held and not counted.';
+  static String ordersWithoutTime(int count) =>
+      '${_orders(count)} ${count == 1 ? 'has' : 'have'} a date but no time. Those days are left out of what happened '
+      'within an hour and of the size of the next order.';
+  static const howWorkedOut = 'How this was worked out';
+  static String ratesUsed(String version, String basis) => 'Rates used: $version. $basis.';
+
   // Splits, bonus issues and dividends.
 
   static const corporateActions = 'Splits, bonuses and dividends';
