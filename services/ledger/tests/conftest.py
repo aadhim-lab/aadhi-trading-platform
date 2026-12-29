@@ -174,6 +174,45 @@ class FakeMarket:
         return result
 
 
+class FakeCharges:
+    """Stands in for cost analysis: the charge a test sets for a trade's order."""
+
+    def __init__(self) -> None:
+        self.reports: list[models.TcaReport] = []
+        self.down = False
+        self.asked: list[str] = []
+
+    def set(self, trade: models.EventEnvelope, total: str, *, known: bool = True) -> None:
+        payload = trade.payload
+        self.reports.append(
+            models.TcaReport.model_validate(
+                {
+                    "tca_id": new_id("tca"), "subject_id": payload["trade_id"],
+                    "account_id": payload["account_id"], "stage": "EXECUTION_OBSERVED",
+                    "coverage": "FILL_ONLY", "side": payload["side"],
+                    "intended_quantity": payload["quantity"],
+                    "executed_quantity": payload["quantity"],
+                    "explicit_costs": {"currency": "INR", "total": total},
+                    "turnover": {
+                        "amount": Decimal(payload["quantity"]) * Decimal(payload["price"]["amount"]),
+                        "currency": "INR",
+                    },
+                    "cost_source": "SCHEDULE_ESTIMATE" if known else "NONE",
+                    "fee_schedule": {"version": "test@1", "basis": "ASSUMED", "description": "Test."}
+                    if known else None,
+                    "calculated_at": T0, "model_version": "tca-1", "simulated": False,
+                }
+            )
+        )  # fmt: skip
+
+    async def of_account(
+        self, account_id: str, *, authorization: str
+    ) -> list[models.TcaReport] | None:
+        assert authorization.startswith("Bearer ")
+        self.asked.append(account_id)
+        return None if self.down else [r for r in self.reports if r.account_id == account_id]
+
+
 class FakeAudit:
     """Stands in for the control service's audit trail."""
 
@@ -204,6 +243,7 @@ class World:
     tokens: testing.TokenFactory
     service: LedgerService
     audit: FakeAudit
+    charges: FakeCharges
     _sequence: dict[str, int] = field(default_factory=dict)
     _key: int = 0
 
@@ -414,13 +454,14 @@ def build_world(
     else:
         store = MemoryStore()
     market, clock, tokens = FakeMarket(), Clock(), testing.TokenFactory()
-    service = LedgerService(store, market, cost_basis=method, clock=clock)
+    charges = FakeCharges()
+    service = LedgerService(store, market, charges=charges, cost_basis=method, clock=clock)
     audit = FakeAudit()
     app = create_app(
         token_verifier=tokens.verifier(), store=store, market=market, service=service, audit=audit
     )
     with TestClient(app) as client:
-        yield World(client, store, kind, market, clock, tokens, service, audit)
+        yield World(client, store, kind, market, clock, tokens, service, audit, charges)
 
 
 @pytest.fixture(params=["memory", "postgres"])

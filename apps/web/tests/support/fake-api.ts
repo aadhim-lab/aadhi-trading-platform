@@ -102,6 +102,9 @@ export interface FakeState {
   notes: S["JournalNote"][];
   reconciliations: S["OrderReconciliation"][];
   settlements: S["Settlement"][];
+  /** What the check-up of past trades answers. */
+  checkup: Partial<S["TradeCheckup"]>;
+  checkupAsked: string[];
   statements: S["StatementReconciliation"][];
   outsideActivity: S["ExternalActivity"][];
   fxRates: S["FxRate"][];
@@ -341,6 +344,8 @@ export function seed(): FakeState {
     notes: [],
     reconciliations: [],
     settlements: [],
+    checkup: {},
+    checkupAsked: [],
     statements: [],
     outsideActivity: [],
     fxRates: [],
@@ -1147,6 +1152,14 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (match(/^\/v1\/accounts\/([^/]+)\/reconciliations$/) && method === "GET") {
         return json({ items: state.reconciliations.filter((item) => item.order_id === url.searchParams.get("order_id")) } satisfies S["OrderReconciliationPage"]);
+      }
+      if ((found = match(/^\/v1\/accounts\/([^/]+)\/trade-checkup$/)) && method === "GET") {
+        state.checkupAsked.push(url.searchParams.get("from") ?? "");
+        return json({
+          account_id: found[1]!, orders: 0, results: [], minimum_cases: 10, method: ["A closed trade is one order that closed something."],
+          left_out: { sales_without_purchase: 0, open_positions: 0, ended_contracts: 0, orders_without_time: 0 },
+          notice: "It is not advice.", absences: [], simulated: false, ...state.checkup,
+        } satisfies S["TradeCheckup"]);
       }
       if (match(/^\/v1\/accounts\/([^/]+)\/settlements$/) && method === "GET") {
         const wanted = url.searchParams.get("status");

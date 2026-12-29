@@ -35,6 +35,8 @@ from aadhi_research.guided.ports import (
 from aadhi_research.guided.service import GuidedStartService
 from aadhi_research.guided.worker import attach_checker
 from aadhi_research.strategy import api as strategy_api
+from aadhi_research.strategy.grid_range import GridRangeService
+from aadhi_research.strategy.grid_range import build_router as build_grid_range_router
 from aadhi_research.strategy.pgstore import PostgresResearchStore
 from aadhi_research.strategy.service import StrategyService
 from aadhi_research.strategy.signing import HttpVersionSigner, NoVersionSigner, VersionSigner
@@ -337,6 +339,7 @@ def create_app(
             build_signal_router(SignalService(voro_service, trade_evidence or backtests)),
             build_context_router(MarketContextService(market, events=events, **options)),
             strategy_api.build_router(strategies),
+            build_grid_range_router(GridRangeService(market, **options)),
             backtest_api.build_router(backtests, evaluations),
             build_guided_router(guided, autopilot),
         ],

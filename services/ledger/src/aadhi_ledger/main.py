@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from aadhi_ledger import __version__, book
 from aadhi_ledger.api import build_router
 from aadhi_ledger.journal import AuditTrail, JournalService, audit_from_env
-from aadhi_ledger.ports import DataServiceMarket, Market
+from aadhi_ledger.ports import Charges, CostAnalysisCharges, DataServiceMarket, Market
 from aadhi_ledger.reconcile import PassportDelivery
 from aadhi_ledger.service import LedgerService
 from aadhi_ledger.store import LedgerStore, MemoryStore, Tx
@@ -74,6 +74,7 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     store: LedgerStore | None = None,
     market: Market | None = None,
+    charges: Charges | None = None,
     service: LedgerService | None = None,
     audit: AuditTrail | None = None,
 ) -> FastAPI:
@@ -83,8 +84,11 @@ def create_app(
         base_url = os.environ.get("AADHI_DATA_SERVICE_URL", "http://data:8000")
         market = DataServiceMarket(httpx.AsyncClient(base_url=base_url, timeout=5.0))
     if service is None:
+        if charges is None:
+            base_url = os.environ.get("AADHI_TCA_URL", "http://tca:8000")
+            charges = CostAnalysisCharges(httpx.AsyncClient(base_url=base_url, timeout=5.0))
         method = book.CostBasis(os.environ.get("AADHI_LEDGER_COST_BASIS", "FIFO"))
-        service = LedgerService(store, market, cost_basis=method)
+        service = LedgerService(store, market, charges=charges, cost_basis=method)
     audit = audit or audit_from_env()
     journal = JournalService(store, audit)
     app = create_service(

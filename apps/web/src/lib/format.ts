@@ -79,6 +79,24 @@ export function formatIndianDateTime(iso: string): string {
   return INDIAN_DATE_TIME.format(new Date(iso));
 }
 
+const INDIAN_DATE = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+
+/** The Indian calendar day of a moment, wherever the reader is. */
+export function formatIndianDate(iso: string): string {
+  return INDIAN_DATE.format(new Date(iso));
+}
+
+/** How long something was held: "45 min", "3 h 5 min", "12 days". */
+export function formatHeld(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "Not known";
+  if (seconds < 60) return "under 1 min";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  if (seconds < 86_400) return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`;
+  const days = Math.round(seconds / 86_400);
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
 /** "just now", "12 s ago", "4 min ago", "3 h ago", "2 d ago". */
 export function formatAge(iso: string, now: number): string {
   const seconds = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));

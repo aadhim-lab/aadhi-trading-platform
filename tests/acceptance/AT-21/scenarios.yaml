@@ -46,3 +46,7 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-28.06]
+  - id: AT-21.10
+    proves: "The check-up of imported trades agrees with the books and the cost analysis: results before and after estimated charges, one trade for each closing order, no result for shares the file never bought, and the same figures on the web; it says that it is no advice"
+    evidence: automated
+    due: beta

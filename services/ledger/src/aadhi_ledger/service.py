@@ -40,9 +40,9 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.money import Rounding, divide
 from pydantic import ValidationError
 
-from aadhi_ledger import book, fx, reconcile, reports, settlement
+from aadhi_ledger import book, checkup, fx, reconcile, reports, settlement
 from aadhi_ledger import statement as statements
-from aadhi_ledger.ports import InstrumentTerms, Market, Price
+from aadhi_ledger.ports import Charges, InstrumentTerms, Market, Price
 from aadhi_ledger.store import (
     AccountRecord,
     ActionRecord,
@@ -248,6 +248,7 @@ class LedgerService:
         store: LedgerStore,
         market: Market,
         *,
+        charges: Charges | None = None,
         cost_basis: book.CostBasis = book.CostBasis.FIFO,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         report_lifetime: timedelta = timedelta(hours=24),
@@ -255,6 +256,7 @@ class LedgerService:
     ) -> None:
         self._store = store
         self._market = market
+        self._charges = charges
         self._cost_basis = cost_basis
         self._clock = clock
         self._report_lifetime = report_lifetime
@@ -1832,6 +1834,77 @@ class LedgerService:
         )
 
     # -- reports ------------------------------------------------------------------------
+
+    async def trade_checkup(
+        self, principal: Principal, account_id: str, *, start: datetime | None,
+        end: datetime | None, authorization: str,
+    ) -> models.TradeCheckup:  # fmt: skip
+        """A plain description of the account's imported trades (``checkup.py``). It is about a
+        person's own habits, so it is for people: every service is refused."""
+        if principal.actor_type == "SERVICE":
+            raise ApiError.forbidden()
+        self._may_read(principal, account_id)
+        if start and end and end <= start:
+            raise ApiError.validation("'to' must be after 'from'.")
+        now = self._clock()
+        by_instrument: dict[str, list[TradeRecord]] = {}
+        holdings: list[checkup.Holding] = []
+        async with self._store.transaction(principal.tenant_id) as tx:
+            account = await tx.get_account(account_id)
+            for record in await tx.trades(account_id):
+                if record.source_type == "IMPORTED_TRADE":
+                    by_instrument.setdefault(record.instrument_id, []).append(record)
+            for instrument_id, records in by_instrument.items():
+                actions = [_to_action(r.action) for r in await tx.actions(instrument_id)]
+                if any(r.settles for r in records):
+                    actions = _settlement_actions(
+                        await tx.settlement_prices(instrument_id),
+                        any(r.margined for r in records), now, charged=False,
+                    )  # fmt: skip
+                due = [a for a in actions if a.effective_at <= now]
+                holdings.append(checkup.Holding(records, due))
+        # Asked outside the transaction: a slow answer must not hold a database connection.
+        reports: list[models.TcaReport] | None = []
+        if holdings:
+            reports = (
+                await self._charges.of_account(account_id, authorization=authorization)
+                if self._charges
+                else None
+            )
+        # A long history takes a second or two of arithmetic, which must not hold up others.
+        found = await asyncio.to_thread(
+            checkup.check, holdings, reports or [], now=now, start=start, end=end
+        )
+        absences = [
+            {
+                "field": f"results.{result['currency']}.charges",
+                "reason": Absent.NOT_YET_AVAILABLE if reports is None else Absent.NOT_PROVIDED,
+            }
+            for result in found.results
+            if result["charges"] is None
+        ]
+        schedules = {
+            r.fee_schedule.version: r.fee_schedule for r in reports or [] if r.fee_schedule
+        }
+        shown = [r for i in found.instruments for r in by_instrument[i]]
+        restricted = sharing.sources(r.price_source for r in shown)
+        everything = [r for records in by_instrument.values() for r in records]
+        return models.TradeCheckup.model_validate(
+            {
+                "account_id": account_id, "from": start, "to": end,
+                "first_trade_at": found.first_trade_at, "last_trade_at": found.last_trade_at,
+                "orders": found.orders, "results": found.results, "left_out": found.left_out,
+                "minimum_cases": checkup.MINIMUM_CASES,
+                "fee_schedules": [schedules[v] for v in sorted(schedules)]
+                if any(r["charges"] is not None for r in found.results) else [],
+                "method": list(checkup.METHOD), "notice": checkup.NOTICE, "absences": absences,
+                "price_sources": restricted, "sharing_notice": sharing.notice(restricted),
+                "simulated": any(r.simulated for r in everything) or (
+                    account.kind == "PAPER" if account is not None and account.kind
+                    else not everything
+                ),
+            }
+        )  # fmt: skip
 
     async def create_report(
         self, principal: Principal, request: models.ReportRequest, *, idempotency_key: str

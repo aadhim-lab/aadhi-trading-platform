@@ -2,6 +2,7 @@
 
 import type { Schemas } from "@aadhi/contracts";
 import { CircleCheck, FileUp } from "lucide-react";
+import type { Route } from "next";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { useAccount } from "@/components/shell/account-context";
@@ -368,6 +369,9 @@ function Preview({
           {applied ? (
             <>
               <Button onClick={onAgain}>Import another file</Button>
+              <Link href={"/portfolio/checkup" as Route} className={buttonClass("secondary")}>
+                {copy.checkup}
+              </Link>
               <Link href="/portfolio" className={buttonClass("primary")}>
                 See the {copy.portfolio.toLowerCase()}
               </Link>
