@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from aadhi_contracts import models
 from aadhi_oms.bots import worker
-from aadhi_oms.bots.core import MAX_FAILURES, Bots
+from aadhi_oms.bots.core import MAX_FAILURES, Bots, _no_new_candle_yet
 from aadhi_oms.main import create_app
 from aadhi_oms.orders.ports import Unavailable
 from aadhi_oms.testing import OmsHarness
@@ -380,6 +380,42 @@ def test_a_trend_bot_buys_on_its_entry_sells_on_its_exit_and_reports_after_costs
     # Every candle the bot decided on is on record, the ones without an order too.
     outcomes = [r["outcome"] for r in world.runs(bot_id) if r["bar_at"] is not None]
     assert outcomes == ["NO_ACTION", "ORDERED", "NO_ACTION", "NO_ACTION", "ORDERED"]
+
+
+@pytest.mark.req("V3-04.12")
+def test_a_bot_reads_its_history_only_when_a_candle_can_be_new(world: BotWorld) -> None:
+    """A server full of bots on daily candles kept the data service busy all day with the same
+    long answer. Between two candles a bot asks only whether the shares changed."""
+    world.history("100", "100")
+    bot_id = world.started(DCA)["bot_id"]
+    assert world.step(bot_id, "100") == "ORDERED"
+    minute = timedelta(minutes=1)
+    world.prices.asked.clear()
+    assert world.tick(bot_id) == "IDLE"
+    assert [end - start for start, end in world.prices.asked] == [minute]
+    assert world.step(bot_id, "100") == "ORDERED", "the next candle is decided on at once"
+    assert max(end - start for start, end in world.prices.asked) > 10 * minute
+
+
+@pytest.mark.parametrize(
+    ("instruments", "interval", "after", "waits"),
+    [
+        (1, timedelta(minutes=1), timedelta(seconds=119), True),
+        (1, timedelta(minutes=1), timedelta(seconds=120), False),
+        (1, timedelta(days=1), timedelta(hours=46, minutes=59), True),
+        # The night the clocks go forward a day of trading starts after 23 hours.
+        (1, timedelta(days=1), timedelta(hours=47), False),
+        # Another instrument's candle can start between two of the first.
+        (2, timedelta(hours=1), timedelta(minutes=61), False),
+    ],
+)
+def test_the_wait_for_a_new_candle_never_outlasts_it(
+    instruments: int, interval: timedelta, after: timedelta, waits: bool
+) -> None:
+    last = datetime(2026, 12, 28, tzinfo=UTC)
+    row = {"last_bar_at": last, "instrument_ids": ["ins"] * instruments}
+    assert _no_new_candle_yet(row, interval, last + after) is waits
+    assert _no_new_candle_yet(row | {"last_bar_at": None}, interval, last + after) is False
 
 
 def test_a_bot_decides_once_on_a_candle(world: BotWorld) -> None:

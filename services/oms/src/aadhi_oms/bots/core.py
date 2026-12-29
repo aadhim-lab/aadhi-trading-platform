@@ -333,6 +333,20 @@ def _too_old(bar_at: datetime, interval: timedelta, now: datetime) -> bool:
     return now - (bar_at + interval) > limit
 
 
+def _no_new_candle_yet(row: Row, interval: timedelta, now: datetime) -> bool:
+    """Whether no candle after the last decided one can have closed. Candles of an instrument
+    do not overlap, so the next one closes two intervals after the last one started. A trading
+    day can start an hour earlier when clocks change. The candles of several instruments need
+    not start together, so for them the history is read. Every calendar here has one opening
+    time. A session at another hour, such as Diwali evening trading, would bring two daily
+    candles closer together, and this rule would then hold a decision back."""
+    last = row["last_bar_at"]
+    if last is None or len(row["instrument_ids"]) != 1:
+        return False
+    earlier = timedelta(hours=1) if interval >= timedelta(days=1) else timedelta(0)
+    return bool(now < last + 2 * interval - earlier)
+
+
 def _spec_of(row: Row) -> StrategySpec:
     spec = parse_spec(row["spec"])
     return with_parameters(spec, dict(row["parameters"].get("tunable") or {}))
@@ -1213,6 +1227,10 @@ class Bots:
             return await self._execute(row, book, pending["run_id"], plan, pending["bar_at"])
 
         if not schedule.is_open(row["schedule"], now):
+            return await self._idle(row, book, fills, now)
+        # A bot on daily candles looks thousands of times a day and decides once. Whether the
+        # shares changed was asked above, so between two candles its history is not read.
+        if _no_new_candle_yet(row, interval, now):
             return await self._idle(row, book, fills, now)
 
         instrument_ids: list[str] = list(row["instrument_ids"])

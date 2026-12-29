@@ -75,7 +75,11 @@ async def test_an_automated_order_outside_its_mandate_is_refused(
         assert "LIVE_TRADING_DISABLED" in (await refused(mode=mode))[1]
 
     # The permission ends by itself.
-    p.advance(days=6)
+    # Day by day, as a price is seen in life: after six days in one step the generated price
+    # can be more than a fifth away, and the data service holds such a jump back at first.
+    for _ in range(6):
+        p.advance(days=1)
+        await p.call("getQuotes", ws.manager, params={"instrument_ids": ws.instrument})
     checks, reasons = await refused()
     assert "mandate_not_expired" in checks and "EXPIRED" in reasons
 
