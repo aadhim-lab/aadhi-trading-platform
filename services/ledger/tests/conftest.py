@@ -193,6 +193,10 @@ class FakeCharges:
                     "intended_quantity": payload["quantity"],
                     "executed_quantity": payload["quantity"],
                     "explicit_costs": {"currency": "INR", "total": total},
+                    "turnover": {
+                        "amount": Decimal(payload["quantity"]) * Decimal(payload["price"]["amount"]),
+                        "currency": "INR",
+                    },
                     "cost_source": "SCHEDULE_ESTIMATE" if known else "NONE",
                     "fee_schedule": {"version": "test@1", "basis": "ASSUMED", "description": "Test."}
                     if known else None,

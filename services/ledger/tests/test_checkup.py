@@ -50,6 +50,7 @@ def charge(record: TradeRecord, total: str, quantity: str | None = None, known: 
             "intended_quantity": quantity or record.quantity,
             "executed_quantity": quantity or record.quantity,
             "explicit_costs": {"currency": "INR", "total": total},
+            "turnover": {"amount": D(quantity or record.quantity) * record.price, "currency": "INR"},
             "cost_source": "SCHEDULE_ESTIMATE" if known else "NONE",
             "calculated_at": NOW, "model_version": "tca-1", "simulated": False,
         }
@@ -195,7 +196,49 @@ def test_a_corrected_trade_counts_once_and_keeps_the_charge_of_its_order() -> No
     wrong = trade("SELL", "10", "900", after(days=1), order="S")
     right = trade("SELL", "10", "90", after(days=1), order="S", supersedes=wrong.trade_id)
     [result] = run(buy, wrong, right, charges=[charge(buy, "1"), charge(wrong, "2")]).results
-    assert result["trades"] == 1 and result["result"] == D(-103)
+    assert result["trades"] == 1
+    # Only the price was corrected. Until cost analysis has the new one, the charge is not known.
+    assert result["basis"] == "BEFORE_CHARGES" and result["result"] == D(-100)
+    again = charge(wrong, "2").model_copy(update={"turnover": models.Money(amount=D(900), currency="INR")})  # fmt: skip
+    [result] = run(buy, wrong, right, charges=[charge(buy, "1"), again]).results
+    assert result["basis"] == "AFTER_CHARGES" and result["result"] == D(-103)
+
+
+def _size_cases(*first: TradeRecord) -> tuple[int, int]:
+    """The cases of POSITION_SIZE for one order on the Tuesday after ``first``."""
+    [result] = run(*first, trade("BUY", "1", "50", after(days=1), instrument="ins_z")).results
+    size = result["comparisons"][1]
+    return size["after_loss"]["cases"], size["after_gain"]["cases"]
+
+
+@pytest.mark.parametrize(
+    ("prices", "cases"),
+    [
+        (("90", "110"), (0, 0)),
+        (("110", "90"), (0, 0)),
+        (("90", "80"), (1, 0)),
+        (("110", "120"), (0, 1)),
+        (("110", "100"), (0, 0)),
+    ],
+)
+def test_the_last_trade_of_a_day_without_times_counts_only_when_all_agree(
+    prices: tuple[str, str], cases: tuple[int, int]
+) -> None:
+    midnight = datetime(2026, 11, 1, 18, 30, tzinfo=UTC)
+    day = []
+    for name, price in zip("ab", prices, strict=True):
+        day += [trade("BUY", "1", "100", midnight, instrument=name, ordinal=0),
+                trade("SELL", "1", price, midnight, instrument=name, ordinal=1)]  # fmt: skip
+    assert _size_cases(*day) == cases
+
+
+def test_a_gain_and_a_loss_at_the_same_moment_leave_the_case_out() -> None:
+    def pair(name: str, price: str) -> list[TradeRecord]:
+        return [trade("BUY", "1", "100", after(days=-7), instrument=name),
+                trade("SELL", "1", price, MONDAY, instrument=name)]  # fmt: skip
+
+    assert _size_cases(*pair("a", "90"), *pair("b", "110")) == (0, 0)
+    assert _size_cases(*pair("a", "90"), *pair("b", "80")) == (1, 0)
 
 
 def test_every_closed_trade_is_in_one_holding_group() -> None:

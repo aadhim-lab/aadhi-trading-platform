@@ -34,7 +34,7 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   is worked out when asked and stores nothing. Charges come from the cost analysis service
   with the caller's own token; while any is unknown, all results of that currency are shown
   before charges. Shares sold that were not bought in the file have no result
-  ([ADR 0082](../../docs/adr/0082-a-check-up-describes-and-does-not-advise.md)). For people
+  ([ADR 0084](../../docs/adr/0084-a-check-up-describes-and-does-not-advise.md)). For people
   only: every service token is refused.
 - **Journal notes** (`journal.py`, V3-29.06): `listJournalNotes`, `createJournalNote`,
   `getJournalNote`, `updateJournalNote`, `deleteJournalNote`. A note belongs to an account

@@ -218,21 +218,26 @@ def _held_before(
 
 def _charges(
     holdings: Iterable[Holding], reports: Sequence[models.TcaReport]
-) -> dict[OrderKey, tuple[Decimal, Decimal] | None]:
-    """The charge and the executed quantity cost analysis has for each order. None where it
+) -> dict[OrderKey, tuple[Decimal, Decimal, Decimal] | None]:
+    """The charge, the executed quantity and the executed value cost analysis has for each order. None where it
     says it does not know the charge. An analysis is named after one trade of its order,
     which a correction may have replaced since."""
     by_trade = {r.trade_id: _key(r) for h in holdings for r in h.records}
-    found: dict[OrderKey, tuple[Decimal, Decimal] | None] = {}
+    found: dict[OrderKey, tuple[Decimal, Decimal, Decimal] | None] = {}
     for report in reports:
         key = by_trade.get(report.subject_id)
         if key is None:
             continue
-        known = found.get(key, (_ZERO, _ZERO))
-        if known is None or report.cost_source is models.CostSource.NONE:
+        known = found.get(key, (_ZERO, _ZERO, _ZERO))
+        no_charge = report.cost_source is models.CostSource.NONE
+        if known is None or no_charge or report.turnover is None:
             found[key] = None
             continue
-        found[key] = (known[0] + report.explicit_costs.total, known[1] + report.executed_quantity)
+        found[key] = (
+            known[0] + report.explicit_costs.total,
+            known[1] + report.executed_quantity,
+            known[2] + report.turnover.amount,
+        )
     return found
 
 
@@ -303,7 +308,7 @@ def _check(
         for key in {_key(r) for r in records}:
             known = charges.get(key)
             # An analysis of a part of the order, or of an earlier reading of it, is not its cost.
-            if known is not None and known[1] == orders[key].quantity:
+            if known is not None and known[1:] == (orders[key].quantity, orders[key].value):
                 orders[key].charge = known[0]
 
         contract = any(_is_contract(r) for r in records)
@@ -451,6 +456,10 @@ def _results(currency: str, closed: list[_Closed], orders: list[_Order]) -> dict
     }  # fmt: skip
 
 
+def _sign(value: Decimal) -> int:
+    return (value > 0) - (value < 0)
+
+
 def _group(trades: Sequence[_Closed]) -> dict[str, Any]:
     return {
         "trades": len(trades),
@@ -496,11 +505,22 @@ def _habits(
         if trade.result < 0:
             after_loss |= {o.key for o in window}
 
+    by_day: dict[date, list[_Closed]] = defaultdict(list)
+    for trade in closed:
+        by_day[trade.day].append(trade)
     ends = [c.at for c in closed]  # ``closed`` is in order of time
     for order in openings:
         before = bisect_left(ends, order.at)
-        if before and closed[before - 1].result != 0:
-            sizes[closed[before - 1].result < 0].append(order.opened)
+        if not before:
+            continue
+        last = closed[before - 1]
+        # Which of several was last is not known on a day without times, or at one moment.
+        if last.day in untimed or not last.timed:
+            signs = {_sign(c.result) for c in by_day[last.day]}
+        else:
+            signs = {_sign(c.result) for c in closed[bisect_left(ends, last.at) : before]}
+        if len(signs) == 1 and signs != {0}:
+            sizes[signs == {-1}].append(order.opened)
 
     per_day: dict[date, int] = defaultdict(int)
     for order in orders:

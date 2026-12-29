@@ -592,8 +592,10 @@ components:
       description: >-
         QUICK_REENTRY: share of closed trades followed by an order that opened or added to a
         position within the hour, on the same day. POSITION_SIZE: median value of an order that opened or
-        added to a position, by the result of the trade closed last before it. ORDERS_NEXT_DAY:
+        added to a position, by the result of the trade closed last before it; left out when it is not known which
+        of a gain and a loss came last. ORDERS_NEXT_DAY:
         average number of orders on the next day with any trade, by the result of the day before it.
+        A day on which a contract only ended, with no order, is no such day.
       enum: [QUICK_REENTRY, POSITION_SIZE, ORDERS_NEXT_DAY]
     CheckupUnit:
       type: string

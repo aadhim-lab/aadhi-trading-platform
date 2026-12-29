@@ -1,4 +1,4 @@
-# 0082. A check-up of past trades describes and does not advise
+# 0084. A check-up of past trades describes and does not advise
 
 Status: Accepted
 
@@ -25,10 +25,13 @@ whole history.
   would be wrong with it. Futures and options can be sold short, so nothing is taken out there.
 - **After charges for all trades of a currency, or for none.** One unknown charge puts every
   result of that currency before charges, and the answer says so.
+- **A charge counts only for the order it was worked out from.** Quantity and value must both be
+  those of the order now, so a corrected price has no known charge until cost analysis has it.
 - **A comparison needs ten cases on both sides.** With fewer it shows the number of cases and no
   figure. Ten is a choice against coincidences, not a test of significance, and the answer says
   that a difference shows no cause.
-- **A trade with no time of day** is left out of what needs a time, with the rest of its day.
+- **A trade with no time of day** is left out of what needs a time, with the rest of its day. Where a gain and a loss
+  could each have come last, the next order is no case of either.
 - **For people only.** Every service token is refused, so no AI model reads somebody's habits
   through it.
 
