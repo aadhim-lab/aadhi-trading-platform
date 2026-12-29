@@ -119,7 +119,9 @@ services:
       - control_data_key
       - control_service_secret_hashes
     networks: [backend]
-    mem_limit: 768m
+    # Checking a password takes 64 MB on purpose. Eight at once and the service itself were
+    # measured at 612 MB, before any session or live connection.
+    mem_limit: 1g
     depends_on:
       postgres: { condition: service_healthy }
 

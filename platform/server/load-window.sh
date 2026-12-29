@@ -10,7 +10,11 @@
 # error, after a time limit, and by itself when the server restarts half way
 # (follow-release.sh calls this script with --put-back).
 #
-# The result is one line of JSON in /var/lib/aadhi/load/, with no secret in it.
+# The result is one line of JSON in /var/lib/aadhi/load/, with no secret in it. The log beside
+# it holds everything this script said, and what the empty platform had to say when the test
+# ended, because those containers are deleted. In the end the log is also written to the log of
+# the running alertmanager container, where the hosting panel shows it to whoever may read
+# there. So nobody has to copy it out of a terminal.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=platform/server/lib.sh
@@ -27,10 +31,42 @@ LIMIT="${AADHI_LOAD_MINUTES:-16}m" # the test stops itself before this
 
 stop_everything() { containers -aq | xargs -r docker rm -f >/dev/null; } # the volumes stay
 
+# What the containers of the empty platform had to say, before they are deleted: whether one was
+# killed or started again, its memory, its warnings, and every kind of request that failed.
+# Services write no secrets in their logs, and the proxy hides what follows a question mark.
+troubles() {
+  local id name
+  say "The empty platform at the end of the test"
+  timeout 30 docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' | grep '^aadhi-quant-'
+  containers -a --format '{{.ID}} {{.Label "com.docker.compose.service"}}' | sort -k2 | while read -r id name; do
+    docker inspect -f "$name: {{.State.Status}}, exit {{.State.ExitCode}}, out of memory {{.State.OOMKilled}}, started again {{.RestartCount}} times" "$id"
+    if [ "$name" = edge ]; then
+      timeout 60 docker logs "$id" 2>&1 | jq -rR 'fromjson? | select((.status // 0) >= 400)
+        | "\(.status) \(.request.method) \(.request.uri | split("?")[0] | gsub("_01[0-9a-z]{24}"; "_*"))"' \
+        | sort | uniq -c | sort -rn | head -n 15
+    elif [[ " $AADHI_SERVICES " = *" $name "* ]]; then
+      timeout 60 docker logs "$id" 2>&1 | grep -E '"level": "(WARNING|ERROR|CRITICAL)"|^[A-Za-z.]*(Error|Exception)\b' \
+        | cut -c1-300 | tail -n 5
+    fi
+  done
+}
+
+# Puts the newest log where it can be read without a terminal on this server.
+report() {
+  local id log
+  log="$(find "$RESULTS" -name '*.log' 2>/dev/null | sort | tail -n 1)"
+  id="$(containers -q --filter label=com.docker.compose.service=alertmanager | head -n 1)"
+  [ -n "$log" ] && [ -n "$id" ] || return 0
+  sleep 1 # the last lines are still on their way into the file
+  { printf 'LOAD TEST %s\n' "$(basename "$log" .log)"; tail -n 200 "$log" | cut -c1-8000; } \
+    | timeout 20 docker exec -i "$id" sh -c 'cat > /proc/1/fd/1'
+}
+
 # Runs in the end, whatever happened. It can be run again after an interruption.
 put_back() {
-  local commit now
+  local commit now failed=0
   [ -e "$MARK" ] || return 0
+  troubles || true
   say "Putting the real platform back"
   timers start # first: if this stops half way, the next look for a release tries it again
   docker rm -f aadhi-load-test >/dev/null 2>&1 || true
@@ -53,21 +89,36 @@ put_back() {
     fi
   fi
   rm -f "$MARK"
-  "$HERE/deploy.sh" "$commit" --rollback
+  "$HERE/deploy.sh" "$commit" --rollback || failed=1
+  report || say "The log could not be passed on. It is in $RESULTS."
+  return "$failed"
+}
+
+# The window is over only when its last line has reached the log and whoever called this.
+finish() {
+  put_back
+  exec >&- 2>&-
+  wait "$WRITER" || true
 }
 
 window() {
-  local commit result status=0 invitation program="$AADHI_REPO/tools/load/load_test.py" extra=()
+  local stamp commit result status=0 invitation program="$AADHI_REPO/tools/load/load_test.py" extra=()
   [ -s "$AADHI_STATE/releases.log" ] || die "the platform does not run on this server"
   [ ! -e "$AADHI_STATE/moved-away" ] || die "the platform moved to another server"
   [ ! -e "$MARK" ] || die "a window was interrupted. Run this with --put-back first."
   [ -f "$program" ] || die "this release has no load test"
   commit="$(tail -n 1 "$AADHI_STATE/releases.log" | cut -d' ' -f2)"
+  mkdir -p "$RESULTS"
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  # The writer lives on when this script is stopped: without it the script could not even say
+  # that it puts the real platform back.
+  exec > >(trap '' INT TERM HUP; exec tee -a "$RESULTS/$stamp.log") 2>&1
+  WRITER=$!
   "$HERE/../backup/backup.sh"
 
   say "The platform is offline from here on."
   timers pause
-  trap put_back EXIT
+  trap finish EXIT
   trap 'exit 130' INT TERM HUP
   exec 8> "$BACKUP_DIR/.lock"
   flock -w 900 8 || die "a backup does not finish"
@@ -117,8 +168,7 @@ ENV
       extra=(--add-host "api.$AADHI_DOMAIN:127.0.0.1" -v "$ROOM/ca.crt:/ca.crt:ro" -e AADHI_LOAD_CA=/ca.crt)
       ;;
   esac
-  mkdir -p "$RESULTS"
-  result="$RESULTS/$(date -u +%Y%m%dT%H%M%SZ).json"
+  result="$RESULTS/$stamp.json"
   say "Running the load test, $LIMIT at most"
   AADHI_LOAD_INVITATION="$invitation" timeout --kill-after=30 "$LIMIT" \
     docker run --rm --name aadhi-load-test --network host --read-only --cap-drop ALL \
