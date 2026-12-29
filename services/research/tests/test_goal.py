@@ -7,10 +7,11 @@ from typing import Any
 
 import pytest
 from aadhi_contracts import models
+from aadhi_research.backtest.costs import COST_MODELS
 from aadhi_research.strategy.compare import compare
 from aadhi_research.strategy.describe import summarise
 from aadhi_research.strategy.drafter import draft
-from aadhi_research.strategy.goal import OBJECTIVES, cautions, combine, outside
+from aadhi_research.strategy.goal import OBJECTIVES, cautions, combine, outside, round_trip_cost_pct
 from aadhi_research.strategy.spec import SUPPORTED_KINDS, SpecError, parse_spec, spec_hash
 from aadhi_research.strategy.templates import TEMPLATES, default_spec
 from hypothesis import given
@@ -246,6 +247,26 @@ def test_the_larger_buy_of_a_dip_counts_against_the_money_and_the_loss() -> None
     assert "1000.00 INR" in caution, "all 10,000 at a stop of 10 percent"
     small = rules | {"params": rules["params"] | {"amount": "100", "dip": dip}}
     assert "1000.00 INR" in cautions(parse_spec(small))[0], "also when one instrument would spend only 600"  # fmt: skip
+
+
+@pytest.mark.req("V3-08.01", "V3-01.04")
+def test_a_grid_whose_steps_cost_more_than_they_earn_is_said_before_it_is_saved() -> None:
+    """A grid earns one step per round trip. In rupee crypto a buy and a sell cost about 2.18 percent in fees and taxes alone, so a step of 2 percent loses every time; in shares the same grid is left alone."""
+
+    def grid(market: str, **params: Any) -> list[str]:
+        rules = spec("GRID", goal=goal(market=market, objective="TRADE_A_RANGE", capital=inr("1000000"), max_loss=inr("1000000")))  # fmt: skip
+        return cautions(parse_spec(rules | {"params": {"lower": "100", "upper": "120", "levels": 11, "order_amount": "10000"} | params}))  # fmt: skip
+
+    [every] = grid("CRYPTO")
+    assert "1.69% to 2.00% of the price" in every and "about 2.18%" in every
+    assert "every round trip loses money" in every and "crypto" in every.lower()
+    [upper] = grid("CRYPTO", levels=10)
+    assert "the round trips of the upper levels lose money" in upper
+    assert grid("CRYPTO", levels=5) == [], "steps of 4 to 5 percent leave something after costs"
+    assert grid("SHARES") == [], "a buy and a sell of shares cost about 0.38 percent"
+    assert round_trip_cost_pct(COST_MODELS["in-crypto-spot-v1"], Decimal(10000), "INR") == Decimal(
+        "2.18"
+    )
 
 
 def test_a_share_of_the_account_is_not_the_money() -> None:
