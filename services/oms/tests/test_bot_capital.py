@@ -160,8 +160,9 @@ def test_a_grid_sells_and_buys_on_the_way_up_and_down_without_meeting_itself(wor
     assert world.get(bot_id)["state"] == "RUNNING"
     orders = world.orders(bot_id)
     assert not [o for o in orders if o["state"] in ("RISK_REJECTED", "REJECTED")]
-    # From 92 to 108 within one candle: the sale at 100 goes out just below the market instead.
-    assert Decimal("106.95") in {Decimal(o["intent"]["limit_price"]) for o in orders}
+    # From 92 to 108 within one candle: the sale at 100 goes out at the lowest price risk takes,
+    # 5 percent below the market and a little above that.
+    assert Decimal("103.15") in {Decimal(o["intent"]["limit_price"]) for o in orders}
     assert len([o for o in orders if o["intent"]["side"] == "SELL" and o["state"] == "FILLED"]) >= 4  # fmt: skip
 
 
@@ -200,3 +201,44 @@ def test_a_sale_placed_by_hand_keeps_a_purchase_out_and_the_bot_running(world: B
     assert world.tick(bot["bot_id"]) == "NO_ACTION"
     assert world.orders(bot["bot_id"]) == [] and world.get(bot["bot_id"])["state"] == "RUNNING"
     assert "does not trade with itself" in world.runs(bot["bot_id"])[-1]["summary"]
+
+
+@pytest.mark.req("V3-13.07", "V3-01.05")
+@pytest.mark.parametrize(
+    ("capital", "reserved", "price"),
+    [("41800", False, "100"), ("41800", False, "101"), ("40000", True, "100"), ("60000", True, "100")],
+)  # fmt: skip
+def test_a_pass_that_is_cut_off_at_risk_sends_the_same_order_again(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch, capital: str, reserved: bool, price: str
+) -> None:
+    """The size is settled once. Asked again, risk would count the order's own reservation, or
+    another price, and the same order would come back with another size."""
+    spec = spec_of("DCA", {"amount": "40000", "every_bars": 1, "max_buys": 1})
+    version_id = world.registry.add(spec)
+    mandate_id = world.mandate(version_id, max_capital={"amount": capital, "currency": "INR"})
+    world.history("100", "100")
+    bot_id = world.started(spec, version_id=version_id, mandate_id=mandate_id)["bot_id"]
+    risk = world.h.oms.risk
+    assert risk is not None
+    real = risk.reserve
+
+    async def cut_off(intent: models.OrderIntent, key: str) -> models.RiskDecision:
+        if reserved:
+            await real(intent, key)
+        raise RuntimeError("the process ended here")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(risk, "reserve", cut_off)
+        world.tick(bot_id)
+    (before,) = world.orders(bot_id)
+    assert before["state"] == "CREATED"
+    world.h.market.set_price(world.instrument, str(Decimal(price) - Decimal("0.05")), price)
+    for _ in range(3):
+        world.tick(bot_id)
+    (after,) = world.orders(bot_id)
+    # At a higher price the same order may no longer fit. Then risk refuses it, and the bot goes on.
+    assert after["state"] == ("FILLED" if price == "100" else "RISK_REJECTED")
+    assert after["intent"]["quantity"] == before["intent"]["quantity"]
+    assert world.get(bot_id)["state"] == "RUNNING"
+    if capital != "60000":
+        assert "made smaller to stay inside" in " ".join(r["summary"] for r in world.runs(bot_id))

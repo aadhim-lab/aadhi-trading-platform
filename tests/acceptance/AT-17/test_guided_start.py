@@ -222,7 +222,10 @@ async def test_the_bots_budget_from_the_plan_lets_its_first_full_buy_pass_the_ri
     paid = sum(Decimal(f["quantity"]) * Decimal(f["price"]["amount"]) for f in order["fills"])
     worst, capital = paid * Decimal("1.05"), Decimal(limits_["capital"]["amount"])
     shown = await p.call("getBot", person, bot_id=bot["bot_id"])
-    assert any("made smaller to stay inside" in r["summary"] for r in shown["recent_activity"]) is not whole
+    assert (
+        any("made smaller to stay inside" in r["summary"] for r in shown["recent_activity"])
+        is not whole
+    )
     assert worst <= capital and paid > Decimal(money["amount"]) * Decimal(
         "0.98" if whole else "0.93"
     )

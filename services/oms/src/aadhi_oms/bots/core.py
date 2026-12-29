@@ -92,10 +92,6 @@ SECONDS: Final = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 BUY_BUFFER: Final = Decimal("1.005")
 """A market buy is sized as if it filled half a percent above the last close, so that the
 price moving before the fill does not take the bot past its cash."""
-SELL_REACH: Final = Decimal("0.99")
-"""A sale whose limit the price has long passed goes out no further below the last close than
-this. It still trades at once, at the market's price; with the old limit, risk would refuse it
-as priced too far from the market, on every candle until the price came back."""
 # Refusals that will not go away on the next candle. The bot stops and a person looks.
 _STOPPING: Final = frozenset({"INELIGIBLE", "EXPIRED", "HALTED", "LIVE_TRADING_DISABLED"})
 FILLED_UP: Final = (
@@ -1573,8 +1569,6 @@ class Bots:
                 notes.append("An order was left out because its instrument has no price.")
                 continue
             price = request.price
-            if price is not None and request.side == "SELL" and request.order_type == "LIMIT":
-                price = max(price, close * SELL_REACH)
             if price is not None:
                 # A buy limit is rounded down and a sell limit up; a stop the other way round,
                 # so rounding never makes an order more eager than the strategy asked.
@@ -1639,8 +1633,9 @@ class Bots:
                     "tag": request.tag,
                     "reason": request.reason,
                     "reserve": format(reserve, "f"),
-                    # The smallest order, should it have to be made smaller before it goes.
+                    # What it must keep to, should risk's figures change it before it goes.
                     "least": {
+                        "tick_size": format(rule.tick_size, "f"),
                         "lot_size": format(rule.lot_size, "f"),
                         "quantity": format(rule.min_quantity, "f"),
                         "notional": format(rule.min_notional or _ZERO, "f"),
@@ -1744,17 +1739,18 @@ class Bots:
                     "A replacement waits until the order it replaces is confirmed cancelled."
                 )
                 continue
-            if planned["side"] == "BUY" and "least" in planned:
+            if "least" in planned and (planned["side"] == "BUY" or planned["type"] == "LIMIT"):
                 fitting, why = await self._fitting(row, planned, origin_source)
                 if why is not None:
                     notes.append(why)
                 if fitting is None:
                     continue
-                if fitting is not planned:
-                    # Stored first, so a pass that is cut off after sending repeats this order.
-                    plan = {**plan, "orders": [fitting if o is planned else o for o in plan["orders"]]}  # fmt: skip
-                    await self._store_plan(tenant, run_id, plan)
-                    planned = fitting
+                # Settled once and stored first: a pass that is cut off after this repeats exactly
+                # this order. Asked again, risk could count the order's own reservation.
+                settled = {k: v for k, v in fitting.items() if k != "least"}
+                plan = {**plan, "notes": notes, "orders": [settled if o is planned else o for o in plan["orders"]]}  # fmt: skip
+                await self._store_plan(tenant, run_id, plan)
+                planned = settled
             if self.oms.passport is None:
                 raise Unavailable("the Passport")
             try:
@@ -1837,13 +1833,17 @@ class Bots:
     async def _fitting(
         self, row: Row, planned: dict[str, Any], source: str
     ) -> tuple[dict[str, Any] | None, str | None]:
-        """A purchase in the size the permission's capital still has room for, and what to say
-        about it; no purchase when there is no room for the smallest one.
+        """An order as risk's own figures let it go, and what to say about it. A purchase gets
+        the size the permission's capital still has room for; none is left when there is no room
+        for the smallest one. A sale whose limit the market has long passed gets the lowest price
+        risk takes: it still trades at once, and with the old one it would be refused on every
+        candle until the price came back.
 
         Risk is asked, because it alone knows everything it counts: what the account holds in
         the permission's instruments and in contracts on them, every open order, and the
-        account's own price limit. The answer only makes a purchase smaller. The order itself is
-        decided by risk like any other. When risk does not answer, nothing is bought."""
+        account's own price limit. The answer only makes a purchase smaller or a sale's limit
+        higher. The order itself is decided by risk like any other. When risk does not answer,
+        nothing is sent."""
         assert self.oms.risk is not None
         origin = Origin(source, row["bot_id"], row["strategy_version_id"], row["mandate_id"])
         intent = self.oms._intent(row["tenant_id"], _request(row, planned), source=source, replaces=None, origin=origin)  # fmt: skip
@@ -1852,6 +1852,14 @@ class Bots:
         except Refused as refused:
             raise Unavailable(f"risk preview: {refused.status}") from refused
         failed = {check.check: check for check in preview.checks if not check.passed}
+        least = {name: Decimal(value) for name, value in planned["least"].items()}
+        if planned["side"] == "SELL":
+            far = failed.get("price_collar")
+            if far is None or far.limit is None:
+                return planned, None
+            # The price may move a little between this answer and the order.
+            price = quantize_to_step(Decimal(far.limit) * BUY_BUFFER, least["tick_size"], Rounding.UP)  # fmt: skip
+            return {**planned, "limit_price": format(price, "f")}, None
         if "self_trade" in failed:
             return None, OWN_ORDER_IN_THE_WAY
         over = failed.get("mandate_max_capital")
@@ -1860,7 +1868,6 @@ class Bots:
             return planned, None  # any other refusal is risk's own to make and to explain
         quantity = Decimal(planned["quantity"])
         left = whole.amount - (Decimal(over.observed) - Decimal(over.limit))
-        least = {name: Decimal(value) for name, value in planned["least"].items()}
         # The price may move a little between this answer and the order.
         fits = indicators.CONTEXT.divide(quantity * max(left, _ZERO), whole.amount * BUY_BUFFER)
         fits = quantize_to_step(fits, least["lot_size"], Rounding.DOWN)

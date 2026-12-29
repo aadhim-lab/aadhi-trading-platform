@@ -32,9 +32,13 @@ a fault of their own:
 - **A grid places no purchase at or above the lowest price it is selling at**, and takes one out
   that is waiting there. The sale waits until that has left the market. The shown code and the
   description say the same as the rules that run.
-- **A sale whose price the market has long passed is sent at most 1 percent below the last
-  close.** It trades at once either way. With its old price risk refused it as too far from the
-  market, on every candle.
+- **A sale whose price the market has long passed goes out at the lowest price risk takes.** The
+  preview names that price. It still trades at once, at the market's price. With its old price
+  risk refused it as too far from the market, on every candle. Any other sale keeps its price. In an
+  account that allows less than half a percent it rests at about the market's price instead.
+- **Size and price are settled once.** They are stored with the plan before the order's record is
+  written, so a pass that is cut off repeats exactly the same order and does not ask again. Asked
+  again, risk could count the order's own reservation against it.
 - **The version of the test engine is 1.4.0**, because a grid's result can differ. Stored
   results stay as they are and name the version they came from.
 
@@ -45,6 +49,6 @@ a fault of their own:
   than the bot.
 - A grid strategy that was approved on 1.3.0 runs with the new rule without a new test. That is
   accepted because the rule only leaves purchases out.
-- Every purchase of a bot costs risk one more question.
+- Every purchase and every sale with a limit price costs risk one more question.
 - The price can still move between the preview and the order. A purchase is sized half a percent
   below the room for that; if the price moves further, risk refuses it as before.
