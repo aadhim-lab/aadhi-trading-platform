@@ -247,12 +247,26 @@ class GridStrategy:
 
 
 class DcaStrategy:
-    indicators: Mapping[str, IndicatorSpec] = {}
-
     def __init__(self, params: DcaParams, risk: Risk) -> None:
         self._params = params
         self._risk = risk
         self._buys: dict[str, int] = {}
+        self.indicators: Mapping[str, IndicatorSpec] = (
+            {}
+            if params.dip is None
+            else {"average": IndicatorSpec(type="SMA", period=params.dip.average_bars)}
+        )
+
+    def _amount(self, view: Any) -> Decimal:
+        """The usual amount, or its multiple while the close is far enough below the average.
+        While the average has no value yet, the usual amount."""
+        dip = self._params.dip
+        if dip is None:
+            return self._params.amount
+        average = view.indicator("average")
+        if average is None or view.close > average * (1 - fraction(dip.below_pct)):
+            return self._params.amount
+        return self._params.amount * dip.multiple
 
     def on_fill(self, fill: Fill) -> None:
         return None
@@ -286,9 +300,10 @@ class DcaStrategy:
             bought = self._buys.get(instrument_id, 0)
             if due and (self._params.max_buys is None or bought < self._params.max_buys):
                 self._buys[instrument_id] = bought + 1
+                amount = self._amount(view)
                 orders.append(
-                    OrderRequest(instrument_id, "BUY", quote_amount=self._params.amount,
-                                 reason="scheduled buy")
+                    OrderRequest(instrument_id, "BUY", quote_amount=amount,
+                                 reason="scheduled buy" if amount == self._params.amount else "larger buy in a dip")
                 )  # fmt: skip
         return Decision(orders, cancel)
 

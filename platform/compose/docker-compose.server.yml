@@ -39,6 +39,7 @@ x-service-env: &service-env
   AADHI_RISK_URL: http://risk:8000
   AADHI_RESEARCH_URL: http://research:8000
   AADHI_LEDGER_URL: http://ledger:8000
+  AADHI_TCA_URL: http://tca:8000
   # Which service receives which event (ADR 0023). Every service gets the whole table and
   # sends only the events in its own outbox. A topic with no route waits in the outbox.
   AADHI_EVENT_ROUTES: >-
@@ -119,7 +120,9 @@ services:
       - control_data_key
       - control_service_secret_hashes
     networks: [backend]
-    mem_limit: 768m
+    # Checking a password takes 64 MB on purpose. Eight at once and the service itself were
+    # measured at 612 MB, before any session or live connection.
+    mem_limit: 1g
     depends_on:
       postgres: { condition: service_healthy }
 

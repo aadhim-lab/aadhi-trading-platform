@@ -5,7 +5,7 @@ from __future__ import annotations
 from aadhi_ledger.journal import ControlAudit
 from aadhi_ledger.main import create_app
 from aadhi_ledger.pg import PostgresStore
-from aadhi_ledger.ports import DataServiceMarket
+from aadhi_ledger.ports import CostAnalysisCharges, DataServiceMarket
 from aadhi_ledger.reconcile import PassportDelivery
 from aadhi_ledger.service import LedgerService
 from aadhi_sdk.outbox import HttpDelivery, OutboxRelay, OutboxTable
@@ -20,7 +20,10 @@ async def start(kit: Kit) -> None:
     )
     market = DataServiceMarket(kit.client("data"))
     # The clock of the market: a contract ends in the books when it ends at the exchange.
-    service = LedgerService(book, market, clock=kit.platform.market_clock)
+    service = LedgerService(
+        book, market, charges=CostAnalysisCharges(kit.client("tca")),
+        clock=kit.platform.market_clock,
+    )  # fmt: skip
     kit.platform.apps["ledger"] = create_app(
         token_verifier=kit.verifier(), store=book, market=market, service=service,
         audit=ControlAudit(tokens, kit.client("control")),

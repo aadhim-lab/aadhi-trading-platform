@@ -673,12 +673,10 @@ class TcaService:
     ) -> models.TcaReportPage:  # fmt: skip
         self._may_read(principal, account_id)
         async with self._store.transaction(principal.tenant_id) as tx:
-            analyses = await tx.list_current(account_id, start, end)
-        if cursor is not None:
-            ids = [a.report.tca_id for a in analyses]
-            if cursor not in ids:
-                raise ApiError.validation("The cursor is not valid.")
-            analyses = analyses[ids.index(cursor) + 1 :]
+            # One more than the page, to know whether another follows.
+            analyses = await tx.list_current(account_id, start, end, after=cursor, limit=limit + 1)
+        if analyses is None:
+            raise ApiError.validation("The cursor is not valid.")
         page = analyses[:limit]
         return models.TcaReportPage(
             items=[a.report for a in page],
@@ -691,7 +689,7 @@ class TcaService:
     ) -> models.TcaSummary:  # fmt: skip
         self._may_read(principal, account_id)
         async with self._store.transaction(principal.tenant_id) as tx:
-            analyses = await tx.list_current(account_id, start, end)
+            analyses = await tx.list_current(account_id, start, end) or []
         by_cohort: dict[str, list[models.TcaReport]] = {}
         by_currency: dict[str, list[models.TcaReport]] = {}
         refs: dict[str, models.FeeScheduleRef] = {}

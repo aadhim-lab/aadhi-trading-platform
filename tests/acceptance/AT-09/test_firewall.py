@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 import pytest
 from aadhi_contracts import operations
+from aadhi_control import security
 from aadhi_evidence import tracker
 from aadhi_sdk import signals
 from aadhi_sdk.ids import new_id
@@ -150,6 +151,37 @@ def test_signed_signals_pass_whatever_their_random_parts_are(
         }  # fmt: skip
         answer = client.post(f"{address}/v1/signals", json=signals.sign(message, key))
         assert answer.status_code == 200, message
+
+
+def test_a_token_passes_whatever_its_random_part_is(guarded: Any, client: httpx.Client) -> None:
+    """An invitation, a session or a live connection must not fail because its random letters
+    spell the end of a file name. A real attack in the same field is still refused."""
+    edge, _ = guarded
+    api, web = f"http://127.0.0.1:{edge.api}", f"http://127.0.0.1:{edge.web}"
+    fields = {
+        "invitations/accept": "invitation_token", "refresh": "refresh_token",
+        "mfa/verify": "mfa_token",
+    }  # fmt: skip
+
+    def ask(token: str) -> list[int]:
+        asked = [
+            client.post(f"{address}/v1/auth/{path}", json={field: token})
+            for address in addresses(edge) for path, field in fields.items()
+        ]  # fmt: skip
+        asked += [
+            client.post(f"{api}/v1/auth/organization/finish", json={"sign_in_token": token}),
+            client.get(f"{web}/accept-invitation", params={"token": token}),
+            client.get(f"{api}/v1/stream", params={"ticket": token}),
+            client.get(f"{web}/v1/stream", params={"ticket": token}),
+        ]
+        return [answer.status_code for answer in asked]
+
+    for start in ("nsr", "NSR", "cvs", "CvS", "env", "git", "bak", "ini", "ssh", "sql"):
+        token, _ = security.new_opaque_token("inv", new_id("tenant"), new_id("invitation"))
+        kept, secret = token.rsplit(".", 1)
+        assert {*ask(f"{kept}.{start}{secret[3:]}")} == {200}, start
+    for kind in ("SQL", "script"):
+        assert {*ask(ATTACKS[kind])} == {403}, kind
 
 
 @pytest.mark.parametrize("kind", ATTACKS)

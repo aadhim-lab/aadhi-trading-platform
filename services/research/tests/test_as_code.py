@@ -122,10 +122,21 @@ grid = st.fixed_dictionaries({
     "lower": st.integers(40, 90).map(str), "upper": st.integers(100, 170).map(str),
     "levels": st.integers(2, 9), "order_amount": st.integers(500, 9000).map(str),
 })  # fmt: skip
-dca = st.fixed_dictionaries(
-    {"amount": st.integers(500, 30000).map(str), "every_bars": st.integers(1, 5)},
-    optional={"max_buys": st.integers(1, 6), "take_profit_pct": percent},
-)
+_dip = st.fixed_dictionaries({
+    "average_bars": st.integers(2, 6), "below_pct": percent,
+    "multiple": st.sampled_from(["1.5", "2", "3", "5"]),
+})  # fmt: skip
+dca = st.one_of(
+    st.fixed_dictionaries(
+        {"amount": st.integers(500, 30000).map(str), "every_bars": st.integers(1, 5)},
+        optional={"max_buys": st.integers(1, 6), "take_profit_pct": percent},
+    ),
+    # A dip needs the number of buys, which caps the money.
+    st.fixed_dictionaries(
+        {"amount": st.integers(500, 30000).map(str), "every_bars": st.integers(1, 5), "max_buys": st.integers(1, 6), "dip": _dip},
+        optional={"take_profit_pct": percent},
+    ),
+)  # fmt: skip
 rebalance = st.fixed_dictionaries(
     {"weights": st.fixed_dictionaries({A: st.integers(1, 50).map(str), B: st.integers(1, 50).map(str)})},
     optional={"threshold_pct": percent, "every_bars": st.integers(1, 9)},
