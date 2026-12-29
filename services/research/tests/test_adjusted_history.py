@@ -51,7 +51,7 @@ def test_a_split_is_not_read_as_a_crash(world: World) -> None:
     split = world.backtest(version, instrument_ids=[instrument])
     assert plain["status"] == split["status"] == "SUCCEEDED"
     assert split["in_sample"] == plain["in_sample"]
-    assert split["engine_version"] == ENGINE_VERSION == "backtest-engine@1.3.0"
+    assert split["engine_version"] == ENGINE_VERSION == "backtest-engine@1.4.0"
     # The run says what its prices were restated for, and its data fingerprint covers that.
     assert (
         split["price_adjustment"] == "SPLITS"

@@ -80,6 +80,7 @@ async def walk(ws: Workspace) -> None:
             "listSettlements",
         ):  # fmt: skip
             await p.call(name, who, account_id=account)
+    await p.call("getTradeCheckup", who, account_id=ws.imported)
     finding = await p.call(
         "reconcileVenueStatement", who, account_id=ws.imported,
         json={

@@ -310,3 +310,28 @@ def test_the_sized_templates_trade_several_instruments_and_put_less_into_the_wil
         result = play(template.spec, {A: calm, B: wild})
         first = {i: next(f for f in result.fills if f.instrument_id == i and f.side == "BUY") for i in (A, B)}  # fmt: skip
         assert first[B].quantity * first[B].price < first[A].quantity * first[A].price
+
+
+def test_a_grid_never_asks_for_a_purchase_at_a_price_it_is_selling_at() -> None:
+    """The sale of one level and the purchase of the next stand at the same price, and an
+    account does not trade with itself."""
+    from aadhi_research.strategy.builtin import GridStrategy
+    from aadhi_research.strategy.sdk import Fill, OpenOrder
+    from aadhi_research.strategy.spec import GridParams, Risk
+
+    params = GridParams(lower=Decimal(90), upper=Decimal(110), levels=5, order_amount=Decimal(1000))
+    held = GridStrategy(params, Risk(), "ins")
+    held.on_fill(Fill(datetime(2026, 1, 1, tzinfo=UTC), "ins", "BUY", Decimal(10), Decimal(95), Decimal(95), Decimal(1), "LIMIT", "", "grid:buy:1", False, None))  # fmt: skip
+    bar = Bar(T0, *[Decimal(109)] * 4, Decimal(1))
+    resting = OpenOrder("grid:buy:2", "ins", "BUY", "LIMIT", Decimal(100), Decimal(10))
+    decision = held.on_bar(
+        Context(
+            now=T0, step=1, views={"ins": View([bar], {}, 0)}, cash=Decimal(10_000),
+            equity=Decimal(10_000), positions={}, open_orders=[resting], rules={"ins": rules_for("ins")},
+        )
+    )  # fmt: skip
+    # Bought at 95, so it sells at 100. The purchases at 100 and 105 are out until it has.
+    assert [(o.side, o.price) for o in decision.orders] == [("BUY", 90), ("SELL", 100)]
+    assert list(decision.cancel) == ["grid:buy:2"]
+    spec = parse_spec({"kind": "GRID", "params": {"lower": "90", "upper": "110", "levels": 5, "order_amount": "1000"}})  # fmt: skip
+    assert "nothing is bought at that price or above it" in summarise(spec)

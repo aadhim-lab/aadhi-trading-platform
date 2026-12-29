@@ -26,6 +26,7 @@ export const copy = {
   reports: "Reports",
   importTrades: "Import trades",
   costs: "Costs",
+  checkup: "Trade check-up",
   more: "More",
   accounts: "Accounts",
   risk: "Risk",
@@ -211,6 +212,14 @@ export const COST_SOURCE: Record<Schemas["CostSource"], string> = {
   RECORDED: "Recorded with the fill",
   SCHEDULE_ESTIMATE: "Estimate, not confirmed",
   NONE: "Not known",
+};
+
+export const CHECKUP_GROUP: Record<Schemas["CheckupGroupKind"], string> = {
+  SAME_DAY: "The same day",
+  UP_TO_7_DAYS: "1 to 7 days",
+  UP_TO_30_DAYS: "8 to 30 days",
+  OVER_30_DAYS: "More than 30 days",
+  OPENED_SOON_AFTER_LOSS: "Opened within an hour after a loss",
 };
 
 export const FEE_BASIS: Record<Schemas["FeeScheduleBasis"], string> = {

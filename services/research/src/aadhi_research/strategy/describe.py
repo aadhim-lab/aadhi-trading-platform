@@ -124,6 +124,7 @@ def summarise(spec: StrategySpec) -> str:
         parts = [
             f"On {interval} candles: keep {params.levels} price levels between {_n(params.lower)} and {_n(params.upper)}.",
             f"Buy {_n(params.order_amount)} worth at each level the price falls to, and sell that lot one level higher.",
+            "While something is waiting to be sold, nothing is bought at that price or above it.",
         ]
         if spec.risk.stop_loss_pct is not None:
             parts.append(f"Stop and sell everything if the price closes {_n(spec.risk.stop_loss_pct)}% below the lowest level.")  # fmt: skip

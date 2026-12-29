@@ -1,6 +1,6 @@
-"""What the ledger asks the data service: an instrument's terms, and current prices.
+"""What the ledger asks other services: an instrument's terms and prices, and past charges.
 
-The ledger owns neither. It asks with the token of whoever is calling it, so it can see
+The ledger owns none of them. It asks with the token of whoever is calling it, so it can see
 nothing the caller could not see directly, and it needs no credentials of its own.
 
 A price that the data service does not serve is absent, with the reason. The data service
@@ -22,9 +22,18 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.money import Rounding, divide
 from aadhi_sdk.sharing import RESTRICTED_DATA_SOURCES, restricted_source
 
-__all__ = ["DataServiceMarket", "InstrumentTerms", "Market", "Price"]
+__all__ = [
+    "Charges",
+    "CostAnalysisCharges",
+    "DataServiceMarket",
+    "InstrumentTerms",
+    "Market",
+    "Price",
+]
 
 _QUOTE_BATCH = 100
+_CHARGE_PAGE = 500
+_CHARGE_PAGES = 200
 _SETTLEMENT_SPAN = timedelta(days=365)  # the data service answers at most 400 days
 
 
@@ -210,3 +219,42 @@ class DataServiceMarket:
                 return None
             start = end + timedelta(days=1)
         return found
+
+
+class Charges(Protocol):
+    async def of_account(
+        self, account_id: str, *, authorization: str
+    ) -> list[models.TcaReport] | None:
+        """The current cost analysis of every order of the account. Never raises: None when
+        they cannot all be fetched now, because a part of them would look like the whole."""
+
+
+class CostAnalysisCharges:
+    """The charges of past orders as the cost analysis service has them."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+
+    async def of_account(
+        self, account_id: str, *, authorization: str
+    ) -> list[models.TcaReport] | None:
+        found: list[models.TcaReport] = []
+        cursor: str | None = None
+        for _ in range(_CHARGE_PAGES):
+            params: dict[str, str | int] = {"account_id": account_id, "limit": _CHARGE_PAGE}
+            try:
+                response = await self._client.get(
+                    "/v1/tca/orders",
+                    params=params | ({"cursor": cursor} if cursor else {}),
+                    headers={"Authorization": authorization},
+                )
+                if response.status_code != 200:
+                    return None
+                page = models.TcaReportPage.model_validate(response.json())
+            except (httpx.HTTPError, ValueError):
+                return None
+            found += page.items
+            cursor = page.next_cursor
+            if not cursor:
+                return found
+        return None

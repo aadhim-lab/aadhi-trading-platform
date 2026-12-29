@@ -171,7 +171,11 @@ class RuleStrategy:
 
 
 class GridStrategy:
-    """Rest a buy at every level below the price; when one fills, rest a sell one level up."""
+    """Rest a buy at every level below the price; when one fills, rest a sell one level up.
+
+    No buy rests at or above a price it has something to sell at. That sale fills first, and the
+    level buys again on the next bar. Otherwise the strategy would trade with itself, which
+    risk refuses, and which costs two fees for nothing."""
 
     indicators: Mapping[str, IndicatorSpec] = {}
 
@@ -220,6 +224,8 @@ class GridStrategy:
         rules = context.rules[self._instrument_id]
         orders = []
         cancel = []
+        # The lowest sale is one level above the lowest level that holds something.
+        lowest = next((k for k, held in enumerate(self._held[:-1]) if held > 0), None)
         for level, price in enumerate(self._prices[:-1]):
             held = self._held[level]
             if held > 0:
@@ -230,6 +236,9 @@ class GridStrategy:
                                  price=self._prices[level + 1], tag=f"grid:sell:{level}",
                                  reason=f"grid level {level + 1}")
                 )  # fmt: skip
+            elif lowest is not None and level > lowest:
+                if f"grid:buy:{level}" in resting:
+                    cancel.append(f"grid:buy:{level}")
             elif price < close and f"grid:buy:{level}" not in resting:
                 quantity = quantize_to_step(
                     CONTEXT.divide(self._params.order_amount, price), rules.lot_size, Rounding.DOWN
