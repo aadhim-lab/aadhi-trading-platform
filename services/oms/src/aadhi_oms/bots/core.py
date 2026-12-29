@@ -111,8 +111,10 @@ IN_PIECES: Final = (
 )
 TOO_MANY_PIECES: Final = (
     "The largest order the account's limits allow is so small that {left} units did not fit in "
-    f"{MAX_PIECES} orders. They have no order now. They get one once the limit is raised."
+    f"{MAX_PIECES} orders. "
 )
+LEFT_WAITING: Final = "They have no order now. They get one once the limit is raised."
+LEFT_TO_SELL: Final = "They are looked at again on the next candle."
 OWN_ORDER_IN_THE_WAY: Final = (
     "A purchase was left out: the account has a sale waiting at that price, and an account "
     "does not trade with itself."
@@ -285,6 +287,15 @@ def _take_on(book: Book, order_id: str, planned: dict[str, Any]) -> None:
     book.working[order_id] = _working(order_id, planned)
     if planned.get("contract"):
         book.contracts[planned["instrument_id"]] = planned["contract"]
+
+
+def _is_rest_of(other: dict[str, Any], planned: dict[str, Any]) -> bool:
+    """Whether an order is a later piece of the same sale."""
+    return bool(
+        other.get("piece", 1) > planned.get("piece", 1)
+        and other["instrument_id"] == planned["instrument_id"]
+        and base_tag(other["tag"]) == base_tag(planned["tag"])
+    )
 
 
 def _only_sells(plan: dict[str, Any]) -> dict[str, Any]:
@@ -1812,7 +1823,7 @@ class Bots:
                 book.rejections += 1
                 # A sale in pieces is one sale and one refusal. What is left of it is asked for
                 # again on the next candle.
-                while queue and queue[0].get("piece", 1) > planned.get("piece", 1):
+                while queue and _is_rest_of(queue[0], planned):
                     queue.pop(0)
                 if _STOPPING.intersection(reasons):
                     stopping = stopping or f"Risk refused the bot's order ({', '.join(reasons)}). Check its mandate and any halt."  # fmt: skip
@@ -1941,7 +1952,8 @@ class Bots:
             return planned, None, None  # risk refuses it, and says why
         piece = {"whole": planned["quantity"], **planned, "quantity": format(fits, "f")}
         if number >= MAX_PIECES:
-            return piece, TOO_MANY_PIECES.format(left=format(quantity - fits, "f")), None
+            then = LEFT_TO_SELL if planned["type"] == "MARKET" else LEFT_WAITING
+            return piece, TOO_MANY_PIECES.format(left=format(quantity - fits, "f")) + then, None
         first = planned["client_order_id"]
         if number > 1:
             first = first.rpartition("-")[0]

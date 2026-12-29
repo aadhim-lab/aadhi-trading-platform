@@ -222,6 +222,74 @@ def test_the_most_pieces_stay_and_the_units_without_an_order_are_named(world: Bo
     assert not _sales(world, bot_id, "RISK_REJECTED")
 
 
+def test_a_refused_sale_leaves_the_sale_of_another_instrument_alone(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The units of the second instrument that had no order get theirs, although risk refuses the
+    stop of the first one in the same pass."""
+    first, second = world.instrument, world.h.market.add()
+    spec = spec_of("DCA", {"amount": "9000", "every_bars": 1, "max_buys": 3}, risk={"stop_loss_pct": "10"})  # fmt: skip
+    for one in (first, second):
+        world.history("100", "100", instrument=one)
+    version_id = world.registry.add(spec)
+    mandate_id = world.mandate(version_id, first, second)
+    bot_id = world.started(spec, version_id=version_id, mandate_id=mandate_id, instrument_ids=[first, second])["bot_id"]  # fmt: skip
+
+    def candle() -> None:
+        for one in (first, second):
+            world.bar("100", instrument=one, advance=one == first)
+        world.tick(bot_id)
+        world.h.pump()
+
+    def stops(instrument: str) -> list[dict[str, Any]]:
+        return [
+            o for o in world.orders(bot_id)
+            if o["state"] == "WORKING" and o["intent"]["instrument_id"] == instrument
+        ]  # fmt: skip
+
+    def withdraw(*instruments: str) -> None:
+        for order in [o for one in instruments for o in stops(one)]:
+            world.h.run(world.h.oms.cancel(world.tenant, order["order_id"]))
+        world.h.pump()
+
+    world.tick(bot_id)
+    world.h.pump()
+    for _ in range(3):
+        candle()
+    _largest_order(world, "1000")
+    withdraw(first, second)
+    candle()
+    assert len(stops(first)) == len(stops(second)) == MAX_PIECES
+    withdraw(first)
+    _largest_order(world, "100000", version=2)
+    risk = world.h.oms.risk
+    assert risk is not None
+    real = risk.reserve
+
+    async def refuses_the_first(intent: models.OrderIntent, key: str) -> models.RiskDecision:
+        if intent.instrument_id == first:
+            raise Unavailable("risk")
+        return await real(intent, key)
+
+    monkeypatch.setattr(risk, "reserve", refuses_the_first)
+    candle()
+    assert stops(first) == []
+    held = {h["instrument_id"]: Decimal(h["quantity"]) for h in world.get(bot_id)["holdings"]}
+    assert sum(Decimal(o["intent"]["quantity"]) for o in stops(second)) == held[second]
+
+
+def test_what_twenty_orders_do_not_sell_is_sold_on_the_next_candles(world: BotWorld) -> None:
+    bot_id = _started_with_a_position(world)
+    _largest_order(world, "2000")
+    world.step(bot_id, "180")
+    said = " ".join(r["summary"] for r in world.runs(bot_id))
+    assert _held(world, bot_id) > 0
+    assert "looked at again on the next candle" in said and "limit is raised" not in said
+    for _ in range(4):
+        world.step(bot_id, "180")
+    assert _held(world, bot_id) == 0 and not _sales(world, bot_id, "RISK_REJECTED")
+
+
 def test_a_sale_in_pieces_is_told_to_research_once(world: BotWorld) -> None:
     bot_id = _started_with_a_position(world)
     held = _held(world, bot_id)
@@ -246,7 +314,7 @@ def test_pieces_add_up_and_none_is_too_large_or_too_small(
 ) -> None:
     units = Decimal(quantity * lot)
     least = {"lot_size": Decimal(lot), "quantity": Decimal(lot), "notional": Decimal(notional), "price": price}  # fmt: skip
-    left: dict[str, Any] | None = {"quantity": format(units, "f"), "client_order_id": "bot-x-1-0", "tag": "stop:a"}  # fmt: skip
+    left: dict[str, Any] | None = {"quantity": format(units, "f"), "client_order_id": "bot-x-1-0", "tag": "stop:a", "type": "STOP"}  # fmt: skip
     bots = Bots.__new__(Bots)
     bots.oms = SimpleNamespace(clock=lambda: datetime(2026, 1, 1, tzinfo=UTC))  # type: ignore[assignment]
     sent: list[dict[str, Any]] = []
