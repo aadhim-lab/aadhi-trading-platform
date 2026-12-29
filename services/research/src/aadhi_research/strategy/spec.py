@@ -36,6 +36,7 @@ __all__ = [
     "Comparison",
     "Condition",
     "DcaParams",
+    "Dip",
     "Goal",
     "GridParams",
     "IndicatorSpec",
@@ -288,6 +289,25 @@ class GridParams(_Strict):
         return self
 
 
+class Dip(_Strict):
+    """A regular buy is larger while the price is well below its own average."""
+
+    average_bars: int = Field(ge=2, le=200)
+    """The average the price is held against: its closes over this many bars."""
+    below_pct: Percent
+    """How far below that average the close must be."""
+    multiple: Positive
+    """The buy is this many times the usual amount. Above 1 and at most 5."""
+
+    @model_validator(mode="after")
+    def _bounds(self) -> Dip:
+        if not 1 < self.multiple <= 5:
+            raise ValueError("multiple must be above 1 and at most 5")
+        if self.below_pct >= 100:
+            raise ValueError("below_pct must be below 100")
+        return self
+
+
 class DcaParams(_Strict):
     """Buy a fixed amount at a fixed rhythm, whatever the price."""
 
@@ -295,6 +315,16 @@ class DcaParams(_Strict):
     every_bars: int = Field(ge=1, le=10_000)
     max_buys: int | None = Field(default=None, ge=1, le=100_000)
     take_profit_pct: Positive | None = None
+    dip: Dip | None = None
+    """Without it every buy is the same amount."""
+
+    @model_validator(mode="after")
+    def _capped(self) -> DcaParams:
+        # A falling price is bought at the larger amount again and again. The number of buys
+        # is what bounds the money, so with a dip it has to be said.
+        if self.dip is not None and self.max_buys is None:
+            raise ValueError("buying more in a dip needs max_buys, which caps the money it can use")
+        return self
 
 
 class RebalanceParams(_Strict):
@@ -405,6 +435,8 @@ class StrategySpec(_Strict):
             del wire["contracts"]
         if isinstance(self.params, RulesParams) and self.params.sizing is None:
             del wire["params"]["sizing"]
+        if isinstance(self.params, DcaParams) and self.params.dip is None:
+            del wire["params"]["dip"]
         return wire
 
 
@@ -472,6 +504,8 @@ def _beyond_the_goal(spec: StrategySpec) -> list[Issue]:
         needed, what = params.order_amount * (params.levels - 1), "Buying at every level"
     elif isinstance(params, DcaParams):
         needed, what = params.amount, "One buy"
+        if params.dip is not None:
+            needed, what = params.amount * params.dip.multiple, "One buy in a dip"
     else:
         return []
     if needed <= capital.amount:
