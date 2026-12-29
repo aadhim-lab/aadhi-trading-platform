@@ -82,6 +82,12 @@ void main() {
     expect(find.text(Strings.importFinished), findsOneWidget);
     expect(find.text('3 trades were added to the account.'), findsOneWidget);
 
+    await tap(tester, Strings.checkup);
+    await tester.pumpAndSettle();
+    expect(t.server.calls('/v1/accounts/$importedAccountId/trade-checkup'), hasLength(1));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
     await tap(tester, Strings.seePortfolio);
     expect(find.byType(ImportTradesScreen), findsNothing);
     expect(t.server.calls('/portfolio').last.url.path, contains(importedAccountId));

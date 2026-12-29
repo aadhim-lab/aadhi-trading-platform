@@ -10,6 +10,7 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import 'emergency_stop.dart';
 import 'import_columns.dart';
+import 'trade_checkup.dart';
 
 /// What an import left behind for the rest of the app to show.
 class ImportOutcome {
@@ -275,6 +276,14 @@ class _ImportTradesScreenState extends State<ImportTradesScreen> {
         const SizedBox(height: 16),
         if (_flow.applied) ...[
           FilledButton(onPressed: () => _leave(openPortfolio: true), child: const Text(Strings.seePortfolio)),
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => TradeCheckupScreen(session: widget.session, accountId: job.accountId),
+              ),
+            ),
+            child: const Text(Strings.checkup),
+          ),
           TextButton(onPressed: _flow.startAgain, child: const Text(Strings.importAnother)),
         ] else ...[
           if (!_flow.rejected)
