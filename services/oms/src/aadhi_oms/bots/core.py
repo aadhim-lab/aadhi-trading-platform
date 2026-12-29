@@ -70,7 +70,7 @@ from psycopg.types.json import Jsonb
 
 from aadhi_oms import pricing
 from aadhi_oms.bots import BOT_RULES, contracts, schedule
-from aadhi_oms.bots.book import Book, Working
+from aadhi_oms.bots.book import Book, Working, base_tag, piece_tag
 from aadhi_oms.bots.ports import PricePort, SignalPort, StrategyPort
 from aadhi_oms.orders.core import FINAL, OVERSEERS, Oms, Origin
 from aadhi_oms.orders.ports import Refused, Unavailable
@@ -89,6 +89,9 @@ MAX_REJECTIONS: Final = 5
 LEASE: Final = timedelta(seconds=60)
 RECENT: Final = 20
 SECONDS: Final = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
+MAX_PIECES: Final = 20
+"""How many orders one sale may be sent in when it is larger than the largest order the
+account's limits allow. Well inside the orders an account may have open for an instrument."""
 BUY_BUFFER: Final = Decimal("1.005")
 """A market buy is sized as if it filled half a percent above the last close, so that the
 price moving before the fill does not take the bot past its cash."""
@@ -101,6 +104,10 @@ FILLED_UP: Final = (
 FITTED: Final = (
     "A purchase was made smaller to stay inside the capital of the bot's permission, which "
     "counts it at the worst price the account's limits allow."
+)
+IN_PIECES: Final = (
+    "A sale was larger than the largest order the account's limits allow, so it was sent in "
+    "several orders."
 )
 OWN_ORDER_IN_THE_WAY: Final = (
     "A purchase was left out: the account has a sale waiting at that price, and an account "
@@ -832,7 +839,7 @@ class Bots:
                         at=fill.executed_at, instrument_id=working.instrument_id, side=working.side,  # type: ignore[arg-type]
                         quantity=fill.quantity, price=fill.price.amount, reference_price=fill.price.amount,
                         costs=fill.fees.total, order_type=working.order_type, reason=working.reason,  # type: ignore[arg-type]
-                        tag=working.tag, partial=working.filled < working.quantity, realised=realised,
+                        tag=base_tag(working.tag), partial=working.filled < working.quantity, realised=realised,
                     )
                 )  # fmt: skip
             if order.state.value in FINAL:
@@ -1554,9 +1561,7 @@ class Bots:
         notes: list[str] = []
         orders: list[dict[str, Any]] = []
         for tag in cancel_tags:
-            resting = book.by_tag(tag)
-            if resting is not None and resting.order_id not in cancels:
-                cancels.append(resting.order_id)
+            cancels += [w.order_id for w in book.by_tag(base_tag(tag)) if w.order_id not in cancels]
         # Sells that leave the market first: what they speak for can be sold again. Not the
         # ones replaced below, whose replacement speaks for the same units.
         withdrawn = [i for i in cancels if book.working[i].side == "SELL"]
@@ -1576,11 +1581,10 @@ class Bots:
                 price = quantize_to_step(
                     price, rule.tick_size, Rounding.UP if up else Rounding.DOWN
                 )
-            resting = book.by_tag(request.tag) if request.tag else None
-            replaces = None
+            resting = book.by_tag(request.tag) if request.tag else []
+            replaces: list[str] = []
             if request.side == "BUY":
-                if resting is not None:
-                    cash += resting.remaining * resting.reserve
+                cash += sum((w.remaining * w.reserve for w in resting), _ZERO)
                 reference = price if request.order_type == "LIMIT" and price is not None else close * BUY_BUFFER  # fmt: skip
                 budget = cash if request.quote_amount is None else min(request.quote_amount, cash)
                 quantity = request.quantity
@@ -1595,18 +1599,17 @@ class Bots:
             too_small = quantity < rule.min_quantity or (
                 rule.min_notional is not None and quantity * (price or close) < rule.min_notional
             )
-            if resting is not None:
-                same = (
-                    resting.side == request.side and resting.order_type == request.order_type
-                    and resting.price == price and resting.remaining == quantity
+            if resting:
+                same = sum((w.remaining for w in resting), _ZERO) == quantity and all(
+                    w.side == request.side and w.order_type == request.order_type and w.price == price
+                    for w in resting
                 )  # fmt: skip
                 if same and not too_small:
                     if request.side == "BUY":
-                        cash -= resting.remaining * resting.reserve
-                    continue  # the resting order already is what the strategy wants
-                if resting.order_id not in cancels:
-                    cancels.append(resting.order_id)
-                replaces = resting.order_id
+                        cash -= sum((w.remaining * w.reserve for w in resting), _ZERO)
+                    continue  # what rests already is what the strategy wants
+                replaces = [w.order_id for w in resting]
+                cancels += [i for i in replaces if i not in cancels]
             if quantity <= 0 or too_small:
                 holding = book.holdings.get(request.instrument_id)
                 if request.sell_all and holding is not None and held == holding.quantity:
@@ -1641,9 +1644,9 @@ class Bots:
                         "notional": format(rule.min_notional or _ZERO, "f"),
                         "price": format(price or close, "f"),
                     },
-                    "replaces": replaces,
+                    "replaces": replaces[0] if replaces else None,
                     "waits_for": [
-                        i for i in dict.fromkeys([*withdrawn, *([replaces] if replaces else []), *_met_by(book, cancels, kind, price)])
+                        i for i in dict.fromkeys([*withdrawn, *replaces, *_met_by(book, cancels, kind, price)])
                         if request.side == "SELL" and book.working[i].instrument_id == request.instrument_id
                     ],
                     # Stored with the plan, so a pass finished later records the same.
@@ -1707,7 +1710,9 @@ class Bots:
         before = {i for p in plan.get("orders", []) if not p.get("booked") for i in p.get("waits_for", [])}  # fmt: skip
         in_the_way = before & book.working.keys() | await self._untold(tenant, before)
         origin_source = "REBALANCE" if row["kind"] == "REBALANCING" else "BOT"
-        for planned in plan.get("orders", []):
+        queue = list(plan.get("orders", []))
+        while queue:
+            planned = queue.pop(0)
             if planned.get("booked"):  # sent by a pass that was cut off, and in the book since
                 order_ids.append(planned["booked"])
                 done.append(planned)
@@ -1739,16 +1744,19 @@ class Bots:
                     "A replacement waits until the order it replaces is confirmed cancelled."
                 )
                 continue
-            if "least" in planned and (planned["side"] == "BUY" or planned["type"] == "LIMIT"):
-                fitting, why = await self._fitting(row, planned, origin_source)
+            if "least" in planned:
+                fitting, why, rest = await self._fitting(row, planned, origin_source)
                 if why is not None:
                     notes.append(why)
                 if fitting is None:
                     continue
                 # Settled once and stored first: a pass that is cut off after this repeats exactly
                 # this order. Asked again, risk could count the order's own reservation.
+                # What a sale leaves over is stored with it and goes next.
                 settled = {k: v for k, v in fitting.items() if k != "least"}
-                plan = {**plan, "notes": notes, "orders": [settled if o is planned else o for o in plan["orders"]]}  # fmt: skip
+                more = [] if rest is None else [rest]
+                plan = {**plan, "notes": notes, "orders": [n for o in plan["orders"] for n in ([settled, *more] if o is planned else [o])]}  # fmt: skip
+                queue = [*more, *queue]
                 await self._store_plan(tenant, run_id, plan)
                 planned = settled
             if self.oms.passport is None:
@@ -1832,12 +1840,15 @@ class Bots:
 
     async def _fitting(
         self, row: Row, planned: dict[str, Any], source: str
-    ) -> tuple[dict[str, Any] | None, str | None]:
-        """An order as risk's own figures let it go, and what to say about it. A purchase gets
+    ) -> tuple[dict[str, Any] | None, str | None, dict[str, Any] | None]:
+        """An order as risk's own figures let it go, what to say about it, and what is left of a
+        sale that is too large for one order. A purchase gets
         the size the permission's capital still has room for; none is left when there is no room
         for the smallest one. A sale whose limit the market has long passed gets the lowest price
         risk takes: it still trades at once, and with the old one it would be refused on every
-        candle until the price came back.
+        candle until the price came back. A sale larger than the largest order goes in pieces:
+        what is held can have been bought in several orders or have risen since, and it must
+        be possible to sell it (ADR 0090).
 
         Risk is asked, because it alone knows everything it counts: what the account holds in
         the permission's instruments and in contracts on them, every open order, and the
@@ -1855,25 +1866,58 @@ class Bots:
         least = {name: Decimal(value) for name, value in planned["least"].items()}
         if planned["side"] == "SELL":
             far = failed.get("price_collar")
-            if far is None or far.limit is None:
-                return planned, None
-            # The price may move a little between this answer and the order.
-            price = quantize_to_step(Decimal(far.limit) * BUY_BUFFER, least["tick_size"], Rounding.UP)  # fmt: skip
-            return {**planned, "limit_price": format(price, "f")}, None
+            if planned["type"] == "LIMIT" and far is not None and far.limit is not None:
+                # The price may move a little between this answer and the order.
+                price = quantize_to_step(Decimal(far.limit) * BUY_BUFFER, least["tick_size"], Rounding.UP)  # fmt: skip
+                planned = {**planned, "limit_price": format(price, "f")}
+            return self._in_pieces(planned, failed.get("max_order_notional"), least)
         if "self_trade" in failed:
-            return None, OWN_ORDER_IN_THE_WAY
+            return None, OWN_ORDER_IN_THE_WAY, None
         over = failed.get("mandate_max_capital")
         whole = preview.estimated_notional
         if over is None or over.limit is None or over.observed is None or whole is None:
-            return planned, None  # any other refusal is risk's own to make and to explain
+            return planned, None, None  # any other refusal is risk's own to make and to explain
         quantity = Decimal(planned["quantity"])
         left = whole.amount - (Decimal(over.observed) - Decimal(over.limit))
         # The price may move a little between this answer and the order.
         fits = indicators.CONTEXT.divide(quantity * max(left, _ZERO), whole.amount * BUY_BUFFER)
         fits = quantize_to_step(fits, least["lot_size"], Rounding.DOWN)
         if fits <= 0 or fits < least["quantity"] or fits * least["price"] < least["notional"]:
-            return None, FILLED_UP
-        return {**planned, "quantity": format(fits, "f")}, FITTED
+            return None, FILLED_UP, None
+        return {**planned, "quantity": format(fits, "f")}, FITTED, None
+
+    def _in_pieces(
+        self, planned: dict[str, Any], over: models.RiskCheck | None, least: dict[str, Decimal]
+    ) -> tuple[dict[str, Any], str | None, dict[str, Any] | None]:
+        """A sale, and what is left of it when it is larger than risk's largest order. The rest
+        is an order of its own, with its own record, and is measured again before it goes."""
+        number = int(planned.get("piece", 1))
+        if over is None or over.limit is None or over.observed is None or number >= MAX_PIECES:
+            return planned, None, None
+        quantity = Decimal(planned["quantity"])
+        # The price may move a little between this answer and the order.
+        fits = indicators.CONTEXT.divide(quantity * Decimal(over.limit), Decimal(over.observed) * BUY_BUFFER)  # fmt: skip
+        fits = quantize_to_step(fits, least["lot_size"], Rounding.DOWN)
+
+        def sellable(units: Decimal) -> bool:
+            return units >= least["quantity"] and units * least["price"] >= least["notional"]
+
+        if fits < quantity and not sellable(quantity - fits):
+            # Too little would be left for an order of its own: leave that much more.
+            short = max(least["quantity"], indicators.CONTEXT.divide(least["notional"], least["price"]))  # fmt: skip
+            fits = quantity - quantize_to_step(short, least["lot_size"], Rounding.UP)
+        if fits >= quantity or fits <= 0 or not sellable(fits):
+            return planned, None, None  # risk refuses it, and says why
+        first = planned["client_order_id"]
+        if number > 1:
+            first = first.rpartition("-")[0]
+        rest = {
+            **planned, "quantity": format(quantity - fits, "f"), "piece": number + 1,
+            "client_order_id": f"{first}-{number + 1}", "replaces": None,
+            "decision_id": new_id("decision"), "candidate_id": new_id("candidate"),
+            "decided_at": self.clock().isoformat(), "tag": piece_tag(planned["tag"], number + 1),
+        }  # fmt: skip
+        return {**planned, "quantity": format(fits, "f")}, IN_PIECES, rest
 
     async def _store_plan(self, tenant: str, run_id: int, plan: dict[str, Any]) -> None:
         async with self.oms.db.tenant(tenant) as conn:

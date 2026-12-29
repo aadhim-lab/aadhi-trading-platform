@@ -1,0 +1,171 @@
+"""A bot's sale that is larger than the largest order its account allows (ADR 0090). The order
+manager, risk service, Passport and venue are the real ones (see ``test_bots``)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from aadhi_contracts import models
+from aadhi_oms.bots.core import MAX_PIECES, Bots
+from aadhi_oms.testing import OmsHarness
+from aadhi_risk.testing import limits
+from aadhi_sdk import testing
+from hypothesis import given
+from hypothesis import strategies as st
+
+from .test_bots import TREND, BotWorld, _early_in_the_minute, spec_of
+
+pytestmark = [pytest.mark.at("AT-05", "AT-06"), pytest.mark.req("V3-02.12", "V3-13.07")]
+
+
+@pytest.fixture
+def world(database: testing.TestDatabase) -> Iterator[BotWorld]:
+    harness = OmsHarness(database)
+    _early_in_the_minute(harness)
+    made = BotWorld(harness)
+    yield made
+    made.h.rows(made.tenant, "UPDATE bots SET state = 'STOPPED', book = jsonb_set(book, '{working}', '{}') RETURNING bot_id")  # fmt: skip
+    harness.close()
+
+
+def _largest_order(world: BotWorld, amount: str) -> None:
+    changed = world.h.risk_client.put(
+        f"/v1/risk/policies/{world.account}",
+        headers=world.officer | world.h.key() | {"If-Match": '"1"'},
+        json=limits(max_order_notional=amount),
+    )
+    assert changed.status_code == 200, changed.text
+
+
+def _sales(world: BotWorld, bot_id: str, *states: str) -> list[Decimal]:
+    return [
+        Decimal(o["intent"]["quantity"]) for o in world.orders(bot_id)
+        if o["intent"]["side"] == "SELL" and o["state"] in states
+    ]  # fmt: skip
+
+
+def _held(world: BotWorld, bot_id: str) -> Decimal:
+    return sum((Decimal(h["quantity"]) for h in world.get(bot_id)["holdings"]), Decimal(0))
+
+
+def test_what_has_risen_past_the_largest_order_is_still_sold(world: BotWorld) -> None:
+    """478 bought at about 104 are worth more than the largest order of 100,000 at 210. Before,
+    the sale was refused on every candle, its stop already cancelled, until the bot halted."""
+    spec = spec_of("TREND_FOLLOWING", TREND["params"], risk={"stop_loss_pct": "20", "take_profit_pct": "60"})  # fmt: skip
+    world.history("100", "100", "100", "100", "100")
+    bot_id = world.started(spec)["bot_id"]
+    world.tick(bot_id)
+    for close in ("104", "106"):
+        world.step(bot_id, close)
+    bought = _held(world, bot_id)
+    assert bought * 210 > 100_000
+    assert world.step(bot_id, "210") == "ORDERED"
+    assert _held(world, bot_id) == 0, "all of it left on the candle that said so"
+    sold = _sales(world, bot_id, "FILLED")
+    assert len(sold) == 2 and sum(sold) == bought
+    assert not _sales(world, bot_id, "RISK_REJECTED")
+    assert "in several orders" in " ".join(r["summary"] for r in world.runs(bot_id))
+
+
+def test_what_was_bought_in_many_orders_has_a_stop_for_all_of_it(world: BotWorld) -> None:
+    """Three purchases of 9,000 with a largest order of 10,000. The stop is sent in pieces, which
+    stay as they are while nothing changes, are replaced together when the stop moves, and
+    together sell everything."""
+    _largest_order(world, "10000")
+    spec = spec_of(
+        "DCA", {"amount": "9000", "every_bars": 1, "max_buys": 3}, risk={"trailing_stop_pct": "10"}
+    )
+    world.history("100", "100")
+    bot_id = world.started(spec)["bot_id"]
+    world.tick(bot_id)
+    for _ in range(4):
+        world.step(bot_id, "100")
+    held = _held(world, bot_id)
+    assert held * 100 > 20_000, "far more than one order may be"
+    resting = _sales(world, bot_id, "WORKING")
+    assert len(resting) == 3 and sum(resting) == held
+    before = len(world.orders(bot_id))
+    world.step(bot_id, "100")
+    assert len(world.orders(bot_id)) == before, "what rests is what the rules want"
+
+    world.step(bot_id, "104")
+    moved = [o for o in world.orders(bot_id) if o["state"] == "WORKING"]
+    assert {Decimal(o["intent"]["stop_price"]) for o in moved} == {Decimal("93.6")}
+    assert sum(Decimal(o["intent"]["quantity"]) for o in moved) == held
+
+    world.step(bot_id, "92")
+    world.step(bot_id, "92")
+    assert _held(world, bot_id) == 0
+    assert not _sales(world, bot_id, "RISK_REJECTED")
+    assert world.get(bot_id)["state"] == "RUNNING"
+
+
+def test_a_pass_that_is_cut_off_between_two_pieces_sells_each_once(
+    world: BotWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = spec_of(
+        "TREND_FOLLOWING", TREND["params"], risk={"stop_loss_pct": "20", "take_profit_pct": "60"}
+    )
+    world.history("100", "100", "100", "100", "100")
+    bot_id = world.started(spec)["bot_id"]
+    world.tick(bot_id)
+    for close in ("104", "106"):
+        world.step(bot_id, close)
+    bought = _held(world, bot_id)
+    risk = world.h.oms.risk
+    assert risk is not None
+    real, asked = risk.reserve, 0
+
+    async def cut_off(intent: models.OrderIntent, key: str) -> models.RiskDecision:
+        nonlocal asked
+        asked += 1
+        if asked == 2:
+            raise RuntimeError("the process ended here")
+        return await real(intent, key)
+
+    _largest_order(world, "40000")
+    with monkeypatch.context() as patch:
+        patch.setattr(risk, "reserve", cut_off)
+        world.step(bot_id, "180")
+    for _ in range(4):
+        world.tick(bot_id)
+    assert asked == 2 and _held(world, bot_id) == 0
+    sold = _sales(world, bot_id, "FILLED")
+    assert len(sold) > 2 and sum(sold) == bought
+
+
+@given(
+    quantity=st.integers(1, 100_000),
+    price=st.decimals("0.05", "5000", places=2),
+    limit=st.integers(100, 1_000_000),
+    lot=st.sampled_from([1, 5, 25]),
+    notional=st.sampled_from([0, 100, 500]),
+)
+def test_pieces_add_up_and_none_is_too_large_or_too_small(
+    quantity: int, price: Decimal, limit: int, lot: int, notional: int
+) -> None:
+    units = Decimal(quantity * lot)
+    least = {"lot_size": Decimal(lot), "quantity": Decimal(lot), "notional": Decimal(notional), "price": price}  # fmt: skip
+    left: dict[str, Any] | None = {"quantity": format(units, "f"), "client_order_id": "bot-x-1-0", "tag": "stop:a"}  # fmt: skip
+    bots = Bots.__new__(Bots)
+    bots.oms = SimpleNamespace(clock=lambda: datetime(2026, 1, 1, tzinfo=UTC))  # type: ignore[assignment]
+    sent: list[dict[str, Any]] = []
+    while left is not None:
+        worth = Decimal(left["quantity"]) * price
+        over = None
+        if worth > limit:
+            over = models.RiskCheck(check="max_order_notional", passed=False, limit=format(limit, "f"), observed=format(worth, "f"))  # fmt: skip
+        piece, _, left = bots._in_pieces(left, over, least)
+        sent.append(piece)
+    sizes = [Decimal(p["quantity"]) for p in sent]
+    assert sum(sizes) == units and len(sent) <= MAX_PIECES
+    assert all(size > 0 and size % lot == 0 for size in sizes)
+    assert len({p["client_order_id"] for p in sent}) == len({p["tag"] for p in sent}) == len(sent)
+    if len(sent) > 1:
+        assert all(s * price <= limit for s in sizes[:-1])
+        assert all(s * price >= notional for s in sizes)

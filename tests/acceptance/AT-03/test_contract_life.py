@@ -73,4 +73,8 @@ async def test_contracts_are_bought_seen_with_their_largest_loss_and_paid_out_at
         limit_price=format(final[future], "f"),
     )  # fmt: skip
     late = await p.ask("submitOrder", desk.who, json=body)
-    assert not late.is_success or late.json()["state"] == "RISK_REJECTED", late.text
+    assert late.json()["state"] == "RISK_REJECTED", late.text
+    record = await p.call("getDecisionTimeline", desk.who, decision_id=late.json()["intent"]["decision_id"])  # fmt: skip
+    [checks] = [e["payload"]["checks"] for e in record["events"] if e["event_type"] == "RISK_DECIDED"]  # fmt: skip
+    # Because the contract has ended, and not only because its price is old.
+    assert "instrument_active" in {c["check"] for c in checks if not c["passed"]}

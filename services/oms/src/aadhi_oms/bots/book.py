@@ -29,6 +29,16 @@ def _s(value: Decimal) -> str:
     return format(value, "f")
 
 
+def piece_tag(tag: str, number: int) -> str:
+    """The tag of a further piece of a resting order that was too large for one (ADR 0090)."""
+    return f"{base_tag(tag)}#{number}" if tag else ""
+
+
+def base_tag(tag: str) -> str:
+    """The tag the strategy gave, whichever piece of its order this is."""
+    return tag.partition("#")[0]
+
+
 @dataclass
 class Holding:
     quantity: Decimal
@@ -92,7 +102,7 @@ class Book:
     def available_cash(self, *, without_tag: str | None = None) -> Decimal:
         held_back = sum(
             (w.remaining * w.reserve for w in self.working.values()
-             if w.side == "BUY" and (without_tag is None or w.tag != without_tag)),
+             if w.side == "BUY" and (without_tag is None or base_tag(w.tag) != without_tag)),
             _ZERO,
         )  # fmt: skip
         return max(self.cash - held_back, _ZERO)
@@ -108,7 +118,8 @@ class Book:
         promised = sum(
             (w.remaining for w in self.working.values()
              if w.side == "SELL" and w.instrument_id == instrument_id
-             and w.order_id not in without and (without_tag is None or w.tag != without_tag)),
+             and w.order_id not in without
+             and (without_tag is None or base_tag(w.tag) != without_tag)),
             _ZERO,
         )  # fmt: skip
         return max(holding.quantity - promised, _ZERO)
@@ -132,14 +143,20 @@ class Book:
         }
 
     def open_orders(self) -> list[OpenOrder]:
+        """What rests, as the strategy asked for it: an order sent in pieces is one order."""
+        asked: dict[str, list[Working]] = {}
+        for w in self.working.values():
+            if w.tag:
+                asked.setdefault(base_tag(w.tag), []).append(w)
         return [
-            OpenOrder(w.tag, w.instrument_id, w.side, w.order_type, w.price or _ZERO, w.remaining)  # type: ignore[arg-type]
-            for w in self.working.values()
-            if w.tag
-        ]
+            OpenOrder(tag, one.instrument_id, one.side, one.order_type, one.price or _ZERO,  # type: ignore[arg-type]
+                      sum((w.remaining for w in pieces), _ZERO))
+            for tag, pieces in asked.items() for one in pieces[:1]
+        ]  # fmt: skip
 
-    def by_tag(self, tag: str) -> Working | None:
-        return next((w for w in self.working.values() if w.tag == tag), None)
+    def by_tag(self, tag: str) -> list[Working]:
+        """The orders that rest for one tag: one, or the pieces it was sent in."""
+        return [w for w in self.working.values() if w.tag and base_tag(w.tag) == tag]
 
     def mark(self, closes: dict[str, Decimal]) -> None:
         for instrument_id, holding in self.holdings.items():
