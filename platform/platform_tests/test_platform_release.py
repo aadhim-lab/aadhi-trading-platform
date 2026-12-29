@@ -262,6 +262,70 @@ def test_a_mailbox_that_cannot_send_is_not_saved(tmp_path: Path, age_public_key:
     assert list((tmp_path / "etc" / "alertmanager").iterdir()) == []
 
 
+def customer_mailbox(tmp_path: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    script(tmp_path / "bin" / "id", "echo 0")
+    script(tmp_path / "bin" / "chown", "exit 0")
+    etc = tmp_path / "etc"
+    (etc / "secrets").mkdir(parents=True, exist_ok=True)
+    (etc / "alertmanager").mkdir(exist_ok=True)
+    (etc / "alertmanager" / "alertmanager.yml").write_text("auth_username: ops@example.com\n")
+    if not (etc / "server.env").exists():
+        (etc / "server.env").write_text("AADHI_REGISTRY=r\nAADHI_SMTP_HOST=old.example.com\n")
+        (etc / "secrets" / "smtp_password").write_text("old")
+    return subprocess.run(
+        [str(SERVER / "customer-mailbox.sh"), *arguments],
+        input="wrong-password\n",
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "AADHI_ETC": str(etc),
+            "AADHI_SECRETS_DIR": str(etc / "secrets"),
+            "AADHI_STATE": str(tmp_path / "state"),
+        },
+    )
+
+
+@pytest.mark.req("V3-06.13")
+@pytest.mark.parametrize(
+    ("arguments", "says"),
+    [
+        (["--mailbox", "a@example.com", "--smtp", "smtp.invalid"], "Nothing was changed"),
+        (["--mailbox", "ops@example.com", "--smtp", "smtp.invalid"], "server's own alarms"),
+        (["--mailbox", "a@example.com", "--smtp", "x.example.com;reboot"], "usage"),
+        (["--mailbox", "a@example.com", "--smtp", "x.example.com:465"], "usage"),
+        (["--off", "--mailbox", "a@example.com"], "usage"),
+        ([], "usage"),
+    ],
+)
+def test_a_customer_mailbox_that_is_not_right_changes_nothing(
+    tmp_path: Path, arguments: list[str], says: str
+) -> None:
+    done = customer_mailbox(tmp_path, *arguments)
+    assert done.returncode != 0 and says in done.stderr
+    assert "wrong-password" not in done.stdout + done.stderr
+    assert (tmp_path / "etc" / "secrets" / "smtp_password").read_text() == "old"
+    assert "old.example.com" in (tmp_path / "etc" / "server.env").read_text()
+    assert not list((tmp_path / "etc").glob(".mailbox*"))
+
+
+@pytest.mark.req("V3-06.13")
+def test_customer_mail_is_switched_off_with_one_word(tmp_path: Path) -> None:
+    done = customer_mailbox(tmp_path, "--off")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "etc" / "secrets" / "smtp_password").read_text() == "not-set"
+    assert (tmp_path / "etc" / "server.env").read_text() == "AADHI_REGISTRY=r\n"
+
+
+def test_a_load_window_sends_no_customer_mail() -> None:
+    left_out = re.search(r"grep -vE '(\^\([^']*)'", (SERVER / "load-window.sh").read_text())
+    assert left_out
+    for name in ("AADHI_SMTP_HOST", "AADHI_SMTP_USERNAME", "AADHI_SMTP_FROM"):
+        assert re.match(left_out[1], f"{name}=x"), name
+
+
 @pytest.fixture
 def age_public_key() -> str:
     from .conftest import tool

@@ -15,7 +15,7 @@ from aadhi_sdk.ids import ID_PATTERN, new_id
 from aadhi_sdk.safety import LIVE_TRADING_ENABLED
 from fastapi import APIRouter, Query, Request, Response
 
-from aadhi_control import audit, identity, policy, product_analytics, security
+from aadhi_control import audit, email_alerts, identity, policy, product_analytics, security
 from aadhi_control.context import (
     Caller,
     ControlDep,
@@ -308,6 +308,7 @@ async def remove_member(
         )
         await identity.revoke_sessions(conn, user_id, "MEMBER_REMOVED")
         await product_analytics.forget(conn, user_id)
+        await email_alerts.forget(conn, user_id)
         await audit.append(
             conn,
             tenant_id=caller.tenant_id,

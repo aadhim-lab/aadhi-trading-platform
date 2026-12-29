@@ -69,6 +69,9 @@ PRODUCER: Final = "ledger"
 DEFAULT_BASE_CURRENCY: Final = "INR"
 READER_SCOPES: Final = frozenset({"service:risk", "service:tca"})
 """Services that may read an account's portfolio and positions. They change nothing."""
+SUMMARY_SCOPES: Final = frozenset({"service:control"})
+"""The service that may read the portfolio and nothing else of an account, for a person's daily
+summary by email (ADR 0082)."""
 SETTLEMENT_SCOPES: Final = frozenset({"service:research"})
 """The service that may read an account's currency and its conversion rate, and nothing else
 of the account."""
@@ -1221,7 +1224,8 @@ class LedgerService:
     async def portfolio(
         self, principal: Principal, account_id: str, *, authorization: str
     ) -> models.Portfolio:
-        self._may_read(principal, account_id)
+        if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(SUMMARY_SCOPES):
+            self._may_read(principal, account_id)
         await self._settle_contracts(principal.tenant_id, account_id, authorization)
         async with self._store.transaction(principal.tenant_id) as tx:
             records = await self._positions(tx, principal.tenant_id, account_id)

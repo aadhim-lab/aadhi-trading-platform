@@ -45,6 +45,10 @@ openssl rand -base64 32 | put control_data_key "$SERVICE_UID"
 # The risk service signs every halt (kill switch) with its own key.
 openssl genpkey -algorithm ed25519 | put risk_signing_key "$SERVICE_UID"
 
+# The password of the mailbox for customers' alerts. Only the owner has it
+# (customer-mailbox.sh); until then this word means that there is none, and no email is sent.
+printf 'not-set' | put smtp_password "$SERVICE_UID"
+
 for service in $AADHI_SERVICES; do
   # Each service signs in to the database as its own role, with its own password.
   if [ ! -s "$AADHI_SECRETS_DIR/database_url_$service" ]; then

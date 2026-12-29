@@ -12,6 +12,7 @@ secret is in the repository, in an image, in a command line or in an environment
 | `control_service_secret_hashes` | Control (hashes only) | Nothing usable |
 | `control_signing_key` | Control: signs sign-in tokens | Forged sign-in tokens until rotated |
 | `control_data_key` | Control: encrypts second-factor secrets | With the database, people's second factors |
+| `smtp_password` | Control: the mailbox for customers' alerts | Mail in our name until the password is changed at the provider |
 | `risk_signing_key` | Risk: signs every halt | Forged halt records until replaced |
 | `passport_keys` | Passport: signs every recorded decision | Forged records until revoked |
 | `redis_password`, `postgres_monitor_password` | Cache, database monitoring | Low |
@@ -37,6 +38,7 @@ would undo that.
 
 - **A database password or service secret**: delete the file, run `init-secrets.sh`, then
   `deploy.sh <current commit>`. The service restarts with the new value.
+- **The mailbox password**: change it at the provider, then run `customer-mailbox.sh` again.
 - **The sign-in signing key**: publish the old public key as retired first
   (`AADHI_CONTROL_RETIRED_KEYS`, see `services/control/README.md`), replace
   `control_signing_key`, deploy. Tokens signed with the old key stay valid for at most ten

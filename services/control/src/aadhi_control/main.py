@@ -3,22 +3,21 @@
 from __future__ import annotations
 
 import logging
-import secrets
 
 import httpx
-from aadhi_contracts import models
 from aadhi_sdk.outbox import HttpDelivery, OutboxRelay, OutboxTable, attach_relay, routes_from_env
 from aadhi_sdk.service import create_service
-from aadhi_sdk.tokens import service_scope, service_subject
 from fastapi import FastAPI
 
 from aadhi_control import __version__
 from aadhi_control.context import Control
+from aadhi_control.mailer import Mailer, portfolio_reader, smtp_sender
 from aadhi_control.routes import (
     account_notices,
     accounts,
     alerts,
     auth,
+    email_alerts,
     organization,
     price_notices,
     product_analytics,
@@ -42,22 +41,23 @@ def outbox_relay(control: Control, client: httpx.AsyncClient | None = None) -> O
         return None
 
     async def own_token(tenant_id: str) -> str:
-        token, _ = control.access_token(
-            subject=service_subject(SERVICE),
-            tenant_id=tenant_id,
-            token_id=f"svc.{secrets.token_hex(12)}",
-            roles=[],
-            account_ids=[],
-            scopes=[service_scope(SERVICE)],
-            mode_ceiling=models.ExecutionMode.PAPER,
-            actor_type="SERVICE",
-            mfa=False,
-            lifetime_seconds=control.settings.service_token_ttl_seconds,
-        )
-        return token
+        return control.own_token(tenant_id)
 
     delivery = HttpDelivery(routes, own_token, client or httpx.AsyncClient(timeout=5.0))
     return OutboxRelay(control.database, delivery, table=OUTBOX, topics=delivery.topics)
+
+
+def attach_mailer(app: FastAPI, control: Control) -> None:
+    """Send customers' alerts by email for as long as the app runs, if there is a mailbox
+    (ADR 0082). Without one the choices can be read and nothing is sent."""
+    settings = control.settings
+    if control.database is None or settings.signing_key is None or not settings.can_send_email:
+        return
+    ledger = httpx.AsyncClient(base_url=settings.ledger_url or "http://ledger:8000", timeout=15.0)
+    mailer = Mailer(control, smtp_sender(settings), portfolio_reader(control, ledger))
+    app.router.on_startup.append(mailer.start)
+    app.router.on_shutdown.append(mailer.stop)
+    app.router.on_shutdown.append(ledger.aclose)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -79,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             price_notices.router,
             product_analytics.router,
             account_notices.router,
+            email_alerts.router,
             stream.router,
         ],
         readiness_checks={"database": control.ready},
@@ -107,6 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.router.on_startup.append(hub.start)
         app.router.on_shutdown.append(hub.stop)
     attach_relay(app, outbox_relay(control))
+    attach_mailer(app, control)
     app.router.on_shutdown.append(control.close)
     return app
 

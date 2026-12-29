@@ -21,7 +21,7 @@ from aadhi_sdk.events import parse_event
 from aadhi_sdk.ids import new_id
 from aadhi_sdk.tokens import service_scope
 
-from aadhi_control import account_notices, price_notices, stream, usage
+from aadhi_control import account_notices, email_alerts, price_notices, stream, usage
 
 __all__ = ["MOMENTS", "SOURCES", "apply", "check_delivery", "model"]
 
@@ -174,6 +174,9 @@ async def apply(
                 conn, tenant_id, envelope.event_time, payload
             ):
                 counts.raised += 1
+                await email_alerts.price_reached(
+                    conn, tenant_id, payload, envelope.event_id, envelope.event_time
+                )
             else:
                 counts.ignored += 1
             continue
@@ -182,8 +185,14 @@ async def apply(
                 changed = await account_notices.apply_bot(
                     conn, tenant_id, payload, envelope.sequence, envelope.event_time
                 )
+                if changed is models.AlertStatus.OPEN:
+                    await email_alerts.bot_stopped(
+                        conn, tenant_id, payload, envelope.sequence, envelope.event_time
+                    )
             else:
                 changed = await account_notices.apply(conn, tenant_id, payload)
+                if changed is models.AlertStatus.OPEN:
+                    await email_alerts.limit_reached(conn, tenant_id, payload)
             if changed is None:
                 counts.ignored += 1
             else:

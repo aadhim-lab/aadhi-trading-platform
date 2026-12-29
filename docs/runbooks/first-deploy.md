@@ -67,6 +67,10 @@ turn live trading on.
 
    The second command must end with "restores correctly". Do not skip it.
 
+   To send customers alerts by email, create a second mailbox, never the one of step 4, and run
+   `platform/server/customer-mailbox.sh` the same way. Until then the choice is shown as not
+   available and nothing is sent ([0082](../adr/0082-alerts-by-email-only-when-asked-for.md)).
+
 7. **Create the first workspace**:
 
    ```

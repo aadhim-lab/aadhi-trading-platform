@@ -86,7 +86,7 @@ window() {
   install -d -m 0755 "$ROOM" "$ROOM/state" "$ROOM/state/metrics" "$ROOM/state/prometheus-targets" "$ROOM/etc"
   cp -a "$AADHI_ETC/alertmanager" "$AADHI_ETC/backup-recipients.txt" "$ROOM/etc/"
   cp "$AADHI_STATE/bootstrapped" "$ROOM/state/"
-  grep -vE '^(AADHI_PGDATA_VOLUME|AADHI_REDPANDA_VOLUME|AADHI_RATE_[A-Z_]*|AADHI_BACKUP_REMOTE|AADHI_OFFSITE)=' \
+  grep -vE '^(AADHI_PGDATA_VOLUME|AADHI_REDPANDA_VOLUME|AADHI_RATE_[A-Z_]*|AADHI_BACKUP_REMOTE|AADHI_OFFSITE|AADHI_SMTP_[A-Z]*)=' \
     "$AADHI_ETC/server.env" > "$ROOM/etc/server.env"
   cat >> "$ROOM/etc/server.env" <<ENV
 AADHI_PGDATA_VOLUME=${VOLUMES[0]}

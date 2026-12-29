@@ -163,6 +163,18 @@ working() {
 }
 working
 
+say "No mailbox is set, so no customer gets email and there is no way out for it"
+[ "$(cat "$AADHI_SECRETS_DIR/smtp_password")" = not-set ] || die "the mailbox password is not the placeholder"
+docker exec -i "$(containers -q --filter label=com.docker.compose.service=control)" python - <<'PY' || die "the relay opened a way to a mail server that is not set"
+import socket
+from aadhi_control.settings import Settings
+assert not Settings.from_env().can_send_email
+for port in (25, 465, 587):
+    with socket.create_connection(("sign-in-relay", 8000), 10) as relay:
+        relay.sendall(f"CONNECT smtp.example.com:{port} HTTP/1.1\r\n\r\n".encode())
+        assert b" 403 " in relay.recv(100), port
+PY
+
 say "Creating a workspace"
 "$AADHI_REPO/platform/server/operator.sh" create-workspace --name "Stack check" --kind ORGANIZATION \
   --admin-email admin@example.com > /dev/null

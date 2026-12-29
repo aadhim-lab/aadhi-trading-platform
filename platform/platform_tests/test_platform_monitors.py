@@ -126,6 +126,34 @@ def test_an_approval_without_its_signature_is_found(
     assert count()["aadhi_passport_unsigned_approvals"] == 2
 
 
+@pytest.mark.req("V3-06.13")
+def test_an_email_that_does_not_leave_is_late(admin: psycopg.Connection[Any], count: Count) -> None:
+    admin.execute(
+        """INSERT INTO control.tenants (tenant_id, name, kind) VALUES ('t9', 'T', 'INDIVIDUAL');
+           INSERT INTO control.users (user_id, email, display_name, password_hash)
+           VALUES ('u9', 'u9@example.com', 'U', 'x')"""
+    )
+    try:
+        for name, minutes, tries, sent in (
+            ("sent", 90, 1, True), ("untried", 80, 0, False), ("old", 60 * 13, 2, False),
+        ):  # fmt: skip
+            admin.execute(
+                """INSERT INTO control.emails
+                     (email_id, tenant_id, user_id, kind, subject, created_at, tries, sent_at)
+                   VALUES (%s, 't9', 'u9', 'ALERTS', 's', now() - make_interval(mins => %s), %s,
+                           CASE WHEN %s THEN now() END)""",
+                [name, minutes, tries, sent],
+            )
+        assert count()["aadhi_email_oldest_waiting_seconds"] == 0
+        admin.execute("UPDATE control.emails SET tries = 1 WHERE email_id = 'untried'")
+        assert 4790 < count()["aadhi_email_oldest_waiting_seconds"] < 4900
+    finally:
+        admin.execute(
+            "DELETE FROM control.emails; DELETE FROM control.users WHERE user_id = 'u9'; "
+            "DELETE FROM control.tenants WHERE tenant_id = 't9'"
+        )
+
+
 def test_an_event_nobody_took_is_late_and_one_without_a_reader_is_not(
     admin: psycopg.Connection[Any], count: Count
 ) -> None:

@@ -41,6 +41,7 @@ PREFIXES: dict[str, str] = {
     "permit": "prt",
     "signal_source": "sgs", "signal_key": "sgk",
     "identity_provider": "idp", "organization_sign_in": "osi",
+    "email": "eml",
 }  # fmt: skip
 
 _lock = threading.Lock()

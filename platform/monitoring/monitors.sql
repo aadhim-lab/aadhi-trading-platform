@@ -106,6 +106,12 @@ FROM (SELECT DISTINCT ON (kind, subject) suspended, valid_until
       FROM risk.permits ORDER BY kind, subject, version DESC) p
 WHERE NOT p.suspended AND p.valid_until < now() + interval '14 days';
 
+-- Customers' alerts by email (ADR 0082): the age of the oldest email that was tried and has not
+-- left. An email is given up within three hours, so while the mailbox fails there is always one.
+SELECT 'aadhi_email_oldest_waiting_seconds ' || coalesce(round(extract(epoch FROM now() - min(created_at))), 0)
+FROM control.emails
+WHERE sent_at IS NULL AND given_up_at IS NULL AND tries > 0 AND created_at > now() - interval '12 hours';
+
 -- The daily test of every autopilot that is on (ADR 0051). Missed: it was due more than an hour
 -- ago and was neither made nor tried. Failed: the last attempt could not be completed, and the
 -- next one comes six hours after it. The time is that of the oldest last completed test, the

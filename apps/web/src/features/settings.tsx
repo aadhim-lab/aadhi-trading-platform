@@ -14,6 +14,7 @@ import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { useMe, useProductAnalytics, useRevokeSession, useSessions, useSetProductAnalytics } from "@/lib/queries";
 import { OVERSIGHT } from "@/lib/roles";
 import type { Theme } from "@/lib/theme";
+import { EmailAlertsCard } from "./email-alerts";
 import { UsageCard } from "./usage";
 
 export function SettingsScreen({ theme }: { theme: Theme }) {
@@ -27,6 +28,7 @@ export function SettingsScreen({ theme }: { theme: Theme }) {
           <ThemeToggle initial={theme} />
         </Card>
         <SessionsCard />
+        <EmailAlertsCard />
         <ScreenCountingCard />
         {roles.some((role) => OVERSIGHT.includes(role)) ? <UsageCard /> : null}
         <Card title="About">

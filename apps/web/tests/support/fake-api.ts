@@ -115,6 +115,7 @@ export interface FakeState {
   watchlists: S["Watchlist"][];
   news: S["NewsList"];
   productAnalytics: S["ProductAnalytics"];
+  emailAlerts: S["EmailAlerts"];
   /** What the market context answers, or null for one without anything unusual. */
   marketContext: Partial<S["MarketContext"]> | null;
   priceAlerts: S["PriceAlert"][];
@@ -354,6 +355,10 @@ export function seed(): FakeState {
     news: { available: false, reason: "OFF", items: [] },
     marketContext: null,
     productAnalytics: { allowed: false, notice_version: 1, notice: "We would count which screens you open.", decided_at: null },
+    emailAlerts: {
+      available: true, address: "asha@example.com", confirmed: false, bot_stopped: false, loss_limit: false,
+      price_reached: false, daily_summary: false, time_zone: "UTC", notice: "Email is less private than this app.",
+    },
     priceAlerts: [],
     corporateActions: [],
     reports: [],
@@ -1639,6 +1644,16 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
           state.productAnalytics = { ...state.productAnalytics, allowed: choice.allowed, decided_at: T0 };
         }
         return json(state.productAnalytics);
+      }
+      if (path === "/v1/me/email-alerts") {
+        if (method === "PUT") state.emailAlerts = { ...state.emailAlerts, ...(body as S["EmailAlertsChoice"]) };
+        return json(state.emailAlerts);
+      }
+      if (path === "/v1/me/email-alerts/code" && method === "POST") return json(state.emailAlerts);
+      if (path === "/v1/me/email-alerts/confirm" && method === "POST") {
+        if ((body as S["EmailCode"]).code !== "123456") return problem(422, "VALIDATION_FAILED", "This code is wrong or has expired.");
+        state.emailAlerts = { ...state.emailAlerts, confirmed: true };
+        return json(state.emailAlerts);
       }
       if (path === "/v1/product-events" && method === "POST") {
         return json({ counted: (body as S["ProductEvents"]).screens.length } satisfies S["ProductEventsResult"]);

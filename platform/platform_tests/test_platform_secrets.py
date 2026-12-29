@@ -56,7 +56,7 @@ def test_every_file_is_private_and_made_once(etc: Path) -> None:
     expected = {
         "postgres_admin_password", "postgres_monitor_password", "redis_password",
         "control_signing_key", "control_data_key", "control_service_secret_hashes", "passport_keys",
-        "risk_signing_key",
+        "risk_signing_key", "smtp_password",
         *(f"database_url_{s}" for s in SERVICES),
         *(f"service_secret_{s}" for s in SERVICES),
     }  # fmt: skip
