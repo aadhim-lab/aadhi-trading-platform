@@ -79,6 +79,7 @@ export interface FakeState {
   audit: S["AuditEvent"][];
   sessions: S["Session"][];
   instruments: S["Instrument"][];
+  gridSuggestion: Partial<S["GridSuggestion"]>;
   quotes: S["Quote"][];
   candles: S["Candle"][];
   positions: Record<string, S["Position"][]>;
@@ -506,6 +507,7 @@ export function seed(): FakeState {
       { session_id: IDS.session, device_name: "Chrome on Windows", created_at: T0, last_used_at: T0, expires_at: T0, current: true },
       { session_id: id("ses"), device_name: "Pixel 9", created_at: T0, last_used_at: T0, expires_at: T0, current: false },
     ],
+    gridSuggestion: {},
     instruments: [
       {
         instrument_id: IDS.instrument,
@@ -1734,6 +1736,24 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
             sharing_notice: index === 0 ? state.sharingNotice : null,
           })),
         } satisfies S["CandleSeriesSet"]);
+      }
+      if (path === "/v1/grid-suggestion" && method === "GET") {
+        return json({
+          rules_version: "grid-range@1",
+          instrument_id: url.searchParams.get("instrument_id")!,
+          interval: url.searchParams.get("interval") as S["CandleInterval"],
+          as_of: T0,
+          bars: 120,
+          currency: "INR",
+          suggested: true,
+          grid: { lower: "2400.00", upper: "3000.00", levels: 13, order_amount: "8333.33" },
+          lowest_step_pct: "1.69",
+          highest_step_pct: "2.08",
+          round_trip_cost_pct: "0.38",
+          cost_model_id: "in-equity-delivery-v1",
+          statement: "It describes the past and is not a forecast.",
+          ...state.gridSuggestion,
+        } satisfies S["GridSuggestion"]);
       }
       if (path === "/v1/market-context" && method === "GET") {
         const asked = url.searchParams.get("instrument_ids")!.split(",");
