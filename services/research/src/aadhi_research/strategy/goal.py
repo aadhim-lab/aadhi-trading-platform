@@ -15,6 +15,7 @@ from typing import Any, Final
 from aadhi_contracts import models
 from aadhi_contracts.base import format_decimal
 
+from aadhi_research.backtest.costs import COST_MODELS, CostModel
 from aadhi_research.strategy.indicators import CONTEXT
 from aadhi_research.strategy.spec import (
     MARKETS,
@@ -160,12 +161,53 @@ def _at_risk(spec: StrategySpec, capital: Decimal) -> Decimal | None:
     return used * min(stops) / 100
 
 
+def round_trip_cost_pct(model: CostModel, amount: Decimal, currency: str) -> Decimal:
+    """The fees and taxes of a buy and a sell of ``amount`` as a percentage of it. Orders that
+    rest at their price pay no spread, so none is counted: the figure is the least it costs."""
+    paid = sum(model.explicit("BUY", amount, currency).values(), Decimal(0))
+    paid += sum(model.explicit("SELL", amount, currency).values(), Decimal(0))
+    return CONTEXT.divide(paid * 100, amount)
+
+
+def _grid_against_costs(params: GridParams, goal: Goal) -> str | None:
+    """A grid earns one step on what a level bought. Where a buy and a sell cost as much as
+    the step or more, every round trip of that level loses, however often it comes."""
+    currency = goal.capital.currency
+    fitting = [
+        model
+        for model in COST_MODELS.values()
+        if any(model.accepts(asset_class, currency) for asset_class in MARKETS[goal.market])
+    ]
+    # The costs of the market itself come before the general ones of the simulated venue.
+    fitting = [model for model in fitting if model.currency == currency] or fitting
+    if not fitting:
+        return None
+    # The cheapest of those: no caution where any of them leaves a gain.
+    cost, model = min(
+        ((round_trip_cost_pct(m, params.order_amount, currency), m) for m in fitting),
+        key=lambda pair: pair[0],
+    )
+    step = CONTEXT.divide(params.upper - params.lower, Decimal(params.levels - 1))
+    widest = CONTEXT.divide(step * 100, params.lower)
+    narrowest = CONTEXT.divide(step * 100, params.upper - step)
+    if narrowest > cost:
+        return None
+    paid = f"A buy and a sell cost about {cost.quantize(Decimal('0.01'))}% in fees and taxes ({model.title})"  # fmt: skip
+    if widest <= cost:
+        return f"One step of this grid is {narrowest.quantize(Decimal('0.01'))}% to {widest.quantize(Decimal('0.01'))}% of the price. {paid}, so every round trip loses money. Use fewer levels or a wider range."  # fmt: skip
+    return f"One step of this grid is {narrowest.quantize(Decimal('0.01'))}% to {widest.quantize(Decimal('0.01'))}% of the price. {paid}, so the round trips of the upper levels lose money. Use fewer levels or a wider range."  # fmt: skip
+
+
 def cautions(spec: StrategySpec) -> list[str]:
     """What the author should look at: the rules set against the goal they stated."""
     goal = spec.goal
     if goal is None:
         return []
     found = []
+    if isinstance(spec.params, GridParams):
+        narrow = _grid_against_costs(spec.params, goal)
+        if narrow is not None:
+            found.append(narrow)
     option = _OBJECTIVE[goal.objective]
     if spec.kind not in option.kinds:
         found.append(f"You chose: {option.title.lower()}. These rules do something else. Check that they are the ones you want.")  # fmt: skip
