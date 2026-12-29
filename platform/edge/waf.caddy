@@ -50,6 +50,10 @@
 			SecAction "id:1000020,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:/^json[.](?:new_|current_)?password$/"
 			# A signature and a public key are 32 or 64 random bytes in base64. They are only decoded.
 			SecAction "id:1000022,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:/^json[.](?:signature|public_key)$/"
+			# The platform's own tokens end in 43 random letters after a dot. One in 16,000 begins like
+			# the end of a file name (".nsr", ".cvs") and was refused: an invitation like that never
+			# worked. They are only hashed, so the rules for files leave them out. All other rules stay.
+			SecAction "id:1000023,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetByTag=attack-lfi;ARGS:/^(?:json[.])?(?:(?:[a-z_]+_)?token|ticket)$/"
 			# Names, notes, reasons and questions are written in sentences: "select the top 5
 			# from the list; update weekly" is one, and reads like SQL. In these fields the rules
 			# for SQL and for commands are left out. The services pass text to the database only
