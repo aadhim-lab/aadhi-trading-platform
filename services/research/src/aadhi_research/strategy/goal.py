@@ -149,11 +149,10 @@ def _at_risk(spec: StrategySpec, capital: Decimal) -> Decimal | None:
             Decimal(0),
         )  # fmt: skip
     if isinstance(params, DcaParams):
-        used = capital if params.max_buys is None else min(capital, params.amount * params.max_buys)
-        if params.dip is not None:
-            # Every buy can be the larger one, the buys are counted for each instrument, and
-            # the rules do not know how many instruments there will be. So all the money.
-            used = capital
+        # The buys are counted for each instrument, a take profit starts the count again, and
+        # the rules do not know how many instruments there will be. So all the money, also
+        # where the number of buys is capped.
+        used = capital
     else:
         assert isinstance(params, RulesParams)
         used = capital * params.allocation_pct / 100
@@ -237,6 +236,8 @@ def cautions(spec: StrategySpec) -> list[str]:
         shown = lost.quantize(Decimal("0.01"))
         if spec.contracts is not None and spec.contracts.kind != "FUTURE":
             found.append(f"An option can lose all that was paid for it before its stop is met, also after earlier ones lost. About {_money(shown, goal.capital.currency)} can be lost that way before costs. That is more than your largest loss of {limit}.")  # fmt: skip
+        elif isinstance(spec.params, DcaParams):
+            found.append(f"Regular buying counts its buys for each instrument, so with several of them all of your {_money(goal.capital.amount, goal.capital.currency)} can come to be held. Sold at its stop, about {_money(shown, goal.capital.currency)} is then lost before costs. That is more than your largest loss of {limit}.")  # fmt: skip
         else:
             found.append(f"If everything these rules can hold is sold at its stop, about {_money(shown, goal.capital.currency)} is lost before costs. That is more than your largest loss of {limit}.")  # fmt: skip
     return found

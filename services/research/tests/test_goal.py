@@ -240,7 +240,12 @@ def test_the_larger_buy_of_a_dip_counts_against_the_money_and_the_loss() -> None
     aim = goal(objective="BUY_REGULARLY", capital=inr("10000"), max_loss=inr("700"))
     rules = spec("DCA", goal=aim)
     rules = rules | {"params": rules["params"] | {"amount": "3000", "max_buys": 2}, "risk": {"stop_loss_pct": "10"}}  # fmt: skip
-    assert cautions(parse_spec(rules)) == [], "two buys of 3,000 lose 600 at the stop"
+    [plain] = cautions(parse_spec(rules))
+    assert "for each instrument" in plain and "all of your 10000 INR" in plain and "1000.00 INR" in plain, "two buys of 3,000 are 6,000 for one instrument, and as much again for every further one"  # fmt: skip
+    roomy = rules | {"goal": goal(objective="BUY_REGULARLY", capital=inr("10000"), max_loss=inr("1000"))}  # fmt: skip
+    assert cautions(parse_spec(roomy)) == [], (
+        "a largest loss that all the money at its stop stays within"
+    )
     with pytest.raises(SpecError, match="One buy in a dip takes 12000 INR"):
         parse_spec(rules | {"params": rules["params"] | {"amount": "4000", "dip": dip}})
     [caution] = cautions(parse_spec(rules | {"params": rules["params"] | {"dip": dip}}))

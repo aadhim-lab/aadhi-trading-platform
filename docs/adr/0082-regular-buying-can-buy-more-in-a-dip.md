@@ -38,8 +38,10 @@ forms, some of them with every buy larger than the last.
 
 - A release from before this record cannot read rules that have a dip. After going back to
   one, such strategies cannot be tested or run until the newer release returns.
-- Plain regular buying still works out its largest loss from the amount times the number of
-  buys, as if for one instrument. That was so before this record and is not changed by it.
+- Plain regular buying worked out its largest loss from the amount times the number of
+  buys, as if for one instrument. That was so before this record. It was corrected on the
+  same day in a later change: all regular buying now counts the whole of the money, for the
+  same reason as with a dip, and its caution says that buys are counted for each instrument.
 - The count of buys still starts again only after a take profit. After a stop the count goes
   on, so a strategy that has made all its buys buys no more, as its description says.
 - A bot reads 200 bars at most for the average, well inside what it loads.
