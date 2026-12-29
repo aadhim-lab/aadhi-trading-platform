@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import itertools
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -104,7 +105,19 @@ indicator = st.one_of(
         "period": period, "source": source, "width": st.sampled_from(["1", "2.5"]),
     }),
 )  # fmt: skip
-risk = st.fixed_dictionaries({}, optional={"stop_loss_pct": percent, "trailing_stop_pct": percent, "take_profit_pct": percent})  # fmt: skip
+
+
+def _fits(risk: dict[str, Any]) -> bool:
+    """A stop that moves to the cost only after the take profit would never move."""
+    return "breakeven_after_pct" not in risk or "take_profit_pct" not in risk or Decimal(risk["breakeven_after_pct"]) < Decimal(risk["take_profit_pct"])  # fmt: skip
+
+
+def _held_once(risk: dict[str, Any]) -> dict[str, Any]:
+    """Only rule strategies take the stop that moves to the cost."""
+    return {k: v for k, v in risk.items() if k != "breakeven_after_pct"}
+
+
+risk = st.fixed_dictionaries({}, optional={"stop_loss_pct": percent, "trailing_stop_pct": percent, "take_profit_pct": percent, "breakeven_after_pct": percent}).filter(_fits)  # fmt: skip
 rules = st.fixed_dictionaries(
     {
         "indicators": st.fixed_dictionaries({
@@ -143,8 +156,14 @@ rebalance = st.fixed_dictionaries(
 )  # fmt: skip
 specs = st.one_of(
     st.fixed_dictionaries({"kind": st.just("CUSTOM_RULES"), "params": rules, "risk": risk}),
-    st.fixed_dictionaries({"kind": st.just("GRID"), "params": grid, "risk": risk}),
-    st.fixed_dictionaries({"kind": st.just("DCA"), "params": dca, "risk": risk}),
+    st.fixed_dictionaries(
+        {
+            "kind": st.just("GRID"),
+            "params": grid,
+            "risk": risk.map(_held_once),
+        }
+    ),
+    st.fixed_dictionaries({"kind": st.just("DCA"), "params": dca, "risk": risk.map(_held_once)}),
     st.fixed_dictionaries({"kind": st.just("REBALANCING"), "params": rebalance}),
 )
 walks = st.lists(st.tuples(st.integers(30, 180), st.integers(30, 180)), min_size=2, max_size=30)

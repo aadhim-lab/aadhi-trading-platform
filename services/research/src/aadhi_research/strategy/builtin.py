@@ -91,6 +91,11 @@ def _protective(risk: Risk, instrument_id: str, position: Position) -> list[Orde
         stops.append(position.average_cost * (1 - fraction(risk.stop_loss_pct)))
     if risk.trailing_stop_pct is not None:
         stops.append(position.highest_close * (1 - fraction(risk.trailing_stop_pct)))
+    if risk.breakeven_after_pct is not None and position.highest_close >= position.average_cost * (
+        1 + fraction(risk.breakeven_after_pct)
+    ):
+        # The price has been far enough above what was paid: never sell below that again.
+        stops.append(position.average_cost)
     if stops:
         orders.append(
             OrderRequest(instrument_id, "SELL", "STOP", sell_all=True, price=max(stops),

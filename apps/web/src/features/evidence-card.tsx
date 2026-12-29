@@ -277,6 +277,7 @@ function Body({ evidence, version }: { evidence: Evidence; version: Version }) {
 const RULE_LIMITS = [
   ["risk.stop_loss_pct", "Sells after a fall of"],
   ["risk.trailing_stop_pct", "Sells after a fall from the top of"],
+  ["risk.breakeven_after_pct", "Moves the stop up to the cost after a rise of"],
   ["risk.take_profit_pct", "Sells after a rise of"],
 ] as const;
 
@@ -284,9 +285,10 @@ const RULE_LIMITS = [
 function RuleLimits({ spec }: { spec: Spec }) {
   const set = RULE_LIMITS.flatMap(([path, label]) => {
     const value = readPath(spec, path);
-    return typeof value === "string" || typeof value === "number" ? [{ label, value: String(value) }] : [];
+    return typeof value === "string" || typeof value === "number" ? [{ path, label, value: String(value) }] : [];
   });
-  const stops = set.some((item) => item.label !== RULE_LIMITS[2][1]);
+  // A stop that only moves after a rise protects nothing before it, so it does not count here.
+  const stops = set.some((item) => item.path === "risk.stop_loss_pct" || item.path === "risk.trailing_stop_pct");
   return (
     <div className="space-y-2 text-sm">
       {set.length > 0 ? (

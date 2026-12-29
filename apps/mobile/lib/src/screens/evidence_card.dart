@@ -210,10 +210,12 @@ class EvidenceCardState extends State<EvidenceCard> {
     };
     final stop = at('risk.stop_loss_pct');
     final trailing = at('risk.trailing_stop_pct');
+    final even = at('risk.breakeven_after_pct');
     final target = at('risk.take_profit_pct');
     return [
       if (stop != null) ValueRow(Strings.sellsAfterFall, Strings.percent(stop)),
       if (trailing != null) ValueRow(Strings.sellsAfterFallFromTop, Strings.percent(trailing)),
+      if (even != null) ValueRow(Strings.movesStopToCost, Strings.percent(even)),
       if (target != null) ValueRow(Strings.sellsAfterRise, Strings.percent(target)),
       if (stop == null && trailing == null) const Text(Strings.noStopLoss),
     ];

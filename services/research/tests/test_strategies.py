@@ -9,10 +9,10 @@ from typing import Any
 import pytest
 from aadhi_research.backtest.engine import RunResult, run
 from aadhi_research.strategy import indicators
-from aadhi_research.strategy.builtin import build_strategy
+from aadhi_research.strategy.builtin import _protective, build_strategy
 from aadhi_research.strategy.describe import summarise
-from aadhi_research.strategy.sdk import Bar, Context, View
-from aadhi_research.strategy.spec import SpecError, parse_spec, spec_hash
+from aadhi_research.strategy.sdk import Bar, Context, Position, View
+from aadhi_research.strategy.spec import Risk, SpecError, parse_spec, spec_hash
 from aadhi_research.strategy.templates import TEMPLATES
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -166,6 +166,72 @@ def test_a_stop_loss_ends_a_rule_based_position_and_the_strategy_can_enter_again
         ("BUY", "entry rule"), ("SELL", "stop loss"), ("BUY", "entry rule"), ("SELL", "take profit"),
     ]  # fmt: skip
     assert (result.fills[1].price, result.fills[3].price) == (D("89.10"), D("88.00"))
+
+
+def _dip_buyer(**risk: str) -> dict[str, Any]:
+    return {"kind": "MEAN_REVERSION", "params": {"entry": {"left": {"price": "close"}, "op": "LT", "right": {"value": "100"}}}, "risk": risk}  # fmt: skip
+
+
+@pytest.mark.req("V3-08.01")
+def test_after_a_rise_the_stop_moves_to_the_cost_and_not_before() -> None:
+    """Bought at 99. After a close of 112, more than 10 percent above the cost, a fall is sold at 99 and not lower. A rise to 105 moves nothing, and without the setting nothing is sold."""
+    risen = {A: path("101", "99", "99", "112", "112", "95", "95", "120")}
+    moved = play(_dip_buyer(breakeven_after_pct="10"), risen)
+    assert [(f.side, f.reason, f.price) for f in moved.fills[:2]] == [("BUY", "entry rule", D("99.00")), ("SELL", "stop loss", D("99.00"))]  # fmt: skip
+    assert [f.reason for f in play(_dip_buyer(), risen).fills] == ["entry rule", "end of test"]
+    too_little = {A: path("101", "99", "99", "105", "105", "95", "95", "120")}
+    assert [f.reason for f in play(_dip_buyer(breakeven_after_pct="10"), too_little).fills] == ["entry rule", "end of test"]  # fmt: skip
+    with_stop = play(_dip_buyer(breakeven_after_pct="10", stop_loss_pct="20"), risen)
+    assert with_stop.fills[1].price == D("99.00"), (
+        "the higher of the two stops is the one that is reached"
+    )
+
+
+@pytest.mark.req("V3-08.01")
+@settings(max_examples=200, deadline=None)
+@given(
+    cost=st.decimals(min_value=D(1), max_value=D(100000), places=2),
+    high_pct=st.decimals(min_value=D(-50), max_value=D(300), places=1),
+    after=st.decimals(min_value=D("0.5"), max_value=D(100), places=1),
+    stop=st.one_of(st.none(), st.decimals(min_value=D(1), max_value=D(50), places=1)),
+    trail=st.one_of(st.none(), st.decimals(min_value=D(1), max_value=D(50), places=1)),
+)
+def test_moving_the_stop_to_the_cost_only_ever_raises_it(
+    cost: Decimal, high_pct: Decimal, after: Decimal, stop: Decimal | None, trail: Decimal | None
+) -> None:
+    """Whatever the other stops: with the setting the stop is never lower than without, it is at least the cost once the close has been far enough above it, and unchanged before."""
+    position = Position(D(10), cost, max(cost * (1 + high_pct / 100), D("0.01")))
+    usual = {
+        k: v for k, v in (("stop_loss_pct", stop), ("trailing_stop_pct", trail)) if v is not None
+    }
+    before = [o.price for o in _protective(Risk(**usual), A, position) if o.order_type == "STOP"]
+    after_ = [o.price for o in _protective(Risk(**usual, breakeven_after_pct=after), A, position) if o.order_type == "STOP"]  # fmt: skip
+    reached = position.highest_close >= cost * (1 + after / 100)
+    if not reached:
+        assert after_ == before
+        return
+    [price] = after_
+    assert price is not None and price >= cost and all(price >= old for old in before if old is not None)  # fmt: skip
+    assert price == max([cost, *(old for old in before if old is not None)])
+
+
+@pytest.mark.req("V3-08.01")
+def test_the_moving_stop_is_checked_said_in_words_and_leaves_older_rules_as_they_were() -> None:
+    assert "breakeven_after_pct" not in parse_spec(_dip_buyer(stop_loss_pct="10")).to_wire()["risk"], "so every older hash is unchanged"  # fmt: skip
+    sentence = summarise(parse_spec(_dip_buyer(breakeven_after_pct="7.5")))
+    assert "Once the price has closed 7.5% above the average cost, sell if it falls back to the average cost." in sentence  # fmt: skip
+    assert "ends a little below even" in sentence and "a fall that jumps past that price is sold lower." in sentence  # fmt: skip
+    with pytest.raises(SpecError, match="below take_profit_pct"):
+        parse_spec(_dip_buyer(breakeven_after_pct="10", take_profit_pct="10"))
+    with pytest.raises(SpecError):
+        parse_spec(_dip_buyer(breakeven_after_pct="0"))
+    with pytest.raises(SpecError, match="rule strategies only"):
+        parse_spec({"kind": "GRID", "params": {"lower": "90", "upper": "110", "levels": 5, "order_amount": "1000"}, "risk": {"breakeven_after_pct": "5"}})  # fmt: skip
+    # Regular buying adds to what it holds: a buy in a dip lowers the cost, and the high from
+    # before that buy would then count as a rise and sell the dip at once.
+    with pytest.raises(SpecError, match="bought once and then held"):
+        parse_spec({"kind": "DCA", "params": {"amount": "1000", "every_bars": 4}, "risk": {"breakeven_after_pct": "10"}})  # fmt: skip
+    assert not [p for t in TEMPLATES if t.kind.value in ("DCA", "GRID", "REBALANCING") for p in t.parameters if p.path == "risk.breakeven_after_pct"]  # fmt: skip
 
 
 def test_momentum_and_breakout_templates_trade_on_a_trending_path() -> None:
