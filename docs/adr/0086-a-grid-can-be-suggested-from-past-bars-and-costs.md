@@ -15,13 +15,16 @@ them with wording that reads as a forecast.
   for the whole grid and a number of bars (30 to 500, 120 where none is given). It answers
   with the params of a GRID strategy, or with the reason there are none. It saves nothing
   and places nothing.
-- **The range** is the lowest low and the highest high of the latest closed bars. Nothing is
-  fitted and nothing is predicted.
+- **The range** is the lowest low and the highest high of the latest closed bars, restated in
+  today's shares so that a split is not read as a range. Nothing is fitted and nothing is
+  predicted. The look back is twice the span of the bars for coins and for daily bars, and
+  twelve times for shorter bars of shares, which trade under a fifth of the time.
 - **The levels** are the most, up to 50, for which two things hold. The step at the top of
   the range, where it is the smallest share of the price, is at least twice the fees and
   taxes of a buy and a sell of one level's amount, by the same cost rule as record 0085. And
-  one level's amount buys at least one lot at the top of the range and meets the
-  instrument's smallest order.
+  at every buying level the amount of a level, rounded down to whole lots as the order
+  manager rounds it, is still an order the instrument takes: not under its smallest
+  quantity and not under its smallest order value.
 - **The amount of a level** is the money divided by the levels less one, rounded down, because
   the top level only sells. A suggestion never uses more than the money given.
 - **No grid** is suggested with fewer than 30 closed bars, where the bars have one price,
@@ -31,6 +34,9 @@ them with wording that reads as a forecast.
 - **Prices** are read with the caller's own token, so the data service applies the caller's
   own access. Without prices the request fails; there is never a suggestion from made-up
   ones. Only shares, funds and coins bought outright are taken.
+- **Prices that may not be passed on** keep their line: where the instrument's provider
+  forbids sharing, the answer carries `sharing_notice`, as a test of a strategy does. The
+  range is two of the provider's prices, so the line must stay with it.
 - **Every answer carries the same statement**: the range describes the past, it is not a
   forecast, the price can leave it, and a step above the costs does not mean a gain. The
   rules have a version, `grid-range@1`.

@@ -365,7 +365,7 @@ paths:
       description: >-
         The range is the lowest and the highest price of the latest closed bars. The levels are the most
         that leave every step at least twice what a buy and a sell cost in fees and taxes, and that the
-        money can fill. A description of the past by fixed rules, not a forecast: the price can leave the
+        money can fill with orders the instrument takes. Bars are restated for splits. A description of the past by fixed rules, not a forecast: the price can leave the
         range. Where no grid meets the rules, none is suggested and the reason is given. Prices are read
         with the caller's own market data access. Nothing is saved and nothing is placed.
       x-phase: beta
@@ -1457,6 +1457,7 @@ components:
         reason: { allOf: [{ $ref: '#/components/schemas/GridSuggestionReason' }], nullable: true }
         message: { type: string, nullable: true }
         statement: { type: string }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
     GridSuggestionParams:
       type: object
       description: The params of a GRID strategy, as its specification takes them.
@@ -1468,7 +1469,7 @@ components:
         order_amount: { $ref: '#/components/schemas/DecimalString' }
     GridSuggestionReason:
       type: string
-      description: 'NOT_ENOUGH_BARS: fewer than 30 closed bars. NO_RANGE: the bars have one price only. NO_COST_MODEL: no cost model takes this instrument. RANGE_TOO_NARROW: even two levels leave a step under twice the costs. AMOUNT_TOO_SMALL: the money does not buy one lot at a level.'
+      description: 'NOT_ENOUGH_BARS: fewer than 30 closed bars. NO_RANGE: the bars have one price only. NO_COST_MODEL: no cost model takes this instrument. RANGE_TOO_NARROW: even two levels leave a step under twice the costs. AMOUNT_TOO_SMALL: the money does not make one order the instrument takes, even with two levels.'
       enum: [NOT_ENOUGH_BARS, NO_RANGE, NO_COST_MODEL, RANGE_TOO_NARROW, AMOUNT_TOO_SMALL]
     MarketContext:
       type: object

@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from typing import Annotated, Any, Final
 
 from aadhi_contracts import models
 from aadhi_contracts.base import IdStr
+from aadhi_sdk import sharing
 from aadhi_sdk.auth import CurrentPrincipal, Principal
 from aadhi_sdk.errors import ApiError
 from fastapi import APIRouter, Query, Request
@@ -38,6 +39,9 @@ MARGIN: Final = Decimal(2)
 """Every step is at least this many times what a buy and a sell cost in fees and taxes."""
 _CENT: Final = Decimal("0.01")
 _DEFAULT_BARS: Final = 120
+_INTRADAY_REACH: Final = 12
+"""Shares trade 6 hours and a quarter of 24 on 5 days of 7: under a fifth of the time. Twelve
+times the span leaves room for holidays as well."""
 STATEMENT: Final = (
     "The range is the lowest and the highest price of the latest closed bars. It describes "
     "the past and is not a forecast: the price can leave the range, and what a grid bought on "
@@ -65,20 +69,40 @@ def _none(reason: models.GridSuggestionReason, message: str, **known: Any) -> Su
     return Suggestion(reason=reason, message=message, **known)
 
 
+def _fills_every_level(
+    order_amount: Decimal, prices: Sequence[Decimal], lot: Decimal,
+    min_quantity: Decimal, min_notional: Decimal,
+) -> bool:  # fmt: skip
+    """Whether the money of a level makes an order the instrument takes at every buying
+    level. The quantity is rounded down to whole lots first, as the order manager does, and
+    an order under the smallest quantity or value is left out by it."""
+    for price in prices:
+        quantity = order_amount / price
+        if lot > 0:
+            quantity = (quantity / lot).to_integral_value(rounding=ROUND_DOWN) * lot
+        if quantity <= 0 or quantity < min_quantity or quantity * price < min_notional:
+            return False
+    return True
+
+
 def suggest(
     bars: Sequence[tuple[Decimal, Decimal]],
     amount: Decimal,
     currency: str,
     asset_class: models.AssetClass,
-    smallest_order: Decimal = Decimal(0),
+    *,
+    lot: Decimal = Decimal(0),
+    min_quantity: Decimal = Decimal(0),
+    min_notional: Decimal = Decimal(0),
 ) -> Suggestion:
-    """``bars`` are the (low, high) of closed bars. ``smallest_order`` is the least money
-    one order of the instrument may be, counted at a price of 1; it is taken at the top of
-    the range, where one lot costs most.
+    """``bars`` are the (low, high) of closed bars. ``lot``, ``min_quantity`` and
+    ``min_notional`` are the instrument's quantity step, smallest quantity and smallest
+    order value.
 
-    The most levels are taken for which the money of a level still buys one lot and the
-    step at the top of the range, where it is the smallest share of the price, is at least
-    ``MARGIN`` times the fees and taxes of a buy and a sell."""
+    The most levels are taken for which the money of a level still makes an order the
+    instrument takes at every buying level, and the step at the top of the range, where it
+    is the smallest share of the price, is at least ``MARGIN`` times the fees and taxes of
+    a buy and a sell."""
     reasons = models.GridSuggestionReason
     if len(bars) < MIN_BARS:
         return _none(reasons.NOT_ENOUGH_BARS, f"There are {len(bars)} closed bars. A range is read from at least {MIN_BARS}.")  # fmt: skip
@@ -86,23 +110,21 @@ def suggest(
     upper = max(high for _, high in bars)
     if lower <= 0 or upper <= lower:
         return _none(reasons.NO_RANGE, "The bars have one price only, so there is no range to trade.")  # fmt: skip
-    least_order = upper * smallest_order
-    too_small = False
     cost: Decimal | None = None
     model_id: str | None = None
     for levels in range(MAX_LEVELS, 1, -1):
         # The top level only sells, so the money is shared among the levels below it.
         order_amount = (amount / (levels - 1)).quantize(_CENT, rounding=ROUND_DOWN)
-        if order_amount <= 0 or order_amount < least_order:
-            too_small = True
+        step = CONTEXT.divide(upper - lower, Decimal(levels - 1))
+        buying = [lower + step * k for k in range(levels - 1)]
+        if order_amount <= 0 or not _fills_every_level(order_amount, buying, lot, min_quantity, min_notional):  # fmt: skip
             continue
         least = cheapest_round_trip([asset_class], currency, order_amount)
         if least is None:
             return _none(reasons.NO_COST_MODEL, "No cost model takes this instrument, so a step cannot be set against its costs.")  # fmt: skip
         cost, model = least
         model_id = model.version
-        step = CONTEXT.divide(upper - lower, Decimal(levels - 1))
-        lowest = CONTEXT.divide(step * 100, upper - step) if levels > 2 else CONTEXT.divide(step * 100, lower)  # fmt: skip
+        lowest = CONTEXT.divide(step * 100, upper - step)
         if lowest >= MARGIN * cost:
             return Suggestion(
                 lower=lower, upper=upper, levels=levels, order_amount=order_amount,
@@ -111,15 +133,13 @@ def suggest(
                 round_trip_cost_pct=cost.quantize(_CENT), cost_model_id=model_id,
             )  # fmt: skip
     if cost is None:
-        assert too_small
-        return _none(reasons.AMOUNT_TOO_SMALL, f"One order at the top of the range needs at least {least_order.quantize(_CENT)} {currency}. The money does not reach that for one level.")  # fmt: skip
+        return _none(reasons.AMOUNT_TOO_SMALL, f"{amount} {currency} does not make one order that this instrument takes, even with two levels. It has a smallest quantity or a smallest order value.")  # fmt: skip
     width = CONTEXT.divide((upper - lower) * 100, lower).quantize(_CENT)
     return _none(
         reasons.RANGE_TOO_NARROW,
         f"The range of these bars is {width}% of the price. A buy and a sell cost about {cost.quantize(_CENT)}% in fees and taxes, and a step should be at least {MARGIN} times that. Even two levels do not leave it.",
-        round_trip_cost_pct=cost.quantize(_CENT),
-        cost_model_id=model_id,
-    )
+        round_trip_cost_pct=cost.quantize(_CENT), cost_model_id=model_id,
+    )  # fmt: skip
 
 
 def _utc_now() -> datetime:
@@ -150,26 +170,23 @@ class GridRangeService:
         currency = instrument.quote_currency
         now = self._clock()
         size = INTERVAL[interval.value]
-        # Twice the span asked for, so that nights, weekends and holidays still leave bars.
-        source, candles = await self._market.candles(
-            token, instrument_id, interval, now - 2 * bars * size, now
+        # Far enough back that nights, weekends and holidays still leave the bars asked for.
+        # Coins trade all week. Shares trade about a quarter of the hours of five days in
+        # seven, so bars shorter than a day need a much longer look back.
+        around_the_clock = instrument.asset_class is models.AssetClass.CRYPTO_SPOT
+        reach = 2 if around_the_clock or size >= timedelta(days=1) else _INTRADAY_REACH
+        # Restated in today's shares: a split inside the bars is not a range.
+        history = await self._market.adjusted_history(
+            token, instrument_id, interval, now - reach * bars * size, now
         )
-        closed = [c for c in candles if c.start + size <= now][-bars:]
-        smallest = max(instrument.lot_size, instrument.min_quantity or Decimal(0))
-        found = suggest(
-            [(c.low, c.high) for c in closed], amount, currency, instrument.asset_class, smallest
-        )
+        closed = [c for c in history.candles if c.start + size <= now][-bars:]
+        source = history.source
         notional = instrument.min_notional
-        if (
-            found.order_amount is not None
-            and notional is not None
-            and notional.currency == currency
-            and found.order_amount < notional.amount
-        ):
-            found = _none(
-                models.GridSuggestionReason.AMOUNT_TOO_SMALL,
-                f"One order of this instrument is at least {notional.amount} {currency}. The money of a level does not reach that.",
-            )
+        found = suggest(
+            [(c.low, c.high) for c in closed], amount, currency, instrument.asset_class,
+            lot=instrument.lot_size, min_quantity=instrument.lot_size if instrument.min_quantity is None else instrument.min_quantity,
+            min_notional=notional.amount if notional is not None and notional.currency == currency else Decimal(0),
+        )  # fmt: skip
         grid = None
         if found.levels is not None:
             grid = models.GridSuggestionParams(
@@ -186,6 +203,9 @@ class GridRangeService:
             lowest_step_pct=found.lowest_step_pct, highest_step_pct=found.highest_step_pct,
             round_trip_cost_pct=found.round_trip_cost_pct, cost_model_id=found.cost_model_id,
             reason=found.reason, message=found.message, statement=STATEMENT,
+            sharing_notice=sharing.notice(
+                [sharing.restricted_source(instrument.data_source.value, instrument.venue)]
+            ),
         )  # fmt: skip
 
 
