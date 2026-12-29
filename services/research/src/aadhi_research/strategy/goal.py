@@ -8,7 +8,7 @@ author should look at; it is not advice and says nothing about what the rules wi
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Any, Final
 
@@ -30,7 +30,10 @@ from aadhi_research.strategy.spec import (
     with_parameters,
 )
 
-__all__ = ["MARKET_OPTIONS", "OBJECTIVES", "cautions", "combine", "describe_goal", "outside"]
+__all__ = [
+    "MARKET_OPTIONS", "OBJECTIVES", "cautions", "cheapest_round_trip", "combine",
+    "describe_goal", "outside", "round_trip_cost_pct",
+]  # fmt: skip
 
 K = models.StrategyKind
 M = models.StrategyMarket
@@ -169,24 +172,35 @@ def round_trip_cost_pct(model: CostModel, amount: Decimal, currency: str) -> Dec
     return CONTEXT.divide(paid * 100, amount)
 
 
-def _grid_against_costs(params: GridParams, goal: Goal) -> str | None:
-    """A grid earns one step on what a level bought. Where a buy and a sell cost as much as
-    the step or more, every round trip of that level loses, however often it comes."""
-    currency = goal.capital.currency
+def cheapest_round_trip(
+    asset_classes: Iterable[models.AssetClass], currency: str, amount: Decimal
+) -> tuple[Decimal, CostModel] | None:
+    """The least a buy and a sell of ``amount`` cost under the cost models that take one of
+    ``asset_classes`` in ``currency``, with the model. None where no model takes them."""
+    wanted = tuple(asset_classes)
     fitting = [
         model
         for model in COST_MODELS.values()
-        if any(model.accepts(asset_class, currency) for asset_class in MARKETS[goal.market])
+        if any(model.accepts(asset_class, currency) for asset_class in wanted)
     ]
     # The costs of the market itself come before the general ones of the simulated venue.
     fitting = [model for model in fitting if model.currency == currency] or fitting
     if not fitting:
         return None
-    # The cheapest of those: no caution where any of them leaves a gain.
-    cost, model = min(
-        ((round_trip_cost_pct(m, params.order_amount, currency), m) for m in fitting),
+    # The cheapest of those: nothing is said to lose where any of them leaves a gain.
+    return min(
+        ((round_trip_cost_pct(m, amount, currency), m) for m in fitting),
         key=lambda pair: pair[0],
     )
+
+
+def _grid_against_costs(params: GridParams, goal: Goal) -> str | None:
+    """A grid earns one step on what a level bought. Where a buy and a sell cost as much as
+    the step or more, every round trip of that level loses, however often it comes."""
+    least = cheapest_round_trip(MARKETS[goal.market], goal.capital.currency, params.order_amount)
+    if least is None:
+        return None
+    cost, model = least
     step = CONTEXT.divide(params.upper - params.lower, Decimal(params.levels - 1))
     widest = CONTEXT.divide(step * 100, params.lower)
     narrowest = CONTEXT.divide(step * 100, params.upper - step)
