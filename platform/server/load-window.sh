@@ -76,7 +76,7 @@ troubles() {
         | "\($service) \(.key): \(.n) times, middle \(.value[.n / 2 | floor]) ms, 95 of 100 \(.value[.n * 0.95 | floor]) ms"'
     fi
   done
-  "$HERE/machine.sh" --load-test
+  timeout -k 5 90 "$HERE/machine.sh" --load-test # the real platform waits for this to end
 }
 
 # Puts the newest log where it can be read without a terminal on this server.

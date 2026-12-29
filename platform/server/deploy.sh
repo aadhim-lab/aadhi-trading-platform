@@ -132,5 +132,6 @@ say "Release $COMMIT is running and every service is ready."
 # What the machine went through during the newest load test, where it can be read without a
 # terminal. Only figures of the machine; a release does not depend on them.
 if [ -z "$MODE" ]; then
-  "$AADHI_REPO/platform/server/machine.sh" --load-test 2>&1 | to_panel || true
+  figures="$(timeout -k 5 90 "$AADHI_REPO/platform/server/machine.sh" --load-test 2>&1 || true)"
+  printf '%s\n' "$figures" | to_panel || true
 fi

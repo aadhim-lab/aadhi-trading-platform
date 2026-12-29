@@ -17,11 +17,17 @@ need_root
 prometheus="$(containers -q --filter label=com.docker.compose.service=prometheus)"
 [ -n "$prometheus" ] || die "Prometheus is not running"
 
+# After a start it reads its records for a while before it answers.
+for _ in $(seq 1 15); do
+  if docker exec "$prometheus" wget -q -T 2 -O /dev/null http://localhost:9090/-/ready 2>/dev/null; then break; fi
+  sleep 2
+done
+
 # line <what> <unit> <query>: one number, over the minutes before the moment.
 line() {
   local got
   got="$(docker exec "$prometheus" promtool query instant --time="$MOMENT" http://localhost:9090 "$3" 2>/dev/null \
-    | sed -nE 's/^.* => ([^ ]+) @.*$/\1/p' | head -n 1)"
+    | sed -nE 's/^.* => ([^ ]+) @.*$/\1/p' | head -n 1 || true)"
   if [ -z "$got" ] || [ "$got" = NaN ]; then got="no data"; else got="$(printf '%.2f' "$got")$2"; fi
   printf '%-46s %12s\n' "$1" "$got"
 }
