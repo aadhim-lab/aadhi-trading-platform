@@ -58,7 +58,9 @@ report() {
   id="$(containers -q --filter label=com.docker.compose.service=alertmanager | head -n 1)"
   [ -n "$log" ] && [ -n "$id" ] || return 0
   sleep 1 # the last lines are still on their way into the file
-  { printf 'LOAD TEST %s\n' "$(basename "$log" .log)"; tail -n 200 "$log" | cut -c1-8000; } \
+  # Without what docker compose says about every container, which is most of the log: the panel
+  # shows only the newest lines.
+  { printf 'LOAD TEST %s\n' "$(basename "$log" .log)"; grep -vE '^( |NOTICE:)' "$log" | tail -n 200 | cut -c1-12000; } \
     | timeout 20 docker exec -i "$id" sh -c 'cat > /proc/1/fd/1'
 }
 
