@@ -49,6 +49,17 @@ tables, but it does not know what the new one has written since. One known case:
 before 675fcfb books a future that a later release has already settled as if it had been paid
 in full. Once such a settlement exists, fix forward instead of going back past 675fcfb.
 
+Going back to a release from before alerts by email (ADR 0087) is safe. Its tables stay and
+nothing else changes shape. While the older release runs:
+
+- No email is sent and Settings does not offer them. Alerts in the app go on as before.
+- The mailbox stays in `server.env` and the secrets, unused, and works again after going forward.
+- People's choices are kept. What happened in the meantime is not sent later, an email that
+  waited is sent if it is less than 12 hours old, and a summary that is over 6 hours late is
+  left out.
+- Somebody an administrator removes in that time gets no email either, but their choice is not
+  deleted. If they are added again later, it still counts.
+
 If the data itself has to go back in time, that is a restore, not a rollback: see
 [backups.md](backups.md). During the beta all trading is simulated, so a restore loses
 simulated activity only; say so to the people affected.

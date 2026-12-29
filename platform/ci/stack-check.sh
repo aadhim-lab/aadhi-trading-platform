@@ -163,6 +163,18 @@ working() {
 }
 working
 
+say "No mailbox is set, so no customer gets email and there is no way out for it"
+[ "$(cat "$AADHI_SECRETS_DIR/smtp_password")" = not-set ] || die "the mailbox password is not the placeholder"
+docker exec -i "$(containers -q --filter label=com.docker.compose.service=control)" python - <<'PY' || die "the relay opened a way to a mail server that is not set"
+import socket
+from aadhi_control.settings import Settings
+assert not Settings.from_env().can_send_email
+for port in (25, 465, 587):
+    with socket.create_connection(("sign-in-relay", 8000), 10) as relay:
+        relay.sendall(f"CONNECT smtp.example.com:{port} HTTP/1.1\r\n\r\n".encode())
+        assert b" 403 " in relay.recv(100), port
+PY
+
 say "Creating a workspace"
 "$AADHI_REPO/platform/server/operator.sh" create-workspace --name "Stack check" --kind ORGANIZATION \
   --admin-email admin@example.com > /dev/null
@@ -266,6 +278,21 @@ working
 grep -q "^aadhi_release_not_running 1$" "$AADHI_STATE/metrics/release.prom" || die "the alert would stay silent"
 "$AADHI_REPO/platform/server/follow-release.sh" # does not try the broken one again
 [ "$(wc -l < "$AADHI_STATE/releases.log")" = 3 ] || die "the broken release was tried again"
+
+say "A NEW PASSWORD FOR THE SAME MAILBOX"
+# Only the file changes and no setting, so compose alone would leave the old one in use.
+control_reads() {
+  docker exec "$(containers -q --filter label=com.docker.compose.service=control)" cat /run/secrets/smtp_password
+}
+printf 'an-earlier-one' > "$AADHI_SECRETS_DIR/smtp_password.new"
+chown 10001:10001 "$AADHI_SECRETS_DIR/smtp_password.new"
+chmod 0400 "$AADHI_SECRETS_DIR/smtp_password.new"
+mv "$AADHI_SECRETS_DIR/smtp_password.new" "$AADHI_SECRETS_DIR/smtp_password"
+docker restart "$(containers -q --filter label=com.docker.compose.service=control)" > /dev/null
+[ "$(control_reads)" = an-earlier-one ] || die "control does not read the password that was put there"
+"$AADHI_REPO/platform/server/customer-mailbox.sh" --off
+[ "$(control_reads)" = not-set ] || die "control still has the earlier mailbox password"
+working
 
 say "ROLL BACK"
 export AADHI_RELEASE="$first"

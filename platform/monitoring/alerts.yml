@@ -261,6 +261,13 @@ groups:
         annotations:
           summary: "{{ $value }} connectors or legal rules ended or end within 14 days"
           runbook: docs/runbooks/alerts.md#permitending
+      - alert: CustomerEmailNotLeaving
+        expr: aadhi_email_oldest_waiting_seconds > 1800
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Alerts by email have not left for more than 30 minutes"
+          runbook: docs/runbooks/alerts.md#customeremailnotleaving
       - alert: ReleaseNotRunning
         expr: aadhi_release_not_running > 0
         for: 1h

@@ -441,6 +441,39 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProductAnalyticsChoice' } } } }
       responses:
         '200': { description: The person's choice., content: { application/json: { schema: { $ref: '#/components/schemas/ProductAnalytics' } } } }
+  /v1/me/email-alerts:
+    get:
+      operationId: getEmailAlerts
+      summary: Which alerts this person gets by email, and whether their address is confirmed.
+      x-phase: beta
+      x-req: [V3-06.13]
+      responses:
+        '200': { description: The person's choices., content: { application/json: { schema: { $ref: '#/components/schemas/EmailAlerts' } } } }
+    put:
+      operationId: setEmailAlerts
+      summary: Choose which alerts to get by email. Nothing is sent before the address is confirmed.
+      x-phase: beta
+      x-req: [V3-06.13]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/EmailAlertsChoice' } } } }
+      responses:
+        '200': { description: The person's choices., content: { application/json: { schema: { $ref: '#/components/schemas/EmailAlerts' } } } }
+  /v1/me/email-alerts/code:
+    post:
+      operationId: sendEmailCode
+      summary: Send a six-digit code to the address this person signs in with. At most three an hour.
+      x-phase: beta
+      x-req: [V3-06.13]
+      responses:
+        '200': { description: The code is on its way., content: { application/json: { schema: { $ref: '#/components/schemas/EmailAlerts' } } } }
+  /v1/me/email-alerts/confirm:
+    post:
+      operationId: confirmEmail
+      summary: Confirm the address with the code that was sent to it.
+      x-phase: beta
+      x-req: [V3-06.13]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/EmailCode' } } } }
+      responses:
+        '200': { description: The address is confirmed., content: { application/json: { schema: { $ref: '#/components/schemas/EmailAlerts' } } } }
   /v1/product-events:
     post:
       operationId: recordProductEvents
@@ -929,6 +962,35 @@ components:
       properties:
         allowed: { type: boolean }
         notice_version: { type: integer, minimum: 1, description: The version of the notice that was shown. }
+    EmailAlerts:
+      type: object
+      required: [available, address, confirmed, bot_stopped, loss_limit, price_reached, daily_summary, time_zone, notice]
+      properties:
+        available: { type: boolean, description: False while this server has no mailbox to send from. }
+        address: { type: string, description: The address the person signs in with. Emails go nowhere else. }
+        confirmed: { type: boolean, description: False until the person typed back a code sent to this address. Nothing else is sent before. }
+        bot_stopped: { type: boolean, description: A bot stopped by itself. }
+        loss_limit: { type: boolean, description: 'An account reached a loss limit, paused after losses in a row or no longer covers its margin.' }
+        price_reached: { type: boolean, description: One of the person's own price alerts was reached. }
+        daily_summary: { type: boolean, description: 'A summary of the day before, at 08:00 in time_zone.' }
+        time_zone: { type: string, example: Asia/Kolkata }
+        notice: { type: string, description: The text to show with the choices. }
+    EmailAlertsChoice:
+      type: object
+      additionalProperties: false
+      required: [bot_stopped, loss_limit, price_reached, daily_summary, time_zone]
+      properties:
+        bot_stopped: { type: boolean }
+        loss_limit: { type: boolean }
+        price_reached: { type: boolean }
+        daily_summary: { type: boolean }
+        time_zone: { type: string, minLength: 1, maxLength: 64, description: Name in the IANA time zone database., example: Asia/Kolkata }
+    EmailCode:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: { type: string, pattern: '^[0-9]{6}$' }
     ProductClient:
       type: string
       enum: [WEB, ANDROID, IOS]

@@ -42,6 +42,9 @@ class Rules:
     """A service may ask about any account of its tenant and gets nothing for a foreign one."""
     stateless: Set[str] = frozenset()
     """Checks a document the caller already holds. It reads no stored data."""
+    own_code: Set[str] = frozenset()
+    """Open to every signed-in person with the code that was sent to them alone. The code of
+    somebody else is refused as a wrong one."""
 
 
 @dataclass(frozen=True, kw_only=True)

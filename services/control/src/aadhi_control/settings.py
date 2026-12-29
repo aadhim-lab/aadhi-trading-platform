@@ -28,6 +28,8 @@ __all__ = ["Settings"]
 
 _DEVELOPMENT = {"development", "test"}
 MFA_AUDIENCE = "aadhi-control-mfa"
+NO_MAILBOX = "not-set"
+"""What the password file holds until the owner sets a mailbox (platform/server/init-secrets.sh)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +55,13 @@ class Settings:
     """Address of the web app. An organization's identity provider sends people back there."""
     provider_relay: str | None = None
     """The way out to identity providers. Outside development there is no other (ADR 0065)."""
+    ledger_url: str | None = None
+    """Where the daily summary asks what an account is worth (ADR 0087)."""
+    smtp_host: str | None = None
+    """The mail server that customers' alerts leave through. None: no email is sent."""
+    smtp_username: str | None = None
+    smtp_from: str | None = None
+    smtp_password: str | None = None
     max_failed_attempts: int = 5
     password_time_cost: int = 3
     password_memory_kib: int = 65536
@@ -97,6 +106,9 @@ class Settings:
                     raise RuntimeError(f"service secret hash for {service} must be SHA-256 hex")
                 hashes[str(service)] = str(digest).lower()
 
+        smtp_username = os.environ.get("AADHI_SMTP_USERNAME", "").strip() or None
+        smtp_password = secret("AADHI_SMTP_PASSWORD")
+
         brand = os.environ.get("AADHI_BRAND_FILE", "").strip()
         return cls(
             signing_key=signing_key,
@@ -109,11 +121,24 @@ class Settings:
             brand_file=Path(brand) if brand else None,
             web_url=os.environ.get("AADHI_WEB_URL", "").strip() or None,
             provider_relay=os.environ.get("AADHI_SIGN_IN_RELAY", "").strip() or None,
+            ledger_url=os.environ.get("AADHI_LEDGER_URL", "").strip() or None,
+            smtp_host=os.environ.get("AADHI_SMTP_HOST", "").strip().lower() or None,
+            smtp_username=smtp_username,
+            smtp_from=os.environ.get("AADHI_SMTP_FROM", "").strip() or smtp_username,
+            smtp_password=None if smtp_password == NO_MAILBOX else smtp_password,
         )
 
     @property
     def development(self) -> bool:
         return self.environment in _DEVELOPMENT
+
+    @property
+    def can_send_email(self) -> bool:
+        """Whether there is a mailbox, and a way to it: outside development only the relay."""
+        return bool(
+            self.smtp_host and self.smtp_username and self.smtp_from and self.smtp_password
+            and (self.provider_relay or self.development)
+        )  # fmt: skip
 
     @property
     def public_keys(self) -> tuple[Ed25519PublicKey, ...]:

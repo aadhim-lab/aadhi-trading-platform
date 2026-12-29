@@ -214,6 +214,14 @@ were not built (Actions, Images), the release did not start and the server went 
 before, or somebody rolled back by hand. Put the commit that should run into `platform/release`,
 through a pull request.
 
+## CustomerEmailNotLeaving
+
+The mailbox for customers' alerts does not take mail. The alerts themselves are in the app as
+always. The reason is in the control service's log (`an email was not sent`): `SMTPAuthenticationError`
+means the password changed, `OSError` that the relay or the provider cannot be reached, and
+`SMTPSenderRefused` or `SMTPDataError` usually that the provider's sending limit is used up. Set the mailbox again with
+`platform/server/customer-mailbox.sh`, or switch email off with its `--off`.
+
 ## MonitorsNotRunning
 
 The counts from the database are old. `journalctl -u aadhi-monitors.service -n 50`, then run

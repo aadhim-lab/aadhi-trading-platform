@@ -147,7 +147,7 @@ On a computer the sections are at the side. On a phone, the first ones are at th
 - **Reports**: files to keep or to give to an accountant.
 - **Assistant**: ask about your own records. Each sentence comes with its source. It cannot trade.
 - **Risk**: your limits, what your bots may do, and emergency stops.
-- **Settings**: your devices, privacy and how the app looks or locks.
+- **Settings**: your devices, privacy and how the app looks or locks. On the web you can also ask for alerts and a daily summary by email.
 
 ## Questions people ask
 

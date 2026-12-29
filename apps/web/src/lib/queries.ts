@@ -229,6 +229,44 @@ export function useSetProductAnalytics() {
   });
 }
 
+/** Which alerts this person gets by email, and whether they confirmed their address. */
+export function useEmailAlerts() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["email-alerts"] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/me/email-alerts", { signal })),
+  });
+}
+
+export function useSetEmailAlerts() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ body, key }: { body: Schemas["EmailAlertsChoice"]; key: string }) =>
+      unwrap(await api.PUT("/v1/me/email-alerts", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSuccess: (choice) => queries.setQueryData(["email-alerts"], choice),
+    onError: () => queries.invalidateQueries({ queryKey: ["email-alerts"] }),
+  });
+}
+
+export function useSendEmailCode() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async ({ key }: { key: string }) =>
+      unwrap(await api.POST("/v1/me/email-alerts/code", { params: { header: { "Idempotency-Key": key } } })),
+  });
+}
+
+export function useConfirmEmail() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ code, key }: { code: string; key: string }) =>
+      unwrap(await api.POST("/v1/me/email-alerts/confirm", { params: { header: { "Idempotency-Key": key } }, body: { code } })),
+    onSuccess: (choice) => queries.setQueryData(["email-alerts"], choice),
+  });
+}
+
 export function useAuditIntegrity() {
   const api = useApi();
   // Runs only when asked: it recomputes the whole hash chain on the server.

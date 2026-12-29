@@ -602,6 +602,20 @@ def test_the_risk_service_reads_a_portfolio_with_its_own_identity(world: World) 
     )
 
 
+def test_the_control_service_reads_the_portfolio_and_nothing_else(world: World) -> None:
+    """For the daily summary by email (ADR 0087)."""
+    open_account(world, cash="500000")
+    control = world.service_caller("control")
+    read = world.get(f"/v1/accounts/{ACCOUNT}/portfolio", headers=control)
+    assert money(read["equity"]) == D(500000)
+    for path in ("positions", "ledger", "settlements", "external-activity"):
+        refused = world.client.get(f"/v1/accounts/{ACCOUNT}/{path}", headers=control)
+        assert refused.status_code == 403, path
+    elsewhere = world.service_caller("control", tenant=TENANT_B)
+    other = world.get(f"/v1/accounts/{ACCOUNT}/portfolio", headers=elsewhere)
+    assert money(other["equity"]) == 0
+
+
 # -- what is announced ------------------------------------------------------------------------
 
 

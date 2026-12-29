@@ -27,7 +27,10 @@ hash-chained audit trail, service tokens and audit ingestion for other services,
 who allow it ([0038](../../docs/adr/0038-product-analytics-by-consent.md)).
 Decisions: [`docs/adr/0012`](../../docs/adr/0012-sign-in-sessions-and-service-identity.md).
 
-Not built yet: open sign-up, email verification, password reset by email, passkeys, provisioning
+Alerts and a daily summary by email, for people who ask for them and confirm their address, are in
+`email_alerts.py` and `mailer.py` ([0087](../../docs/adr/0087-alerts-by-email-only-when-asked-for.md)).
+
+Not built yet: open sign-up, email verification at sign-up, password reset by email, passkeys, provisioning
 by SCIM, an organization's sign-in inside the phone apps.
 
 ## An organization's own sign-in
@@ -68,6 +71,10 @@ async with db.tenant(principal.tenant_id) as conn:
 | `AADHI_WEB_URL` | Address of the web app, where an identity provider sends people back to. |
 | `AADHI_SIGN_IN_RELAY` | The relay to identity providers. Required outside development for that sign-in. |
 | `AADHI_SIGN_IN_HOSTS` | For the relay itself: the hosts it may reach, separated by commas. Empty by default. |
+| `AADHI_SMTP_HOST` | Mail server for customers' alerts, reached on port 465 through the relay. Also read by the relay. Empty: no email is sent. |
+| `AADHI_SMTP_USERNAME`, `AADHI_SMTP_PASSWORD` or `_FILE` | The mailbox. The password `not-set` means there is none. |
+| `AADHI_SMTP_FROM` | Sender address, if it is not the user name. |
+| `AADHI_LEDGER_URL` | Where the daily summary reads what an account is worth. |
 | `AADHI_BRAND_FILE` | Path of `brand.json` when the repository layout is not present. |
 
 ## Run

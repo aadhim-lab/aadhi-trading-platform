@@ -155,6 +155,23 @@ class Control:
         )
         return self.sign(claims.model_dump(mode="json", exclude_none=True)), lifetime
 
+    def own_token(self, tenant_id: str) -> str:
+        """This service's own token for one workspace. It issues tokens, so it signs its own
+        instead of asking for one."""
+        token, _ = self.access_token(
+            subject=tokens.service_subject("control"),
+            tenant_id=tenant_id,
+            token_id=f"svc.{secrets.token_hex(12)}",
+            roles=[],
+            account_ids=[],
+            scopes=[tokens.service_scope("control")],
+            mode_ceiling=models.ExecutionMode.PAPER,
+            actor_type="SERVICE",
+            mfa=False,
+            lifetime_seconds=self.settings.service_token_ttl_seconds,
+        )
+        return token
+
 
 def get_control(request: Request) -> Control:
     control: Control = request.app.state.control

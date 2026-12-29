@@ -64,7 +64,10 @@ def test_only_the_edge_is_reachable_from_outside() -> None:
 @pytest.mark.req("V3-05.02")
 def test_the_way_out_to_identity_providers_is_closed_and_holds_nothing() -> None:
     relay = CONTAINERS["sign-in-relay"]
-    assert relay["environment"] == {"AADHI_SIGN_IN_HOSTS": "${AADHI_SIGN_IN_HOSTS:-}"}
+    assert relay["environment"] == {
+        "AADHI_SIGN_IN_HOSTS": "${AADHI_SIGN_IN_HOSTS:-}",
+        "AADHI_SMTP_HOST": "${AADHI_SMTP_HOST:-}",
+    }
     assert secrets_of("sign-in-relay") == set() and "volumes" not in relay
     assert relay["read_only"] is True and relay["cap_drop"] == ["ALL"]
 
@@ -108,7 +111,7 @@ def test_each_container_gets_only_its_own_secrets() -> None:
     for service in SERVICES:
         expected = {f"database_url_{service}", f"service_secret_{service}"}
         if service == "control":
-            expected |= {"control_signing_key", "control_data_key", "control_service_secret_hashes"}
+            expected |= {"control_signing_key", "control_data_key", "control_service_secret_hashes", "smtp_password"}  # fmt: skip
         if service == "risk":
             expected.add("risk_signing_key")
         if service == "passport":
