@@ -358,6 +358,25 @@ paths:
         - { name: bars, in: query, schema: { type: integer, minimum: 31, maximum: 500, default: 120 } }
       responses:
         '200': { description: Market context., content: { application/json: { schema: { $ref: '#/components/schemas/MarketContext' } } } }
+  /v1/grid-suggestion:
+    get:
+      operationId: suggestGridRange
+      summary: A range, a number of levels and an amount for each level of a grid, worked out by fixed rules from past bars and the costs of a buy and a sell.
+      description: >-
+        The range is the lowest and the highest price of the latest closed bars. The levels are the most
+        that leave every step at least twice what a buy and a sell cost in fees and taxes, and that the
+        money can fill. A description of the past by fixed rules, not a forecast: the price can leave the
+        range. Where no grid meets the rules, none is suggested and the reason is given. Prices are read
+        with the caller's own market data access. Nothing is saved and nothing is placed.
+      x-phase: beta
+      x-req: [V3-08.01, V3-01.04]
+      parameters:
+        - { name: instrument_id, in: query, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: interval, in: query, required: true, schema: { $ref: '#/components/schemas/CandleInterval' } }
+        - { name: amount, in: query, required: true, description: 'The money for the whole grid, in the currency the instrument is priced in.', schema: { $ref: '#/components/schemas/DecimalString' } }
+        - { name: bars, in: query, schema: { type: integer, minimum: 30, maximum: 500, default: 120 } }
+      responses:
+        '200': { description: Suggestion., content: { application/json: { schema: { $ref: '#/components/schemas/GridSuggestion' } } } }
   /v1/research/evaluations:
     get:
       operationId: listEvaluations
@@ -1416,6 +1435,41 @@ components:
         short_sale: { type: boolean, nullable: true, description: 'True when the sale opens a short position, so what is sold has to be borrowed. Such a candidate is costed only with `financing`.' }
         available_quantity: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'How much of the instrument the account holds free to sell. A sale that is not a short sale needs it, and is refused when it is less than the quantity.' }
         signal_id: { type: string, minLength: 1, maxLength: 200, nullable: true, description: 'Left out, it is the strategy version, instrument, venue, side and candle. A repeat of a signal is answered with the first decision.' }
+    GridSuggestion:
+      type: object
+      required: [rules_version, instrument_id, interval, as_of, bars, currency, suggested, statement]
+      properties:
+        rules_version: { type: string, description: The version of the fixed rules that produced every figure here. }
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        interval: { $ref: '#/components/schemas/CandleInterval' }
+        as_of: { $ref: '#/components/schemas/Timestamp' }
+        bars: { type: integer, description: The closed bars the range was read from. }
+        first_bar: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        last_bar: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        data_source: { allOf: [{ $ref: '#/components/schemas/DataSource' }], nullable: true }
+        currency: { type: string, pattern: '^[A-Z0-9]{3,10}$' }
+        suggested: { type: boolean, description: 'False when no grid meets the rules. reason and message then say why, and grid is absent.' }
+        grid: { allOf: [{ $ref: '#/components/schemas/GridSuggestionParams' }], nullable: true }
+        lowest_step_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'One step as a percentage of the price at the top of the range, where it is smallest.' }
+        highest_step_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'One step as a percentage of the price at the bottom of the range, where it is largest.' }
+        round_trip_cost_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Fees and taxes of one buy and one sell of the amount of a level, as a percentage of it. No spread is counted.' }
+        cost_model_id: { type: string, nullable: true }
+        reason: { allOf: [{ $ref: '#/components/schemas/GridSuggestionReason' }], nullable: true }
+        message: { type: string, nullable: true }
+        statement: { type: string }
+    GridSuggestionParams:
+      type: object
+      description: The params of a GRID strategy, as its specification takes them.
+      required: [lower, upper, levels, order_amount]
+      properties:
+        lower: { $ref: '#/components/schemas/DecimalString' }
+        upper: { $ref: '#/components/schemas/DecimalString' }
+        levels: { type: integer, minimum: 2, maximum: 200 }
+        order_amount: { $ref: '#/components/schemas/DecimalString' }
+    GridSuggestionReason:
+      type: string
+      description: 'NOT_ENOUGH_BARS: fewer than 30 closed bars. NO_RANGE: the bars have one price only. NO_COST_MODEL: no cost model takes this instrument. RANGE_TOO_NARROW: even two levels leave a step under twice the costs. AMOUNT_TOO_SMALL: the money does not buy one lot at a level.'
+      enum: [NOT_ENOUGH_BARS, NO_RANGE, NO_COST_MODEL, RANGE_TOO_NARROW, AMOUNT_TOO_SMALL]
     MarketContext:
       type: object
       required: [model_version, interval, as_of, instruments, correlations, events, event_feeds, statement]
