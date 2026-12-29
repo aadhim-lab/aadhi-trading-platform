@@ -150,4 +150,15 @@ describe("Evidence Card (V3-04.15)", () => {
     expect(screen.getByText("Moves the stop up to the cost after a rise of")).toBeInTheDocument();
     expect(screen.getByText(/The rules have no stop loss/)).toBeInTheDocument();
   });
+
+  it("shows a first target with its part, which is no stop loss either (V3-08.01)", async () => {
+    const api = createFakeApi();
+    api.state.backtests = [backtest("bkt_1")];
+    const spec = { kind: "TREND_FOLLOWING", interval: "1d", params: {}, risk: { first_target: { rise_pct: "10", sell_pct: "50" } } };
+    renderScreen(<EvidenceCard strategyId="stg_1" versions={[{ ...version(2), spec }]} />, api);
+    await screen.findByRole("region", { name: "Risk" });
+    expect(screen.getByText("Sells a part once after a rise of")).toBeInTheDocument();
+    expect(screen.getByText("The part sold then")).toBeInTheDocument();
+    expect(screen.getByText(/The rules have no stop loss/)).toBeInTheDocument();
+  });
 });

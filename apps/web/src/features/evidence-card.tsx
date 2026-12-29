@@ -278,6 +278,8 @@ const RULE_LIMITS = [
   ["risk.stop_loss_pct", "Sells after a fall of"],
   ["risk.trailing_stop_pct", "Sells after a fall from the top of"],
   ["risk.breakeven_after_pct", "Moves the stop up to the cost after a rise of"],
+  ["risk.first_target.rise_pct", "Sells a part once after a rise of"],
+  ["risk.first_target.sell_pct", "The part sold then"],
   ["risk.take_profit_pct", "Sells after a rise of"],
 ] as const;
 

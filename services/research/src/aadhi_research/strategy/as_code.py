@@ -101,7 +101,20 @@ def _protection(risk: Risk) -> list[str]:
     even = risk.breakeven_after_pct
     if not stops and risk.take_profit_pct is None and even is None:
         return []
-    lines = ["def protect(instrument_id, position):", '    """Orders that wait in the market for as long as the position is open."""', "    orders = []"]  # fmt: skip
+    part = risk.first_target is not None
+    lines = [
+        "def protect(instrument_id, position, quantity=None):"
+        if part
+        else "def protect(instrument_id, position):",
+        '    """Orders that wait in the market for as long as the position is open."""',
+        *(
+            ["    # for everything held, or for `quantity` while a part is being sold"]
+            if part
+            else []
+        ),
+        "    orders = []",
+    ]
+    amount = "sell_all=quantity is None, quantity=quantity" if part else "sell_all=True"
     if stops or even is not None:
         lines.append("    stops = []")
         lines += [f"    stops.append({price})  # {says}" for price, says in stops]
@@ -113,7 +126,7 @@ def _protection(risk: Risk) -> list[str]:
         lines += [
             "    if stops:",
             "        orders.append(OrderRequest(",
-            '            instrument_id, "SELL", "STOP", sell_all=True, price=max(stops),  # the highest is reached first',
+            f'            instrument_id, "SELL", "STOP", {amount}, price=max(stops),  # the highest is reached first',
             '            tag=f"stop:{instrument_id}", reason="stop loss",',
             "        ))",
         ]
@@ -121,7 +134,7 @@ def _protection(risk: Risk) -> list[str]:
         lines += [
             f"    target = position.average_cost * {_more(risk.take_profit_pct)}  # {format_decimal(risk.take_profit_pct)}% above the average cost",
             "    orders.append(OrderRequest(",
-            '        instrument_id, "SELL", "LIMIT", sell_all=True, price=target,',
+            f'        instrument_id, "SELL", "LIMIT", {amount}, price=target,',
             '        tag=f"take:{instrument_id}", reason="take profit",',
             "    ))",
         ]
@@ -144,12 +157,41 @@ def _rules(params: RulesParams, risk: Risk) -> tuple[list[str], list[str]]:
         for name, i in params.indicators.items()
     ]
     held = ["orders += protect(instrument_id, position)"] if protect else ["pass  # held until the end: there is no stop"]  # fmt: skip
+    first = risk.first_target
+    if first is not None:
+        held = [
+            "quantity = Decimal(0)",
+            f"if instrument_id not in self.parted and view.close >= position.average_cost * {_more(first.rise_pct)}:",
+            f"    # closed {format_decimal(first.rise_pct)}% above the average cost: {format_decimal(first.sell_pct)}% of what is held, in whole lots",
+            "    limits = context.rules[instrument_id]",
+            f"    quantity = quantize_to_step(position.quantity * {_dec(fraction(first.sell_pct))}, limits.lot_size, Rounding.DOWN)",
+            "    left = position.quantity - quantity",
+            "    resting = protect(instrument_id, position, left)"
+            if protect
+            else "    resting = []",
+            "    floor = limits.min_notional if limits.min_notional is not None else Decimal(0)",
+            "    prices = [view.close] + [order.price for order in resting]",
+            "    # no part is sold when it, or what is left under its stop, is too small an order here",
+            "    if quantity < limits.min_quantity or quantity * view.close < floor:",
+            "        quantity = Decimal(0)",
+            "    if left < limits.min_quantity or any(left * price < floor for price in prices):",
+            "        quantity = Decimal(0)",
+            "if quantity > 0:  # sold once; the stop and take profit are replaced by ones for what is left",
+            f"    cancel += {_TAGS}",
+            "    orders.append(OrderRequest(",
+            '        instrument_id, "SELL", quantity=quantity, tag=f"part:{instrument_id}", reason="first target",',
+            "    ))",
+            "    orders += resting",
+            "else:",
+            *_indent(held, 4),
+        ]
+    protect_or_part = bool(protect) or first is not None
     if params.exit is not None:
         leave = [
             "if exit(view):",
             f"    cancel += {_TAGS}" if protect else "",
             '    orders.append(OrderRequest(instrument_id, "SELL", sell_all=True, reason="exit rule"))',
-            *(["else:", *_indent(held, 4)] if protect else []),
+            *(["else:", *_indent(held, 4)] if protect_or_part else []),
         ]
         held = [line for line in leave if line]
     amount = ["amount = context.equity * self.share"]
@@ -173,11 +215,37 @@ def _rules(params: RulesParams, risk: Risk) -> tuple[list[str], list[str]]:
         "def __init__(self, instrument_ids):",
         f"    # {format_decimal(params.allocation_pct)}% of the account, in equal parts",
         f"    self.share = CONTEXT.divide({_dec(fraction(params.allocation_pct))}, Decimal(len(instrument_ids)))",
+        *(
+            [
+                "    self.parted = []  # instruments whose first target was sold from the position held now"
+            ]
+            if first is not None
+            else []
+        ),
         "",
+        *(
+            [
+                "def on_fill(self, fill):",
+                '    if fill.tag == f"part:{fill.instrument_id}":',
+                "        if fill.instrument_id not in self.parted:",
+                "            self.parted.append(fill.instrument_id)  # once for a position",
+                "",
+            ]
+            if first is not None
+            else []
+        ),
         "def on_bar(self, context):",
         "    orders, cancel = [], []",
         "    for instrument_id, view in context.views.items():",
         "        position = context.positions.get(instrument_id)",
+        *(
+            [
+                "        if position is None and instrument_id in self.parted:",
+                "            self.parted.remove(instrument_id)  # the next position has its own first target",
+            ]
+            if first is not None
+            else []
+        ),
         "        if position is not None:",
         *_indent(held, 12),
         "        elif entry(view):",

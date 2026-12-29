@@ -2008,6 +2008,8 @@ abstract final class Strings {
   static const sellsAfterFall = 'Sells after a fall of';
   static const sellsAfterFallFromTop = 'Sells after a fall from the top of';
   static const movesStopToCost = 'Moves the stop up to the cost after a rise of';
+  static const sellsPartAfterRise = 'Sells a part once after a rise of';
+  static const partSoldThen = 'The part sold then';
   static const sellsAfterRise = 'Sells after a rise of';
   static const noStopLoss = 'The rules have no stop loss, so a position can keep falling until the rules sell it.';
   static const judgedOnTuned = 'It was judged on prices it may have been tuned to, which proves little.';
