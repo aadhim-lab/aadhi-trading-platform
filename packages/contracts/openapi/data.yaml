@@ -100,6 +100,17 @@ paths:
         - { name: expiry, in: query, required: false, description: "The expiry day: the `day` of one of `expiries`, which is its UTC date.", schema: { type: string, format: date } }
       responses:
         '200': { description: The option chain., content: { application/json: { schema: { $ref: '#/components/schemas/OptionChain' } } } }
+  /v1/markets/instruments/{instrument_id}/payoff:
+    get:
+      operationId: getContractPayoff
+      summary: What one bought lot of a future or option comes to at its end, for several end prices.
+      description: "The result of buying one lot at the price asked now and holding it to expiry, with the largest loss and the price of the underlying at which it comes out even. It is before charges and tax, which make every result worse. The end prices are examples around the price of the underlying now. The outermost are 40% times the square root of the years left away from it, in whole percent rounded up and at least 2%, unless the strike or the break-even lies further out. They are not a forecast and none is said to be likely. Only a purchase is worked out, because its largest loss is limited to what is paid; the preview of an order gives the figures of a sale. An instrument that is not an open future or option, or one without a current asking price or without a current price of its underlying, has no figures and no points. That is so outside trading hours, when nobody asks a price."
+      x-phase: beta
+      x-req: [V3-29.03]
+      parameters:
+        - { name: instrument_id, in: path, required: true, description: The future or option., schema: { $ref: '#/components/schemas/Id' } }
+      responses:
+        '200': { description: The payoff at expiry., content: { application/json: { schema: { $ref: '#/components/schemas/ContractPayoff' } } } }
   /v1/markets/connectors:
     get:
       operationId: listConnectors
@@ -607,6 +618,32 @@ components:
         volatility: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'The yearly volatility in the formula, as a fraction. One fixed figure for the underlying.' }
         model: { type: string, nullable: true, description: 'How the prices and Greeks were worked out, for example BLACK_SCHOLES_EUROPEAN@1.' }
         rows: { type: array, items: { $ref: '#/components/schemas/OptionChainRow' } }
+        price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
+        sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
+        data_source: { $ref: '#/components/schemas/DataSource' }
+        simulated: { type: boolean, description: True when the prices are generated and not from a real market. }
+    PayoffPoint:
+      type: object
+      required: [underlying_price, change_pct, worth, result]
+      properties:
+        underlying_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: What the underlying ends at. }
+        change_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'How far that is from the price of the underlying now, in percent to one place. Negative below it.' }
+        worth: { allOf: [{ $ref: '#/components/schemas/Money' }], description: What the lot pays or is worth then. }
+        result: { allOf: [{ $ref: '#/components/schemas/Money' }], description: '`worth` less what was paid, before charges and tax. Negative for a loss.' }
+    ContractPayoff:
+      type: object
+      description: One lot of a future or option, bought at the price asked now and held to its end.
+      required: [instrument_id, currency, points, data_source, simulated]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        units: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Units of the underlying in one lot. }
+        price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The asking price for one unit that every figure was worked out from. Null when there is no current one. }
+        price_as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The time of that price. }
+        underlying_price: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The price of the underlying now. It is one of the points. }
+        largest_loss: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'The most the lot can lose, as a positive amount: an option that ends worth nothing, or a future whose underlying falls to zero.' }
+        break_even: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: The price of the underlying at the end where nothing is gained or lost. Null when no price above zero does that. }
+        points: { type: array, items: { $ref: '#/components/schemas/PayoffPoint' }, description: 'Lowest end price first. The strike, the price now and `break_even`, where there is one, are among them, so a straight line between the points is exact.' }
         price_source: { allOf: [{ $ref: '#/components/schemas/PriceSource' }], nullable: true, description: Whose prices these are and whether they may be shown to third parties. }
         sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these prices wherever they are shown or exported. Absent when they may be shared.' }
         data_source: { $ref: '#/components/schemas/DataSource' }

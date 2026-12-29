@@ -99,6 +99,16 @@ describe("Evidence Card (V3-04.15)", () => {
     expect(screen.getByText(/These prices are made up/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["1", 1, /^1 time the rules wanted to buy and the money left did not pay for one lot\. .*says little about the rules\.$/],
+    ["several", 12, /^12 times the rules wanted to buy and the money left did not pay for one lot\. .*says little about the rules\.$/],
+  ])("says when the money did not pay for one lot of a future or option: %s", async (_, count, said) => {
+    const api = createFakeApi();
+    api.state.backtests = [backtest("bkt_1", { out_of_sample: metrics({ unpaid_purchases: count }) })];
+    renderScreen(<EvidenceCard strategyId="stg_1" versions={[version(2)]} />, api);
+    expect(await screen.findByText(said)).toBeInTheDocument();
+  });
+
   it("takes a final check before a test, and the newest of each, not the best", () => {
     const worse = backtest("bkt_new");
     const better = backtest("bkt_old", { out_of_sample: metrics({ return_pct: "40.0000" }) });

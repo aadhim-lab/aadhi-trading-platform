@@ -309,7 +309,6 @@ async def test_an_order_that_turns_a_position_round_is_held_to_the_budgets(
     """The account is no larger after such an order than before it, only on the other side. The
     strategy that sends it, or the group it belongs to, is."""
     ws, p = organisation, platform
-    p.market_standing_still()
     sample = await ws.intent()
     price, quantity = sample["limit_price"], Decimal(sample["quantity"])
     one = Decimal(price) * quantity

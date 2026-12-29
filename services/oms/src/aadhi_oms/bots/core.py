@@ -14,6 +14,8 @@ Rules this module keeps:
 - If risk, the research service, the prices or the record cannot answer, the bot decides
   nothing. A halt, a suspended strategy or a refused mandate stops it until a person
   resumes it. Stale prices are never acted on.
+- A bot for futures or options reads the underlying and holds one contract at a time. The next
+  one is bought only after the sale of the last one is filled or its end is booked.
 - A bot of a guided start's autopilot buys only while the autopilot names its strategy and no
   other bot of the plan holds anything. The autopilot can only take buying away from a bot a
   person started; it starts, resumes and approves nothing. Selling is never taken away.
@@ -24,6 +26,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
@@ -31,8 +35,10 @@ from typing import Any, Final
 from aadhi_adapter_paper.venue import VENUE
 from aadhi_contracts import models
 from aadhi_contracts.base import format_decimal
+from aadhi_research.backtest.contracts import candle_ends
 from aadhi_research.strategy import indicators
 from aadhi_research.strategy.builtin import build_strategy
+from aadhi_research.strategy.contracts import ContractStrategy
 from aadhi_research.strategy.goal import outside
 from aadhi_research.strategy.sdk import (
     Bar,
@@ -47,6 +53,7 @@ from aadhi_research.strategy.sdk import (
 from aadhi_research.strategy.spec import (
     SUPPORTED_KINDS,
     Goal,
+    RulesParams,
     SpecError,
     StrategySpec,
     parse_spec,
@@ -62,7 +69,7 @@ from aadhi_sdk.money import Rounding, quantize_to_step
 from psycopg.types.json import Jsonb
 
 from aadhi_oms import pricing
-from aadhi_oms.bots import BOT_RULES, schedule
+from aadhi_oms.bots import BOT_RULES, contracts, schedule
 from aadhi_oms.bots.book import Book, Working
 from aadhi_oms.bots.ports import PricePort, SignalPort, StrategyPort
 from aadhi_oms.orders.core import FINAL, OVERSEERS, Oms, Origin
@@ -227,6 +234,13 @@ def _working(order_id: str, planned: dict[str, Any]) -> Working:
     )  # fmt: skip
 
 
+def _take_on(book: Book, order_id: str, planned: dict[str, Any]) -> None:
+    """Put an order that was sent into the book, with the terms of the contract it is in."""
+    book.working[order_id] = _working(order_id, planned)
+    if planned.get("contract"):
+        book.contracts[planned["instrument_id"]] = planned["contract"]
+
+
 def _only_sells(plan: dict[str, Any]) -> dict[str, Any]:
     """The plan without the buys that were not sent. Cancels, sells and what is already in
     the book stay exactly as they were."""
@@ -246,6 +260,14 @@ ASK_AGAIN_AFTER: Final = timedelta(hours=1)
 # (a holiday week) must not leave a bot without history.
 _SPARSEST = 8
 _CLOSED_DAYS = timedelta(days=7)
+
+
+def _exposed(book: Book, spec: StrategySpec, instrument_id: str) -> bool:
+    """Whether a change of the instrument's shares touches what the bot has. Contracts on it
+    are worked out from its price, so for them anything held or ordered does."""
+    if spec.contracts is not None:
+        return bool(book.holdings or book.working)
+    return book.exposed(instrument_id)
 
 
 def _too_old(bar_at: datetime, interval: timedelta, now: datetime) -> bool:
@@ -289,6 +311,15 @@ def _leave(
         OrderRequest(i, "SELL", sell_all=True, reason=why) for i, why in book.leaving.items()
     ]  # sells first: what they bring in is there for the next candle
     return [*exits, *orders], cancel
+
+
+@dataclass(frozen=True, slots=True)
+class _Contracts:
+    """The futures or options a bot can choose from on one candle."""
+
+    listed: dict[str, models.Instrument]
+    closes: Callable[[datetime], datetime]
+    """When a candle of the underlying ends, by its start."""
 
 
 class Bots:
@@ -369,6 +400,11 @@ class Bots:
             updated_at=now, **columns,
         )  # fmt: skip
         if state != "RUNNING":
+            # A contract in the book goes on to its end without the bot. The person is told.
+            told = contracts.with_still_held(reason, state, Book.from_json(row["book"]))
+            if told != reason:
+                reason = told
+                row = await self._update(conn, row, state_reason=reason)
             # A plan that was stored and not finished ends here. It is never sent later. What
             # it had sent already belongs to the bot.
             row = await self._book_sent(conn, row)
@@ -454,6 +490,8 @@ class Bots:
             raise ApiError.validation(f"The strategy version cannot be run: {error}") from None
         except ValueError as error:
             raise ApiError.validation(f"{str(error)[:1].upper()}{str(error)[1:]}.") from None
+        if spec.contracts is not None:
+            await self._check_contracts(tenant, body, spec, capital)
 
         for instrument_id in instrument_ids:
             try:
@@ -515,9 +553,40 @@ class Bots:
             ).fetchone()  # fmt: skip
             if row is None:  # the same key arrived twice at once
                 raise ApiError.conflict("This request is already being handled. Try again.")
-            await self._note(conn, row, "CONTROL", "The bot was created. It does nothing until it is started.")  # fmt: skip
+            less = contracts.MAY_HOLD_LESS if spec.contracts is not None else ""
+            await self._note(conn, row, "CONTROL", f"The bot was created. It does nothing until it is started.{less}")  # fmt: skip
             await self._publish(conn, row)
         return bot_model(row), True
+
+    async def _check_contracts(self, tenant: str, body: models.BotCreate, spec: StrategySpec, capital: models.Money) -> None:  # fmt: skip
+        """A bot for futures or options needs an instrument that has them and, for options, a
+        permission that allows the loss of everything one purchase may cost."""
+        if not contracts.BOTS_MAY_TRADE_CONTRACTS:
+            raise ApiError.validation(contracts.NOT_YET)
+        assert self.prices is not None and isinstance(spec.params, RulesParams)
+        if len(body.instrument_ids) != 1:
+            raise ApiError.validation("A strategy in futures or options takes exactly one instrument.")  # fmt: skip
+        kind = contracts.asset_class_of(spec)
+        if self.mandates is None:
+            raise ApiError.dependency_unavailable("The risk service")
+        try:
+            listed = await self.prices.contracts(tenant, body.instrument_ids[0], kind)
+        except Unavailable as exc:
+            raise ApiError.dependency_unavailable("The market data service") from exc
+        if not listed:
+            raise ApiError.validation("There are no simulated futures or options on this instrument.")  # fmt: skip
+        if kind == "FUTURE":
+            return
+        try:
+            mandate = await self.mandates.mandate(tenant, body.account_id, body.mandate_id)
+        except (Unavailable, Refused) as exc:
+            raise ApiError.dependency_unavailable("The risk service") from exc
+        if mandate is None:
+            raise ApiError.not_found("Mandate")
+        spent = capital.amount * spec.params.allocation_pct / 100
+        most = mandate.terms.max_loss
+        if most.currency != capital.currency or spent > most.amount:
+            raise ApiError.validation(f"An option can lose all that is paid for it. This bot may pay {format_decimal(spent)} {capital.currency} for one, and the permission allows a loss of {format_decimal(most.amount)} {most.currency}. Give the bot less capital, or a permission with a larger loss.")  # fmt: skip
 
     async def _check_goal(self, tenant: str, body: models.BotCreate, goal: Goal, capital: models.Money) -> None:  # fmt: skip
         """A bot stays inside what the author of the strategy set out to risk with it, which
@@ -736,7 +805,12 @@ class Bots:
         return fills
 
     def _strategy(self, row: Row, book: Book, fills: list[Fill]) -> Strategy:
-        strategy = build_strategy(_spec_of(row), list(row["instrument_ids"]))
+        spec = _spec_of(row)
+        strategy: Strategy
+        if spec.contracts is not None:
+            strategy = contracts.strategy_of(spec, row["instrument_ids"][0], [])
+        else:
+            strategy = build_strategy(spec, list(row["instrument_ids"]))
         strategy.restore(book.strategy_state)
         for fill in fills:
             strategy.on_fill(fill)
@@ -751,15 +825,97 @@ class Bots:
             return
         book = Book.from_json(row["book"])
         fills = await self._sync(row, book)
+        now = self.clock()
+        try:
+            ending = await self._end_contracts(row, book, fills, now)
+        except Unavailable as exc:
+            log.warning("bot %s: the end of a contract is not booked yet: %s", bot_id, exc)
+        else:
+            if ending is None:
+                return  # another pass was faster
+            row = ending[0]
         if fills:
             self._strategy(row, book, fills)
-        now = self.clock()
         async with self.oms.db.tenant(tenant_id) as conn:
             locked = await self._row(conn, bot_id, lock=True)
             assert locked is not None
             if locked["book"] != row["book"]:
                 return  # another pass was faster; it booked the same fills
-            await self._update(conn, locked, book=Jsonb(book.to_json()), updated_at=now, next_run_at=now + schedule.POLL)  # fmt: skip
+            await self._update(
+                conn, locked, book=Jsonb(book.to_json()), updated_at=now,
+                next_run_at=now + schedule.POLL, state_reason=self._reason_now(locked, book),
+            )  # fmt: skip
+
+    @staticmethod
+    def _reason_now(row: Row, book: Book) -> str | None:
+        """What a bot says about its state, without a contract it no longer has."""
+        said: str | None = row["state_reason"]
+        if row["state"] == "RUNNING":
+            return said
+        return contracts.with_still_held(said, row["state"], book)
+
+    async def _sold_by_hand(self, row: Row, contract_id: str) -> Decimal:
+        """How many more units of a contract the account sold than it bought in orders that no
+        bot placed."""
+        async with self.oms.db.tenant(row["tenant_id"]) as conn:
+            answer = await (
+                await conn.execute(
+                    """
+                    SELECT coalesce(sum(CASE WHEN intent ->> 'side' = 'SELL' THEN filled_quantity
+                                             ELSE -filled_quantity END), 0) AS units
+                      FROM orders
+                     WHERE account_id = %s AND intent ->> 'instrument_id' = %s
+                       AND intent ->> 'mandate_id' IS NULL
+                    """,
+                    [row["account_id"], contract_id],
+                )
+            ).fetchone()
+        assert answer is not None
+        return max(Decimal(answer["units"]), Decimal(0))
+
+    async def _end_contracts(
+        self, row: Row, book: Book, fills: list[Fill], now: datetime
+    ) -> tuple[Row, bool] | None:
+        """Book every held future or option that has ended, once, and keep the book at once.
+
+        Returns the bot's row and whether a contract is still waiting for its result, or None
+        when another pass changed the book meanwhile. ``fills`` are told to the strategy
+        first and are then empty."""
+        book.forget_contracts()
+        over = contracts.ended(book, now)
+        if not over:
+            return row, False
+        assert self.prices is not None
+        # An order in it that is not known to have ended, UNKNOWN too, may still have sold it.
+        free = [i for i in over if not any(w.instrument_id == i for w in book.working.values())]
+        finals = await self.prices.final_settlements(row["tenant_id"], free)
+        settled, notes = [], []
+        for contract_id in free:
+            final = finals.get(contract_id)
+            if final is None or final.settled_at > now or final.price < 0 or not final.simulated or final.currency != row["currency"]:  # fmt: skip
+                continue
+            fill, said = contracts.book_end(book, final, await self._sold_by_hand(row, contract_id))
+            settled.append(fill)
+            notes.append(said)
+        waits = len(settled) < len(over)
+        if not settled:
+            return row, waits
+        self._strategy(row, book, [*fills, *settled])
+        fills.clear()
+        book.forget_contracts()
+        async with self.oms.db.tenant(row["tenant_id"]) as conn:
+            locked = await self._row(conn, row["bot_id"], lock=True)
+            assert locked is not None
+            if locked["book"] != row["book"]:
+                return None
+            row = await self._update(
+                conn, locked, book=Jsonb(book.to_json()), updated_at=now,
+                state_sequence=locked["state_sequence"] + 1,
+                state_reason=self._reason_now(locked, book),
+            )  # fmt: skip
+            await self._note(conn, row, "CONTROL", " ".join(notes))
+            await self._publish(conn, row)
+        return row, waits
 
     # -- the pass ------------------------------------------------------------------------
 
@@ -825,7 +981,7 @@ class Bots:
             if order is None:
                 continue
             planned["booked"] = order["order_id"]
-            book.working[order["order_id"]] = _working(order["order_id"], planned)
+            _take_on(book, order["order_id"], planned)
             found = True
         if not found:
             return row
@@ -932,6 +1088,10 @@ class Bots:
         tenant, bot_id = row["tenant_id"], row["bot_id"]
         book = Book.from_json(row["book"])
         fills = await self._sync(row, book)
+        ending = await self._end_contracts(row, book, fills, now)
+        if ending is None:
+            return "SKIPPED"
+        row, waits_for_an_end = ending
 
         # Before anything is sent, also from a stored plan: is the bot still allowed to act?
         halted = await self._halt_reason(row)
@@ -963,8 +1123,10 @@ class Bots:
         # and any plan it stored are in the old shares. Checked before a stored plan is sent
         # and also when the market is closed.
         moved = await self._basis_moved(row, book, spec.interval.value, interval, now)
-        if any(book.exposed(instrument_id) for instrument_id in moved):
+        if any(_exposed(book, spec, instrument_id) for instrument_id in moved):
             return await self._halt_and_withdraw(row, book, SHARES_CHANGED)
+        if waits_for_an_end:
+            return await self._after_trouble(row, contracts.WAITS_FOR_THE_END, count=False)
 
         async with self.oms.db.tenant(tenant) as conn:
             pending = await (
@@ -980,6 +1142,11 @@ class Bots:
                 self._strategy(row, book, fills)
             if moved:
                 return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: a split or bonus issue changed the shares it was sized in.")  # fmt: skip
+            if any(
+                not o.get("booked") and o.get("contract") and datetime.fromisoformat(o["contract"]["expiry"]) <= now
+                for o in pending["plan"].get("orders", [])
+            ):  # fmt: skip
+                return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: a contract in it has ended.")  # fmt: skip
             if _too_old(pending["bar_at"], interval, now):
                 return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: it was too old to send.")  # fmt: skip
             reason = await self._strategy_stopped(row)
@@ -1005,7 +1172,7 @@ class Bots:
         # A split or bonus issue since the bot last decided: what it holds and remembers is
         # in the old shares. Checked before anything else is done with the new history.
         for instrument_id in instrument_ids:
-            if book.basis.get(instrument_id, basis[instrument_id]) != basis[instrument_id] and book.exposed(instrument_id):  # fmt: skip
+            if book.basis.get(instrument_id, basis[instrument_id]) != basis[instrument_id] and _exposed(book, spec, instrument_id):  # fmt: skip
                 return await self._halt_and_withdraw(row, book, SHARES_CHANGED)
         if not bars:
             return await self._idle(row, book, fills, now)
@@ -1059,6 +1226,15 @@ class Bots:
                 for name, s in strategy.indicators.items()
             }  # fmt: skip
             views[instrument_id] = View(series, computed, len(series) - 1)
+        market: _Contracts | None = None
+        if spec.contracts is not None:
+            market = await self._contracts_now(row, book, spec, interval, bars)
+            strategy = contracts.strategy_of(spec, instrument_ids[0], list(market.listed.values()), market.closes)  # fmt: skip
+            strategy.restore(book.strategy_state)
+            for contract_id in book.holdings:
+                close = await self._contract_close(tenant, contract_id, spec.interval.value, interval, latest)  # fmt: skip
+                if close is not None:
+                    closes[contract_id] = close
         book.mark(closes)
         context = Context(
             now=latest, step=book.step, views=views, cash=book.available_cash(),
@@ -1069,7 +1245,18 @@ class Bots:
         book.step += 1
         book.strategy_state = strategy.snapshot()
         orders, cancel = _leave(book, decision, closes)
+        left_out: list[str] = []
+        if market is not None:
+            assert isinstance(strategy, ContractStrategy)
+            if strategy.last_choice is not None and strategy.last_choice.contract is None:
+                left_out.append(f"Nothing was bought: {strategy.last_choice.reason}.")
+            orders, more = await self._priced(row, book, market, orders, closes, rules, sources, spec.interval.value, interval, latest)  # fmt: skip
+            left_out += more
         plan = self._plan(row, book, orders, cancel, closes, rules, latest, sources)
+        if market is not None:
+            plan["notes"] = [*left_out, *plan["notes"]]
+            for planned in plan["orders"]:
+                planned["contract"] = contracts.terms_of(market.listed[planned["instrument_id"]])
         if stand_by is not None:
             plan = _only_sells(plan)
 
@@ -1086,6 +1273,75 @@ class Bots:
                 failures=0, updated_at=now,
             )  # fmt: skip
         return await self._execute(row, book, run_id, plan, latest)
+
+    async def _contracts_now(
+        self, row: Row, book: Book, spec: StrategySpec, interval: timedelta,
+        bars: dict[str, list[Bar]],
+    ) -> _Contracts:  # fmt: skip
+        """The contracts that can be chosen now, and any other the bot still has."""
+        assert self.prices is not None
+        tenant, underlying_id = row["tenant_id"], row["instrument_ids"][0]
+        found = await self.prices.contracts(tenant, underlying_id, contracts.asset_class_of(spec))
+        listed = {c.instrument_id: c for c in found}
+        for contract_id in {*book.holdings, *(w.instrument_id for w in book.working.values())}:
+            if contract_id not in listed:
+                mine = await self.prices.instrument(tenant, contract_id)
+                if mine is None:
+                    raise Unavailable("a contract the bot holds is no longer listed")
+                listed[contract_id] = mine
+        underlying = await self.prices.instrument(tenant, underlying_id)
+        if underlying is None:
+            raise Unavailable("an instrument of the bot is no longer listed")
+        ends = candle_ends(underlying.calendar, interval, bars[underlying_id][-1:])
+        return _Contracts(listed, ends.__getitem__)
+
+    async def _contract_close(self, tenant: str, contract_id: str, name: str, interval: timedelta, at: datetime) -> Decimal | None:  # fmt: skip
+        """What the contract closed at in the candle the bot decides on, or None."""
+        assert self.prices is not None
+        found = await self.prices.candles(tenant, contract_id, name, at, at + interval)
+        return next((c.close for c in found if c.start == at and c.close > 0), None)
+
+    async def _priced(
+        self, row: Row, book: Book, market: _Contracts, wanted: list[OrderRequest],
+        closes: dict[str, Decimal], rules: dict[str, InstrumentRules],
+        sources: dict[str, list[dict[str, Any]]], name: str, interval: timedelta, at: datetime,
+    ) -> tuple[list[OrderRequest], list[str]]:  # fmt: skip
+        """Add prices and rules of the contracts the orders are in. A purchase without a price
+        that two sources agree on is left out, and so is every one while an earlier purchase
+        is not known to have ended: it may have been filled."""
+        assert self.prices is not None
+        kept, notes = [], []
+        for order in wanted:
+            contract = market.listed[order.instrument_id]
+            rules[order.instrument_id] = _rules(contract)
+            sources[order.instrument_id] = pricing.restricted_sources(contract)
+            if order.side == "SELL":
+                # A sale does not wait for a price: it only needs one for the smallest size.
+                closes.setdefault(order.instrument_id, book.holdings[order.instrument_id].average_cost)  # fmt: skip
+                kept.append(order)
+                continue
+            if any(w.side == "BUY" for w in book.working.values()):
+                notes.append("Nothing was bought: an earlier purchase is not known to have ended.")
+                continue
+            close = await self._contract_close(row["tenant_id"], order.instrument_id, name, interval, at)  # fmt: skip
+            quote = await self.prices.quote(row["tenant_id"], order.instrument_id)
+            if close is None or quote is None or quote.ask is None:
+                notes.append(f"Nothing was bought: {contract.symbol} has no price now.")
+                continue
+            if _far_apart(close, quote):
+                notes.append(f"Nothing was bought: the last candle of {contract.symbol} and its quote are far apart.")  # fmt: skip
+                continue
+            closes[order.instrument_id] = max(close, quote.ask)
+            notes.append(f"Chosen: {order.reason}.")
+            offered = quote.ask_size
+            if offered and order.quote_amount is not None:
+                # Few lots of a contract are on offer at a time, and risk refuses an order for
+                # more than that. The size is the smaller of this and what the money buys.
+                if order.quote_amount > offered * closes[order.instrument_id] * BUY_BUFFER:
+                    notes.append(f"Only {offered:f} units were on offer, so no more are bought.")
+                order = replace(order, quantity=offered)
+            kept.append(order)
+        return kept, notes
 
     async def _permission_ended(self, row: Row) -> bool:
         """Whether the bot's mandate has reached its end date. Risk decides that for every
@@ -1491,7 +1747,7 @@ class Bots:
                 continue
             book.rejections = 0
             placed += 1
-            book.working[order["order_id"]] = _working(order["order_id"], planned)
+            _take_on(book, order["order_id"], planned)
             done.append({**planned, "booked": order["order_id"]})
         fills += await self._sync(row, book)
         if fills:
@@ -1577,6 +1833,8 @@ class Bots:
         orders = plan.get("orders", [])
         if self.signals is None or self.prices is None or bar_at is None or not orders:
             return
+        if _spec_of(row).contracts is not None:
+            return  # its tested trades are not told apart from those in the instrument yet
         key = (row["tenant_id"], row["strategy_version_id"])
         now = self.clock()
         # Entries whose hour has passed are forgotten, so the list never outgrows the

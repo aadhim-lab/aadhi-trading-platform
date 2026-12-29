@@ -33,6 +33,26 @@ _INTERVAL = P(
 )
 
 
+_MIN_DAYS = P(path="contracts.min_days", label="Buy a contract that still has at least this many days", value_type="INTEGER",
+              minimum="2", maximum="60")  # fmt: skip
+_CLOSE_DAYS = P(path="contracts.close_days", label="Move on to the next contract this many days before the end", value_type="INTEGER",
+                minimum="1", maximum="30", help="Must be less than the days above.")  # fmt: skip
+_OPTION_SHARE = P(path="params.allocation_pct", label="Share of the account to spend on options", value_type="PERCENT",
+                  minimum="1", maximum="100", help="All of it can be lost, and again with every new purchase.")  # fmt: skip
+_OPTION_STOP = P(path="risk.stop_loss_pct", label="Stop loss, from the price of the option", value_type="PERCENT",
+                 minimum="0.1", maximum="90", help="The price of an option moves many times more than that of the instrument.")  # fmt: skip
+_WHERE_CONTRACTS = (
+    "The rules read an instrument that has simulated futures and options, such as the simulated "
+    "broad market fund (SIMINDEXETF)."
+)
+
+
+_CONTRACT_RISKS: Final = [
+    "Tested on prices made by a formula, which say nothing about real contracts.",
+    "A bot buys no more than is on offer at that moment and does not add to it later. With much money it can hold far less than the test did, and so get another result.",
+]
+
+
 def _period(path: str, label: str) -> models.StrategyParameter:
     return P(path=path, label=label, value_type="INTEGER", minimum="2", maximum="500")
 
@@ -44,11 +64,12 @@ def _cmp(left: dict[str, Any], op: str, right: dict[str, Any]) -> dict[str, Any]
 def _template(
     template_id: str, kind: K, title: str, description: str, spec: dict[str, Any],
     parameters: list[models.StrategyParameter], risks: list[str],
+    objective: models.StrategyObjective | None = None,
 ) -> models.StrategyTemplate:  # fmt: skip
     checked = parse_spec(spec, kind=kind).to_wire()  # a template that does not validate is a bug
     return models.StrategyTemplate(
         template_id=template_id, kind=kind, title=title, description=description, spec=checked,
-        parameters=parameters, risks=risks,
+        parameters=parameters, risks=risks, objective=objective,
     )  # fmt: skip
 
 
@@ -296,6 +317,69 @@ TEMPLATES: Final[tuple[models.StrategyTemplate, ...]] = (
         ["It is slow: it buys long after a rise began and sells long after it ended, and needs 200 bars of prices before it does anything.",
          "Loses in sideways markets: each false signal costs a loss plus trading costs.",
          "Instruments that rise and fall together are bought together, so their losses come together too."],
+    ),
+    # What the three below buy is not the instrument the rules read but a contract on it
+    # (ADR 0079). Contracts are only bought, so a falling price needs the put.
+    _template(
+        "trend-index-future", K.TREND_FOLLOWING, "Futures: buy the future while the trend is up",
+        "Buy the future when a short average of the price is above a longer one, sell when it falls below. " + _WHERE_CONTRACTS + " The full value of what it buys is set aside.",
+        {
+            "params": {
+                "indicators": {"fast": {"type": "SMA", "period": 20}, "slow": {"type": "SMA", "period": 50}},
+                "entry": _cmp({"indicator": "fast"}, "GT", {"indicator": "slow"}),
+                "exit": _cmp({"indicator": "fast"}, "LT", {"indicator": "slow"}),
+            },
+            "risk": {"stop_loss_pct": "8"},
+            "contracts": {"kind": "FUTURE", "min_days": 10, "close_days": 3},
+        },
+        [_period("params.indicators.fast.period", "Fast average, bars"),
+         _period("params.indicators.slow.period", "Slow average, bars"), _ALLOCATION, _STOP, _MIN_DAYS, _CLOSE_DAYS, _INTERVAL],
+        ["Loses in sideways markets: each false signal costs a small loss plus trading costs.",
+         "Moving from one contract to the next costs a sale and a purchase every month.",
+         "A price that jumps past the stop loses more than the stop.",
+         "With less money than one lot is worth it buys nothing.", *_CONTRACT_RISKS],
+    ),
+    _template(
+        "trend-index-call", K.TREND_FOLLOWING, "Options: buy a call while the trend is up",
+        "Buy a call option when a short average of the price is above a longer one, sell when it falls below. " + _WHERE_CONTRACTS,
+        {
+            "params": {
+                "indicators": {"fast": {"type": "SMA", "period": 20}, "slow": {"type": "SMA", "period": 50}},
+                "entry": _cmp({"indicator": "fast"}, "GT", {"indicator": "slow"}),
+                "exit": _cmp({"indicator": "fast"}, "LT", {"indicator": "slow"}),
+                "allocation_pct": "10",
+            },
+            "risk": {"stop_loss_pct": "50"},
+            "contracts": {"kind": "CALL", "min_days": 20, "close_days": 5},
+        },
+        [_period("params.indicators.fast.period", "Fast average, bars"),
+         _period("params.indicators.slow.period", "Slow average, bars"), _OPTION_SHARE, _OPTION_STOP, _MIN_DAYS, _CLOSE_DAYS, _INTERVAL],
+        ["An option loses value every day, also when the price does not move. A slow rise is not enough.",
+         "All that was paid for an option can be lost, and the next purchase can lose it again.",
+         "Several options in a row can end with a loss; the strategy depends on a few large rises paying for them.",
+         *_CONTRACT_RISKS],
+    ),
+    _template(
+        "trend-index-put", K.TREND_FOLLOWING, "Options: buy a put while the trend is down",
+        "Buy a put option, which gains when the price falls, when a short average of the price is below a longer one. Sell when it rises above. " + _WHERE_CONTRACTS,
+        {
+            "params": {
+                "indicators": {"fast": {"type": "SMA", "period": 20}, "slow": {"type": "SMA", "period": 50}},
+                "entry": _cmp({"indicator": "fast"}, "LT", {"indicator": "slow"}),
+                "exit": _cmp({"indicator": "fast"}, "GT", {"indicator": "slow"}),
+                "allocation_pct": "10",
+            },
+            "risk": {"stop_loss_pct": "50"},
+            "contracts": {"kind": "PUT", "min_days": 20, "close_days": 5},
+        },
+        [_period("params.indicators.fast.period", "Fast average, bars"),
+         _period("params.indicators.slow.period", "Slow average, bars"), _OPTION_SHARE, _OPTION_STOP, _MIN_DAYS, _CLOSE_DAYS, _INTERVAL],
+        ["A price that rises or stands still makes the put lose value, and that can last for a long time.",
+         "An option loses value every day, also when the price does not move.",
+         "All that was paid for an option can be lost, and the next purchase can lose it again.",
+         *_CONTRACT_RISKS],
+        # Not "follow a rise", which is what its kind usually is for: it buys while the price falls.
+        objective=models.StrategyObjective.OWN_RULES,
     ),
 )  # fmt: skip
 

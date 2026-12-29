@@ -324,6 +324,22 @@ _PARAMS: Final[dict[Kind, type[_Strict]]] = {
 Scalar = int | str
 
 
+class ContractUse(_Strict):
+    """Trade a future or an option on the instrument the rules read, instead of that itself."""
+
+    kind: Literal["FUTURE", "CALL", "PUT"]
+    min_days: int = Field(default=10, ge=2, le=60)
+    """A contract is bought only when it still has this many days to its end."""
+    close_days: int = Field(default=3, ge=1, le=30)
+    """It is sold this many days before its end, and the next one takes its place."""
+
+    @model_validator(mode="after")
+    def _days(self) -> ContractUse:
+        if self.close_days >= self.min_days:
+            raise ValueError("close_days must be less than min_days, or a contract is sold as soon as it is bought")  # fmt: skip
+        return self
+
+
 class StrategySpec(_Strict):
     spec_version: Literal[1] = 1
     kind: Kind
@@ -332,6 +348,8 @@ class StrategySpec(_Strict):
     params: RulesParams | GridParams | DcaParams | RebalanceParams
     risk: Risk = Risk()
     goal: Goal | None = None
+    contracts: ContractUse | None = None
+    """Without it the strategy trades the instrument itself."""
     tunable: dict[str, list[Scalar]] = Field(default_factory=dict, max_length=4)
     """Values a walk-forward test may choose between, by path, for example
     ``{"params.indicators.fast.period": [10, 20]}``. Chosen on training data only."""
@@ -358,6 +376,11 @@ class StrategySpec(_Strict):
     def _tunable(self) -> StrategySpec:
         if not isinstance(self.params, _PARAMS[self.kind]):
             raise ValueError(f"params do not belong to a {self.kind.value} strategy")
+        if self.contracts is not None:
+            if not isinstance(self.params, RulesParams):
+                raise ValueError(f"a {self.kind.value} strategy cannot trade futures or options")
+            if self.params.sizing is not None:
+                raise ValueError("sizing by movement reads the underlying, so it does not fit futures or options")  # fmt: skip
         count = 1
         for path, values in self.tunable.items():
             if not path.startswith(("params.", "risk.")):
@@ -373,11 +396,13 @@ class StrategySpec(_Strict):
 
     def to_wire(self) -> dict[str, Any]:
         """The specification with every default filled in, as stored and hashed. One without a
-        goal or without sizing is written as it was before they existed, so its hash is still
+        goal or contracts or without sizing is written as it was before they existed, so its hash is still
         the same."""
         wire = self.model_dump(mode="json", by_alias=True)
         if self.goal is None:
             del wire["goal"]
+        if self.contracts is None:
+            del wire["contracts"]
         if isinstance(self.params, RulesParams) and self.params.sizing is None:
             del wire["params"]["sizing"]
         return wire

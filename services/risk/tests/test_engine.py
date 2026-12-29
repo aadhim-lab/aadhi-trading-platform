@@ -638,11 +638,11 @@ def test_a_market_that_is_not_eligible_is_refused_whatever_else_is_right() -> No
         calm = engine.Underlying(days=[Day(D(101), D(99), D(100))] * 21, mark=D(100))
         verdict = engine.evaluate(inputs(instrument=facts, permits=(*PERMITS, legal), underlying=calm))  # fmt: skip
         rule = eligibility.rule(asset_class, models.ExecutionMode.PAPER, price)
-        assert verdict.approved is rule.allowed
-        if not rule.allowed:
-            # A future or option without terms is refused by its own rules as well (ADR 0076).
-            own = {"contract_open", "contract_positions"} if asset_class in engine.CONTRACTS else set()  # fmt: skip
-            assert failed(verdict) == {"market_eligible"} | own
+        # A future or option without terms is refused by its own rules as well (ADR 0076).
+        own = {"contract_open", "contract_positions"} if asset_class in engine.CONTRACTS else set()  # fmt: skip
+        assert failed(verdict) == own | (set() if rule.allowed else {"market_eligible"})
+        assert verdict.approved is (rule.allowed and not own)
+        if not verdict.approved:
             assert verdict.reason_codes[0] == models.ReasonCode.INELIGIBLE
             assert verdict.reserve is None
 

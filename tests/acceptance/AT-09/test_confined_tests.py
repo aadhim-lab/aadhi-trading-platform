@@ -106,15 +106,18 @@ async def test_a_backtest_that_needs_too_much_is_stopped_alone(
     platform: Any, organisation: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With next to no memory allowed, a backtest ends as failed and says in plain words what to change. The service goes on, and with the usual limits the same backtest succeeds."""
+    # Seven years need more than 8 MB. The limit counts what a worker asks for on top of what
+    # it starts with, and in that there can be room enough for a test of a few months.
+    long = "2018-01-02"
     version = await ready_strategy(platform, organisation)
     box = Sandbox("aadhi_research.backtest.confined:work", Limits(memory_mb=1))
     with monkeypatch.context() as tight:
         tight.setattr(confined, "_box", box)
-        stopped = await backtested(platform, organisation, version)
+        stopped = await backtested(platform, organisation, version, long)
     box.close()
     assert stopped["status"] == "FAILED", stopped
     assert "more memory than one test may use" in stopped["failure_reason"]
-    assert (await backtested(platform, organisation, version))["status"] == "SUCCEEDED"
+    assert (await backtested(platform, organisation, version, long))["status"] == "SUCCEEDED"
 
 
 @pytest.mark.scenario("AT-09.14")

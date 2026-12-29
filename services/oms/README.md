@@ -48,6 +48,9 @@ candle, whether or not any app is open.
   mandate like an order placed by hand, and has its own signed record. The record starts with
   a `bot-rules@1` candidate that carries no forecast, edge or confidence, because a rule bot
   has none and none is invented.
+- **Futures and options** (`bots/contracts.py`, [ADR 0080](../../docs/adr/0080-bots-for-futures-and-options.md)).
+  Built and tested, not open yet. The rules read the underlying, one contract is held at a time,
+  and its end is booked once from the stated final price.
 - **Once per candle.** A bot decides on each closed candle once. The plan, with the order and
   record IDs, is stored before anything is ordered; a pass cut off half way is finished from
   the stored plan and never decided again. What it had already sent is put in the bot's book

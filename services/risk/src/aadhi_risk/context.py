@@ -25,6 +25,7 @@ from psycopg.types.json import Jsonb
 from aadhi_risk.limits import (
     MAX_DEPTH_PARTICIPATION_PCT,
     MAX_OPEN_ORDERS_PER_INSTRUMENT,
+    MAX_OPTION_SPREAD_PCT,
     MAX_ORDERS_PER_INSTRUMENT_PER_DAY,
     MAX_SPREAD_PCT,
     MAX_UNFILLED_ORDERS_PER_HOUR,
@@ -92,6 +93,7 @@ class Settings:
     max_unfilled_orders_per_hour: int = MAX_UNFILLED_ORDERS_PER_HOUR
     # Liquidity (see ``limits.py``).
     max_spread_pct: Decimal = MAX_SPREAD_PCT
+    max_option_spread_pct: Decimal = MAX_OPTION_SPREAD_PCT
     max_depth_participation_pct: Decimal = MAX_DEPTH_PARTICIPATION_PCT
     max_volume_participation_pct: Decimal = MAX_VOLUME_PARTICIPATION_PCT
     require_liquidity_data: bool = False

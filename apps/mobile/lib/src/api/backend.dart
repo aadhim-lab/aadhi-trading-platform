@@ -512,6 +512,28 @@ class Backend {
   Future<bool> deletePriceAlert(String priceAlertId, {required String key}) =>
       _delete(() => _data.deletePriceAlert(priceAlertId, key));
 
+  /// The calls and puts on an instrument for one expiry, the nearest when no day is given. One
+  /// without any has no expiries. A server from before futures and options has none either.
+  Future<api.OptionChain?> optionChain(String instrumentId, {DateTime? expiry}) async {
+    try {
+      return await _signedIn(() => _data.getOptionChain(instrumentId, expiry: expiry));
+    } on ApiFailure catch (failure) {
+      if (failure.status == HttpStatus.notFound && expiry == null) return null;
+      rethrow;
+    }
+  }
+
+  /// What one bought lot of a future or an option comes to at its end. Null from a server that
+  /// does not work it out.
+  Future<api.ContractPayoff?> contractPayoff(String instrumentId) async {
+    try {
+      return await _signedIn(() => _data.getContractPayoff(instrumentId));
+    } on ApiFailure catch (failure) {
+      if (failure.status == HttpStatus.notFound) return null;
+      rethrow;
+    }
+  }
+
   // Splits, bonus issues and dividends: the simulated schedule, or a person's own records.
 
   Future<List<api.CorporateAction>> corporateActions(String instrumentId) async =>

@@ -363,6 +363,14 @@ def as_code(spec: StrategySpec) -> str:
         "# For reading only. The platform runs its own built-in strategy with these numbers and",
         "# never runs this text. Long only. Every order still passes the risk checks, and fills",
         "# are simulated.",
+        *(
+            [
+                f"# What it buys is not the instrument but a contract on it ({spec.contracts.kind}), at least",
+                f"# {spec.contracts.min_days} days before its end, replaced {spec.contracts.close_days} days before it.",
+            ]
+            if spec.contracts is not None
+            else []
+        ),
         *(["# A walk-forward test may put other values in the place of:"] if spec.tunable else []),
         *(
             f"#   {path}: {', '.join(map(str, spec.tunable[path]))}"

@@ -1,12 +1,8 @@
 """Orders in futures and options, decided by the real service on a real database (ADR 0076).
-
-The eligibility table still refuses these markets, so nothing here can be ordered on the
-platform. These tests open the table for themselves, to prove what stands behind it before
-anyone opens it for real. Everything is simulated."""
+Everything is simulated."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -14,12 +10,11 @@ from typing import Any
 import httpx
 import pytest
 from aadhi_contracts import models
-from aadhi_risk import engine
 from aadhi_risk.ports import HttpPortfolioView
-from aadhi_sdk import eligibility
 from aadhi_sdk.ids import new_id
 
 from .conftest import World, failed
+from .test_monitor import reached, told
 from .test_triggers import calm
 
 pytestmark = [
@@ -87,22 +82,8 @@ class Desk:
 
 
 @pytest.fixture
-def desk(world: World, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desk]:
-    real = eligibility.rule
-
-    def opened(kind: models.AssetClass, mode: models.ExecutionMode, prices: models.PriceKind) -> eligibility.Rule:  # fmt: skip
-        as_if = models.AssetClass.EQUITY if kind in engine.CONTRACTS else kind
-        return real(as_if, mode, prices)
-
-    monkeypatch.setattr(engine.eligibility, "rule", opened)
-    for kind in ("FUTURE", "OPTION"):
-        world.sql(
-            "INSERT INTO permits (permit_id, kind, subject, version, suspended, reason, decided_by, decided_at) "
-            "VALUES (%s, 'LEGAL_RULE', %s, 1, false, 'test', 'test', now()) ON CONFLICT DO NOTHING",
-            [f"prt_test_{kind}", f"{kind}:GENERATED"],
-        )  # fmt: skip
-    yield Desk(world)
-    world.sql("DELETE FROM permits WHERE decided_by = 'test'")
+def desk(world: World) -> Desk:
+    return Desk(world)
 
 
 def rupees(amount: str) -> dict[str, str]:
@@ -237,6 +218,54 @@ def test_the_margin_holds_back_new_orders_and_never_a_way_out(desk: Desk) -> Non
     assert desk.order("SELL", desk.future, "310.00")["outcome"] == "APPROVED"
 
 
+def test_margin_that_is_no_longer_covered_is_told_once_and_ends(desk: Desk) -> None:
+    """Prices alone can do it. Nothing is closed, waiting orders that would add are named,
+    and what cannot be worked out neither opens nor ends the notice."""
+
+    def notices() -> list[dict[str, Any]]:
+        return [b for b in told(desk.w) if b["limit"] == "MARGIN_SHORT"]
+
+    desk.fill(desk.order("BUY", desk.future, "310.00"), "310.00")
+    assert reached(desk.w) == [] and notices() == []
+
+    desk.cash("18000")  # the future needs 12 percent of 155,000
+    assert desk.order("SELL", desk.future, "310.05")["outcome"] == "APPROVED"
+    [account] = reached(desk.w)
+    assert account["intent_ids"] == [], "the way out is left alone"
+    assert "MARGIN_SHORT" not in account["limits"], "clients read a closed list there"
+    [breach] = notices()
+    assert (breach["state"], breach["currency"]) == ("REACHED", "INR")
+    assert (D(breach["limit_value"]), D(breach["observed"])) == (D("18600"), D("18000"))
+
+    desk.market.stale.add(desk.future)
+    desk.cash("1000000")
+    reached(desk.w)
+    assert notices() == [breach], "without a price nothing is known"
+    desk.market.stale.clear()
+    reached(desk.w)
+    ended = notices()[-1]
+    assert (ended["breach_id"], ended["state"], ended["cleared_reason"]) == (breach["breach_id"], "CLEARED", "RECOVERED")  # fmt: skip
+
+
+def test_a_short_margin_alone_names_the_waiting_purchases_and_never_the_way_out(desk: Desk) -> None:
+    """No loss limit is near here, so it is the margin itself that names the order."""
+    desk.w.set_policy(1, max_order_notional="900000", max_position_notional="900000",
+                      max_gross_exposure="9000000", max_concentration_pct="100",
+                      max_leverage="2")  # fmt: skip
+    desk.cash("320000")
+    desk.fill(desk.order("BUY", desk.w.instrument, "100.00", "2820"), "100.00")
+    desk.fill(desk.order("BUY", desk.future, "310.00"), "310.00")
+    more = desk.order("BUY", desk.future, "310.00")
+    out = desk.order("SELL", desk.future, "310.05")
+    assert (failed(more), failed(out)) == (set(), set())
+    assert reached(desk.w) == []
+
+    desk.cash("319000")  # 37,000 is free of the shares, and the two futures need 37,200
+    [account] = reached(desk.w)
+    assert account["limits"] == [], "no other limit is reached"
+    assert account["intent_ids"] == [more["intent_id"]]
+
+
 def test_what_a_covered_sale_can_lose_counts_in_the_limits(desk: Desk) -> None:
     """Sold for 5,000 in all and able to lose 45,000: the limits hold the second figure."""
     near, far = desk.call("310", "10.00", "10.05"), desk.call("400", "9.95", "10.00")
@@ -256,7 +285,62 @@ def test_a_contract_that_has_ended_or_has_no_known_terms_is_refused(desk: Desk) 
     assert desk.preview("BUY", unnamed, "8.00")["contract"] is None
 
 
-def test_the_platform_still_refuses_these_markets(world: World) -> None:
-    desk = Desk(world)
-    for instrument, price in ((desk.future, "310.00"), (desk.call("310", "7.95", "8.05"), "8.00")):
-        assert "market_eligible" in failed(desk.order("BUY", instrument, price))
+def test_an_option_may_have_a_wider_gap_than_anything_else(desk: Desk) -> None:
+    def spread(decision: dict[str, Any]) -> tuple[bool, str]:
+        [check] = [c for c in decision["checks"] if c["check"] == "max_spread_pct"]
+        return check["passed"], check["limit"]
+
+    near = desk.order("BUY", desk.call("310", "3.50", "3.60"), "3.60")
+    assert near["outcome"] == "APPROVED" and spread(near) == (True, "10")
+    assert spread(desk.order("BUY", desk.call("315", "0.95", "1.05"), "1.05")) == (True, "10")
+    wide = desk.order("BUY", desk.call("320", "1.40", "1.55"), "1.50")  # 10.2 percent
+    assert failed(wide) == {"max_spread_pct"} and spread(wide) == (False, "10")
+    future = desk.add("FUTURE", "306.00", "314.70")  # 2.8 percent
+    assert spread(desk.order("BUY", future, "310.00")) == (False, "2")
+
+
+def test_closing_an_option_is_never_held_back_by_the_gap(desk: Desk) -> None:
+    call = desk.call("310", "7.95", "8.05")
+    desk.fill(desk.order("BUY", call, "8.00"), "8.00")
+    desk.market.set_price(call, "6.00", "9.00")
+    assert desk.order("SELL", call, "7.50")["outcome"] == "APPROVED"
+
+
+def test_a_waiting_covered_sale_holds_its_margin_and_its_cover(desk: Desk) -> None:
+    near, far = desk.call("310", "7.95", "8.05"), desk.call("320", "3.95", "4.00")
+    desk.fill(desk.order("BUY", far, "4.00"), "4.00")
+    before = desk.preview("BUY", desk.future, "310.00")["contract"]
+    assert desk.order("SELL", near, "8.00")["outcome"] == "APPROVED"  # and it rests
+    after = desk.preview("BUY", desk.future, "310.00")["contract"]
+    assert D(after["margin_in_total"]["amount"]) - D(before["margin_in_total"]["amount"]) == 5000
+    assert after["free_cash"] == before["free_cash"], "a sale that waits brings in nothing yet"
+    assert "option_sale_covered" in failed(desk.order("SELL", near, "8.00"))
+    other = desk.call("315", "5.70", "5.75")
+    assert "option_sale_covered" in failed(desk.order("SELL", other, "5.70")), "the same cover"
+
+
+def test_a_sale_of_shares_is_decided_as_if_there_were_no_contracts(desk: Desk) -> None:
+    desk.fill(desk.order("BUY", desk.w.instrument, "100.00", "10"), "100.00")
+    plain = desk.order("SELL", desk.w.instrument, "100.00", "4")
+    desk.fill(desk.order("BUY", desk.future, "310.00"), "310.00")
+    beside = desk.order("SELL", desk.w.instrument, "100.00", "4")
+    for one in (plain, beside):
+        assert one["outcome"] == "APPROVED"
+    names = [[(c["check"], c["passed"]) for c in one["checks"]] for one in (plain, beside)]
+    assert names[0] == names[1]
+
+
+def test_only_generated_prices_and_only_a_person(desk: Desk) -> None:
+    """A mandate does not see what a contract realises at its end (ADR 0071), so no bot
+    trades one, and real prices of these markets stay closed (ADR 0033)."""
+    by_bot = desk.w.reserve(
+        instrument_id=desk.future, quantity="500", type="LIMIT", limit_price="310.00",
+        bot_id=new_id("bot"), mandate_id=new_id("mandate"), strategy_version_id=new_id("strategy_version"),
+    )  # fmt: skip
+    assert "contract_by_person" in failed(by_bot) and by_bot["reservation"] is None
+    for source in models.IntentSource:  # what is not said to be a person's is not one's
+        said = desk.w.reserve(instrument_id=desk.future, quantity="500", type="LIMIT",
+                              limit_price="310.00", source=source.value)  # fmt: skip
+        assert ("contract_by_person" in failed(said)) is (source is not models.IntentSource.MANUAL)
+    real = desk.add("FUTURE", "309.95", "310.05", data_source=models.DataSource.LICENSED)
+    assert "market_eligible" in failed(desk.order("BUY", real, "310.00"))

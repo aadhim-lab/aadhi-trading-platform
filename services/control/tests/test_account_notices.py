@@ -115,6 +115,26 @@ def test_losses_in_a_row_are_a_count_and_say_how_long_the_pause_is(world: World)
     assert "24 hours after the last loss" in notice["detail"]
 
 
+@pytest.mark.req("V3-02.03")
+def test_margin_that_is_not_covered_says_what_is_missing_and_that_nothing_is_closed(
+    world: World,
+) -> None:
+    person = world.new_workspace("INDIVIDUAL")
+    account = open_account(world, person)
+    short = new_id("limit_breach")
+    terms = {
+        "limit": "MARGIN_SHORT",
+        "limit_value": "18600",
+        "observed": "-1200.5",
+        "currency": "INR",
+    }
+    deliver(world, "risk", person.tenant_id, breach(person, account, short, **terms))
+    [notice] = notices(world, person)["items"]
+    assert notice["title"] == "An account no longer covers its margin"
+    assert "need 18600 INR and -1200.5 INR is free" in notice["detail"]
+    assert "Nothing is closed for you" in notice["detail"]
+
+
 @pytest.mark.req("V3-01.01")
 def test_only_people_who_may_see_the_account_see_its_notice(world: World) -> None:
     admin = world.new_workspace()

@@ -134,7 +134,9 @@ async def test_code_in_a_strategy_is_refused_or_kept_as_plain_text(
         assert answer.status_code in (403, 404), name
 
 
-async def backtested(platform: Any, ws: Any, version: str) -> dict[str, Any]:
+async def backtested(
+    platform: Any, ws: Any, version: str, since: str = "2025-01-02"
+) -> dict[str, Any]:
     who = ws.manager
     terms = await platform.call("getInstrument", who, instrument_id=ws.instrument)
     models = (await platform.call("listCostModels", who))["items"]
@@ -142,7 +144,7 @@ async def backtested(platform: Any, ws: Any, version: str) -> dict[str, Any]:
     queued = await platform.call(
         "createBacktest", who,
         json={"strategy_version_id": version, "instrument_ids": [ws.instrument],
-              "from": "2025-01-02T00:00:00Z", "to": "2025-06-20T00:00:00Z", "mode": "SINGLE",
+              "from": f"{since}T00:00:00Z", "to": "2025-06-20T00:00:00Z", "mode": "SINGLE",
               "initial_capital": {"amount": "1000000", "currency": "INR"},
               "cost_model_version": costs},
     )  # fmt: skip

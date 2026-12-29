@@ -16,6 +16,9 @@ module looks without waiting for an order:
   possible. Nothing is halted: a halt refuses every new order, and that is a person's call.
 - A run of losing trades is a limit like the other two (``MAX_LOSING_STREAK``). It ends by
   itself 24 hours after the last loss (ADR 0052).
+- Margin that is no longer covered (``MARGIN_SHORT``): what an account's futures and options
+  need is more than its free cash (ADR 0076). Nothing is closed for the person; the notice
+  says so. When either figure is not known, nothing changes.
 - Orders that add exposure in an instrument that moves far more than usual are named as well.
 - Orders in flight at a connector, or under a legal rule, that was suspended or has ended are
   named in the same way (ADR 0049), and so are those of an account whose books do not reconcile.
@@ -40,13 +43,19 @@ from aadhi_sdk.ids import new_id
 from aadhi_sdk.service import trace_id
 from fastapi import APIRouter, FastAPI
 
-from aadhi_risk import engine, expiry, permits, reconcile
+from aadhi_risk import contracts, engine, expiry, permits, reconcile
 from aadhi_risk.context import RISK_DAY_ZONE, Risk, RiskDep, queue_event
 from aadhi_risk.engine import adds_exposure
 from aadhi_risk.limits import effective
 from aadhi_risk.policies import latest_policy
 from aadhi_risk.ports import AccountValue, MarketView, Unavailable
-from aadhi_risk.reservations import OrderManager, account_marks, lock_account, losing_streak
+from aadhi_risk.reservations import (
+    OrderManager,
+    account_marks,
+    contract_facts,
+    lock_account,
+    losing_streak,
+)
 from aadhi_risk.triggers import PAUSE, movement_ratio
 
 __all__ = ["TOPIC", "attach_monitor", "check", "check_all", "router"]
@@ -57,6 +66,7 @@ TOPIC: Final = "risk.limit/v1"
 DAILY: Final = "MAX_DAILY_LOSS"
 DRAWDOWN: Final = "MAX_DRAWDOWN_PCT"
 STREAK: Final = "MAX_LOSING_STREAK"
+MARGIN: Final = "MARGIN_SHORT"
 _ZERO = Decimal(0)
 _IN_FLIGHT = ("HELD", "WORKING")
 _CONTRACTS = frozenset(kind.value for kind in engine.CONTRACTS)
@@ -188,8 +198,35 @@ def _why_over(open_breach: dict[str, Any], policy_version: int, now: datetime) -
     return "RECOVERED"
 
 
+async def _contract_quotes(risk: Risk, tenant: str, account_id: str) -> dict[str, models.Quote]:
+    """Prices of everything an account with futures or options holds. Empty for any other,
+    which costs it no question to the data service, and when nobody answers."""
+    async with risk.db.tenant(tenant) as conn:
+        rows = await (
+            await conn.execute(
+                "SELECT instrument_id, asset_class FROM positions "
+                "WHERE account_id = %s AND quantity <> 0 ORDER BY instrument_id",
+                [account_id],
+            )
+        ).fetchall()
+    if risk.market is None or all(r["asset_class"] not in _CONTRACTS for r in rows):
+        return {}
+    ids = [r["instrument_id"] for r in rows]
+    found: dict[str, models.Quote] = {}
+    try:
+        for start in range(0, len(ids), _QUOTES_AT_ONCE):
+            found |= await risk.market.quotes(tenant, ids[start : start + _QUOTES_AT_ONCE])
+    except Unavailable:
+        log.warning("prices unavailable for the margin check")
+    return found
+
+
 async def _account(
-    risk: Risk, tenant: str, account_id: str, value: AccountValue | None
+    risk: Risk,
+    tenant: str,
+    account_id: str,
+    value: AccountValue | None,
+    quotes: dict[str, models.Quote],
 ) -> models.ReachedAccount | None:
     """One account, inside its own transaction and under the lock a decision takes."""
     async with risk.db.tenant(tenant) as conn:
@@ -214,6 +251,14 @@ async def _account(
         over = {name: observed >= limit for name, (observed, limit, _) in seen.items()}
         # The run may still be there when its pause has ended: the account may go on.
         over[STREAK] = streak.pauses(limits.max_losing_streak, now)
+        # What the contracts need against the cash that is free. An account without any needs
+        # nothing. What cannot be worked out opens no breach and clears none.
+        held = await contract_facts(conn, account_id, None, value, quotes)
+        needed = _ZERO if held is None else contracts.margin_of(held.lines or ())
+        free = value.equity if held is None else held.free_cash
+        if needed is not None and free is not None:
+            seen[MARGIN] = (free, needed, limits.currency)
+            over[MARGIN] = needed > 0 and free < needed
         open_now = {
             r["limit_name"]: r
             for r in await (
@@ -274,8 +319,8 @@ async def _account(
             {
                 "account_id": account_id,
                 # The caller needs the orders, whatever paused the account. Clients read these
-                # names as a closed list, so the losing streak is in the event only.
-                "limits": [name for name in reached if name != STREAK],
+                # names as a closed list, so the losing streak and the margin are in the event only.
+                "limits": [name for name in reached if name in (DAILY, DRAWDOWN)],
                 "intent_ids": await _in_flight_adding(conn, account_id),
             }
         )
@@ -411,7 +456,8 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
                 value = await risk.portfolio.account_value(tenant, account_id)
             except Unavailable:
                 log.warning("account value unavailable for the loss limit check")
-        at_limit = await _account(risk, tenant, account_id, value)
+        quotes = await _contract_quotes(risk, tenant, account_id)
+        at_limit = await _account(risk, tenant, account_id, value, quotes)
         if at_limit is None and account_id in unreconciled:
             # Not at a loss limit, but its books do not reconcile: the same orders are named.
             async with risk.db.tenant(tenant) as conn:

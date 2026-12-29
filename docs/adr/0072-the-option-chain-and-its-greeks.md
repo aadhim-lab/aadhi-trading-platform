@@ -5,7 +5,7 @@ Status: Accepted, 28 December 2026
 ## Context
 
 Record 0046 lists simulated options and prices them with one formula (Black-Scholes, in
-`aadhi_data.synthetic.pricing`). Requirement V3-02.04 asks for option chains, Greeks and
+`aadhi_data.synthetic.pricing`, now `aadhi_sdk.contract_prices`). Requirement V3-02.04 asks for option chains, Greeks and
 implied volatility. A person choosing a strike needs to see every strike of one expiry side
 by side, and what each option does when the underlying price, time or volatility moves.
 Nothing is tradable yet; this is reading only.

@@ -148,11 +148,12 @@ describe("changing the rules of a strategy (V3-08.01)", () => {
   const period = (name: string, label: string) => ({ path: `params.indicators.${name}.period`, label, value_type: "INTEGER" as const, minimum: "2", maximum: "500" });
   const bounce: Schemas["StrategyTemplate"] = { ...template, template_id: "bounce", kind: "MEAN_REVERSION", spec: rsi({}), parameters: [period("rsi", "RSI period, bars")] };
   const pullback: Schemas["StrategyTemplate"] = { ...bounce, template_id: "pullback", spec: rsi({ average: { type: "SMA", period: 50 } }), parameters: [period("rsi", "RSI period, bars"), period("average", "Average, bars")] };
+  const put: Schemas["StrategyTemplate"] = { ...bounce, template_id: "put", spec: { ...rsi({}), contracts: { kind: "PUT", min_days: 20 } }, parameters: [period("rsi", "RSI period, bars"), { path: "contracts.min_days", label: "Days left", value_type: "INTEGER", minimum: "2", maximum: "60" }] };
 
   async function change(own: object) {
     const user = userEvent.setup();
     const fake = api((state) => {
-      state.templates = [template, bounce, pullback];
+      state.templates = [template, bounce, pullback, put];
       state.strategies = [{ ...structuredClone(strategy), kind: "MEAN_REVERSION", draft_spec: own as Record<string, unknown> }];
     });
     renderScreen(<StrategyScreen strategyId="stg_1" />, fake);
@@ -163,6 +164,16 @@ describe("changing the rules of a strategy (V3-08.01)", () => {
   it("offers the values of the template the rules came from, when several are of one kind", async () => {
     await change(rsi({ average: { type: "SMA", period: 40 } }));
     expect(screen.getByLabelText("Average, bars")).toHaveValue("40");
+  });
+
+  it("offers the values of the contract to rules that buy a future or option, and to no others (V3-02.04)", async () => {
+    await change({ ...rsi({}), contracts: { kind: "PUT", min_days: 30 } });
+    expect(screen.getByLabelText("Days left")).toHaveValue("30");
+  });
+
+  it("offers no values of a contract to rules that buy the instrument itself", async () => {
+    await change(rsi({}));
+    expect(screen.queryByLabelText("Days left")).not.toBeInTheDocument();
   });
 
   it("offers the first template's values for rules that are like none of them", async () => {
@@ -234,6 +245,18 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
     expect(answer.getByText("Nothing says when to buy.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save strategy" })).not.toBeInTheDocument();
     expect(posts(fake, "/v1/strategies")).toHaveLength(0);
+  });
+
+  it("starts the goal from what the template says it is for, where that is not what its kind usually is for (V3-02.04)", async () => {
+    const user = userEvent.setup();
+    renderScreen(
+      <NewStrategyScreen />,
+      api((state) => {
+        state.templates = [template, { ...template, template_id: "put", title: "Buy a put", objective: "KEEP_A_MIX" }];
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Use this: Buy a put" }));
+    expect(screen.getByLabelText("What it should do")).toHaveValue("KEEP_A_MIX");
   });
 
   it("does not check a template before it is said what the strategy is for", async () => {
@@ -407,6 +430,24 @@ describe("reading a backtest (V3-08.05)", () => {
     const chart = await screen.findByRole("img", { name: /against buy and hold/ });
     fireEvent.keyDown(chart, { key: "ArrowLeft" });
     expect(screen.getAllByText("₹1,00,000.00").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it.each([
+    ["in the unseen period", 0, 1, ["On data it had not seen: 1 time the rules"]],
+    ["only in the tuned period", 4, 0, ["On data it was tuned on: 4 times the rules"]],
+    ["in both", 4, 2, ["On data it had not seen: 2 times the rules", "On data it was tuned on: 4 times the rules"]],
+    ["in neither", 0, 0, []],
+  ])("says when purchases could not be paid %s", async (_, tuned, unseen, said) => {
+    const test = {
+      ...finished,
+      in_sample: { ...finished.in_sample!, unpaid_purchases: tuned },
+      out_of_sample: { ...finished.out_of_sample!, unpaid_purchases: unseen },
+    };
+    renderScreen(<BacktestScreen backtestId="bkt_1" />, api((state) => void (state.backtests = [test])));
+    await screen.findByRole("table", { name: "Results" });
+    const lines = screen.queryAllByText(/did not pay for one lot/);
+    expect(lines).toHaveLength(said.length);
+    said.forEach((text, index) => expect(lines[index]).toHaveTextContent(text));
   });
 
   it("gives the reason when a test could not finish, and shows no numbers", async () => {

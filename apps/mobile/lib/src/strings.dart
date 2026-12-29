@@ -159,6 +159,81 @@ abstract final class Strings {
   static const ownMoneyLeft = 'Own money still free after it';
   static String ownMoneyNote(String times) =>
       'Worked out with this account’s limit: everything held and ordered may be at most $times times what the account is worth. It is before charges, and this platform’s own rule, not a broker’s margin.';
+  // Futures and options.
+
+  static const mostItCanLose = 'The most this order can lose';
+  static const lossNote = 'Before charges. This is a limit, not a forecast.';
+  static const marginForOrder = 'Margin this order ties up';
+  static const marginInTotal = 'Margin in total with this order';
+  static const freeCash = 'Free cash before this order';
+  static const marginNote = 'A loss can be larger than the margin.';
+  static const marginAssumed =
+      'The margin rate is an assumption of this simulation, not that of an exchange or a broker.';
+  static const futuresAndOptions = 'Futures and options';
+  static String optionsOn(String symbol) => 'Options on $symbol';
+  static const noOptions = 'There are no open options here.';
+  static const formulaPrices =
+      'These prices come from a formula with fixed inputs. They are not market prices and not a forecast.';
+  static String formulaInputs(String volatility, String rate) =>
+      'Inputs, as yearly fractions: volatility $volatility, interest $rate. Both are assumptions.';
+  static const greeksNote =
+      'For each unit: delta is the change in price when the underlying rises by 1, gamma the change in delta then, '
+      'theta the change over one day, and vega the change when volatility rises by one percentage point.';
+  static const contractEnds = 'Ends on';
+  static const strikePrice = 'Strike price';
+  static String strikeAt(String price) => 'Strike $price';
+  static const futureOfExpiry = 'Future that ends on the same day';
+  static String openContract(String symbol) => 'Open $symbol';
+  static const aboutContract = 'About this contract';
+  static const writtenOn = 'Written on';
+  static const settledIn = 'At the end';
+  static String settlement(api.SettlementType type) => switch (type) {
+    api.SettlementType.CASH => 'The difference is paid in money',
+    api.SettlementType.PHYSICAL => 'The underlying is delivered',
+  };
+  static String optionTypes(api.OptionType type) => switch (type) {
+    api.OptionType.CALL => 'Calls',
+    api.OptionType.PUT => 'Puts',
+  };
+  static String optionMeaning(api.OptionType type) => switch (type) {
+    api.OptionType.CALL => 'A call is the right to buy at the strike price.',
+    api.OptionType.PUT => 'A put is the right to sell at the strike price.',
+  };
+
+  // What one lot comes to at its end.
+
+  static const payoffTitle = 'What one lot comes to at its end';
+  static const payoffNoPrice =
+      'There is no current asking price for this contract or no price of its market, as when the market is closed. '
+      'So there is no result to show. It returns with the next prices.';
+  static String payoffOf(String units, String price, String? when) =>
+      'One lot is $units units. This is for a lot bought at $price per unit, the last price asked'
+      '${when == null ? '' : ' ($when)'}, and held to the end.';
+  static const underlyingNow = 'The market now';
+  static const payoffLargestLoss = 'Largest loss';
+  static String payoffLossHint(api.AssetClass kind) =>
+      kind == api.AssetClass.FUTURE ? 'If the market falls to zero.' : 'All that was paid, if it ends worth nothing.';
+  static const evenAt = 'Comes out even at';
+  static const noEndPrice = 'No end price';
+  static const neverEven = 'It costs more than it can ever pay.';
+  static String endsAt(String price) => 'Ends at $price';
+  static const payoffNow = 'now';
+  static const payoffEven = 'comes out even';
+  static String awayFromNow(String wire) {
+    final text = percent(wire);
+    return Decimal.isValid(wire) && !wire.startsWith('-') ? '+$text' : text;
+  }
+
+  static String payoffResult(String result, String worth) => 'Gained or lost $result. The lot is worth $worth.';
+  static const payoffNote =
+      'Before charges and tax, which make every result worse. The end prices are examples that lie closer together '
+      'the less time is left. They are not a forecast. If you sell before the end, the price at that moment decides '
+      'instead.';
+  static String payoffChart(String symbol, String from, String to) =>
+      'Gain or loss of one lot of $symbol at its end, for end prices from $from to $to. The list below has the figures.';
+  static String payoffKey({required bool even}) =>
+      'Upright line: the market now. Dashed line: no gain and no loss.${even ? ' Dot: comes out even.' : ''}';
+
   static const chargesTotal = 'Charges in total';
   static const brokerage = 'Brokerage';
   static const exchangeCharges = 'Exchange charges';
@@ -1356,7 +1431,11 @@ abstract final class Strings {
     'account_state' => 'Account value is known',
     'asset_class_budget' => 'Share in one kind of market',
     'connector_in_force' => 'Connection to the market is in force',
+    'contract_by_person' => 'Contract is ordered by a person or their bot',
+    'contract_open' => 'Contract has not ended',
+    'contract_positions' => 'Contracts held are known',
     'correlated_budget' => 'Share of positions that move together',
+    'cover_kept' => 'Options sold stay covered',
     'currency_budget' => 'Share in one currency',
     'currency_supported' => 'Currency matches the account',
     'duplicate_order' => 'Not a repeat of another order',
@@ -1364,6 +1443,8 @@ abstract final class Strings {
     'kill_switch' => 'Trading is not stopped',
     'legal_rule_in_force' => 'Rule for this kind of market is in force',
     'lot_size' => 'Quantity fits the lot size',
+    'margin_available' => 'Free cash covers the margin',
+    'margin_kept' => 'Margin of contracts stays in cash',
     'max_concentration_pct' => 'Share in one instrument (%)',
     'max_daily_loss' => 'Loss in one day',
     'max_drawdown_pct' => 'Fall from the peak (%)',
@@ -1372,9 +1453,12 @@ abstract final class Strings {
     'max_losing_streak' => 'Losing trades in a row',
     'max_order_notional' => 'Size of a single order',
     'max_position_notional' => 'Position in one instrument',
+    'max_spread_pct' => 'Gap between buying and selling price (%)',
     'max_volatility_ratio' => 'Price movement against a usual day (times)',
     'min_notional' => 'Smallest order value',
     'min_quantity' => 'Smallest quantity',
+    'no_short_future' => 'No future is sold that is not held',
+    'option_sale_covered' => 'Option sold is covered by one held',
     'orders_per_minute' => 'Orders per minute',
     'price_collar' => 'Distance from the market price',
     'quote_fresh' => 'Price is current (milliseconds)',
@@ -1388,6 +1472,15 @@ abstract final class Strings {
 
   /// What a failed check means for the person, where its name does not say it (ADR 0049).
   static String? riskCheckHelp(String check) => switch (check) {
+    'contract_by_person' => 'Only an order you enter yourself or an order of a bot that a person started is taken here. AI ideas and rebalancing cannot trade futures and options.',
+    'contract_open' => 'This contract has ended, or its terms are not known.',
+    'contract_positions' => 'What the account holds in contracts could not be read, so no order is taken. Try again.',
+    'cover_kept' => 'This option covers one you sold. Buy back the one you sold first, or sell less.',
+    'margin_available' => 'The account does not have enough free cash for this order, or it cannot be worked out now.',
+    'margin_kept' => 'The account needs this cash as margin for the futures and options it holds.',
+    'no_short_future' => 'You can only sell as much of a future as you hold and have not already offered.',
+    'option_sale_covered' =>
+      'You can sell an option only against bought ones of the same kind and end that the account already holds.',
     'connector_in_force' =>
       'The connection to this market is suspended or has ended. You can still cancel orders and reduce a position.',
     'legal_rule_in_force' =>
@@ -1817,6 +1910,9 @@ abstract final class Strings {
   static const sellsAfterRise = 'Sells after a rise of';
   static const noStopLoss = 'The rules have no stop loss, so a position can keep falling until the rules sell it.';
   static const judgedOnTuned = 'It was judged on prices it may have been tuned to, which proves little.';
+  static String unpaidPurchases(int count) =>
+      '${count == 1 ? '1 time' : '$count times'} the rules wanted to buy and the money left did not pay for one lot. '
+      'Those purchases are missing here, so this result says little about the rules.';
   static const pastIsPast = 'Past results do not tell what comes next.';
   static String restsOnTrades(int trades) =>
       'It rests on $trades ${trades == 1 ? 'trade' : 'trades'}. Fewer trades prove less.';
@@ -2066,6 +2162,7 @@ abstract final class Strings {
   static String botWaitingFor(String reason) => 'Waiting: $reason';
   static const botAutopilot = 'See the autopilot this bot belongs to';
   static const seeBots = 'See the bots';
+  static const seePositions = 'See what this account holds';
 
   /// A moment in UTC, to the second: `2026-12-23 10:15:00 UTC`.
   static String moment(DateTime time) {

@@ -12,7 +12,7 @@ from aadhi_research.strategy.describe import summarise
 from aadhi_research.strategy.drafter import draft
 from aadhi_research.strategy.goal import OBJECTIVES, cautions, combine, outside
 from aadhi_research.strategy.spec import SUPPORTED_KINDS, SpecError, parse_spec, spec_hash
-from aadhi_research.strategy.templates import default_spec
+from aadhi_research.strategy.templates import TEMPLATES, default_spec
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -252,3 +252,30 @@ def test_what_a_market_covers() -> None:
     assert "X is not in the market" in (outside(written, models.AssetClass.CRYPTO_SPOT, "X") or "")
     assert outside(written, models.AssetClass.OPTION, "X") is not None
     assert outside(None, models.AssetClass.OPTION, "X") is None
+
+
+def test_an_option_can_lose_more_than_its_stop_and_a_future_not() -> None:
+    def said(kind: str, limit: str) -> list[str]:
+        rules = spec(goal=goal(max_loss=inr(limit)), contracts={"kind": kind})
+        return cautions(parse_spec(rules))
+
+    future, option = said("FUTURE", "1"), said("CALL", "1")
+    assert any("sold at its stop" in line for line in future)
+    assert any("before its stop is met, also after earlier ones lost" in line for line in option)
+
+
+@pytest.mark.req("V3-02.04")
+def test_a_put_is_not_said_to_follow_a_rise() -> None:
+    """The goal is stored and hashed with the rules, so a form may not start it with the wrong one."""
+    for template in TEMPLATES:
+        buys_a_put = (template.spec.get("contracts") or {}).get("kind") == "PUT"
+        assert (template.objective is not None) is buys_a_put, template.template_id
+    put = next(t for t in TEMPLATES if t.objective is not None)
+    assert put.objective is models.StrategyObjective.OWN_RULES
+
+    def said(objective: str) -> str:
+        whole = goal(objective=objective, max_loss=inr("50000"))
+        return " ".join(cautions(parse_spec({**put.spec, "goal": whole})))
+
+    assert "a put, which gains when the price falls" in said("FOLLOW_RISES")
+    assert said("OWN_RULES") == ""

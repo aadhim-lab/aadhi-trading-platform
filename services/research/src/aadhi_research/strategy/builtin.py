@@ -40,7 +40,7 @@ from aadhi_research.strategy.spec import (
     StrategySpec,
 )
 
-__all__ = ["BuyAndHold", "build_strategy", "evaluate", "fraction"]
+__all__ = ["BuyAndHold", "RuleStrategy", "build_strategy", "evaluate", "fraction"]
 
 _HUNDRED = Decimal(100)
 _COMPARE = {
@@ -138,6 +138,10 @@ class RuleStrategy:
 
     def restore(self, state: Mapping[str, Any]) -> None:
         return None
+
+    def purchase(self, context: Context, instrument_id: str) -> OrderRequest:
+        """What an entry buys, without asking whether the entry rule holds."""
+        return OrderRequest(instrument_id, "BUY", quote_amount=context.equity * self._share)
 
     def on_bar(self, context: Context) -> Decision:
         orders: list[OrderRequest] = []

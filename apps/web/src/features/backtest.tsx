@@ -209,6 +209,11 @@ export const MEASURES: ReadonlyArray<{ label: string; cell: (metrics: Metrics) =
 ];
 
 function MetricsCard({ inSample, outOfSample }: { inSample: Metrics; outOfSample: Metrics | null }) {
+  // Counted for each period on its own, so a page with both looks at both.
+  const unpaid = [
+    { where: "On data it had not seen", count: outOfSample?.unpaid_purchases ?? 0 },
+    { where: outOfSample ? "On data it was tuned on" : "Whole period", count: inSample.unpaid_purchases ?? 0 },
+  ].filter(({ count }) => count > 0);
   return (
     <Card title="Results" flush>
       <div className="relative overflow-x-auto">
@@ -242,6 +247,12 @@ function MetricsCard({ inSample, outOfSample }: { inSample: Metrics; outOfSample
           </tbody>
         </table>
       </div>
+      {unpaid.map(({ where, count }) => (
+        <p key={where} className="border-t border-line px-4 py-3 text-sm text-warning">
+          {where}: {count} {count === 1 ? "time" : "times"} the rules wanted to buy and the money left did not pay for one lot. Those purchases are missing here, so this result says little
+          about the rules.
+        </p>
+      ))}
     </Card>
   );
 }

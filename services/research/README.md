@@ -152,6 +152,11 @@ development and tests only; elsewhere VORO refuses submissions and reports not r
   slippage, volume limits, tick and lot sizes, minimum orders; everything sold at the end.
 - **Costs** (`backtest/costs.py`): `in-equity-delivery-v1`, `in-crypto-spot-v1` and
   `sim-conservative-v1`, each stored with the result that used it. `GET /v1/cost-models`.
+- **Futures and options** (`strategy/contracts.py`, `backtest/contracts.py`,
+  [ADR 0079](../../docs/adr/0079-strategies-that-buy-futures-and-options.md)): with `contracts` in
+  the specification a rule strategy buys the future, a call or a put on the instrument its rules
+  read. The prices come from the formula of the simulated exchange, the costs from
+  `sim-futures-v1` or `sim-options-v1`. Bought only and paid in full.
 - **Walk-forward and gate** (`backtest/runner.py`, `gate.py`): parameters chosen on training
   windows only; out-of-sample result, buy-and-hold baseline, doubled-cost stress run, 90%
   range; a verdict that only `PASSES_RESEARCH_GATE` when every check holds.

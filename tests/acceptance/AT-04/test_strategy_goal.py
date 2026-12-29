@@ -92,7 +92,7 @@ async def test_a_goal_in_a_form_is_set_against_visual_rules_and_plain_words(
     assert {m["market"] for m in offered["markets"]} == {"SHARES", "CRYPTO"}
     kinds = {o["objective"]: o["kinds"] for o in offered["objectives"]}
     assert "TREND_FOLLOWING" in kinds["FOLLOW_RISES"] and kinds["BUY_REGULARLY"] == ["DCA"]
-    template = {t["kind"]: t["spec"] for t in offered["items"]}
+    template = {t["kind"]: t["spec"] for t in reversed(offered["items"])}  # the first of each
 
     async def check(**body: Any) -> dict[str, Any]:
         return await p.call("previewStrategy", who, json=body)  # type: ignore[no-any-return]

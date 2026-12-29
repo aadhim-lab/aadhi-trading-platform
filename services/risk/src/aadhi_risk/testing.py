@@ -139,7 +139,7 @@ class FakeMarket:
         as_of = self.clock() - self.quote_age
         found: dict[str, models.Quote] = {}
         for instrument_id in instrument_ids:
-            if instrument_id not in self.prices:
+            if instrument_id not in self.prices or instrument_id not in self.instruments:
                 continue
             bid, ask = self.prices[instrument_id]
             found[instrument_id] = models.Quote.model_validate(

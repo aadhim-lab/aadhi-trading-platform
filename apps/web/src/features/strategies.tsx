@@ -275,10 +275,16 @@ function ChangeRules({ strategy, onDone }: { strategy: Strategy; onDone: () => v
   );
 }
 
-/** The template the rules came from. Several can be of one kind; the indicators tell them apart. */
+/** The template the rules came from. Several can be of one kind; what they buy and the indicators tell them apart. */
 function templateOf(templates: ReadonlyArray<Schemas["StrategyTemplate"]>, kind: Strategy["kind"], spec: Spec | null | undefined) {
   const sameKind = templates.filter((item) => item.kind === kind);
-  return sameKind.find((item) => indicatorsOf(item.spec) === indicatorsOf(spec)) ?? sameKind[0];
+  const alike = sameKind.filter((item) => boughtBy(item.spec) === boughtBy(spec));
+  return alike.find((item) => indicatorsOf(item.spec) === indicatorsOf(spec)) ?? alike[0] ?? sameKind[0];
+}
+
+/** The kind of contract the rules buy, or nothing when they buy the instrument itself. */
+function boughtBy(spec: Spec | null | undefined): string {
+  return (spec?.contracts as { kind?: string } | null | undefined)?.kind ?? "";
 }
 
 /** The names and types of the indicators the rules use, in a fixed order. */

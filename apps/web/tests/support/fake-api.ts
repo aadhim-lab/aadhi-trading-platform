@@ -139,6 +139,11 @@ export interface FakeState {
   backtests: S["Backtest"][];
   curves: Record<string, S["BacktestEquityCurve"]>;
   /** What the next check of rules answers; the rules sent are echoed when it says they are valid. */
+  /** The futures and options on every instrument. None unless a test gives them. */
+  optionChain: S["OptionChain"] | null;
+  payoff: S["ContractPayoff"] | null;
+  /** What an order in a future or an option asks of the account. */
+  contractRisk: S["ContractRisk"] | null;
   preview: Partial<S["StrategyPreview"]>;
   /** What the next uploaded file is said to contain. */
   nextImport: Pick<S["ImportJob"], "status" | "counts" | "issues"> & Partial<S["ImportJob"]>;
@@ -367,6 +372,9 @@ export function seed(): FakeState {
     costModels: [],
     backtests: [],
     curves: {},
+    optionChain: null,
+    payoff: null,
+    contractRisk: null,
     preview: {},
     mandates: [
       {
@@ -849,6 +857,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
             max_leverage: "2",
             simulated: true,
           },
+          contract: state.contractRisk,
           risk_checks: [
             { check: "kill_switch", passed: true },
             { check: "max_order_notional", passed: fits, limit: String(state.maxOrderNotional), observed: notional },
@@ -1728,6 +1737,14 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         } satisfies S["MarketContext"]);
       }
       if (path === "/v1/markets/news" && method === "GET") return json(state.news);
+      if (/^\/v1\/markets\/instruments\/[^/]+\/option-chain$/.test(path) && method === "GET") {
+        const none = { underlying_instrument_id: path.split("/")[4]!, expiries: [], rows: [], data_source: "SYNTHETIC", simulated: true } satisfies S["OptionChain"];
+        return json(state.optionChain ?? none);
+      }
+      if (/^\/v1\/markets\/instruments\/[^/]+\/payoff$/.test(path) && method === "GET") {
+        const none = { instrument_id: path.split("/")[4]!, currency: "INR", points: [], data_source: "SYNTHETIC", simulated: true } satisfies S["ContractPayoff"];
+        return json(state.payoff ?? none);
+      }
       if (path === "/v1/markets/candles" && method === "GET") {
         const instrument = state.instruments.find((item) => item.instrument_id === url.searchParams.get("instrument_id"));
         if (!instrument) return problem(404, "NOT_FOUND", "No such instrument");

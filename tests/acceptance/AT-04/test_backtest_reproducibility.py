@@ -268,7 +268,7 @@ def test_a_share_that_split_is_tested_on_restated_prices_and_the_run_says_so() -
     period = {"from": "2024-01-02T00:00:00Z", "to": "2026-06-20T00:00:00Z", "mode": "SINGLE", "walk_forward_folds": None}  # fmt: skip
     split = platform.backtest(version, **period)
     assert split["price_adjustment"] == "SPLITS" and len(split["corporate_action_ids"]) == 2
-    assert split["engine_version"] == "backtest-engine@1.2.0" and split["simulated"] is True
+    assert split["engine_version"] == "backtest-engine@1.3.0" and split["simulated"] is True
     # Holding the share through both dates did not lose two thirds of its value.
     assert D(split["in_sample"]["benchmark_return_pct"]) > -50
     assert D(split["in_sample"]["max_drawdown_pct"]) < 50

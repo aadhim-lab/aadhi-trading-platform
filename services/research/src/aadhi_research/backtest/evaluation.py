@@ -225,10 +225,11 @@ class EvaluationService:
         rules, bars, sources, adjusted = await self._backtests.load(
             token, evaluation.instrument_ids, spec.interval, history, end
         )
+        contracts = await self._backtests.contract_market(token, spec, bars, history, end)
         inputs = Inputs(
             spec=spec, rules=rules, bars=bars, currency=evaluation.initial_capital.currency,
             initial_capital=evaluation.initial_capital.amount, cost=cost, mode="SINGLE",
-            folds=None, seed=0, start=history, end=end,
+            folds=None, seed=0, start=history, end=end, contracts=contracts,
         )  # fmt: skip
         against_market = protocol.baseline.value == "BUY_AND_HOLD"
         figures = await self._backtests.in_pool(
@@ -246,7 +247,9 @@ class EvaluationService:
         evaluation.dataset_hash = dataset_hash(bars, spec.interval.value, sources, adjusted.hashes)
         evaluation.price_adjustment = models.PriceAdjustmentMode.SPLITS
         evaluation.corporate_action_ids = adjusted.action_ids
-        evaluation.data_source = models.DataSource("SYNTHETIC" if "SYNTHETIC" in seen else seen[0])
+        evaluation.data_source = models.DataSource(
+            "SYNTHETIC" if "SYNTHETIC" in seen or contracts is not None else seen[0]
+        )
         evaluation.result_hash = sha256_hex(
             {
                 "protocol_hash": evaluation.protocol_hash,
@@ -256,6 +259,7 @@ class EvaluationService:
                 "reasons": reasons,
                 "rules_version": RULES_VERSION,
                 "engine_version": ENGINE_VERSION,
+                **({"contracts": contracts.terms()} if contracts is not None else {}),
             }
         )
         evaluation.status = type(evaluation.status)("FAILED" if reasons else "AWAITING_SIGN_OFF")

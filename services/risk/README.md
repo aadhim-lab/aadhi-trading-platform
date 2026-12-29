@@ -8,7 +8,7 @@ Independent, deterministic risk engine: limits, atomic reservations, mandates, h
 | Lane | Trading |
 | Contract | [`packages/contracts/openapi/risk.yaml`](../../packages/contracts/openapi/risk.yaml) |
 | Database schema | `risk` (own role `svc_risk`; no other service reads or writes it) |
-| Tables | risk_policies, mandates, account_books, positions, reservations, reservation_fills, risk_decisions, halts, permits, outbox |
+| Tables | risk_policies, mandates, mandate_contracts, account_books, positions, reservations, reservation_fills, risk_decisions, halts, permits, outbox |
 | Events it produces | risk.decision/v1, risk.halt/v1 |
 | Events it consumes | order.state/v1, trade.fill/v1, market.quality/v1, reconcile.exception/v1 |
 
@@ -42,6 +42,9 @@ Built (WP-12): every contract operation. Decision record:
   and is never taken as more than the account holds.
 - **Limits** (`limits.py`, `policies.py`): versioned per account, changed with `If-Match`
   (`"0"` for the first version), under platform ceilings.
+- **Contracts under a mandate** (`mandates.py`, `expiry.py`,
+  [ADR 0080](../../docs/adr/0080-bots-for-futures-and-options.md)): what each mandate holds in
+  futures and options, the result of their end, and every open option counted as lost.
 - **Mandates** (`mandates.py`): proposed, approved by a second person in an organisation,
   revocable at any time, never live.
 - **Kill switch** (`halts.py`, `signing.py`): platform, workspace, account, strategy version
@@ -93,11 +96,13 @@ loss has a limit; that limit is held as margin. The checks are `contract_open`,
 `contract_positions`, `no_short_future`, `option_sale_covered`, `cover_kept` and
 `margin_available`, and `margin_kept` keeps a purchase of shares or coins from spending the
 margin. The margin table (`aadhi_sdk.margin`) is assumed. The preview shows the margin and
-the largest loss of the order (`contract`) before it is placed. No such order can be approved
-yet: the eligibility table still refuses futures and options.
+the largest loss of the order (`contract`) before it is placed. Only a
+person or a bot may order one, not an AI idea or a rebalancing (`contract_by_person`), and at generated prices only
+([ADR 0078](../../docs/adr/0078-simulated-futures-and-options-are-open.md),
+[ADR 0081](../../docs/adr/0081-bots-may-trade-simulated-futures-and-options.md)). When the margin
+is no longer covered, the monitor tells the person once (`MARGIN_SHORT`) and closes nothing.
 
-Not built yet: conversion between currencies, a notice when an account's margin is no longer
-covered, short futures, and conduct checks across accounts or against the wider
+Not built yet: conversion between currencies, short futures, and conduct checks across accounts or against the wider
 market (spoofing and manipulation need the order book of a real venue). Conduct checks on
 one account's own orders (self-trades, stacked orders and churn) are built.
 

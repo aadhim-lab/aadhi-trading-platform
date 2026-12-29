@@ -11,9 +11,11 @@ import '../strings.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
+import '../widgets/payoff.dart';
 import '../widgets/price_history.dart';
 import 'corporate_actions.dart';
 import 'emergency_stop.dart';
+import 'options.dart';
 import 'price_alerts.dart';
 import 'watchlists.dart';
 
@@ -261,6 +263,7 @@ class InstrumentScreen extends StatefulWidget {
 
 class _InstrumentScreenState extends State<InstrumentScreen> {
   final _history = GlobalKey<PriceHistoryState>();
+  int _refreshed = 0;
 
   void _open(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
 
@@ -336,6 +339,7 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
         child: RefreshIndicator(
           onRefresh: () async {
             _history.currentState?.reload();
+            setState(() => _refreshed++);
             await _load();
           },
           child: ListView(
@@ -394,6 +398,10 @@ class _InstrumentScreenState extends State<InstrumentScreen> {
                 ),
               ] else if (!_loading && _failure == null)
                 Text(Strings.noPrice, style: theme.textTheme.titleMedium),
+              ContractTermsCard(session: widget.session, instrument: instrument, onTrade: widget.onTrade),
+              if (PayoffCard.appliesTo(instrument))
+                PayoffCard(session: widget.session, instrument: instrument, refresh: _refreshed),
+              OptionsLink(session: widget.session, instrument: instrument, onTrade: widget.onTrade),
               PriceHistory(key: _history, session: widget.session, instrument: instrument),
               CorporateActionsCard(session: widget.session, instrument: instrument),
               Padding(

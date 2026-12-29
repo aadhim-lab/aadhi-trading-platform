@@ -338,7 +338,8 @@ def test_a_preview_estimates_cost_and_keeps_nothing(world: World) -> None:
 
 @pytest.mark.req("V3-02.03", "V3-02.04")
 def test_the_preview_of_a_contract_shows_the_most_it_can_lose(world: World) -> None:
-    """Shown although the platform still refuses the order itself (ADR 0076)."""
+    """Shown also when the order itself would be refused: here nothing is known of the days of
+    what the future is a contract on (ADR 0076)."""
     market = world.h.market
     future = market.add(bid="309.95", ask="310.05", lot_size="500")
     market.instruments[future] = market.instruments[future].model_copy(
@@ -357,7 +358,7 @@ def test_the_preview_of_a_contract_shows_the_most_it_can_lose(world: World) -> N
         return seen
 
     seen = preview(future, "500", "310.00")
-    assert seen["would_be_accepted"] is False and "INELIGIBLE" in seen["reason_codes"]
+    assert seen["would_be_accepted"] is False and "STALE_DATA" in seen["reason_codes"]
     assert seen["contract"]["largest_loss"] == {"amount": "155000.00", "currency": "INR"}
     assert seen["contract"]["margin"] == {"amount": "18600.00", "currency": "INR"}
     assert seen["contract"]["basis"] == "ASSUMED" and seen["contract"]["simulated"] is True

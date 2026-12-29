@@ -477,6 +477,23 @@ def test_a_strategy_is_held_to_its_own_share_of_the_account(world: World) -> Non
     assert held == {first: D(300), second: D(900)}
 
 
+def test_a_turn_in_two_orders_is_held_to_the_budget_as_well(world: World) -> None:
+    """Short 490 by hand. A strategy may buy that much, which only reduces the position. A
+    second purchase as large would turn it round, whether the first one still waits or not."""
+    strategy = new_id("strategy_version")
+    set_ = world.set_policy(budgets={"max_strategy_exposure_pct": "5"})  # 25,000
+    assert set_.status_code in (200, 201), set_.text
+    who = {"source": "BOT", "bot_id": new_id("bot"), "strategy_version_id": strategy,
+           "mandate_id": mandate(world, strategy, [world.instrument]),
+           "quantity": "490", "limit_price": "100.00"}  # fmt: skip
+    fill(world, world.reserve(side="SELL", quantity="490", limit_price="100.00", client_order_id="hand"))  # fmt: skip
+    first = world.reserve(client_order_id="first", **who)
+    assert first["outcome"] == "APPROVED", failed_checks(first)
+    assert failed_checks(world.reserve(client_order_id="waits", **who)) == {"strategy_budget"}
+    fill(world, first)
+    assert failed_checks(world.reserve(client_order_id="filled", **who)) == {"strategy_budget"}
+
+
 def test_what_a_strategy_holds_is_never_more_than_the_account_does(world: World) -> None:
     strategy, bot_id = new_id("strategy_version"), new_id("bot")
     assert world.set_policy(budgets={"max_strategy_exposure_pct": "10"}).status_code in (200, 201)

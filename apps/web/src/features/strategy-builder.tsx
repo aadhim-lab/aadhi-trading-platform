@@ -218,7 +218,7 @@ function WordsForm({ children, options, goalNeeded, ...saving }: Saving) {
 export function SpecForm({ template, initial, children, options, goalNeeded, ...saving }: Saving & { template: Template; initial: Spec }) {
   const [goal, setGoal] = useState<GoalText>(() => {
     const held = readGoal(initial);
-    return held ? goalText(held) : goalNeeded ? { ...NO_GOAL, objective: usualObjective(template.kind, options) } : NO_GOAL;
+    return held ? goalText(held) : goalNeeded ? { ...NO_GOAL, objective: template.objective ?? usualObjective(template.kind, options) } : NO_GOAL;
   });
   const parameters = template.parameters.filter((parameter) => parameter.path !== "params.weights");
   const [texts, setTexts] = useState(() => Object.fromEntries(parameters.map((parameter) => [parameter.path, parameterText(initial, parameter)])));

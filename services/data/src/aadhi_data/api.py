@@ -113,6 +113,16 @@ def build_router(service: MarketService) -> APIRouter:
     ) -> models.OptionChain:
         return await service.option_chain(principal, instrument_id=instrument_id, expiry=expiry)
 
+    @router.get(
+        "/instruments/{instrument_id}/payoff",
+        response_model=models.ContractPayoff,
+        operation_id="getContractPayoff",
+    )
+    async def get_contract_payoff(
+        principal: CurrentPrincipal, instrument_id: IdStr
+    ) -> models.ContractPayoff:
+        return await service.contract_payoff(principal, instrument_id=instrument_id)
+
     @router.get("/quotes", response_model=models.QuoteList, operation_id="getQuotes")
     async def get_quotes(
         principal: CurrentPrincipal,

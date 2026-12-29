@@ -42,3 +42,9 @@ scenarios:
     proves: "Every strategy can be read as code before it is saved and after. The code uses the platform's strategy interface and nothing else, and run on its own over the same prices it gives every trade and result the platform published"
     evidence: automated
     due: beta
+  # Selling options, more than one contract at a time and moving volatility are not built, so
+  # this does not close V3-02.04.
+  - id: AT-04.09
+    proves: "A strategy that buys simulated futures or options is tested only in contracts that were listed at that time and at the simulated exchange's own prices, to within one tick. The result is marked synthetic, equal inputs give an equal hash, and a test without contracts or without the money for one lot says so"
+    evidence: automated
+    due: beta

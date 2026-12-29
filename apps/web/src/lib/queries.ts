@@ -1,7 +1,7 @@
 "use client";
 
 import { ApiProblemError, newIdempotencyKey, unwrap, type ApiClient, type Schemas } from "@aadhi/contracts";
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { isProblem, useApi } from "./api";
 import { OPEN_ORDER_STATES } from "./copy";
@@ -397,6 +397,35 @@ const INTERVAL_SECONDS: Record<Schemas["CandleInterval"], number> = {
 };
 /** The chart keeps a bounded number of candles, however long the page stays open. */
 export const CHART_CANDLES = 120;
+
+/** The futures and options on an instrument for one expiry day, or for the nearest one. */
+export function useOptionChain(instrumentId: string, expiry: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["option-chain", instrumentId, expiry] as const,
+    refetchInterval: 10_000,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/markets/instruments/{instrument_id}/option-chain", {
+          params: { path: { instrument_id: instrumentId }, query: expiry ? { expiry } : {} },
+          signal,
+        }),
+      ),
+  });
+}
+
+/** What one bought lot of a future or option comes to at its end, worked out by the server. */
+export function useContractPayoff(instrumentId: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["contract-payoff", instrumentId] as const,
+    enabled,
+    refetchInterval: 10_000,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET("/v1/markets/instruments/{instrument_id}/payoff", { params: { path: { instrument_id: instrumentId } }, signal })),
+  });
+}
 
 export function useCandles(instrumentId: string, interval: Schemas["CandleInterval"]) {
   const api = useApi();

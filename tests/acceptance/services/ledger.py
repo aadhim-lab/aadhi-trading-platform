@@ -7,6 +7,7 @@ from aadhi_ledger.main import create_app
 from aadhi_ledger.pg import PostgresStore
 from aadhi_ledger.ports import DataServiceMarket
 from aadhi_ledger.reconcile import PassportDelivery
+from aadhi_ledger.service import LedgerService
 from aadhi_sdk.outbox import HttpDelivery, OutboxRelay, OutboxTable
 
 from . import Kit
@@ -17,8 +18,11 @@ async def start(kit: Kit) -> None:
         kit.closes(PostgresStore(kit.database.service_dsn("ledger"))),
         kit.tokens("ledger"),
     )
+    market = DataServiceMarket(kit.client("data"))
+    # The clock of the market: a contract ends in the books when it ends at the exchange.
+    service = LedgerService(book, market, clock=kit.platform.market_clock)
     kit.platform.apps["ledger"] = create_app(
-        token_verifier=kit.verifier(), store=book, market=DataServiceMarket(kit.client("data")),
+        token_verifier=kit.verifier(), store=book, market=market, service=service,
         audit=ControlAudit(tokens, kit.client("control")),
     )  # fmt: skip
     to_passport = PassportDelivery(

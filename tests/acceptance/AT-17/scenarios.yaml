@@ -93,3 +93,7 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-13.01]
+  - id: AT-17.22
+    proves: "A bot buys an option, moves to the next contract before the end, and is settled at the end of that one; its book, the ledger and its permission then state the same result, and all of it is simulated"
+    evidence: automated
+    due: later
