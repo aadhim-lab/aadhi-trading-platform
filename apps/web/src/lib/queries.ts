@@ -864,6 +864,23 @@ export function useCostSummary(accountId: string) {
   });
 }
 
+/** What an imported history shows. `from` null describes all of it. */
+export function useTradeCheckup(accountId: string, from: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["trade-checkup", accountId, from] as const,
+    // Past trades change only with an import, but their charges are worked out shortly after it.
+    refetchInterval: 60_000,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/accounts/{account_id}/trade-checkup", {
+          params: { path: { account_id: accountId }, query: from ? { from } : {} },
+          signal,
+        }),
+      ),
+  });
+}
+
 export function useCostReports(accountId: string) {
   const api = useApi();
   return useInfiniteQuery({

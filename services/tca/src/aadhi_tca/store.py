@@ -129,9 +129,12 @@ class Tx(Protocol):
         self, account_id: str, instrument_id: str, trade_day: date
     ) -> set[str]: ...
     async def list_current(
-        self, account_id: str, start: datetime | None, end: datetime | None
-    ) -> list[Analysis]:
-        """Current analyses of the account, newest execution first."""
+        self, account_id: str, start: datetime | None, end: datetime | None,
+        *, after: str | None = None, limit: int | None = None,
+    ) -> list[Analysis] | None:  # fmt: skip
+        """Current analyses of the account, newest execution first. ``after`` is the ID of
+        the analysis the last page ended with, which may have been superseded since; None is
+        returned when the account has no such analysis."""
 
     async def reserve_sequences(self, partition_key: str, count: int) -> int: ...
     async def add_events(self, events: Sequence[models.EventEnvelope]) -> None: ...
@@ -245,17 +248,22 @@ class _MemoryTx:
         }
 
     async def list_current(
-        self, account_id: str, start: datetime | None, end: datetime | None
-    ) -> list[Analysis]:
+        self, account_id: str, start: datetime | None, end: datetime | None,
+        *, after: str | None = None, limit: int | None = None,
+    ) -> list[Analysis] | None:  # fmt: skip
+        mine = [a for a in self._d.analyses if a.report.account_id == account_id]
+        last = next((_sort_key(a) for a in mine if a.report.tca_id == after), None)
+        if after is not None and last is None:
+            return None
         chosen = [
             a
-            for a in self._d.analyses
+            for a in mine
             if a.current
-            and a.report.account_id == account_id
             and (start is None or _sort_key(a)[0] >= start)
             and (end is None or _sort_key(a)[0] < end)
+            and (last is None or _sort_key(a) < last)
         ]
-        return sorted(chosen, key=_sort_key, reverse=True)
+        return sorted(chosen, key=_sort_key, reverse=True)[:limit]
 
     async def reserve_sequences(self, partition_key: str, count: int) -> int:
         first = self._d.sequences.get(partition_key, 0) + 1

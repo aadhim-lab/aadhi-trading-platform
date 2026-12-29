@@ -111,10 +111,15 @@ export function PortfolioScreen() {
         title={copy.portfolio}
         actions={
           imported ? (
-            <Link href="/import" className={buttonClass("primary")}>
-              <Upload aria-hidden="true" className="size-4" />
-              {copy.importTrades}
-            </Link>
+            <>
+              <Link href={"/portfolio/checkup" as Route} className={buttonClass("secondary")}>
+                {copy.checkup}
+              </Link>
+              <Link href="/import" className={buttonClass("primary")}>
+                <Upload aria-hidden="true" className="size-4" />
+                {copy.importTrades}
+              </Link>
+            </>
           ) : canTrade(me.data?.membership.roles ?? []) ? (
             <Link href={"/portfolio/rebalance" as Route} className={buttonClass("secondary")}>
               Rebalance

@@ -21,6 +21,22 @@ paths:
         - { name: include_closed, in: query, required: false, description: Also return instruments that were traded and are now flat., schema: { type: boolean, default: false } }
       responses:
         '200': { description: Positions., content: { application/json: { schema: { $ref: '#/components/schemas/PositionPage' } } } }
+  /v1/accounts/{account_id}/trade-checkup:
+    get:
+      operationId: getTradeCheckup
+      summary: A plain description of an account's imported past trades. It describes and does not advise.
+      description: >-
+        Results after charges, sizes of gains and losses, holding times, and what was done after a
+        loss compared with after a gain. Worked out from the trades when asked and not stored.
+        People only.
+      x-phase: beta
+      x-req: [V3-29.06]
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { name: from, in: query, required: false, description: Only what happened at or after this time., schema: { $ref: '#/components/schemas/Timestamp' } }
+        - { name: to, in: query, required: false, description: Only what happened before this time., schema: { $ref: '#/components/schemas/Timestamp' } }
+      responses:
+        '200': { description: The check-up., content: { application/json: { schema: { $ref: '#/components/schemas/TradeCheckup' } } } }
   /v1/accounts/{account_id}/ledger:
     get:
       operationId: listLedgerEntries
@@ -543,6 +559,114 @@ components:
         status: { $ref: '#/components/schemas/SettlementStatus' }
         price_source: { type: string, nullable: true, description: 'Code of the price provider whose terms forbid passing on the figures of this instrument, for example COINDCX. Absent when there is none.' }
         sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported.' }
+        simulated: { type: boolean }
+    CheckupBasis:
+      type: string
+      description: >-
+        AFTER_CHARGES when the charges of every closed trade in the currency are known, and every
+        result is then after them. BEFORE_CHARGES when any is not known, and no result has charges
+        taken off. The two are never mixed.
+      enum: [AFTER_CHARGES, BEFORE_CHARGES]
+    CheckupGroupKind:
+      type: string
+      description: How long the trades were held, in calendar days of the market; or that they were opened within the hour after a loss.
+      enum: [SAME_DAY, UP_TO_7_DAYS, UP_TO_30_DAYS, OVER_30_DAYS, OPENED_SOON_AFTER_LOSS]
+    CheckupGroup:
+      type: object
+      required: [group, trades, gains, result]
+      properties:
+        group: { $ref: '#/components/schemas/CheckupGroupKind' }
+        trades: { type: integer }
+        gains: { type: integer }
+        result: { $ref: '#/components/schemas/DecimalString' }
+    CheckupInstrument:
+      type: object
+      required: [instrument_id, trades, gains, result]
+      properties:
+        instrument_id: { $ref: '#/components/schemas/Id' }
+        trades: { type: integer }
+        gains: { type: integer }
+        result: { $ref: '#/components/schemas/DecimalString' }
+    CheckupHabit:
+      type: string
+      description: >-
+        QUICK_REENTRY: share of closed trades followed by an order that opened or added to a
+        position within the hour, on the same day. POSITION_SIZE: median value of an order that opened or
+        added to a position, by the result of the trade closed last before it. ORDERS_NEXT_DAY:
+        average number of orders on the next day with any trade, by the result of the day before it.
+      enum: [QUICK_REENTRY, POSITION_SIZE, ORDERS_NEXT_DAY]
+    CheckupUnit:
+      type: string
+      description: SHARE is a fraction from 0 to 1; AMOUNT is in the block's currency; ORDERS is a number of orders.
+      enum: [SHARE, AMOUNT, ORDERS]
+    CheckupSide:
+      type: object
+      required: [cases]
+      properties:
+        cases: { type: integer, description: How many cases the figure is worked out from. }
+        value: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Absent when either side has fewer than the check-up's `minimum_cases`. }
+    CheckupComparison:
+      type: object
+      required: [habit, unit, after_loss, after_gain]
+      properties:
+        habit: { $ref: '#/components/schemas/CheckupHabit' }
+        unit: { $ref: '#/components/schemas/CheckupUnit' }
+        after_loss: { $ref: '#/components/schemas/CheckupSide' }
+        after_gain: { $ref: '#/components/schemas/CheckupSide' }
+    CheckupResults:
+      type: object
+      description: One currency. A closed trade is one order that closed something, with everything it closed. Amounts are in the currency.
+      required: [currency, basis, trades, gains, losses, result_before_charges, result, holding, instruments, instruments_traded, comparisons]
+      properties:
+        currency: { $ref: '#/components/schemas/Currency' }
+        basis: { $ref: '#/components/schemas/CheckupBasis' }
+        trades: { type: integer, description: Closed trades. A result of exactly zero is neither a gain nor a loss. }
+        gains: { type: integer }
+        losses: { type: integer }
+        result_before_charges: { $ref: '#/components/schemas/DecimalString' }
+        charges: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'Charges on the buying and the selling of the closed trades, estimated from published rates. Absent when any is not known.' }
+        result: { $ref: '#/components/schemas/DecimalString' }
+        turned_by_charges: { type: integer, nullable: true, description: Trades that gained before charges and did not after them. Absent when charges are not known. }
+        average_gain: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        average_loss: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Negative. }
+        largest_gain: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        largest_loss: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Negative. }
+        median_seconds_held_gains: { type: integer, nullable: true, description: 'Whole days, as seconds, where a trade has no time of day. A trade of one day without times is left out.' }
+        median_seconds_held_losses: { type: integer, nullable: true }
+        holding: { type: array, items: { $ref: '#/components/schemas/CheckupGroup' }, description: The closed trades by how long they were held. Every closed trade is in exactly one group. }
+        opened_soon_after_loss: { allOf: [{ $ref: '#/components/schemas/CheckupGroup' }], nullable: true, description: Closed trades that were opened within the hour after a loss was closed. Absent when no trade has a time of day. }
+        instruments: { type: array, items: { $ref: '#/components/schemas/CheckupInstrument' }, description: 'The ten with the largest result either way, largest first.' }
+        instruments_traded: { type: integer, description: How many instruments have a closed trade. }
+        comparisons: { type: array, items: { $ref: '#/components/schemas/CheckupComparison' } }
+    CheckupLeftOut:
+      type: object
+      description: What the figures leave out, so that nobody takes them for the whole story.
+      required: [sales_without_purchase, open_positions, ended_contracts, orders_without_time]
+      properties:
+        sales_without_purchase: { type: integer, description: 'Selling orders of which some or all was bought before the first trade here. The cost of that part is not known, so it has no result.' }
+        open_positions: { type: integer, description: Instruments still held. They have no result yet. }
+        ended_contracts: { type: integer, description: 'Futures and options that have ended with no closing trade in the file. An option that ended worthless is one, so losses may be missing.' }
+        orders_without_time: { type: integer, description: Orders for which the file gives a date and no time. They are left out of everything that needs one. }
+    TradeCheckup:
+      type: object
+      x-carries-results: true
+      required: [account_id, orders, results, left_out, minimum_cases, method, notice, absences, simulated]
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        from: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        to: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        first_trade_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        last_trade_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        orders: { type: integer, description: Imported broker orders in the period. }
+        results: { type: array, items: { $ref: '#/components/schemas/CheckupResults' }, description: One per currency with a closed trade. Currencies are never added together. }
+        left_out: { $ref: '#/components/schemas/CheckupLeftOut' }
+        minimum_cases: { type: integer, description: A comparison has figures only when both sides have at least this many cases. }
+        fee_schedules: { type: array, items: { $ref: '#/components/schemas/FeeScheduleRef' }, description: The published rates the charges were estimated with. }
+        method: { type: array, items: { type: string }, description: How the figures were worked out and what was assumed. }
+        notice: { type: string }
+        absences: { type: array, items: { $ref: '#/components/schemas/Absence' } }
+        price_sources: { type: array, items: { type: string }, description: Codes of the price providers whose terms forbid passing on the figures here. }
+        sharing_notice: { type: string, nullable: true }
         simulated: { type: boolean }
     SettlementPage:
       type: object

@@ -8,6 +8,7 @@ from aadhi_contracts import models
 from aadhi_contracts.base import IdStr
 from aadhi_sdk.auth import CurrentPrincipal
 from fastapi import APIRouter, Header, Query, Request, Response
+from pydantic import AwareDatetime
 
 from aadhi_ledger.journal import JournalService, etag
 from aadhi_ledger.service import LedgerService
@@ -53,6 +54,22 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
             principal, account_id, cursor=cursor, limit=limit, include_closed=include_closed,
             authorization=_authorization(request),
         )  # fmt: skip
+
+    @router.get(
+        "/v1/accounts/{account_id}/trade-checkup",
+        response_model=models.TradeCheckup,
+        operation_id="getTradeCheckup",
+    )
+    async def get_trade_checkup(
+        request: Request,
+        principal: CurrentPrincipal,
+        account_id: IdStr,
+        start: Annotated[AwareDatetime | None, Query(alias="from")] = None,
+        to: Annotated[AwareDatetime | None, Query()] = None,
+    ) -> models.TradeCheckup:
+        return await service.trade_checkup(
+            principal, account_id, start=start, end=to, authorization=_authorization(request)
+        )
 
     @router.get(
         "/v1/accounts/{account_id}/ledger",

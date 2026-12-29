@@ -28,6 +28,14 @@ Built (WP-07). The decisions are in [ADR 0020](../../docs/adr/0020-ledger-bookin
   from the data service when asked; a figure with no basis is absent with its reason.
 - **Reports**: `createReport`, `listReports`, `getReport`, `downloadReport`. Kinds `PNL`
   (gains and losses by closed lot), `TRADES`, `JOURNAL`, `LEDGER`; formats CSV and JSON.
+- **Trade check-up** (`checkup.py`, V3-29.06): `getTradeCheckup` describes the imported trades of
+  an account: results after charges, sizes of gains and losses, holding times, and what was
+  done after a loss beside what was done after a gain. It describes and does not advise. It
+  is worked out when asked and stores nothing. Charges come from the cost analysis service
+  with the caller's own token; while any is unknown, all results of that currency are shown
+  before charges. Shares sold that were not bought in the file have no result
+  ([ADR 0082](../../docs/adr/0082-a-check-up-describes-and-does-not-advise.md)). For people
+  only: every service token is refused.
 - **Journal notes** (`journal.py`, V3-29.06): `listJournalNotes`, `createJournalNote`,
   `getJournalNote`, `updateJournalNote`, `deleteJournalNote`. A note belongs to an account
   and may point at one trade (a paper fill or an imported trade), an order or an
@@ -142,6 +150,7 @@ The line is a label; it does not stop a person copying a figure.
 |---|---|
 | `AADHI_DATABASE_URL` | PostgreSQL URL for role `svc_ledger`. Required in production. A secret: on the server it is the file named by `AADHI_DATABASE_URL_FILE`. `AADHI_LEDGER_DATABASE_URL` is still accepted. |
 | `AADHI_DATA_SERVICE_URL` | Base URL of the data service. Default `http://data:8000`. |
+| `AADHI_TCA_URL` | Base URL of the cost analysis service, for the charges in a trade check-up. Default `http://tca:8000`. |
 | `AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET` | The control service and this service's credential, for the audit trail of journal notes. A secret: `AADHI_SERVICE_SECRET_FILE` on the server. Without them production refuses note changes; development keeps the local history only. |
 | `AADHI_PASSPORT_URL` | The Passport service, which receives each reconciliation result. Without it, or without service credentials, results stay in the outbox. |
 | `AADHI_EVENT_ROUTES` | Where the outbox relay delivers this service's events (ADR 0023). Without it, or without service credentials, events stay in the outbox. |
