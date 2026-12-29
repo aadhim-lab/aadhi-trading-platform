@@ -34,7 +34,10 @@ export function GridSuggestion({
   const [typed, setTyped] = useState<string | null>(null);
   const suggest = useSuggestGridRange();
   const amount = plainDecimal(typed ?? money);
-  const found = suggest.data;
+  // An answer is shown only while it still answers what the fields say now. The money can
+  // change from outside, when the author changes the money of the goal.
+  const asked = suggest.variables;
+  const found = asked && asked.instrument_id === instrumentId && asked.interval === interval && asked.amount === amount ? suggest.data : undefined;
   return (
     <fieldset className="space-y-3 rounded-lg border border-line p-3">
       <legend className="px-1 text-sm font-medium">Suggest the range from past prices</legend>

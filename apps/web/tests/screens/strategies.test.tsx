@@ -409,6 +409,37 @@ describe("building a strategy (V3-08.01, V3-13.05)", () => {
     expect(screen.getByLabelText("Lowest price")).toHaveValue("100");
   });
 
+  it("drops a suggestion once the money of the goal is no longer the money it was worked out for", async () => {
+    const user = userEvent.setup();
+    renderScreen(<NewStrategyScreen />, api((state) => void state.templates.push(grid)));
+    await user.click(await screen.findByRole("button", { name: "Use this: Grid" }));
+    await sayWhatItIsFor(user);
+    await user.click((await within(screen.getByRole("list", { name: "Matching instruments" })).findAllByRole("button"))[0]!);
+    await user.click(screen.getByRole("button", { name: "Suggest a range" }));
+    await screen.findByRole("button", { name: "Use these values" });
+    const capital = screen.getByLabelText("Most money to use (INR)");
+    await user.clear(capital);
+    await user.type(capital, "200000");
+    expect(screen.getByLabelText("Money for the whole grid")).toHaveValue("200000");
+    expect(screen.queryByRole("button", { name: "Use these values" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/13 levels/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/a little more than/)).not.toBeInTheDocument();
+  });
+
+  it("starts the suggestion again when the market of the goal changes, so no coin's range goes into rules for shares", async () => {
+    const user = userEvent.setup();
+    renderScreen(<NewStrategyScreen />, api((state) => void state.templates.push(grid)));
+    await user.click(await screen.findByRole("button", { name: "Use this: Grid" }));
+    await sayWhatItIsFor(user);
+    await user.click((await within(screen.getByRole("list", { name: "Matching instruments" })).findAllByRole("button"))[0]!);
+    await user.click(screen.getByRole("button", { name: "Suggest a range" }));
+    await screen.findByRole("button", { name: "Use these values" });
+    await user.selectOptions(screen.getByLabelText("Market"), "CRYPTO");
+    expect(screen.queryByRole("button", { name: "Use these values" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Instrument")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Suggest a range" })).toBeDisabled();
+  });
+
   it("offers no suggestion to a template that is not a grid", async () => {
     const user = userEvent.setup();
     renderScreen(<NewStrategyScreen />, api());

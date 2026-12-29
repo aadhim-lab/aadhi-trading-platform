@@ -273,6 +273,8 @@ export function SpecForm({ template, initial, children, options, goalNeeded, ...
       ) : null}
       {GRID_PATHS.every((path) => parameters.some((parameter) => parameter.path === path)) ? (
         <GridSuggestion
+          // Another market has other instruments: the panel starts again.
+          key={goal.market}
           assetClasses={market?.asset_classes}
           money={goal.capital}
           onUse={(grid) => {
