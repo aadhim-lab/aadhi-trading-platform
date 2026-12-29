@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 from aadhi_control.settings import Settings
 
 from .conftest import PLATFORM, missing, tool
@@ -143,3 +144,36 @@ def test_the_server_becomes_a_reader_of_backups_without_replacing_the_owner(etc:
     recipients = (etc / "backup-recipients.txt").read_text()
     assert recipients.count("age1") == 1
     assert (etc / "restore-test.agekey").read_text().count("AGE-SECRET-KEY-") == 1
+
+
+def test_a_new_value_of_a_secret_starts_the_services_again(tmp_path: Path) -> None:
+    """Docker compose leaves a container alone when only the content of its secret file
+    changed, so ``deploy.sh`` after a rotation left the old value in use."""
+
+    def changed() -> str:
+        done = subprocess.run(
+            ["bash", "-c", f'. "{PLATFORM}/server/lib.sh"; secrets_changed'],
+            env=os.environ | {"AADHI_SECRETS_DIR": str(tmp_path)}, capture_output=True, text=True, check=True,
+        )  # fmt: skip
+        return done.stdout.strip()
+
+    for number, name in enumerate(["risk_signing_key", "smtp_password"]):
+        (tmp_path / name).write_text("one\n")
+        os.utime(tmp_path / name, (1000 + number, 1000 + number))
+    before = changed()
+    assert before.startswith("1001.")
+    # Written anew by every deployment, with the same content.
+    (tmp_path / "control_service_secret_hashes").write_text("{}\n")
+    assert changed() == before, "a release must not look like a rotation"
+    (tmp_path / "risk_signing_key").write_text("two\n")
+    assert changed() != before
+
+    deploy = (PLATFORM / "server/deploy.sh").read_text()
+    made, told, up = (
+        deploy.index(step)
+        for step in ("init-secrets.sh", "export AADHI_LAST_ROTATION", "\ncompose up")
+    )
+    assert made < told < up
+    stack = yaml.safe_load((PLATFORM / "compose/docker-compose.server.yml").read_text())
+    for service in SERVICES:
+        assert "AADHI_LAST_ROTATION" in stack["services"][service]["environment"], service

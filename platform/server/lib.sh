@@ -43,6 +43,15 @@ admin_sql() {
   compose exec -T postgres psql -v ON_ERROR_STOP=1 -q -U aadhi_admin -d aadhi_quant
 }
 
+# When a secret last changed. Docker compose compares the settings of a container, not what its
+# secret files hold, and a file that is replaced stays the old one inside a running container.
+# So this moment is one of the settings: after a rotation every service starts again. The
+# hashes are left out, because they are written anew every time.
+secrets_changed() {
+  find "$AADHI_SECRETS_DIR" -type f ! -name '*.new' ! -name control_service_secret_hashes -printf '%T@\n' \
+    | sort -n | tail -n 1
+}
+
 # The containers of the platform, running or (with -a) not.
 containers() { docker ps "$@" --filter label=com.docker.compose.project=aadhi-quant; }
 # The database as the release that is checked out names it.

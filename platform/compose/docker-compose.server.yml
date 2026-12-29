@@ -32,6 +32,7 @@ x-hardened: &hardened
 
 x-service-env: &service-env
   AADHI_ENV: production
+  AADHI_LAST_ROTATION: ${AADHI_LAST_ROTATION:-} # a new value starts the services again (deploy.sh)
   AADHI_LOG_LEVEL: ${AADHI_LOG_LEVEL:-INFO}
   AADHI_AUTH_JWKS_URL: http://control:8000/v1/auth/jwks
   AADHI_CONTROL_URL: http://control:8000

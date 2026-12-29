@@ -63,6 +63,9 @@ compose pull --quiet
 
 "$AADHI_REPO/platform/server/init-secrets.sh" "$AADHI_REGISTRY/passport:$COMMIT"
 
+AADHI_LAST_ROTATION="$(secrets_changed)"
+export AADHI_LAST_ROTATION
+
 # From here on the running release changes. rollback.sh reads this after a failure.
 printf '%s\n' "$COMMIT" > "$AADHI_STATE/release-started"
 
