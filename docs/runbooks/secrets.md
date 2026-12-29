@@ -37,7 +37,9 @@ would undo that.
 ## Rotating
 
 - **A database password or service secret**: delete the file, run `init-secrets.sh`, then
-  `deploy.sh <current commit>`. The service restarts with the new value.
+  `deploy.sh <current commit>`. It sees that a secret file changed and starts every service
+  again, so all of them read the new value. The database monitor and Redis are not among
+  them: after a new `postgres_monitor_password` or `redis_password`, restart those by hand.
 - **The mailbox password**: change it at the provider, then run `customer-mailbox.sh` again.
   It restarts the control service, which otherwise keeps the old password.
 - **The sign-in signing key**: publish the old public key as retired first
