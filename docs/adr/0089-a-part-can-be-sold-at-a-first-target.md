@@ -22,11 +22,19 @@ lacked is selling a part at a first rise and holding the rest.
 - **A market order after a close, not a resting limit.** A resting stop speaks for
   everything held. In a bot, units that one resting sale speaks for cannot be sold by
   another, so a limit resting beside the stop would have left the part without a stop once
-  the stop had sold the rest. Instead the strategy cancels the stop and the take profit on
-  the bar on which it sells the part, and asks for them again on the next bar for what is
-  left. A test of a strategy and a bot then do the same.
-- **One bar without a resting stop.** That is the price of the point above, and the help
-  text says it. A fall on that one bar is sold by the stop a bar later, at the price then.
+  the stop had sold the rest.
+- **The rest is never without its stop.** The decision that sells the part cancels the stop
+  and the take profit for everything and asks for both again in the same decision, for
+  what is held less the part. A fall on the very bar on which the part is sold is stopped
+  at the stop's price. From the next bar they speak for everything held again. A test of a
+  strategy and a bot do the same.
+- **A part filled only partly.** The stop of that bar speaks for the rest as planned, so
+  what was not sold of the part has no stop until the next bar, when the stop speaks for
+  everything held. The part is not tried again: a second try could sell more than the part.
+- **No part where an order would be too small.** If the part, or the rest at the close or
+  at the price of its stop or take profit, is below the instrument's smallest quantity or
+  smallest order value, no part is sold and the stop for everything stays. A rest that its
+  stop could not sell would have had none.
 - **Where it fits.** Rule strategies only, which buy once and then hold, for the reasons of
   record 0088. With a take profit the first target must be the smaller rise.
 - **Older rules are stored as before.** Without the setting it is left out of what is stored
@@ -45,10 +53,10 @@ lacked is selling a part at a first rise and holding the rest.
   in the sense of record 0077.
 - The comparison of two versions does not yet warn when this setting or the one of record
   0088 is removed.
-- Proved by the three tests named `first_target` in `services/research/tests/test_strategies.py`
-  (one a property test: at most one such sale for a position, never more than its part,
-  everything bought is sold by the end), by
-  `test_the_code_sells_a_part_at_the_first_target_exactly_as_the_built_in_strategy_does`,
-  by the code view's equivalence test, and by
+- Proved by the tests named `first_target`, `no_part_is_sold` and `replaced_for_the_rest`
+  in `services/research/tests/test_strategies.py` (one a property test: at most one such
+  sale for a position, never more than its part, everything bought is sold by the end), by
+  `test_the_code_sells_a_part_at_the_first_target_exactly_as_the_built_in_strategy_does`
+  with and without a smallest order value, by the code view's equivalence test, and by
   `test_a_bot_sells_a_part_at_the_first_target_and_keeps_its_stop_on_the_rest` in
   `services/oms/tests/test_bots.py` (V3-08.01, V3-02.12).

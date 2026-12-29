@@ -30,7 +30,8 @@ _EVEN = P(path="risk.breakeven_after_pct", label="Move the stop to the cost afte
 _PART_AT = P(path="risk.first_target.rise_pct", label="Sell a part after a rise of", value_type="PERCENT",
              minimum="0.5", maximum="100",
              help="Optional, together with the part below. After a close this far above the average cost, a part "
-                  "is sold once at the next price. The stop is out of the market for that one bar.")  # fmt: skip
+                  "is sold once at the next price, and the stop stays in the market for the rest. No part is sold "
+                  "when it or the rest would be too small an order.")  # fmt: skip
 _PART = P(path="risk.first_target.sell_pct", label="Part to sell then", value_type="PERCENT", minimum="1", maximum="99",
           help="Optional, together with the rise above. In whole lots; the rest stays under the other rules.")  # fmt: skip
 _ALLOCATION = P(path="params.allocation_pct", label="Share of the account to use", value_type="PERCENT",

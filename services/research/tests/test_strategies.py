@@ -243,7 +243,7 @@ def _with(risk: dict[str, Any]) -> dict[str, Any]:
 
 @pytest.mark.req("V3-08.01")
 def test_a_part_is_sold_once_at_the_first_target_and_the_rest_stays_under_the_other_exits() -> None:
-    """1,010 bought at 99. After a close of 112, more than ten percent above the cost, half is sold at the next price, and only once although the price goes on rising. The rest is sold by the stop, and the next position has a first target of its own."""
+    """1,010 bought at 99. After a close of 112, more than ten percent above the cost, half is sold at the next price, and only once although the price goes on rising. The rest is sold by its stop, which is in the market on every bar, and the next position has a first target of its own."""
     rising = play(_with(HALF_AT_TEN), {A: path("101", "99", "99", "112", "112", "130", "130")})
     assert [(f.side, f.reason, f.price, f.quantity) for f in rising.fills] == [
         ("BUY", "entry rule", D("99.00"), D(1010)), ("SELL", "first target", D("112.00"), D(505)),
@@ -256,11 +256,53 @@ def test_a_part_is_sold_once_at_the_first_target_and_the_rest_stays_under_the_ot
     ]  # fmt: skip
     never = play(_with(HALF_AT_TEN), {A: path("101", "99", "99", "105", "105", "104")})
     assert [f.reason for f in never.fills] == ["entry rule", "end of test"]
-    # The stop speaks for everything held, so it leaves the market for the bar on which the
-    # part is sold and is back on the next. A fall on that one bar is sold a bar later.
-    gap = play(_with(HALF_AT_TEN | {"stop_loss_pct": "10"}), {A: path("101", "99", "99", "112", "85", "85")})  # fmt: skip
-    assert [(f.reason, f.price, f.quantity) for f in gap.fills] == [
-        ("entry rule", D("99.00"), D(1010)), ("first target", D("112.00"), D(505)), ("stop loss", D("85.00"), D(505)),
+    # The stop for everything held is replaced, in the same decision, by one for what is
+    # left. A fall on the very bar on which the part is sold is stopped at the stop's price.
+    fall = play(_with(HALF_AT_TEN | {"stop_loss_pct": "10"}), {A: path("101", "99", "99", "112", "60", "60")})  # fmt: skip
+    assert [(f.reason, f.price, f.quantity) for f in fall.fills][:3] == [
+        ("entry rule", D("99.00"), D(1010)), ("first target", D("112.00"), D(505)), ("stop loss", D("89.10"), D(505)),
+    ]  # fmt: skip
+
+
+@pytest.mark.req("V3-08.01")
+@pytest.mark.parametrize("sell", ["10", "90"])
+def test_no_part_is_sold_when_it_or_the_rest_would_be_too_small_an_order(sell: str) -> None:
+    """Ten units at 99 where the smallest order is 500. A tenth is 112 and too small to sell. Nine tenths would leave one unit, whose stop would be too small to rest. Neither part is sold, and the stop for everything stays: sold at 89.10, not at 60."""
+    risk = {"stop_loss_pct": "10", "first_target": {"rise_pct": "10", "sell_pct": sell}}
+    bars = {A: path("101", "99", "99", "112", "113", "114", "60", "60")}
+    small = {A: rules_for(A, min_notional=D(500))}
+    result = run(build_strategy(parse_spec(_with(risk)), [A]), bars, small, FREE, initial_cash=D(1000), currency="INR")  # fmt: skip
+    assert [(f.reason, f.price, f.quantity) for f in result.fills][:2] == [
+        ("entry rule", D("99.00"), D(10)), ("stop loss", D("89.10"), D(10)),
+    ]  # fmt: skip
+    assert all(f.reason != "first target" for f in result.fills)
+
+
+@pytest.mark.req("V3-08.01")
+def test_the_stop_and_take_profit_are_replaced_for_the_rest_in_the_decision_that_sells_the_part() -> (
+    None
+):
+    """One decision cancels the stop and take profit for everything, sells the part and asks for both again for what is left. When only some of the part was filled, the next decision asks for them for everything held."""
+    from aadhi_research.strategy.sdk import Fill
+
+    risk = HALF_AT_TEN | {"stop_loss_pct": "10", "take_profit_pct": "30"}
+    strategy = build_strategy(parse_spec(_with(risk)), [A])
+    bar = Bar(T0, *[D(112)] * 4, D(1))
+
+    def decide(quantity: int) -> Any:
+        held = {A: Position(D(quantity), D(100), D(112))}
+        view = View([bar] * 30, {name: [None] * 30 for name in strategy.indicators}, 29)
+        return strategy.on_bar(Context(now=T0, step=5, views={A: view}, cash=D(0), equity=D(0), positions=held, open_orders=(), rules={A: rules_for(A)}))  # fmt: skip
+
+    first = decide(100)
+    assert sorted(first.cancel) == [f"stop:{A}", f"take:{A}"]
+    assert [(o.order_type, o.quantity, o.sell_all, o.price) for o in first.orders] == [
+        ("MARKET", D(50), False, None), ("STOP", D(50), False, D(90)), ("LIMIT", D(50), False, D(130)),
+    ]  # fmt: skip
+    strategy.on_fill(Fill(T0, A, "SELL", D(20), D(112), D(112), D(0), "MARKET", "first target", f"part:{A}", True, D(240)))  # fmt: skip
+    after = decide(80)
+    assert not after.cancel and [(o.order_type, o.quantity, o.sell_all) for o in after.orders] == [
+        ("STOP", None, True), ("LIMIT", None, True),
     ]  # fmt: skip
 
 
@@ -289,6 +331,9 @@ def test_the_first_target_sells_at_most_once_for_a_position_and_never_more_than_
             assert parts == 1 and 0 < fill.quantity <= bought * D(sell) / 100
             assert fill.quantity == fill.quantity.to_integral_value()
             assert fill.order_type == "MARKET" and fill.tag == f"part:{A}" and paid > 0
+        elif fill.reason == "stop loss" and stop is not None:
+            # Also on the bar on which the part is sold: at the stop, or at the open below it.
+            assert fill.price <= paid * (1 - D(stop) / 100) + D("0.05")
     held = sum((f.quantity if f.side == "BUY" else -f.quantity for f in result.fills), D(0))
     assert held == 0, "everything bought is sold by the end, part and rest together"
 

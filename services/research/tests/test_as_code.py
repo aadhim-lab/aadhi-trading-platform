@@ -53,7 +53,7 @@ def from_text(spec: StrategySpec, ids: list[str]) -> Any:
     return written(ids)
 
 
-def both(spec: StrategySpec, closes: list[Any], ids: list[str]) -> tuple[Recorded, RunResult]:
+def both(spec: StrategySpec, closes: list[Any], ids: list[str], cash: str = "100000", **limits: Any) -> tuple[Recorded, RunResult]:  # fmt: skip
     bars = {}
     for at, name in enumerate(ids):
         series, last = [], D(closes[0][at])
@@ -66,7 +66,7 @@ def both(spec: StrategySpec, closes: list[Any], ids: list[str]) -> tuple[Recorde
     runs = []
     for inner in (build_strategy(spec, ids), from_text(spec, ids)):
         strategy = Recorded(inner)
-        result = run(strategy, bars, {i: rules_for(i) for i in ids}, flat_cost(), initial_cash=D("100000"), currency="INR")  # fmt: skip
+        result = run(strategy, bars, {i: rules_for(i, **limits) for i in ids}, flat_cost(), initial_cash=D(cash), currency="INR")  # fmt: skip
         runs.append((strategy, result))
     (built, first), (written, second) = runs
     assert written.indicators == built.indicators
@@ -207,6 +207,12 @@ def test_the_code_sells_a_part_at_the_first_target_exactly_as_the_built_in_strat
     reasons = [f.reason for f in result.fills]
     assert reasons.count("first target") >= 4 and "stop loss" in reasons and "exit rule" in reasons
     assert 'tag=f"part:{instrument_id}"' in as_code(spec) and "self.parted = []" in as_code(spec)
+    # Where the part or the rest would be too small an order, both sell no part and keep the stop.
+    for cash, least in (("2000", "600"), ("2000", "400"), ("100000", "600")):
+        _, small = both(spec, rows, [A, B], cash, min_notional=D(least))
+        assert "stop loss" in [f.reason for f in small.fills]
+    _, none = both(spec, rows, [A, B], "2000", min_notional=D("600"))
+    assert "first target" not in [f.reason for f in none.fills]
 
 
 @settings(max_examples=100, deadline=None)

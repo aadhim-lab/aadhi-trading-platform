@@ -83,8 +83,11 @@ def evaluate(condition: Condition, view: View) -> bool:
     return rules.crosses_below(left, right, before=before)
 
 
-def _protective(risk: Risk, instrument_id: str, position: Position) -> list[OrderRequest]:
-    """Stop and take-profit orders that rest in the market while a position is open."""
+def _protective(
+    risk: Risk, instrument_id: str, position: Position, quantity: Decimal | None = None
+) -> list[OrderRequest]:
+    """Stop and take-profit orders that rest in the market while a position is open.
+    They speak for everything held, or for ``quantity`` while a part is being sold."""
     orders = []
     stops = []
     if risk.stop_loss_pct is not None:
@@ -98,13 +101,13 @@ def _protective(risk: Risk, instrument_id: str, position: Position) -> list[Orde
         stops.append(position.average_cost)
     if stops:
         orders.append(
-            OrderRequest(instrument_id, "SELL", "STOP", sell_all=True, price=max(stops),
+            OrderRequest(instrument_id, "SELL", "STOP", sell_all=quantity is None, quantity=quantity, price=max(stops),
                          tag=f"stop:{instrument_id}", reason="stop loss")
         )  # fmt: skip
     if risk.take_profit_pct is not None:
         target = position.average_cost * (1 + fraction(risk.take_profit_pct))
         orders.append(
-            OrderRequest(instrument_id, "SELL", "LIMIT", sell_all=True, price=target,
+            OrderRequest(instrument_id, "SELL", "LIMIT", sell_all=quantity is None, quantity=quantity, price=target,
                          tag=f"take:{instrument_id}", reason="take profit")
         )  # fmt: skip
     return orders
@@ -128,23 +131,33 @@ class RuleStrategy:
 
     def _first_target(
         self, context: Context, instrument_id: str, view: View, position: Position
-    ) -> OrderRequest | None:
-        """The sale of a part at the next price, once the close is far enough above the cost.
-        Whole lots only. It is asked for on every such bar until some of it is filled."""
+    ) -> list[OrderRequest] | None:
+        """The sale of a part at the next price, once the close is far enough above the cost,
+        and with it the stop and take profit for what is left, so that the rest is never
+        without them. Whole lots only. It is asked for on every such bar until some of it
+        is filled. No part is sold when the part or the rest would be too small an order
+        for the instrument: a rest that cannot be sold by its stop would have none."""
         target = self._risk.first_target
         if target is None or instrument_id in self._parted:
             return None
         if view.close < position.average_cost * (1 + fraction(target.rise_pct)):
             return None
+        limits = context.rules[instrument_id]
         quantity = quantize_to_step(
-            position.quantity * fraction(target.sell_pct),
-            context.rules[instrument_id].lot_size, Rounding.DOWN,
-        )  # fmt: skip
-        if quantity <= 0:
-            return None  # the part is less than one lot, so nothing is sold early
-        return OrderRequest(
+            position.quantity * fraction(target.sell_pct), limits.lot_size, Rounding.DOWN
+        )
+        left = position.quantity - quantity
+        resting = _protective(self._risk, instrument_id, position, left)
+        floor = limits.min_notional if limits.min_notional is not None else Decimal(0)
+        prices = [view.close] + [order.price for order in resting if order.price is not None]
+        if quantity <= 0 or quantity < limits.min_quantity or quantity * view.close < floor:
+            return None
+        if left < limits.min_quantity or any(left * price < floor for price in prices):
+            return None
+        part = OrderRequest(
             instrument_id, "SELL", quantity=quantity, tag=_part_tag(instrument_id), reason="first target"
         )  # fmt: skip
+        return [part, *resting]
 
     def _part(self, view: View) -> Decimal | None:
         """The part of the account one purchase uses, or None while it cannot be sized."""
@@ -191,10 +204,10 @@ class RuleStrategy:
                         OrderRequest(instrument_id, "SELL", sell_all=True, reason="exit rule")
                     )
                 elif (early := self._first_target(context, instrument_id, view, position)) is not None:  # fmt: skip
-                    # The resting stop and target speak for everything held. They leave the
-                    # market for this bar and are put back for what is left on the next.
+                    # The resting stop and target speak for everything held, so they are
+                    # replaced in this same decision by ones for what is left.
                     cancel.extend(_protective_tags(instrument_id))
-                    orders.append(early)
+                    orders.extend(early)
                 else:
                     orders.extend(_protective(self._risk, instrument_id, position))
             elif evaluate(self._params.entry, view):

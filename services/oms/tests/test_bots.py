@@ -1860,7 +1860,7 @@ def test_a_bot_with_a_goal_is_not_made_when_its_permission_cannot_be_read(
 
 @pytest.mark.req("V3-02.12", "V3-08.01")
 def test_a_bot_sells_a_part_at_the_first_target_and_keeps_its_stop_on_the_rest(world: BotWorld) -> None:  # fmt: skip
-    """The resting stop speaks for everything held. For the part to be sold it leaves the market for that candle, and it is back for what is left on the next. The part is sold once."""
+    """The resting stop speaks for everything held. On the candle on which the part is sold it is replaced by a stop for what is left, so the rest is never without one. The part is sold once."""
     risk = {"stop_loss_pct": "20", "first_target": {"rise_pct": "10", "sell_pct": "50"}}
     spec = spec_of("TREND_FOLLOWING", TREND["params"], risk=risk)
     world.history("100", "100", "100", "100", "100")
@@ -1870,16 +1870,16 @@ def test_a_bot_sells_a_part_at_the_first_target_and_keeps_its_stop_on_the_rest(w
         world.step(bot_id, close)
     assert [o["intent"]["type"] for o in world.orders(bot_id)] == ["MARKET", "STOP"]
     assert world.step(bot_id, "125") == "ORDERED"
-    buy, stop, part = world.orders(bot_id)
+    buy, stop, part, rest = world.orders(bot_id)
     bought = Decimal(buy["filled_quantity"])
     assert stop["state"] == "CANCELED" and (part["intent"]["side"], part["intent"]["type"]) == ("SELL", "MARKET")  # fmt: skip
     assert 0 < Decimal(part["filled_quantity"]) <= bought / 2
     left = bought - Decimal(part["filled_quantity"])
     assert [Decimal(h["quantity"]) for h in world.get(bot_id)["holdings"]] == [left]
+    assert (rest["intent"]["type"], rest["state"], Decimal(rest["intent"]["quantity"])) == ("STOP", "WORKING", left)  # fmt: skip
     world.step(bot_id, "126")
-    again = world.orders(bot_id)[-1]
-    assert (again["intent"]["type"], again["state"], Decimal(again["intent"]["quantity"])) == ("STOP", "WORKING", left)  # fmt: skip
     world.step(bot_id, "140")
+    assert world.orders(bot_id)[-1]["state"] == "WORKING"
     assert len(world.orders(bot_id)) == 4, (
         "no second part, and the stop that rests is the one wanted"
     )
