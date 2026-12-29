@@ -347,7 +347,7 @@ def test_finished_candles_are_asked_for_once(exchange: Exchange) -> None:
     """Forty bots on daily candles asked the exchange for the same history all day long."""
     feed, iid = exchange.feed(), BTC.instrument_id
     exchange.candles = join(candle_json(n) for n in range(56, 60))
-    exchange.now = minute(60) + timedelta(seconds=5)
+    exchange.now = minute(60) + timedelta(seconds=16)
 
     def read(start: datetime | None = None) -> list[datetime]:
         page, following = run(
@@ -370,7 +370,7 @@ def test_finished_candles_are_asked_for_once(exchange: Exchange) -> None:
     assert asked_for_candles(exchange) == 1
 
     # The next candle has finished but the exchange does not send it yet: ask until it does.
-    exchange.now = minute(61) + timedelta(seconds=1)
+    exchange.now = minute(61) + timedelta(seconds=16)
     assert read() == whole and read() == whole
     assert asked_for_candles(exchange) == 3
     exchange.candles = join(candle_json(n) for n in range(56, 61))
@@ -402,6 +402,36 @@ def test_remembered_candles_do_not_last_and_do_not_pile_up(exchange: Exchange) -
     # Two candles are kept at most: the older answer makes room for the newer one.
     assert (read(1), read(1), asked_for_candles(exchange)) == (2, 2, 3)
     assert (read(0), asked_for_candles(exchange)) == (1, 4)
+
+
+def test_a_candle_is_remembered_only_once_it_has_settled(exchange: Exchange) -> None:
+    feed, M5 = exchange.feed(), models.CandleInterval.field_5m
+
+    def volume() -> Decimal:
+        (candle,), _ = run(
+            feed.get_candles_page(BTC.instrument_id, M5, minute(0), minute(5), limit=9)
+        )
+        return Decimal(candle.volume)
+
+    # Four of its five minutes are there. The fifth comes a little later.
+    exchange.now = minute(5) + timedelta(seconds=2)
+    exchange.candles = join(candle_json(n) for n in range(4))
+    assert volume() == Decimal("6.0")
+    exchange.candles = join(candle_json(n) for n in range(5))
+    exchange.now += timedelta(seconds=57)
+    assert volume() == Decimal("7.5") == volume() and asked_for_candles(exchange) == 3
+    exchange.now = minute(6)
+    assert volume() == Decimal("7.5") == volume() and asked_for_candles(exchange) == 4
+
+    # A candle the exchange makes itself settles sooner.
+    exchange.now = minute(5) + timedelta(seconds=14)
+    for asked in (5, 6):
+        run(feed.get_candles(BTC.instrument_id, M1, minute(0), minute(5)))
+        assert asked_for_candles(exchange) == asked
+    exchange.now += timedelta(seconds=1)
+    for _ in range(2):
+        run(feed.get_candles(BTC.instrument_id, M1, minute(0), minute(5)))
+        assert asked_for_candles(exchange) == 7
 
 
 def test_candles_off_the_whole_step_are_never_remembered(exchange: Exchange) -> None:

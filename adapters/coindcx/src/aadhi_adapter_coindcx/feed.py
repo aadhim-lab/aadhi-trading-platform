@@ -73,6 +73,8 @@ class Settings:
     rate_limit_longest: timedelta = timedelta(minutes=10)
     poll_seconds: float = 2.0
     candles_max_age: timedelta = timedelta(minutes=10)  # or one candle, if that is shorter
+    candle_settles: timedelta = timedelta(seconds=15)  # its last trades can reach us late
+    built_candle_settles: timedelta = timedelta(minutes=1)
     candles_kept: int = 20_000  # over all remembered answers
 
 
@@ -417,6 +419,12 @@ class CoinDCXFeed:
             self._on_grid[instrument_id, interval] = seen and on_grid
         # The last candle can be late. An answer without it is not remembered.
         if not whole or not items or items[-1].start != last:
+            return
+        # It can also be there before its last trades are. In a candle built from minutes, a
+        # minute that is late looks the same as one without trades.
+        built = interval in _BUILT_FROM
+        settles = self._settings.built_candle_settles if built else self._settings.candle_settles
+        if now - (last + step) < settles:
             return
         self._answers.pop(span, None)
         self._answers[span] = (now, list(items))
