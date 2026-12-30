@@ -27,10 +27,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from prometheus_client import CollectorRegistry, Counter, generate_latest
 from prometheus_client.exposition import CONTENT_TYPE_LATEST
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from aadhi_sdk import __version__ as sdk_version
-from aadhi_sdk.auth import TokenVerifier, current_principal
+from aadhi_sdk.auth import TokenVerifier, current_principal, nobody
 from aadhi_sdk.errors import PROBLEM_CONTENT_TYPE, ApiError
 from aadhi_sdk.ids import is_valid_id
 from aadhi_sdk.safety import LIVE_TRADING_ENABLED
@@ -131,6 +133,80 @@ def _problem(error: ApiError) -> JSONResponse:
     )
 
 
+class _Context:
+    """Around every request: its IDs, the idempotency-key rule, the headers of every answer, the
+    count and one line in the log. It is a plain ASGI application and not a function for
+    ``app.middleware``, because that starts a task and passes every message through a queue,
+    for every one of the dozen requests between services that an order needs."""
+
+    def __init__(
+        self, inner: ASGIApp, app: FastAPI, requests: Counter, log: logging.Logger
+    ) -> None:
+        self._inner, self._app, self._requests, self._log = inner, app, requests, log
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._inner(scope, receive, send)
+            return
+        headers, method, path = Headers(scope=scope), scope["method"], scope["path"]
+        incoming = headers.get("x-request-id", "")
+        rid = incoming if _SAFE_ID.match(incoming) else uuid.uuid4().hex
+        match = _TRACEPARENT.match(headers.get("traceparent", ""))
+        tid = match.group(1) if match else uuid.uuid4().hex
+        kept = [(_request_id, _request_id.set(rid)), (_trace_id, _trace_id.set(tid))]
+        started = time.perf_counter()
+        audience = _audience(path)
+        answered = False
+
+        async def answer(message: Message) -> None:
+            nonlocal answered
+            if message["type"] == "http.response.start" and not answered:
+                answered = True
+                status = message["status"]
+                if audience is not None:
+                    self._requests.labels(audience, _outcome(status)).inc()
+                added = MutableHeaders(scope=message)
+                added["X-Request-Id"] = rid
+                added["traceparent"] = f"00-{tid}-{uuid.uuid4().hex[:16]}-01"
+                added["X-Content-Type-Options"] = "nosniff"
+                added["Cache-Control"] = "no-store"
+                added["X-Aadhi-Simulated"] = "true"
+                fields = {
+                    "method": method,
+                    "path": _loggable_path(path),
+                    "status": status,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                }
+                with nobody():  # the line says what was asked, not who asked
+                    self._log.info("request", extra={"fields": fields})
+            await send(message)
+
+        try:
+            with nobody():
+                if method in _MUTATING and path.startswith(("/v1/", "/internal/v1/")):
+                    key = headers.get("idempotency-key")
+                    exempt: frozenset[str] = getattr(
+                        self._app.state, "idempotency_exempt_paths", frozenset()
+                    )
+                    if path not in exempt and (key is None or not _IDEMPOTENCY_KEY.match(key)):
+                        refused = _problem(ApiError.idempotency_key_required())
+                        refused.headers["X-Request-Id"] = rid
+                        if audience is not None:
+                            self._requests.labels(audience, "answered").inc()
+                        await refused(scope, receive, send)
+                        return
+                try:
+                    await self._inner(scope, receive, answer)
+                except Exception:
+                    if answered:
+                        raise  # half an answer is out: only the connection can still end
+                    self._log.exception("unhandled error")
+                    await _problem(ApiError.internal())(scope, receive, answer)
+        finally:
+            for variable, token in reversed(kept):
+                variable.reset(token)
+
+
 def create_service(
     name: str,
     *,
@@ -168,53 +244,7 @@ def create_service(
         for outcome in ("answered", "refused", "failed"):
             requests.labels(audience, outcome)  # starts at 0, so the first one is seen too
 
-    @app.middleware("http")
-    async def _context(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        incoming = request.headers.get("x-request-id", "")
-        rid = incoming if _SAFE_ID.match(incoming) else uuid.uuid4().hex
-        match = _TRACEPARENT.match(request.headers.get("traceparent", ""))
-        tid = match.group(1) if match else uuid.uuid4().hex
-        _request_id.set(rid)
-        _trace_id.set(tid)
-        started = time.perf_counter()
-        if request.method in _MUTATING and request.url.path.startswith(("/v1/", "/internal/v1/")):
-            key = request.headers.get("idempotency-key")
-            exempt: frozenset[str] = getattr(
-                request.app.state, "idempotency_exempt_paths", frozenset()
-            )
-            if request.url.path not in exempt and (key is None or not _IDEMPOTENCY_KEY.match(key)):
-                response: Response = _problem(ApiError.idempotency_key_required())
-                response.headers["X-Request-Id"] = rid
-                if (audience := _audience(request.url.path)) is not None:
-                    requests.labels(audience, "answered").inc()
-                return response
-        try:
-            response = await call_next(request)
-        except Exception:
-            log.exception("unhandled error")
-            response = _problem(ApiError.internal())
-        audience = _audience(request.url.path)
-        if audience is not None:
-            requests.labels(audience, _outcome(response.status_code)).inc()
-        response.headers["X-Request-Id"] = rid
-        response.headers["traceparent"] = f"00-{tid}-{uuid.uuid4().hex[:16]}-01"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Aadhi-Simulated"] = "true"
-        log.info(
-            "request",
-            extra={
-                "fields": {
-                    "method": request.method,
-                    "path": _loggable_path(request.url.path),
-                    "status": response.status_code,
-                    "duration_ms": round((time.perf_counter() - started) * 1000, 2),
-                }
-            },
-        )
-        return response
+    app.add_middleware(_Context, app=app, requests=requests, log=log)
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:

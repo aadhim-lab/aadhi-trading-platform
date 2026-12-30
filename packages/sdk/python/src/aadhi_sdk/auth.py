@@ -9,7 +9,8 @@ endpoint answers 401, so a service can never run open by accident.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Annotated, Protocol
@@ -25,6 +26,7 @@ __all__ = [
     "TokenVerifier",
     "current_principal",
     "get_principal",
+    "nobody",
     "require_roles",
 ]
 
@@ -78,6 +80,16 @@ _principal: ContextVar[Principal | None] = ContextVar("aadhi_principal", default
 def current_principal() -> Principal | None:
     """The principal of the request being handled, for logging and data-access layers."""
     return _principal.get()
+
+
+@contextmanager
+def nobody() -> Iterator[None]:
+    """Nobody is the caller inside, and whoever it was before is again afterwards."""
+    before = _principal.set(None)
+    try:
+        yield
+    finally:
+        _principal.reset(before)
 
 
 async def get_principal(request: Request) -> Principal:

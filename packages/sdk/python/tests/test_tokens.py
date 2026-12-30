@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from typing import Any
 
 import httpx
 import jwt
@@ -15,7 +16,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import is_valid_id, new_id
 from aadhi_sdk.service import create_service
 from aadhi_sdk.testing import TokenFactory
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
 
@@ -240,3 +241,61 @@ def test_a_service_caches_its_own_token_per_tenant() -> None:
         with pytest.raises(ApiError) as unreadable:
             asyncio.run(garbled.token_for(TENANT))
         assert unreadable.value.status == 503
+
+
+def test_a_signature_is_checked_once_and_everything_that_can_change_every_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = TokenFactory()
+    kid = tokens.key_id(factory.private_key.public_key())
+    published = {kid: factory.private_key.public_key()}
+
+    class Keys:
+        async def get(self, wanted: str) -> Ed25519PublicKey | None:
+            return published.get(wanted)
+
+    checked = []
+    real = tokens.decode_token
+
+    async def counted(token: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        checked.append(token)
+        return await real(token, *args, **kwargs)
+
+    monkeypatch.setattr(tokens, "decode_token", counted)
+    now = int(time.time())
+    issuer = factory.claims(tenant_id=TENANT)["iss"]
+    verifier = tokens.JwtTokenVerifier(Keys(), issuer=issuer)
+    token = tokens.sign_token(factory.private_key, factory.claims(tenant_id=TENANT) | {"exp": now + 60})  # fmt: skip
+    first = verify(verifier, token)
+    assert verify(verifier, token) == first and len(checked) == 1
+
+    # Another token is another question, also one that differs in its last characters only.
+    with pytest.raises(ApiError):
+        verify(verifier, token[:-6] + "AAAAAA")
+    with pytest.raises(ApiError):
+        verify(verifier, token[:-6] + "AAAAAA")
+    assert len(checked) == 3, "a refusal is not remembered"
+
+    # Its key is taken away: refused at once, and right again when the key is back.
+    del published[kid]
+    with pytest.raises(ApiError):
+        verify(verifier, token)
+    published[kid] = factory.private_key.public_key()
+    assert verify(verifier, token) == first
+
+    # The remembered answer ends with the token, with the few seconds that clocks may differ.
+    before = len(checked)
+    monkeypatch.setattr(tokens.time, "time", lambda: now + 64)
+    assert verify(verifier, token) == first and len(checked) == before
+    monkeypatch.setattr(tokens.time, "time", lambda: now + 65)
+    verify(verifier, token)  # the real clock of the full check has not moved
+    assert len(checked) == before + 1
+
+
+def test_remembered_tokens_do_not_pile_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    factory = TokenFactory()
+    verifier = factory.verifier()
+    monkeypatch.setattr(tokens.JwtTokenVerifier, "_REMEMBERED", 3)
+    for _ in range(8):
+        verify(verifier, factory.token(tenant_id=TENANT))
+    assert len(verifier._known) == 3
