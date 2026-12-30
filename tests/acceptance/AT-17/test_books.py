@@ -63,6 +63,38 @@ BREAKS = {
 }  # fmt: skip
 """For each rule, what a record that was lost or damaged would look like."""
 
+SAME = "risk and the ledger hold the same quantity of everything"
+RISK_CLOSED = "UPDATE risk.positions SET quantity = 0, expiry = now() - interval '1 hour'"
+SPLIT = (
+    "INSERT INTO risk.share_changes (tenant_id, corporate_action_id, instrument_id, effective_at, "
+    "numerator, denominator, received_at, updated_at) SELECT tenant_id, 'ca', instrument_id, "
+    "updated_at + {}, 2, 1, now(), updated_at - interval '1 day' FROM risk.positions"
+)
+
+
+def _ledger(**fields: str) -> str:
+    """The ledger's record of the position with other fields."""
+    built = ", ".join(f"'{name}', {value}" for name, value in fields.items())
+    return f"UPDATE ledger.positions SET record = record || jsonb_build_object({built})"
+
+
+ENDED = "now() - interval '1 hour'"
+FINAL = "jsonb_build_object('price', '1')"
+WAITING = [
+    # Risk closed an ended contract by itself, and nobody has read the account since.
+    ([RISK_CLOSED, _ledger(expiry=ENDED)], False),
+    # The ledger did book the end, and risk did not close: that is a fault.
+    ([_ledger(expiry=ENDED, final_settlement=FINAL, quantity="'0'")], True),
+    # Not ended yet: neither may have closed it.
+    ([RISK_CLOSED, _ledger(expiry="now() + interval '1 day'")], True),
+    # A split that the ledger, or risk, applies when it next looks at the account.
+    (["UPDATE risk.positions SET quantity = quantity * 2", _ledger(next_action_at=ENDED)], False),
+    ([_ledger(quantity="'7'"), SPLIT.format("interval '1 millisecond'")], False),
+    # Risk was there after the split, so the difference is not from it.
+    ([_ledger(quantity="'7'"), SPLIT.format("interval '-1 hour'")], True),
+]
+"""What was done to a position, and whether the two records then break the rule."""
+
 
 @pytest.fixture(scope="module")
 def platform_database() -> testing.TestDatabase:
@@ -120,6 +152,11 @@ async def test_after_a_crash_the_records_of_all_services_agree(
                 conn.execute("SET LOCAL session_replication_role = replica")  # no trigger helps
                 assert conn.execute(damage).rowcount > 0, damage
                 assert rule in _broken(conn), damage
+        for steps, fault in WAITING:
+            conn.rollback()
+            for step in steps:
+                assert conn.execute(step).rowcount > 0, step  # type: ignore[call-overload]
+            assert (SAME in _broken(conn)) is fault, steps
         conn.rollback()
 
     # The command itself, as the operator runs it: counts and rules, and nobody's record.

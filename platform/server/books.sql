@@ -24,6 +24,12 @@ WITH moment AS (
   UNION ALL SELECT 'passport' AS service, envelope::jsonb->>'event_type' AS topic, created_at, published_at IS NOT NULL AS done FROM passport.outbox
   UNION ALL SELECT 'control' AS service, envelope->>'event_type' AS topic, created_at, published_at IS NOT NULL AS done FROM control.outbox
   UNION ALL SELECT 'research' AS service, envelope->>'event_type' AS topic, created_at, published_at IS NOT NULL AS done FROM research.outbox
+), held AS (
+  SELECT tenant_id, account_id, instrument_id, (record->>'quantity')::numeric AS quantity,
+         (record->>'updated_at')::timestamptz AS updated_at, (record->>'expiry')::timestamptz AS expiry,
+         (record->>'next_action_at')::timestamptz AS next_action_at,
+         record->>'final_settlement' IS NOT NULL AS ended
+  FROM ledger.positions
 ), rules(place, broken, rule) AS (
   SELECT 1, (SELECT count(*) FROM (
       SELECT o.order_id FROM oms.orders o LEFT JOIN oms.fills f USING (order_id)
@@ -53,10 +59,18 @@ WITH moment AS (
       HAVING sum(CASE direction WHEN 'DEBIT' THEN amount ELSE -amount END) <> 0) x),
     'every booking adds up to nothing in each currency'
   UNION ALL SELECT 6, (SELECT count(*) FROM risk.positions r
-      FULL JOIN ledger.positions l USING (tenant_id, account_id, instrument_id), moment
-      WHERE coalesce(r.quantity, 0) <> coalesce((l.record->>'quantity')::numeric, 0)
+      FULL JOIN held l USING (tenant_id, account_id, instrument_id), moment
+      WHERE coalesce(r.quantity, 0) <> coalesce(l.quantity, 0)
       AND coalesce(r.updated_at, '-infinity') < moment.before
-      AND coalesce((l.record->>'updated_at')::timestamptz, '-infinity') < moment.before),
+      AND coalesce(l.updated_at, '-infinity') < moment.before
+      -- The ledger books the end of a contract, a split or a bonus when somebody next reads the
+      -- account, and risk a split at its next decision there. Until then it is only waiting. But
+      -- risk closes an ended contract by itself: once the ledger has booked the end, so must risk.
+      AND NOT coalesce(l.quantity <> 0 AND l.expiry <= now() AND NOT l.ended, false)
+      AND NOT coalesce(l.next_action_at <= now(), false)
+      AND NOT EXISTS (SELECT 1 FROM risk.share_changes s
+        WHERE s.tenant_id = r.tenant_id AND s.instrument_id = r.instrument_id AND r.quantity <> 0
+        AND s.effective_at <= now() AND greatest(s.effective_at, s.updated_at) > r.updated_at)),
     'risk and the ledger hold the same quantity of everything'
   UNION ALL SELECT 7, (SELECT count(*) FROM risk.reservations r JOIN oms.orders o USING (reservation_id), moment
       WHERE r.status IN ('HELD', 'WORKING', 'LOCKED_UNKNOWN')

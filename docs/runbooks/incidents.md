@@ -116,9 +116,10 @@ docker logs --tail 200 aadhi-quant-<service>-1                    # one service'
 - **First**: nothing by hand. The containers start by themselves, a submission that was under
   way becomes an uncertain order, and events that were not delivered are delivered again.
 - **Put right**: five minutes later run `sudo platform/server/books.sh`. It reads only and says
-  for each of its rules whether the records of all services agree. A line with BROKEN that is
-  still there after ten more minutes is a defect: halt trading and look into it, starting with
-  [Uncertain order](#uncertain-order).
+  for each of its rules whether the records of all services agree. The last two lines can also
+  come from a person's own import or statement, which the account's page then explains. Any
+  other line with BROKEN that is still there after ten more minutes is a defect: halt trading
+  and look into it, starting with [Uncertain order](#uncertain-order).
 - **Over when**: every line says ok, and the cause of the stop is written down, also when the
   provider has to be asked for it.
 
