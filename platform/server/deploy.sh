@@ -132,9 +132,14 @@ if ! compgen -G "${AADHI_BACKUP_DIR:-/var/backups/aadhi}/log/base/20*Z" >/dev/nu
     || say "WARNING: no full copy of the database yet, so recovery reaches the last hourly backup only."
 fi
 say "Release $COMMIT is running and every service is ready."
-# What the machine went through during the newest load test, where it can be read without a
-# terminal. Only figures of the machine; a release does not depend on them.
+# What the machine went through, and whether the records of all services agree, where it can be
+# read without a terminal. Only figures and counts; a release does not depend on them.
 if [ -z "$MODE" ]; then
-  figures="$(timeout -k 5 90 "$AADHI_REPO/platform/server/machine.sh" --load-test 2>&1 || true)"
+  figures="$(
+    server="$AADHI_REPO/platform/server"
+    timeout -k 5 90 "$server/machine.sh" --load-test 2>&1 || true
+    timeout -k 5 90 "$server/machine.sh" 60 2>&1 || true
+    timeout -k 5 90 "$server/books.sh" 2>&1 || true
+  )"
   printf '%s\n' "$figures" | to_panel || true
 fi
