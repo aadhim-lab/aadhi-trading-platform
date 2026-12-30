@@ -460,7 +460,7 @@ def test_an_automated_order_names_its_bot_and_mandate_and_needs_a_valid_one(worl
         "instrument_ids": [world.instrument], "venue_ids": ["PAPER"], "mode": "PAPER",
         "max_capital": {"amount": "50000", "currency": "INR"},
         "max_loss": {"amount": "5000", "currency": "INR"},
-        "time_windows": ["Mon-Sun 00:00-23:59 Asia/Kolkata"],
+        "time_windows": [],
         "expires_at": (world.h.clock() + timedelta(days=30)).isoformat(),
     }  # fmt: skip
     proposed = world.h.risk_client.post("/v1/mandates", headers=admin | world.h.key(), json=terms)

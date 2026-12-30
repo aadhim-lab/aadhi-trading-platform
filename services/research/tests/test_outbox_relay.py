@@ -117,6 +117,51 @@ async def test_a_refused_event_stays_and_holds_back_only_its_own_key(db: Databas
     assert await store.outbox(tenant) == []
 
 
+@pytest.mark.parametrize("table", [OutboxTable(), OutboxTable(topic_column="topic")])
+async def test_events_nobody_accepts_do_not_hold_up_the_others(
+    db: Database, table: OutboxTable
+) -> None:
+    """More of them than one batch holds, all older: the rest must still leave, or a refused
+    decision could hold up the notice that trading has stopped."""
+    store, bus = PostgresCandidateStore(db), Bus()
+    tenant, stuck = new_id("tenant"), [new_id("decision") for _ in range(12)]
+    stuck_ids = [event for key in stuck for event in await write(store, tenant, key, count=2)]
+    fine_ids = await write(store, tenant, new_id("decision"), count=3)
+    bus.refuse_keys = set(stuck)
+    relay = OutboxRelay(db, bus, batch_size=5, table=table, topics=["decision.abstained/v1"])
+
+    result = await relay.drain()
+    assert (result.published, result.failed, result.waiting) == (3, 12, 12), "each key tried once"
+    assert [e["event_id"] for e in bus.accepted] == fine_ids
+    # The next round starts again from the oldest, and nothing was lost or put out of order.
+    bus.refuse_keys = set()
+    assert (await relay.drain()).published == 24
+    assert [e["event_id"] for e in bus.accepted][3:] == stuck_ids
+    assert await store.outbox(tenant) == []
+
+
+async def test_a_refusal_early_in_a_round_is_not_tried_again_at_once(db: Database) -> None:
+    store, bus = PostgresCandidateStore(db), Bus()
+    tenant, stuck = new_id("tenant"), new_id("decision")
+    await write(store, tenant, stuck)
+    await write(store, tenant, new_id("decision"), count=5)
+    bus.refuse_keys = {stuck}
+    asked, publish = [], bus.publish
+
+    async def counting(**event: Any) -> None:
+        asked.append(event["key"])
+        await publish(**event)
+
+    bus.publish = counting  # type: ignore[method-assign]
+    relay = OutboxRelay(db, bus, batch_size=3)
+    task = asyncio.create_task(relay.run_forever(idle_seconds=0.01, error_seconds=30))
+    await asyncio.sleep(0.4)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert len(bus.accepted) == 5
+    assert asked.count(stuck) == 1, "it waits its time although the last batch had no refusal"
+
+
 async def test_relays_running_side_by_side_never_send_an_event_twice(db: Database) -> None:
     store, bus = PostgresCandidateStore(db), Bus()
     tenant = new_id("tenant")

@@ -9,9 +9,11 @@ Guarantees:
 - **At least once.** A row is marked only after the publisher accepted it. If the mark is
   lost the event is sent again; consumers drop repeats by ``event_id``.
 - **In order per partition key.** Rows are sent in the order they were written. When one
-  fails, later rows with the same ``partition_key`` wait for it; other keys go on.
-- **One relay at a time per row.** Rows are locked while they are sent, so several
-  relays can run side by side.
+  fails, later rows with the same ``partition_key`` wait for it; other keys go on, however
+  many rows have failed before them. This holds with one relay for each service, which is how
+  every service runs: a second one takes the next rows of a key while the first still sends.
+- **One relay at a time per row.** Rows are locked while they are sent, so two relays never
+  send the same row.
 
 For the beta the bus is direct delivery: ``HttpDelivery`` posts each event to the intake
 endpoint of every service subscribed to its topic, with the sending service's own token for
@@ -131,6 +133,8 @@ class RelayResult:
     """Events the publisher refused in this pass. They stay in the outbox."""
     waiting: int
     """Events held back because an earlier event with the same key failed."""
+    more: bool = False
+    """The batch was full: the round goes on with the next one."""
 
 
 class OutboxRelay:
@@ -151,6 +155,9 @@ class OutboxRelay:
         self._publisher = publisher
         self._table = table or OutboxTable()
         self._batch = batch_size
+        # What this round has passed over: rows that stay for the next round, and their keys.
+        self._passed: list[Any] = []
+        self._blocked: set[tuple[str, str]] = set()
 
     def _select(self) -> str:
         """The oldest unpublished events. Column names are checked identifiers, never request data."""
@@ -162,6 +169,7 @@ class OutboxRelay:
             of_one_topic = (
                 f"SELECT * FROM ({what}, {table.order_by} AS place FROM outbox "  # noqa: S608
                 f"WHERE published_at IS NULL AND {table.topic_column} = %s "
+                f"AND {table.id_column} <> ALL(%s) "
                 f"ORDER BY {table.order_by} LIMIT %s FOR UPDATE SKIP LOCKED) AS oldest"
             )
             return " UNION ALL ".join([of_one_topic] * len(self._topics)) + (
@@ -170,20 +178,23 @@ class OutboxRelay:
         return (
             f"{what} FROM outbox WHERE published_at IS NULL "
             "AND (%s::text[] IS NULL OR envelope::jsonb->>'event_type' = ANY(%s)) "
+            f"AND {table.id_column} <> ALL(%s) "
             f"ORDER BY {table.order_by} LIMIT %s FOR UPDATE SKIP LOCKED"
         )
 
     def _wanted(self) -> list[Any]:
         if self._topics and self._table.topic_column is not None:
-            each = [value for topic in self._topics for value in (topic, self._batch)]
+            each = [value for topic in self._topics for value in (topic, self._passed, self._batch)]
             return [*each, self._batch]
-        return [self._topics, self._topics, self._batch]
+        return [self._topics, self._topics, self._passed, self._batch]
 
     async def run_once(self) -> RelayResult:
-        """Send one batch of unpublished events."""
+        """Send one batch of unpublished events. After a full batch in which something failed
+        the next call looks further on, so that events nobody accepts never hide the others;
+        a batch that is not full ends the round, and the next one starts from the oldest."""
         table = self._table
         published = failed = waiting = 0
-        blocked: set[tuple[str, str]] = set()
+        blocked, passed = set(self._blocked), list(self._passed)
         async with self._db.no_tenant() as conn:
             await conn.execute("SELECT set_config('app.outbox_relay', 'on', true)")
             rows = await (await conn.execute(self._select(), self._wanted())).fetchall()
@@ -193,6 +204,7 @@ class OutboxRelay:
                 key = str(envelope["partition_key"])
                 if (topic, key) in blocked:
                     waiting += 1
+                    passed.append(row["id"])
                     continue
                 try:
                     await self._publisher.publish(
@@ -210,28 +222,33 @@ class OutboxRelay:
                     )
                     blocked.add((topic, key))
                     failed += 1
+                    passed.append(row["id"])
                     continue
                 await conn.execute(
                     f"UPDATE outbox SET published_at = now() WHERE {table.id_column} = %s",  # noqa: S608
                     [row["id"]],
                 )
                 published += 1
-        return RelayResult(published, failed, waiting)
+        more = len(rows) == self._batch
+        self._passed, self._blocked = (passed, blocked) if more else ([], set())
+        return RelayResult(published, failed, waiting, more)
 
     async def drain(self, *, max_batches: int = 1000) -> RelayResult:
-        """Send batches until nothing is left or a pass makes no progress."""
+        """Send batches until the round ends: everything that waits was tried once."""
         published = failed = waiting = 0
         for _ in range(max_batches):
             result = await self.run_once()
             published += result.published
-            failed, waiting = result.failed, result.waiting
-            if result.published == 0 or result.published < self._batch:
+            failed += result.failed
+            waiting += result.waiting
+            if not result.more:
                 break
         return RelayResult(published, failed, waiting)
 
     async def run_forever(self, *, idle_seconds: float = 0.5, error_seconds: float = 5.0) -> None:
         """Relay until cancelled. A failing pass is logged and tried again; it never stops
         the relay and never loses an event."""
+        refused = False
         while True:
             try:
                 result = await self.run_once()
@@ -241,10 +258,10 @@ class OutboxRelay:
                 log.exception("outbox relay pass failed")
                 await asyncio.sleep(error_seconds)
                 continue
-            if result.failed:
-                await asyncio.sleep(error_seconds)
-            elif result.published < self._batch:
-                await asyncio.sleep(idle_seconds)
+            refused = refused or result.failed > 0
+            if not result.more:
+                await asyncio.sleep(error_seconds if refused else idle_seconds)
+                refused = False
 
 
 class HttpDelivery:
