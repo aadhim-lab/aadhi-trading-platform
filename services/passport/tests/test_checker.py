@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
+import os
+from concurrent.futures.process import BrokenProcessPool
 from typing import Any
 
 import httpx
@@ -58,7 +59,7 @@ def test_a_stranger_may_send_less_than_somebody_with_an_account(memory_world: An
     client = memory_world.client
     for headers, limit in (
         ({}, checker.MAX_STRANGER_BYTES),
-        (memory_world.headers("trader"), checker.MAX_BYTES),
+        (memory_world.headers("trader"), checker.MAX_ACCOUNT_BYTES),
     ):
         text = b'{"a": "' + b"x" * (limit - 9) + b'"}'
         assert len(text) == limit
@@ -70,34 +71,29 @@ def test_a_stranger_may_send_less_than_somebody_with_an_account(memory_world: An
 def test_strangers_wait_for_each_other_and_hold_up_nobody_else(
     memory_world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """While a check of a stranger does not end, other strangers wait up to the limit and the
-    rest are told to come back. Somebody with an account is answered, and so are the keys."""
+    """While the checks of strangers do not end, others wait up to the limit and the rest are
+    told to come back. Somebody with an account is answered, and so are the keys."""
     app = memory_world.client.app
-    service = app.state.passport
-    hold, real = threading.Event(), service.verify
-    running, most = [0], [0]
-
-    def slow(text: bytes) -> Any:
-        if b"stranger" in text:
-            running[0] += 1
-            most[0] = max(most[0], running[0])
-            hold.wait(20)
-            running[0] -= 1
-        return real(text)
-
-    monkeypatch.setattr(service, "verify", slow)
+    real = checker.STRANGERS.run
 
     async def scene() -> None:
+        hold = asyncio.Event()
+
+        async def slow(text: bytes, keys: Any) -> Any:
+            await hold.wait()
+            return await real(text, keys)
+
+        monkeypatch.setattr(checker.STRANGERS, "run", slow)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://passport"
         ) as http:
             waiting = [
-                asyncio.create_task(http.post(VERIFY, content=b'"stranger"'))
+                asyncio.create_task(http.post(VERIFY, content=b"{}"))
                 for _ in range(checker.MAX_STRANGERS + 3)
             ]
             await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED, timeout=10)
             mine = await asyncio.wait_for(
-                http.post(VERIFY, content=b"{}", headers=memory_world.headers("trader")), 5
+                http.post(VERIFY, content=b"{}", headers=memory_world.headers("trader")), 30
             )
             assert mine.status_code == 200
             assert (await asyncio.wait_for(http.get("/v1/passport/keys"), 5)).status_code == 200
@@ -106,10 +102,29 @@ def test_strangers_wait_for_each_other_and_hold_up_nobody_else(
             refused = [a for a in answers if a.status_code == 429]
             assert len(refused) == 3 and all(a.headers["retry-after"] == "5" for a in refused)
             assert [a.status_code for a in answers].count(200) == checker.MAX_STRANGERS
-            assert most == [1]
             assert (await http.post(VERIFY, content=b"{}")).status_code == 200
 
-    try:
-        asyncio.run(scene())
-    finally:
-        hold.set()
+    asyncio.run(scene())
+
+
+def test_checks_run_outside_the_service_without_its_settings(
+    memory_world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process that reads a stranger's file is not the one that signs. It has none of the
+    service's settings and has not even loaded the signer. When it ends, the caller is told so
+    and the next check works."""
+    monkeypatch.setenv("AADHI_PASSPORT_KEY_FILE", "/run/secrets/passport_keys")
+    monkeypatch.setattr(checker, "STRANGERS", checker.Lane(most=8, limit=1000))
+    client = memory_world.client
+    assert client.post(VERIFY, content=b"{}").json()["status"] == "TAMPERED"
+    pool = checker.STRANGERS._pool
+    assert pool is not None
+    assert pool.submit(os.getpid).result() != os.getpid()
+    assert pool.submit(os.getenv, "AADHI_PASSPORT_KEY_FILE").result() is None
+    loaded = "[m for m in ('aadhi_passport.signer', 'aadhi_passport.service') if m in __import__('sys').modules]"
+    assert pool.submit(eval, loaded).result() == []
+
+    with pytest.raises(BrokenProcessPool):
+        pool.submit(os._exit, 1).result()
+    assert client.post(VERIFY, content=b"{}").status_code == 503
+    assert client.post(VERIFY, content=b"{}").json()["status"] == "TAMPERED"

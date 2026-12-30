@@ -67,7 +67,7 @@ paths:
       description: >-
         The file is checked as it is sent, is not kept, and the answer repeats nothing of what the record says.
         Without a valid token the file may have 512 kB, and 429 with Retry-After is answered while many others are
-        being checked. With one it may have 5 MB.
+        being checked. With one it may have 1 MB.
       security: []
       x-phase: beta
       x-idempotent: false
