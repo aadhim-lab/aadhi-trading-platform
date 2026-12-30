@@ -35,7 +35,7 @@ class Desk:
             "instrument_ids": instruments or [self.first, self.second], "venue_ids": ["PAPER"],
             "mode": "PAPER", "max_capital": {"amount": max_capital, "currency": "INR"},
             "max_loss": {"amount": "5000", "currency": "INR"},
-            "time_windows": ["Mon-Sun 00:00-23:59 Asia/Kolkata"],
+            "time_windows": [],
             "expires_at": (h.clock() + timedelta(days=30)).isoformat(),
         }  # fmt: skip
         made = h.risk_client.post("/v1/mandates", headers=self.admin | h.key(), json=terms)
