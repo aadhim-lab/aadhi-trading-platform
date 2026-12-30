@@ -365,7 +365,7 @@ def trader(post: Post) -> tuple[Person, Person, str]:
     post.world.step_up(admin)
     replace(post, admin, person, "accounts", {"account_ids": [account]})
     post.world.sign_in(person)
-    post.switch_on(person, daily_summary=True)
+    post.switch_on(person)
     return admin, person, account
 
 
@@ -399,6 +399,7 @@ def test_an_account_taken_away_is_in_no_email(post: Post, trader: tuple[Person, 
 @pytest.mark.parametrize(("what", "body"), WITHDRAWN)
 def test_a_summary_of_an_account_taken_away_is_not_sent(post: Post, trader: tuple[Person, Person, str], what: str, body: dict[str, Any]) -> None:  # fmt: skip
     admin, person, account = trader
+    assert post.choose(person, daily_summary=True).status_code == 200
     post.portfolios[account] = portfolio(account, "5")
     post.fails = [OSError("down")]
     assert post.run(after=at_the_next_summary(post, person)) == [] and post.fails == []
