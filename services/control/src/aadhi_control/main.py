@@ -5,7 +5,14 @@ from __future__ import annotations
 import logging
 
 import httpx
-from aadhi_sdk.outbox import HttpDelivery, OutboxRelay, OutboxTable, attach_relay, routes_from_env
+from aadhi_sdk.outbox import (
+    HttpDelivery,
+    OutboxRelay,
+    OutboxTable,
+    attach_relay,
+    routes_from_env,
+    topics_to_send,
+)
 from aadhi_sdk.service import create_service
 from fastapi import FastAPI
 
@@ -29,7 +36,7 @@ from aadhi_control.settings import Settings
 from aadhi_control.stream import Hub
 
 SERVICE = "control"
-OUTBOX = OutboxTable(order_by="position")
+OUTBOX = OutboxTable(order_by="position", topic_column="topic")
 
 
 def outbox_relay(control: Control, client: httpx.AsyncClient | None = None) -> OutboxRelay | None:
@@ -37,14 +44,15 @@ def outbox_relay(control: Control, client: httpx.AsyncClient | None = None) -> O
     subscribed in ``AADHI_EVENT_ROUTES`` (ADR 0023). The control service issues tokens, so
     it signs its own service token for each event's tenant instead of asking for one."""
     routes = routes_from_env()
-    if control.database is None or not routes or control.settings.signing_key is None:
+    mine = topics_to_send(SERVICE, routes)
+    if control.database is None or not mine or control.settings.signing_key is None:
         return None
 
     async def own_token(tenant_id: str) -> str:
         return control.own_token(tenant_id)
 
     delivery = HttpDelivery(routes, own_token, client or httpx.AsyncClient(timeout=5.0))
-    return OutboxRelay(control.database, delivery, table=OUTBOX, topics=delivery.topics)
+    return OutboxRelay(control.database, delivery, table=OUTBOX, topics=mine)
 
 
 def attach_mailer(app: FastAPI, control: Control) -> None:
