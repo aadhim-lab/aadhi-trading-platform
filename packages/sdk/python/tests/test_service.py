@@ -3,16 +3,22 @@ request IDs, token-derived tenant) and AT-01."""
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
+from collections.abc import AsyncIterator
+from typing import Any
 
+import httpx
 import pytest
 from aadhi_contracts import models, operations
 from aadhi_sdk import conformance, safety
-from aadhi_sdk.auth import CurrentPrincipal, Principal, require_roles
+from aadhi_sdk.auth import CurrentPrincipal, Principal, current_principal, require_roles
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import new_id
-from aadhi_sdk.service import create_service
+from aadhi_sdk.service import create_service, request_id, trace_id
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 pytestmark = [pytest.mark.req("V3-13.01"), pytest.mark.at("AT-01")]
@@ -275,3 +281,65 @@ def test_requests_are_counted_by_how_they_ended() -> None:
     assert counted("internal", "answered") == 2
     assert "ends" not in client.get("/metrics").text  # no path and no caller
     assert "None" not in client.get("/metrics").text
+
+
+def test_a_request_leaves_no_trace_in_whoever_calls_and_logs_no_person() -> None:
+    """Services call each other in one process in the tests: the caller stays who it was."""
+    app = build().app
+    seen = []
+
+    class Spy(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append((record.getMessage(), current_principal(), request_id()))
+
+    async def ask() -> tuple[int, object, str, str]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            answer = await client.get(
+                "/v1/whoami", headers={"Authorization": "Bearer trader-a", "X-Request-Id": "mine"}
+            )
+        assert answer.headers["X-Request-Id"] == "mine"
+        return answer.status_code, current_principal(), request_id(), trace_id()
+
+    spy, log = Spy(), logging.getLogger("aadhi.risk")
+    log.addHandler(spy)
+    log.setLevel(logging.INFO)
+    try:
+        assert asyncio.run(ask()) == (200, None, "", "")
+    finally:
+        log.removeHandler(spy)
+    assert seen == [("request", None, "mine")]
+
+
+def test_an_answer_that_breaks_off_is_not_followed_by_a_second_one() -> None:
+    router = APIRouter()
+
+    @router.get("/v1/half")
+    async def half() -> StreamingResponse:
+        async def parts() -> AsyncIterator[bytes]:
+            yield b"half"
+            raise RuntimeError("broken")
+
+        return StreamingResponse(parts())
+
+    app = create_service("risk", routers=[router], configure_logging=False)
+    sent: list[dict[str, Any]] = []
+
+    async def ask() -> None:
+        async def receive() -> dict[str, Any]:
+            await asyncio.sleep(5)
+            return {"type": "http.disconnect"}
+
+        async def send(message: Any) -> None:
+            sent.append(message)
+
+        scope = {
+            "type": "http", "method": "GET", "path": "/v1/half", "raw_path": b"/v1/half",
+            "query_string": b"", "headers": [], "http_version": "1.1", "scheme": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"}, "server": ("test", 80), "client": None,
+        }  # fmt: skip
+        with pytest.raises((RuntimeError, ExceptionGroup)):
+            await app(scope, receive, send)
+
+    asyncio.run(ask())
+    assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]

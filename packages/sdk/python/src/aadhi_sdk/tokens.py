@@ -232,7 +232,15 @@ async def decode_token(
 
 
 class JwtTokenVerifier:
-    """The ``TokenVerifier`` for ``create_service``: verified claims or 401."""
+    """The ``TokenVerifier`` for ``create_service``: verified claims or 401.
+
+    A caller sends the same token with every request for minutes, and checking a signature is
+    a good part of the work of a small request. So a token whose signature was right is
+    remembered by its hash. What can change is asked every time: whether the key that signed
+    it is still published, and whether the token has ended. A refused token is not remembered.
+    """
+
+    _REMEMBERED = 5_000
 
     def __init__(
         self,
@@ -246,8 +254,16 @@ class JwtTokenVerifier:
         self._issuer = issuer
         self._audience = audience
         self._leeway = leeway_seconds
+        self._known: dict[bytes, tuple[str, Ed25519PublicKey, models.AccessTokenClaims]] = {}
 
     async def verify(self, token: str) -> models.AccessTokenClaims:
+        digest = hashlib.sha256(token.encode()).digest()
+        known = self._known.get(digest)
+        if known is not None:
+            kid, signer, claims = known
+            if await self._keys.get(kid) == signer and claims.exp + self._leeway > time.time():
+                return claims
+            self._known.pop(digest, None)
         payload = await decode_token(
             token,
             self._keys,
@@ -256,9 +272,16 @@ class JwtTokenVerifier:
             leeway_seconds=self._leeway,
         )
         try:
-            return models.AccessTokenClaims.model_validate(payload)
+            claims = models.AccessTokenClaims.model_validate(payload)
         except ValidationError as exc:
             raise ApiError.unauthenticated("Sign in again.") from exc
+        kid = jwt.get_unverified_header(token)["kid"]
+        key = await self._keys.get(kid)
+        if key is not None:
+            while len(self._known) >= self._REMEMBERED:
+                self._known.pop(next(iter(self._known)))
+            self._known[digest] = (kid, key, claims)
+        return claims
 
 
 def verifier_from_env() -> JwtTokenVerifier | None:
