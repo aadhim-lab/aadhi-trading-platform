@@ -144,6 +144,7 @@ class CoinDCXFeed:
         self._pairs_at: datetime | None = None
         self._answers: dict[_Span, tuple[datetime, list[models.Candle]]] = {}
         self._on_grid: dict[tuple[str, models.CandleInterval], bool] = {}
+        self._looked: set[tuple[str, models.CandleInterval]] = set()
         self._failures = 0
         self._closed_until: datetime | None = None
         self._lock = asyncio.Lock()
@@ -353,6 +354,14 @@ class CoinDCXFeed:
         now = self._clock()
         end = min(end, now)
         span = _span(instrument_id, interval, step, start, end, now)
+        _, _, first, last = span
+        if start < end and first > last and (instrument_id, interval) not in self._looked:
+            # No finished candle can be in this range, if candles start on whole steps. After a
+            # start nothing has shown that yet, and ranges like this one never would, so the
+            # last finished candle is looked at once.
+            if (instrument_id, interval) not in self._on_grid:
+                await self.get_candles_page(instrument_id, interval, last, last + step, limit=1)
+            self._looked.add((instrument_id, interval))
         if (known := self._remembered(span, step, now)) is not None and len(known) <= limit:
             return known, None
         for _ in range(_MAX_WINDOWS):

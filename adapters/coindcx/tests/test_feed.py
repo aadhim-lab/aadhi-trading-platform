@@ -385,6 +385,26 @@ def test_finished_candles_are_asked_for_once(exchange: Exchange) -> None:
     assert asked_for_candles(exchange) > 5
 
 
+def test_a_range_without_a_finished_candle_is_not_asked_for_again(exchange: Exchange) -> None:
+    """After a release the bots only look whether the shares changed, day after day of the last
+    24 hours. No answer to that ever holds a candle, so nothing was learned from it."""
+    D1, day = models.CandleInterval.field_1d, timedelta(days=1)
+    midnight = datetime(2026, 12, 23, tzinfo=UTC)
+    exchange.now = midnight + timedelta(minutes=30)
+    before = int((midnight - day - minute(0)) / timedelta(minutes=1))
+    exchange.candles = join([candle_json(before)])
+    feed = exchange.feed()
+    for _ in range(5):
+        exchange.now += timedelta(seconds=16)
+        assert run(feed.get_candles(BTC.instrument_id, D1, exchange.now - day, exchange.now)) == []
+    assert asked_for_candles(exchange) == 1
+    # When the exchange has no candle to learn from, it is asked as before, not twice each time.
+    exchange.candles = "[]"
+    for _ in range(3):
+        run(feed.get_candles(ETH.instrument_id, D1, exchange.now - day, exchange.now))
+    assert asked_for_candles(exchange) == 1 + 1 + 3
+
+
 def test_remembered_candles_do_not_last_and_do_not_pile_up(exchange: Exchange) -> None:
     H1 = models.CandleInterval.field_1h
     feed = exchange.feed(candles_kept=2)
