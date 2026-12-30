@@ -1065,6 +1065,18 @@ export function useChangeSignalSource() {
   });
 }
 
+/** The answer has the secret address of the new source. It is kept nowhere but on this screen. */
+export function useCreateTradingViewSource() {
+  const api = useApi();
+  const queries = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async ({ key, body }: { key: string; body: Schemas["TradingViewSourceCreate"] }) =>
+      unwrap(await api.POST("/v1/signal-sources/tradingview", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSettled: () => queries.invalidateQueries({ queryKey: ["signal-sources"] }),
+  });
+}
+
 export function useStrategies() {
   const api = useApi();
   return useInfiniteQuery({

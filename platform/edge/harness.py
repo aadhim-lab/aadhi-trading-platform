@@ -80,7 +80,11 @@ class Edge:
 
 @contextmanager
 def running(
-    binary: str, work: Path, upstreams: Mapping[str, str], sign_in_per_minute: int = 100_000
+    binary: str,
+    work: Path,
+    upstreams: Mapping[str, str],
+    sign_in_per_minute: int = 100_000,
+    tradingview: str = "127.0.0.1",
 ) -> Iterator[Edge]:
     """``upstreams`` says where each service and the web app listen, by name."""
     for name in ("Caddyfile", "waf.caddy"):
@@ -96,6 +100,7 @@ def running(
         "AADHI_RATE_PER_MINUTE": "100000",
         "AADHI_RATE_CHANGES_PER_MINUTE": "100000",
         "AADHI_RATE_SIGN_IN_PER_MINUTE": str(sign_in_per_minute),
+        "AADHI_TRADINGVIEW_ADDRESSES": tradingview,
         # Any name, not only 127.0.0.1: a browser that is sent to "localhost" says so.
         "AADHI_SITE_ADDRESS": f"http://:{web}",
         "AADHI_API_ADDRESS": f"http://:{api}",

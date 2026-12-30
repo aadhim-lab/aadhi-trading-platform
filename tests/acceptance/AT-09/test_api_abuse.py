@@ -28,6 +28,8 @@ ISSUES_A_CREDENTIAL = {
     "startOrganizationSignIn", "finishOrganizationSignIn",
     # Lets the person it is for upload one file, and gives no access by itself.
     "createUploadSession",
+    # The secret address of a TradingView source, for the person who set it up.
+    "createTradingViewSource",
 }  # fmt: skip
 CREDENTIAL = re.compile(r"password|secret|token|private_key|totp|api_key", re.I)
 # The assistant counts the words a language model reads and writes, which are called tokens.
@@ -197,8 +199,10 @@ async def test_a_caller_cannot_set_what_is_not_theirs_to_set(platform: Any, busy
         operation = sent.operation
         name = operation.operation_id
         # A Passport manifest is a file somebody else may have made: it is checked, and
-        # nothing in it is stored.
-        if operation.method == "GET" or operation.internal or name == "verifyPassportManifest":
+        # nothing in it is stored. An alert of TradingView with a field too many is refused in
+        # its receipt, which is kept for the person (AT-21.11 sends the same fields).
+        elsewhere = {"verifyPassportManifest", "ingestTradingViewAlert"}
+        if operation.method == "GET" or operation.internal or name in elsewhere:
             continue
         if name in refused or not isinstance(sent.json, dict):
             continue

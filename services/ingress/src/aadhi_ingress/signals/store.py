@@ -1,5 +1,6 @@
 """What the signal gateway keeps, in PostgreSQL. Every statement runs inside one workspace,
-except the one that finds the key a message was signed with (see migration 0005)."""
+except those that find who a message is from: by the key that signed it (migration 0005), or by
+the secret address it was sent to (migration 0006)."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from aadhi_sdk.db import Connection, Database
 from aadhi_sdk.errors import ApiError
 from psycopg.types.json import Jsonb
 
-__all__ = ["RegisteredKey", "Source", "Stored", "find_key"]
+__all__ = ["Address", "RegisteredKey", "Source", "Stored", "find_address", "find_key"]
 
 Row = dict[str, Any]
 
@@ -28,10 +29,19 @@ class RegisteredKey:
 
 
 @dataclass(frozen=True, slots=True)
+class Address:
+    """Whose a secret address is."""
+
+    tenant_id: str
+    source_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class Source:
     """A registered source and what it may name."""
 
     source_id: str
+    kind: str
     account_id: str
     name: str
     scope: Mapping[str, Any]
@@ -59,12 +69,16 @@ class Source:
         return models.SignalSource.model_validate(
             {
                 "source_id": self.source_id,
+                "kind": self.kind,
                 "name": self.name,
                 "account_id": self.account_id,
                 "status": "REVOKED" if self.revoked_at else "ACTIVE",
                 "strategies": self.scope["strategies"],
                 "instruments": [
-                    {name: i[name] for name in ("instrument_id", "symbol", "venue")}
+                    {
+                        name: i.get(name)
+                        for name in ("instrument_id", "symbol", "venue", "tradingview_symbol")
+                    }
                     for i in self.scope["instruments"]
                 ],
                 "max_quantity": self.scope["max_quantity"],
@@ -94,7 +108,7 @@ class Stored:
 
 
 _STORED = "signal_id, source_id, settled, message, receipt, received_at"
-_SOURCE = "source_id, account_id, name, scope, created_by, created_at, revoked_at"
+_SOURCE = "source_id, kind, account_id, name, scope, created_by, created_at, revoked_at"
 
 
 async def find_key(db: Database, key_id: str) -> RegisteredKey | None:
@@ -110,12 +124,34 @@ async def find_key(db: Database, key_id: str) -> RegisteredKey | None:
     return RegisteredKey(**row) if row else None
 
 
+async def find_address(db: Database, token_sha256: str) -> Address | None:
+    """Like ``find_key``: this transaction sees the one address whose secret was sent."""
+    async with db.no_tenant() as conn:
+        await conn.execute("SELECT set_config('app.signal_address', %s, true)", (token_sha256,))
+        cur = await conn.execute(
+            "SELECT tenant_id, source_id FROM signal_addresses WHERE token_sha256 = %s",
+            (token_sha256,),
+        )
+        row = await cur.fetchone()
+    return Address(**row) if row else None
+
+
+async def add_address(
+    conn: Connection, tenant_id: str, source_id: str, token_sha256: str, now: datetime
+) -> None:
+    await conn.execute(
+        "INSERT INTO signal_addresses (tenant_id, source_id, token_sha256, created_at) "
+        "VALUES (%s, %s, %s, %s)",
+        (tenant_id, source_id, token_sha256, now),
+    )
+
+
 async def add_source(conn: Connection, tenant_id: str, source: Source) -> None:
     await conn.execute(
-        "INSERT INTO signal_sources (tenant_id, source_id, account_id, name, scope, created_by, "
-        "created_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-        (tenant_id, source.source_id, source.account_id, source.name, Jsonb(dict(source.scope)),
-         source.created_by, source.created_at),
+        "INSERT INTO signal_sources (tenant_id, source_id, kind, account_id, name, scope, "
+        "created_by, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        (tenant_id, source.source_id, source.kind, source.account_id, source.name,
+         Jsonb(dict(source.scope)), source.created_by, source.created_at),
     )  # fmt: skip
 
 

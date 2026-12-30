@@ -167,6 +167,10 @@ Probably not. Open the bot: it gives the reason. The usual ones are that no stra
 
 Read the reason on the order. If it says that no risk limits are set, set them under **Risk**. Otherwise the limits did their work.
 
+### Can I use my TradingView alerts?
+
+Yes, as ideas. Open **Strategies**, then **Signals from outside**, and choose **Connect TradingView**. Each alert is assessed with the tests of a strategy you name, and you read what came of it. An alert never places an order.
+
 ### An order says its outcome is unknown. Should I send it again?
 
 No. The platform is checking what happened to it. Sending it again could buy twice.

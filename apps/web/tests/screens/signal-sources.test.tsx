@@ -11,6 +11,7 @@ const T0 = "2026-12-28T09:15:00Z";
 
 const source: Schemas["SignalSource"] = {
   source_id: "sgs_1",
+  kind: "SIGNED_PROGRAM",
   name: "My vendor",
   account_id: IDS.paper,
   status: "ACTIVE",
@@ -41,7 +42,7 @@ describe("signals from outside (V3-28.03)", () => {
     const api = createFakeApi();
     api.state.signalSources = [source];
     api.state.signals = [
-      receipt({ candidate_id: "cnd_1", decision_code: "NO_TRADE" }),
+      receipt({ instrument_id: IDS.instrument, candidate_id: "cnd_1", decision_code: "NO_TRADE" }),
       receipt({ signal_id: "sig_2", external_id: "vendor-2", status: "REJECTED", reason_code: "STALE", detail: "The signal was sent more than five minutes ago." }),
     ];
     renderScreen(<SignalSourcesScreen />, api);
@@ -49,6 +50,7 @@ describe("signals from outside (V3-28.03)", () => {
     expect(screen.getByText("RELIANCE (SIM)")).toBeInTheDocument();
     const sent = screen.getByRole("region", { name: "What it sent" });
     expect(await within(sent).findByText("Assessed")).toBeInTheDocument();
+    expect(within(sent).getByText(/Buy 2 RELIANCE\. The rules say/)).toBeInTheDocument();
     expect(within(sent).getByRole("link", { name: "See why" })).toHaveAttribute("href", "/strategies/opportunities/cnd_1");
     expect(within(sent).getByText("The signal was sent more than five minutes ago.")).toBeInTheDocument();
     expect(screen.getByText(/never becomes an order by itself/)).toBeInTheDocument();

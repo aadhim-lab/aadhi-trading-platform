@@ -50,3 +50,8 @@ scenarios:
     proves: "The check-up of imported trades agrees with the books and the cost analysis: results before and after estimated charges, one trade for each closing order, no result for shares the file never bought, and the same figures on the web; it says that it is no advice"
     evidence: automated
     due: beta
+  - id: AT-21.11
+    proves: "An alert of TradingView is taken only at the secret address of its source, counts once, says no more than the source was set up for and becomes an idea at most: no order is placed"
+    evidence: automated
+    due: later
+    closes: [V3-28.03]

@@ -91,6 +91,8 @@ def test_contract_conformance_and_closed_by_default() -> None:
         "getSignal",
         "listSignalSources",
         "createSignalSource",
+        "createTradingViewSource",
+        "ingestTradingViewAlert",
         "addSignalKey",
         "revokeSignalSource",
     }

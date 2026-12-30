@@ -62,6 +62,8 @@ describe("generated types", () => {
       "getJwks",
       // A signal from outside carries a signature in place of a sign-in (ADR 0067).
       "ingestSignal",
+      // TradingView cannot sign: the secret address of the source is the sign-in (ADR 0091).
+      "ingestTradingViewAlert",
       "issueServiceToken",
       "listPassportKeys",
       "refreshSession",

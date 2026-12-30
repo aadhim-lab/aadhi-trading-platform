@@ -107,9 +107,25 @@ import waf.caddy
 		zone {args[1]}_changes {
 			match {
 				method POST PUT PATCH DELETE
+				not {
+					path /v1/signals/tradingview
+					remote_ip {$AADHI_TRADINGVIEW_ADDRESSES:52.89.214.238 34.212.75.30 54.218.53.128 52.32.178.7}
+				}
 			}
 			key {remote_host}
 			events {$AADHI_RATE_CHANGES_PER_MINUTE:100}
+			window 1m
+		}
+	}
+	# TradingView sends the alerts of every customer from the same few addresses.
+	rate_limit {
+		zone {args[1]}_alerts {
+			match {
+				path /v1/signals/tradingview
+				remote_ip {$AADHI_TRADINGVIEW_ADDRESSES:52.89.214.238 34.212.75.30 54.218.53.128 52.32.178.7}
+			}
+			key {remote_host}
+			events {$AADHI_RATE_ALERTS_PER_MINUTE:600}
 			window 1m
 		}
 	}
@@ -174,6 +190,15 @@ import waf.caddy
 	import public_site /v1/auth/* api
 	handle /v1/stream {
 		import live_updates
+	}
+	# Alerts are taken only from the addresses that TradingView says it sends from (ADR 0091).
+	# It is a second line: the secret in the address of a source is what counts.
+	@not_tradingview {
+		path /v1/signals/tradingview
+		not remote_ip {$AADHI_TRADINGVIEW_ADDRESSES:52.89.214.238 34.212.75.30 54.218.53.128 52.32.178.7}
+	}
+	handle @not_tradingview {
+		import problem 403 "Not an address of TradingView" FORBIDDEN
 	}
 	import api_routes
 }

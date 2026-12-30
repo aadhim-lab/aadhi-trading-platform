@@ -5,7 +5,7 @@ from __future__ import annotations
 from aadhi_sdk import signals
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from .._outside import Sender
+from .._outside import Sender, TradingView
 from .._platform import Workspace
 from . import Walk
 
@@ -27,6 +27,20 @@ async def walk(ws: Workspace) -> None:
     ws.own(spare.source["source_id"])
     ws.twins[spare.source["source_id"]] = source
     await p.call("revokeSignalSource", who, source_id=spare.source["source_id"])
+    # TradingView, which cannot sign, sends an alert to its secret address.
+    body = TradingView.registration(sender)
+    issued = await p.call("createTradingViewSource", who, json=body)
+    charts = TradingView(sender, issued)
+    answer = await p.call(
+        "ingestTradingViewAlert", None, params={"token": charts.token}, json=charts.alert()
+    )
+    assert answer["status"] == "ACCEPTED_AS_CANDIDATE", answer
+    ws.own(
+        charts.source["source_id"],
+        answer["signal_id"],
+        answer["candidate_id"],
+        answer["decision_id"],
+    )
     await p.call("listSignalSources", who)
 
 

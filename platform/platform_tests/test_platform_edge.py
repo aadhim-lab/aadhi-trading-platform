@@ -243,6 +243,34 @@ def test_sign_in_is_limited_per_address_on_both_public_addresses(edge: Edge) -> 
         assert edge.call(port, "GET", other)[0] == 200
 
 
+@pytest.mark.req("V3-28.03")
+def test_alerts_are_taken_from_tradingview_only_and_their_address_is_not_logged(
+    edge: Edge, caddy: str, tmp_path: Path
+) -> None:
+    path = "/v1/signals/tradingview?token=secret-of-a-source"
+    alert = json.dumps(
+        {"exchange": "NSE", "ticker": "M&M", "side": "buy", "quantity": "1", "sent_at": "2026-12-30T09:15:00Z"}
+    ).encode()  # fmt: skip
+    json_type = {"Content-Type": "application/json; charset=utf-8"}
+    status, _, body = edge.call(edge.api, "POST", path, json_type, alert)
+    assert (status, body.get("upstream")) == (200, "ingress")
+    # What is not JSON is passed on too: the service tells the person what was wrong with it.
+    plain = {"Content-Type": "text/plain; charset=utf-8"}
+    assert edge.call(edge.api, "POST", path, plain, b"RELIANCE crossing 2900")[0] == 200
+    assert edge.call(edge.api, "POST", path, plain, b"x" * 5000)[0] == 413
+
+    with harness.running(caddy, tmp_path, {}, tradingview="192.0.2.1 192.0.2.2") as other:
+        forged = {**json_type, "X-Forwarded-For": "192.0.2.1", "X-Real-Ip": "192.0.2.1"}
+        for spelled in (path, path.replace("/v1/", "//v1/"), path.replace("signals", "sign%61ls")):
+            status, _, body = other.call(other.api, "POST", spelled, forged, alert)
+            assert status in (403, 404) and "upstream" not in body, spelled
+        assert other.call(other.api, "POST", path, forged, alert)[0] == 403
+        deadline = time.monotonic() + 10
+        while "token=hidden" not in (text := other.log.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert "token=hidden" in text and "secret-of-a-source" not in text
+
+
 def test_the_caddyfile_names_no_domain() -> None:
     text = (EDGE / "Caddyfile").read_text()
     brand = json.loads((PLATFORM.parent / "packages/brand/brand.json").read_text())

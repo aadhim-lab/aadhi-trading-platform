@@ -120,7 +120,9 @@ def _configure_logging(service: str) -> None:
     root.handlers[:] = [handler]
     root.setLevel(os.environ.get("AADHI_LOG_LEVEL", "INFO"))
     # The HTTP client writes the full address of every request, filters included.
-    for client in ("httpx", "httpcore"):
+    # So does the server for every one it gets, and an address can carry a token (ADR 0091).
+    # Every request has a line of our own without it.
+    for client in ("httpx", "httpcore", "uvicorn.access"):
         logging.getLogger(client).setLevel(logging.WARNING)
 
 

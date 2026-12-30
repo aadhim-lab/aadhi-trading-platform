@@ -229,6 +229,8 @@ def test_the_request_log_never_shows_what_a_caller_typed_into_an_address(
     assert f"/v1/orders/{order}/cancel" in logged
     assert logged.count("/v1/orders/[redacted]") == len(typed)
     assert not [secret for secret in typed if secret in logged]
+    # The web server would write every address with its query, where a token can be.
+    assert not logging.getLogger("uvicorn.access").isEnabledFor(logging.INFO)
 
 
 def test_conformance_reports_missing_and_undeclared_routes() -> None:
