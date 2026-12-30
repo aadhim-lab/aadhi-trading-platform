@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 from aadhi_contracts import models
-from aadhi_risk.ports import HttpPortfolioView
+from aadhi_risk.ports import HttpPortfolioView, Unavailable
 from aadhi_sdk.ids import new_id
 
 from .conftest import World, failed
@@ -206,6 +206,16 @@ async def test_risk_hears_from_the_ledger_that_its_sum_is_not_complete(told: dic
     view = HttpPortfolioView("http://ledger", Tokens(), transport=answer)  # type: ignore[arg-type]
     value = await view.account_value("ten_1", "acc_1")
     assert value is not None and value.complete is not bool(told)
+    # The same when several are asked for at once. One in the wrong currency is left out.
+    wrong = body | {"account_id": new_id("account"), "base_currency": "USD"}
+    answer = httpx.MockTransport(lambda _: httpx.Response(200, json={"items": [wrong, body]}))
+    view = HttpPortfolioView("http://ledger", Tokens(), transport=answer)  # type: ignore[arg-type]
+    assert await view.account_values("ten_1", ["acc_1", "acc_2"]) == {body["account_id"]: value}
+    # A ledger that does not know the question has said nothing: risk then asks one by one.
+    old = httpx.MockTransport(lambda _: httpx.Response(404, json={}))
+    view = HttpPortfolioView("http://ledger", Tokens(), transport=old)  # type: ignore[arg-type]
+    with pytest.raises(Unavailable):
+        await view.account_values("ten_1", ["acc_1", "acc_2"])
 
 
 def test_the_margin_holds_back_new_orders_and_never_a_way_out(desk: Desk) -> None:

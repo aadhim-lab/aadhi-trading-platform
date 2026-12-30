@@ -290,6 +290,21 @@ paths:
         - { name: currency, in: query, required: true, description: The currency to convert from., schema: { $ref: '#/components/schemas/Currency' } }
       responses:
         '200': { description: The currency and the rate., content: { application/json: { schema: { $ref: '#/components/schemas/SettlementCurrency' } } } }
+  /internal/v1/account-portfolios:
+    get:
+      operationId: listAccountPortfolios
+      summary: The portfolios of several accounts at once. The risk service only.
+      description: >-
+        What `getPortfolio` answers for each account, for the check of loss limits that looks at
+        every account all the time. An account that cannot be worked out is left out, so whoever
+        asks knows nothing about it instead of something wrong.
+      x-phase: beta
+      x-internal: true
+      x-req: [V3-06.10, V3-17.06]
+      parameters:
+        - { name: account_ids, in: query, required: true, description: 'The accounts, separated by commas. At most 20.', schema: { type: string, maxLength: 1000 } }
+      responses:
+        '200': { description: The portfolios., content: { application/json: { schema: { $ref: '#/components/schemas/PortfolioList' } } } }
   /internal/v1/ledger/events:
     post:
       operationId: applyLedgerEvents
@@ -490,6 +505,11 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Position' } }
         next_cursor: { type: string, nullable: true }
+    PortfolioList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/Portfolio' } }
     Portfolio:
       type: object
       x-carries-results: true

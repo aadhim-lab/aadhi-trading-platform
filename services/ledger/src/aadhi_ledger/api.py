@@ -215,6 +215,20 @@ def build_router(service: LedgerService, journal: JournalService) -> APIRouter:
     ) -> models.SettlementCurrency:
         return await service.settlement_currency(principal, account_id, currency)
 
+    @router.get(
+        "/internal/v1/account-portfolios",
+        response_model=models.PortfolioList,
+        operation_id="listAccountPortfolios",
+    )
+    async def list_account_portfolios(
+        request: Request,
+        principal: CurrentPrincipal,
+        account_ids: Annotated[str, Query(max_length=1000)],
+    ) -> models.PortfolioList:
+        return await service.portfolios(
+            principal, account_ids.split(","), authorization=_authorization(request)
+        )
+
     @router.get("/v1/reports", response_model=models.ReportPage, operation_id="listReports")
     async def list_reports(
         principal: CurrentPrincipal,

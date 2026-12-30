@@ -122,8 +122,10 @@ class Series:
         )
 
 
-def _q(value: Decimal) -> str:
-    return format(value.quantize(_PLACES), "f")
+def rounded_text(value: Decimal, places: Decimal = _PLACES) -> str:
+    """Rounded, and never "-0.000000": a signed record must read like the answer it is about."""
+    rounded = value.quantize(places)
+    return format(abs(rounded) if rounded.is_zero() else rounded, "f")
 
 
 def _returns(closes: Sequence[Decimal]) -> list[Decimal]:
@@ -273,22 +275,22 @@ def regime(series: Series, interval: str, now: datetime) -> dict[str, Any]:
         context.prec = 34
         mean, spread = _mean(returns), _spread(returns)
         half = _Z90 * spread / Decimal(len(returns)).sqrt()
-        low, high = _q(mean - half), _q(mean + half)
+        low, high = rounded_text(mean - half), rounded_text(mean + half)
         answer |= {
             # Judged on the figures as published. A range that starts at 0 shows no rise, also
             # when an unpublished digit is above it.
             "trend": "UP" if Decimal(low) > 0 else "DOWN" if Decimal(high) < 0 else "SIDEWAYS",
-            "mean_return": _q(mean),
+            "mean_return": rounded_text(mean),
             "mean_return_low": low,
             "mean_return_high": high,
-            "volatility": _q(spread),
+            "volatility": rounded_text(spread),
         }
         if spread == 0:
             answer["reasons"].append("NO_VARIATION")
             return answer
         ratio = _spread(returns[-max(len(returns) // 3, 2) :]) / spread
         answer |= {
-            "volatility_ratio": _q(ratio),
+            "volatility_ratio": rounded_text(ratio),
             "volatility_regime": (
                 "HIGH" if ratio >= HIGH_VOLATILITY else "LOW" if ratio <= LOW_VOLATILITY else "NORMAL"
             ),
@@ -331,7 +333,11 @@ def _decay(a: Sequence[Decimal], b: Sequence[Decimal]) -> dict[str, Any]:
     earlier, recent = _pearson(a[:middle], b[:middle]), _pearson(a[middle:], b[middle:])
     if earlier is None or recent is None:
         return {**blank, "drift": "NOT_ENOUGH_DATA"}
-    shown = {"earlier": _q(earlier), "recent": _q(recent), "change": _q(recent - earlier)}
+    shown = {
+        "earlier": rounded_text(earlier),
+        "recent": rounded_text(recent),
+        "change": rounded_text(recent - earlier),
+    }
     if abs(earlier) == 1 or abs(recent) == 1:
         return {**shown, "drift": "STABLE" if earlier == recent else "DRIFT"}
     chance = _Z90 * (_ONE / (middle - 3) + _ONE / (len(a) - middle - 3)).sqrt()
@@ -388,7 +394,11 @@ def correlation(a: Series, b: Series, interval: str, now: datetime) -> dict[str,
             reasons.append("NO_VARIATION")
             return answer
         low, high = _range(r, len(pairs))
-        answer |= {"correlation": _q(r), "low": _q(low), "high": _q(high)}
+        answer |= {
+            "correlation": rounded_text(r),
+            "low": rounded_text(low),
+            "high": rounded_text(high),
+        }
         answer |= _decay(side_a, side_b)
     return answer
 

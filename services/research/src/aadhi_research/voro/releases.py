@@ -39,6 +39,7 @@ from fastapi import APIRouter, Path
 
 from aadhi_research.voro import learning
 from aadhi_research.voro.calibration import CalibrationStore
+from aadhi_research.voro.context import rounded_text
 from aadhi_research.voro.costs import Schedule, ScheduleBook
 from aadhi_research.voro.learning import Cohort, Observation
 from aadhi_research.voro.ports import PassportUnavailable
@@ -154,8 +155,8 @@ def holdout(
         answer["reasons"].append("HOLDOUT_TOO_SMALL")
         return answer
     now, new = sum(errors_now, Decimal(0)) / count, sum(errors_new, Decimal(0)) / count
-    answer["current_error_bps"] = format(now.quantize(_PLACES), "f")
-    answer["target_error_bps"] = format(new.quantize(_PLACES), "f")
+    answer["current_error_bps"] = rounded_text(now, _PLACES)
+    answer["target_error_bps"] = rounded_text(new, _PLACES)
     if abs(new) < abs(now):
         answer["passes"] = True
     else:

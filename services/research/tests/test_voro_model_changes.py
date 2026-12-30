@@ -88,6 +88,9 @@ def test_the_holdout_passes_only_when_the_new_version_is_closer() -> None:
     assert (closer["observations"], closer["current_error_bps"], closer["target_error_bps"]) == (
         40, "6.0000", "0.0000",
     )  # fmt: skip
+    # An average just below nothing is "0.0000" and not "-0.0000", here as in the signed record.
+    near = releases.holdout([seen(Decimal("5.99999"), at) for _ in range(40)], V1, V2, PAPER)
+    assert near["passes"] is True and near["target_error_bps"] == "0.0000"
     # Version 1 already matches these orders: version 2 would be six basis points too dear.
     worse = releases.holdout([seen(0, at) for _ in range(40)], V1, V2, PAPER)
     assert worse["passes"] is False and worse["reasons"] == ["HOLDOUT_NOT_BETTER"]

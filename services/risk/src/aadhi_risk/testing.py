@@ -167,6 +167,9 @@ class FakePortfolio:
     def __init__(self) -> None:
         self.values: dict[str, AccountValue] = {}
         self.down = False
+        self.asked: list[list[str]] = []
+        self.refuses: set[str] = set()
+        """Accounts that no answer about several accounts can be given with."""
 
     def set(self, account_id: str, equity: str, currency: str = "INR", *, complete: bool = True) -> None:  # fmt: skip
         self.values[account_id] = AccountValue(currency=currency, equity=Decimal(equity), complete=complete)  # fmt: skip
@@ -175,6 +178,14 @@ class FakePortfolio:
         if self.down:
             raise Unavailable("ledger")
         return self.values.get(account_id)
+
+    async def account_values(
+        self, tenant_id: str, account_ids: Sequence[str]
+    ) -> dict[str, AccountValue]:
+        self.asked.append(list(account_ids))
+        if self.down or self.refuses & set(account_ids):
+            raise Unavailable("ledger")
+        return {i: self.values[i] for i in account_ids if i in self.values}
 
 
 class FakeRecord:

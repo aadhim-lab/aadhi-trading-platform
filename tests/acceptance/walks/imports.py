@@ -107,6 +107,12 @@ async def walk(ws: Workspace) -> None:
         account_id=ws.imported, params={"currency": "USDT"},
     )  # fmt: skip
     assert settles["base_currency"] == "INR" and settles["rate"]["fx_rate_id"] == kept["fx_rate_id"]
+    # What the check of loss limits asks, for several accounts at once.
+    worth = await p.call(
+        "listAccountPortfolios", await p.service("risk", ws.tenant_id),
+        params={"account_ids": f"{ws.imported},{ws.account}"},
+    )  # fmt: skip
+    assert [w["account_id"] for w in worth["items"]] == [ws.imported, ws.account]
     await p.call(
         "getStatementReconciliation", who, account_id=ws.imported,
         statement_reconciliation_id=finding["statement_reconciliation_id"],
@@ -154,6 +160,7 @@ WALK = Walk(
     carries_tenant={"applyLedgerEvents"},
     empty_for_services={
         "getPortfolio",
+        "listAccountPortfolios",
         "listPositions",
         "listLedgerEntries",
         "listOrderReconciliations",

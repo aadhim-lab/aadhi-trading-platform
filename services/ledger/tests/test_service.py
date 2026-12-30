@@ -17,6 +17,7 @@ import psycopg
 import pytest
 from aadhi_contracts import models, topics
 from aadhi_ledger.main import SERVICE, create_app
+from aadhi_ledger.ports import Price
 from aadhi_sdk import conformance, testing
 from aadhi_sdk.events import new_event, parse_event
 from aadhi_sdk.ids import new_id
@@ -614,6 +615,51 @@ def test_the_control_service_reads_the_portfolio_and_nothing_else(world: World) 
     elsewhere = world.service_caller("control", tenant=TENANT_B)
     other = world.get(f"/v1/accounts/{ACCOUNT}/portfolio", headers=elsewhere)
     assert money(other["equity"]) == 0
+
+
+@pytest.mark.req("V3-06.10", "V3-17.06")
+def test_risk_reads_several_portfolios_at_once_exactly_as_one_by_one(world: World) -> None:
+    open_account(world)
+    world.apply(
+        world.fill(SIMBANK, "BUY", "100", "1500"),
+        world.fill(SIMBANK, "BUY", "7", "1500", account=OTHER_ACCOUNT),
+        world.fill(TCS, "BUY", "3", "3000", account=OTHER_ACCOUNT),
+    )
+    world.market.set_price(SIMBANK, "1510")  # TCS has no price, so that sum is not complete
+    risk = world.service_caller("risk")
+    path = "/internal/v1/account-portfolios"
+
+    def without_time(portfolio: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in portfolio.items() if k != "as_of"}
+
+    asked: list[set[str]] = []
+    real = world.market.prices
+
+    async def prices(ids: set[str], *, authorization: str) -> dict[str, Price]:
+        asked.append(set(ids))
+        return await real(ids, authorization=authorization)
+
+    world.market.prices = prices  # type: ignore[method-assign]
+    both = world.get(
+        path, headers=risk, params={"account_ids": f"{ACCOUNT},{OTHER_ACCOUNT},{ACCOUNT}"}
+    )
+    assert asked == [{SIMBANK}, {TCS}], "a price they share is asked for once"
+    alone = [
+        world.get(f"/v1/accounts/{a}/portfolio", headers=risk) for a in (ACCOUNT, OTHER_ACCOUNT)
+    ]
+    assert list(map(without_time, both["items"])) == list(map(without_time, alone))
+    assert [p["valuation_complete"] for p in both["items"]] == [True, False]
+
+    # Another tenant's risk check learns nothing, and nobody else may ask, not even a person.
+    elsewhere = world.service_caller("risk", tenant=TENANT_B)
+    [foreign] = world.get(path, headers=elsewhere, params={"account_ids": ACCOUNT})["items"]
+    assert money(foreign["equity"]) == 0 and foreign["open_positions"] == 0
+    for caller in (world.user(), world.service_caller("control"), world.service_caller("tca")):
+        answer = world.client.get(path, params={"account_ids": ACCOUNT}, headers=caller)
+        assert answer.status_code == 403
+    for wrong in ("", "not-an-id", ",".join(new_id("account") for _ in range(21))):
+        answer = world.client.get(path, params={"account_ids": wrong}, headers=risk)
+        assert answer.status_code == 422, wrong
 
 
 # -- what is announced ------------------------------------------------------------------------

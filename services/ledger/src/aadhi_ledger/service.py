@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
@@ -36,7 +37,7 @@ from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event, parse_event
-from aadhi_sdk.ids import new_id
+from aadhi_sdk.ids import is_valid_id, new_id
 from aadhi_sdk.money import Rounding, divide
 from pydantic import ValidationError
 
@@ -69,9 +70,13 @@ PRODUCER: Final = "ledger"
 DEFAULT_BASE_CURRENCY: Final = "INR"
 READER_SCOPES: Final = frozenset({"service:risk", "service:tca"})
 """Services that may read an account's portfolio and positions. They change nothing."""
+log = logging.getLogger("aadhi.ledger")
 SUMMARY_SCOPES: Final = frozenset({"service:control"})
 """The service that may read the portfolio and nothing else of an account, for a person's daily
 summary by email (ADR 0087)."""
+LIMIT_SCOPES: Final = frozenset({"service:risk"})
+"""The service that may read the portfolios of several accounts at once, to watch their limits."""
+_PORTFOLIOS_AT_ONCE: Final = 20
 SETTLEMENT_SCOPES: Final = frozenset({"service:research"})
 """The service that may read an account's currency and its conversion rate, and nothing else
 of the account."""
@@ -1177,12 +1182,20 @@ class LedgerService:
         return models.Position.model_validate(data)
 
     async def _priced(
-        self, records: Sequence[PositionRecord], authorization: str
+        self,
+        records: Sequence[PositionRecord],
+        authorization: str,
+        known: dict[str, Price] | None = None,
     ) -> list[models.Position]:
+        """``known`` are prices that the same request has just asked for. What is found now is
+        added to them; a price that is missing is asked for again by whoever needs it next."""
+        known = {} if known is None else known
         open_ids = {r.instrument_id for r in records if r.quantity != 0}
-        prices = (
-            await self._market.prices(open_ids, authorization=authorization) if open_ids else {}
-        )
+        prices = {i: known[i] for i in open_ids if i in known}
+        if wanted := open_ids - prices.keys():
+            found = await self._market.prices(wanted, authorization=authorization)
+            prices |= found
+            known |= {i: price for i, price in found.items() if price.absence is None}
         # A position booked before price sources were kept is marked from what the quote
         # says about itself, so a current value never goes out without its line.
         unmarked = {
@@ -1223,9 +1236,31 @@ class LedgerService:
             next_cursor=page[-1].instrument_id if len(chosen) > limit else None,
         )
 
+    async def portfolios(
+        self, principal: Principal, account_ids: Sequence[str], *, authorization: str
+    ) -> models.PortfolioList:
+        """``portfolio`` for each account, with one question for the prices they share."""
+        if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(LIMIT_SCOPES):
+            raise ApiError.forbidden()
+        if len(account_ids) > _PORTFOLIOS_AT_ONCE or not all(map(is_valid_id, account_ids)):
+            raise ApiError.validation(f"Name at most {_PORTFOLIOS_AT_ONCE} accounts by their IDs.")
+        known: dict[str, Price] = {}
+        items = []
+        for account_id in dict.fromkeys(account_ids):
+            try:
+                items.append(
+                    await self.portfolio(
+                        principal, account_id, authorization=authorization, known=known
+                    )
+                )
+            except ApiError as error:
+                log.warning("a portfolio is left out", extra={"fields": {"account_id": account_id, "status": error.status}})  # fmt: skip
+        return models.PortfolioList(items=items)
+
     async def portfolio(
-        self, principal: Principal, account_id: str, *, authorization: str
-    ) -> models.Portfolio:
+        self, principal: Principal, account_id: str, *, authorization: str,
+        known: dict[str, Price] | None = None,
+    ) -> models.Portfolio:  # fmt: skip
         if principal.actor_type != "SERVICE" or principal.scopes.isdisjoint(SUMMARY_SCOPES):
             self._may_read(principal, account_id)
         await self._settle_contracts(principal.tenant_id, account_id, authorization)
@@ -1260,7 +1295,7 @@ class LedgerService:
                 abroad[record.instrument_id] = fx.converted(
                     book.replay(trades, method, due), trades, record.currency, rates
                 )
-        positions = await self._priced(records, authorization)
+        positions = await self._priced(records, authorization, known)
         now = self._clock()
         absences: dict[str, models.AbsenceReason] = {}
         value = unrealized = gross = exposure = cost = realized = fees = _ZERO
