@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 from aadhi_sdk.auth import TokenVerifier
 from aadhi_sdk.db import database_from_env
-from aadhi_sdk.outbox import attach_relay, relay_from_env
+from aadhi_sdk.outbox import OutboxTable, attach_relay, relay_from_env
 from aadhi_sdk.service import create_service
 from aadhi_sdk.tokens import ServiceTokenClient, verifier_from_env
 from fastapi import FastAPI
@@ -79,6 +79,7 @@ from aadhi_research.voro.signals import SignalService, TradeEvidence
 from aadhi_research.voro.signals import build_router as build_signal_router
 
 SERVICE = "research"
+OUTBOX = OutboxTable(topic_column="topic")
 _LOCAL_ENVIRONMENTS = {"development", "test"}
 PASSPORT_URL_ENV = "AADHI_PASSPORT_URL"
 DATA_URL_ENV = "AADHI_DATA_SERVICE_URL"
@@ -366,7 +367,7 @@ def create_app(
             app.router.on_shutdown.append(opened.aclose)
     if isinstance(candidate_store, PostgresCandidateStore):
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
-        attach_relay(app, relay_from_env(SERVICE, candidate_store.database))
+        attach_relay(app, relay_from_env(SERVICE, candidate_store.database, table=OUTBOX))
     # One pool may serve both stores; it is closed once.
     closing: dict[int, Any] = {}
     for kept in (candidate_store, research_store if store is None else None):

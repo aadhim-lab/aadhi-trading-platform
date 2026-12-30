@@ -190,6 +190,68 @@ async def test_a_relay_sends_only_the_topics_it_is_given(db: Database) -> None:
     assert {event["tenant"] for event in bus.accepted} == {tenant}
 
 
+@pytest.mark.req("V3-17.06")
+async def test_events_nobody_subscribed_to_are_not_read_when_looking_for_work(
+    db: Database, database: testing.TestDatabase
+) -> None:
+    """They stay for good, so reading them would make every look slower than the last."""
+    store, bus = PostgresCandidateStore(db), Bus()
+    tenant = new_id("tenant")
+    with psycopg.connect(database.admin_dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO research.outbox (event_id, tenant_id, topic, envelope) "
+            "SELECT 'evt_waiting_' || n, %s, 'opportunity.candidate/v1', "
+            '\'{"event_type": "opportunity.candidate/v1"}\' FROM generate_series(1, 5000) AS n',
+            [tenant],
+        )
+        conn.execute("ANALYZE research.outbox")
+    written = await write(store, tenant, new_id("decision"), count=3)
+    wanted = ["decision.abstained/v1", "signal.intent/v1"]
+    relay = OutboxRelay(db, bus, topics=wanted, table=OutboxTable(topic_column="topic"))
+
+    async with db.no_tenant() as conn:
+        # The plan the database keeps for a query it has seen often, with no topic known.
+        await conn.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+        await conn.execute("SELECT set_config('app.outbox_relay', 'on', true)")
+        plan = await (
+            await conn.execute(
+                f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {relay._select()}",
+                relay._wanted(),
+                prepare=True,
+            )
+        ).fetchone()
+    assert plan is not None
+    looked = next(iter(dict(plan).values()))[0]["Plan"]
+    assert "outbox_relay_topic" in str(looked)
+    pages = looked["Shared Hit Blocks"] + looked["Shared Read Blocks"]
+    assert pages < 40, f"{pages} pages read to find three events"
+
+    assert (await relay.drain()).published == 3
+    assert [event["event_id"] for event in bus.accepted] == written
+    assert (await relay.run_once()).published == 0
+    left = await store.outbox(tenant)
+    assert len(left) == 5000, "what has no subscriber still waits, unmarked"
+
+
+async def test_events_of_several_topics_leave_in_the_order_written(
+    db: Database, database: testing.TestDatabase
+) -> None:
+    bus, tenant = Bus(), new_id("tenant")
+    with psycopg.connect(database.admin_dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO research.outbox (event_id, tenant_id, topic, envelope) "
+            "SELECT 'evt_' || n, %s, 'topic' || n %% 3, jsonb_build_object('event_id', 'evt_' || n, "
+            "'event_type', 'topic' || n %% 3, 'partition_key', 'one', 'tenant_id', %s::text) "
+            "FROM generate_series(1, 60) AS n ORDER BY n",
+            [tenant, tenant],
+        )
+    relay = OutboxRelay(
+        db, bus, topics=["topic1", "topic2"], table=OutboxTable(topic_column="topic"), batch_size=7
+    )
+    assert (await relay.drain()).published == 40
+    assert [e["event_id"] for e in bus.accepted] == [f"evt_{n}" for n in range(1, 61) if n % 3]
+
+
 def test_every_relayed_service_carries_the_shared_access_rules() -> None:
     services = Path(__file__).resolve().parents[2]
     for service in ("passport", "research", "replay"):

@@ -17,6 +17,9 @@ For the beta the bus is direct delivery: ``HttpDelivery`` posts each event to th
 endpoint of every service subscribed to its topic, with the sending service's own token for
 the event's tenant. Routes come from ``AADHI_EVENT_ROUTES``, a JSON object of topic to
 intake URLs. A relay sends only the topics it has a route for; the rest stay in the outbox.
+They may be many (every decision record is one), so looking for work must not read them: a
+service of which no topic has a route runs no relay, and one that has both kinds names its
+``topic_column``, with an index on (topic, order) of what is not published.
 A broker can replace ``HttpDelivery`` behind the same ``Publisher`` interface.
 
 Wiring a service (see ``relay_from_env`` and ``attach_relay``)::
@@ -43,6 +46,7 @@ from dataclasses import dataclass
 from typing import Any, Final, Protocol
 
 import httpx
+from aadhi_contracts import topics as contract
 from fastapi import FastAPI
 
 from aadhi_sdk.db import Database
@@ -59,6 +63,7 @@ __all__ = [
     "attach_relay",
     "relay_from_env",
     "routes_from_env",
+    "topics_to_send",
 ]
 
 ROUTES_ENV: Final = "AADHI_EVENT_ROUTES"
@@ -110,9 +115,11 @@ class OutboxTable:
     id_column: str = "event_id"
     order_by: str = "position"
     """Column that gives the order in which rows were written."""
+    topic_column: str | None = None
+    """Column with the event type. Without one the relay reads it from each waiting envelope."""
 
     def __post_init__(self) -> None:
-        for name in (self.id_column, self.order_by):
+        for name in (self.id_column, self.order_by, self.topic_column or "topic"):
             if not _IDENTIFIER.match(name):
                 raise ValueError(f"{name!r} is not a column name")
 
@@ -145,6 +152,33 @@ class OutboxRelay:
         self._table = table or OutboxTable()
         self._batch = batch_size
 
+    def _select(self) -> str:
+        """The oldest unpublished events. Column names are checked identifiers, never request data."""
+        table = self._table
+        what = f"SELECT {table.id_column} AS id, envelope::text AS envelope"
+        if self._topics and table.topic_column is not None:
+            # One short walk of the index for each topic. For ``topic = ANY(...)``, or a join
+            # with the topics, the database reads every event that waits instead.
+            of_one_topic = (
+                f"SELECT * FROM ({what}, {table.order_by} AS place FROM outbox "  # noqa: S608
+                f"WHERE published_at IS NULL AND {table.topic_column} = %s "
+                f"ORDER BY {table.order_by} LIMIT %s FOR UPDATE SKIP LOCKED) AS oldest"
+            )
+            return " UNION ALL ".join([of_one_topic] * len(self._topics)) + (
+                " ORDER BY place LIMIT %s"
+            )
+        return (
+            f"{what} FROM outbox WHERE published_at IS NULL "
+            "AND (%s::text[] IS NULL OR envelope::jsonb->>'event_type' = ANY(%s)) "
+            f"ORDER BY {table.order_by} LIMIT %s FOR UPDATE SKIP LOCKED"
+        )
+
+    def _wanted(self) -> list[Any]:
+        if self._topics and self._table.topic_column is not None:
+            each = [value for topic in self._topics for value in (topic, self._batch)]
+            return [*each, self._batch]
+        return [self._topics, self._topics, self._batch]
+
     async def run_once(self) -> RelayResult:
         """Send one batch of unpublished events."""
         table = self._table
@@ -152,16 +186,7 @@ class OutboxRelay:
         blocked: set[tuple[str, str]] = set()
         async with self._db.no_tenant() as conn:
             await conn.execute("SELECT set_config('app.outbox_relay', 'on', true)")
-            rows = await (
-                await conn.execute(
-                    # Column names are checked identifiers, never request data.
-                    f"SELECT {table.id_column} AS id, envelope::text AS envelope FROM outbox "  # noqa: S608
-                    "WHERE published_at IS NULL "
-                    "AND (%s::text[] IS NULL OR envelope::jsonb->>'event_type' = ANY(%s)) "
-                    f"ORDER BY {table.order_by} LIMIT %s FOR UPDATE SKIP LOCKED",
-                    [self._topics, self._topics, self._batch],
-                )
-            ).fetchall()
+            rows = await (await conn.execute(self._select(), self._wanted())).fetchall()
             for row in rows:
                 envelope: dict[str, Any] = json.loads(row["envelope"])
                 topic = str(envelope["event_type"])
@@ -294,6 +319,16 @@ def routes_from_env() -> dict[str, list[str]]:
     return routes
 
 
+def topics_to_send(service: str, routes: Mapping[str, Sequence[str]]) -> list[str]:
+    """The routed topics that ``service`` may publish. A topic that the contract does not know
+    is kept: whose it is cannot be said."""
+    return sorted(
+        topic
+        for topic, urls in routes.items()
+        if urls and (topic not in contract.TOPICS or contract.TOPICS[topic].owner == service)
+    )
+
+
 def relay_from_env(
     service: str,
     database: Database | None,
@@ -301,15 +336,16 @@ def relay_from_env(
     table: OutboxTable | None = None,
     timeout_seconds: float = 5.0,
 ) -> OutboxRelay | None:
-    """The relay for ``service``, or None when it has no database, no routes or no service
-    credentials (``AADHI_CONTROL_URL``, ``AADHI_SERVICE_SECRET``). With None, events simply
-    stay in the outbox until a relay is configured; nothing is lost."""
+    """The relay for ``service``, or None when it has no database, no route for a topic of its
+    own or no service credentials (``AADHI_CONTROL_URL``, ``AADHI_SERVICE_SECRET``). With None,
+    events simply stay in the outbox until a relay is configured; nothing is lost."""
     routes = routes_from_env()
     tokens = ServiceTokenClient.from_env(service)
-    if database is None or not routes or tokens is None:
+    mine = topics_to_send(service, routes)
+    if database is None or not mine or tokens is None:
         return None
     delivery = HttpDelivery(routes, tokens.token_for, httpx.AsyncClient(timeout=timeout_seconds))
-    return OutboxRelay(database, delivery, table=table, topics=delivery.topics)
+    return OutboxRelay(database, delivery, table=table, topics=mine)
 
 
 def attach_relay(app: FastAPI, relay: OutboxRelay | None) -> None:

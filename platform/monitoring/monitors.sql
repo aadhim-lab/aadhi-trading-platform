@@ -21,15 +21,17 @@ FROM (
   SELECT s.service, min(o.since) AS since
   FROM unnest(ARRAY['control','data','ingress','ledger','oms','passport','replay','research','risk','risk_audit','tca']) AS s (service)
   LEFT JOIN (
-    SELECT 'control' AS service, (envelope::jsonb->>'ingest_time')::timestamptz AS since, envelope::jsonb->>'event_type' AS topic FROM control.outbox WHERE published_at IS NULL
+    SELECT 'control' AS service, (envelope::jsonb->>'ingest_time')::timestamptz AS since, topic FROM control.outbox WHERE published_at IS NULL
     UNION ALL SELECT 'data', (envelope::jsonb->>'ingest_time')::timestamptz, envelope::jsonb->>'event_type' FROM data.outbox WHERE published_at IS NULL
     UNION ALL SELECT 'ingress', (envelope::jsonb->>'ingest_time')::timestamptz, envelope::jsonb->>'event_type' FROM ingress.outbox WHERE published_at IS NULL
     UNION ALL SELECT 'ledger', (envelope::jsonb->>'ingest_time')::timestamptz, envelope::jsonb->>'event_type' FROM ledger.outbox WHERE published_at IS NULL
-    UNION ALL SELECT 'oms', (envelope::jsonb->>'ingest_time')::timestamptz, envelope::jsonb->>'event_type' FROM oms.outbox WHERE published_at IS NULL
+    UNION ALL SELECT 'oms', (envelope::jsonb->>'ingest_time')::timestamptz, topic FROM oms.outbox WHERE published_at IS NULL
     UNION ALL SELECT 'passport', (envelope::jsonb->>'ingest_time')::timestamptz, envelope::jsonb->>'event_type' FROM passport.outbox WHERE published_at IS NULL
-    UNION ALL SELECT 'replay', (envelope::jsonb->>'ingest_time')::timestamptz, envelope::jsonb->>'event_type' FROM replay.outbox WHERE published_at IS NULL
-    UNION ALL SELECT 'research', (envelope::jsonb->>'ingest_time')::timestamptz, envelope::jsonb->>'event_type' FROM research.outbox WHERE published_at IS NULL
-    UNION ALL SELECT 'risk', (envelope::jsonb->>'ingest_time')::timestamptz, envelope::jsonb->>'event_type' FROM risk.outbox WHERE published_at IS NULL
+      -- Every decision record waits here for good while its topics have no subscriber. Then none is read.
+      AND EXISTS (SELECT 1 FROM unnest(string_to_array(:'topics', ',')) AS t (topic) WHERE t.topic LIKE 'passport.%')
+    UNION ALL SELECT 'replay', (envelope::jsonb->>'ingest_time')::timestamptz, topic FROM replay.outbox WHERE published_at IS NULL
+    UNION ALL SELECT 'research', (envelope::jsonb->>'ingest_time')::timestamptz, topic FROM research.outbox WHERE published_at IS NULL
+    UNION ALL SELECT 'risk', (envelope::jsonb->>'ingest_time')::timestamptz, topic FROM risk.outbox WHERE published_at IS NULL
     -- Risk's own entries for the audit trail go another way and always have a reader.
     UNION ALL SELECT 'risk_audit', created_at, NULL FROM risk.audit_outbox WHERE delivered_at IS NULL
     UNION ALL SELECT 'tca', (envelope::jsonb->>'ingest_time')::timestamptz, envelope::jsonb->>'event_type' FROM tca.outbox WHERE published_at IS NULL

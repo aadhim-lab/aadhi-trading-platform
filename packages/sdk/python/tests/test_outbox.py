@@ -7,7 +7,15 @@ from typing import Any
 
 import httpx
 import pytest
-from aadhi_sdk.outbox import ROUTES_ENV, HttpDelivery, relay_from_env, routes_from_env
+from aadhi_sdk.db import Database
+from aadhi_sdk.outbox import (
+    ROUTES_ENV,
+    HttpDelivery,
+    OutboxTable,
+    relay_from_env,
+    routes_from_env,
+    topics_to_send,
+)
 
 pytestmark = pytest.mark.req("V3-13.15")
 
@@ -82,3 +90,32 @@ def test_routes_come_from_the_environment_and_bad_ones_are_refused(
         monkeypatch.setenv(ROUTES_ENV, bad)
         with pytest.raises(RuntimeError, match=ROUTES_ENV):
             routes_from_env()
+
+
+@pytest.mark.req("V3-17.06")
+def test_a_service_looks_for_work_only_when_a_topic_of_its_own_has_a_subscriber(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The routes are the same for every service. A relay without a topic of its own would
+    look through every event the service ever stored, twice a second, and never send one."""
+    routes = {
+        "trade.fill/v1": [LEDGER, TCA],
+        "account.opened/v1": [LEDGER],
+        "passport.event/v1": [],
+    }
+    assert topics_to_send("oms", routes) == ["trade.fill/v1"]
+    assert topics_to_send("passport", routes) == [], "a topic without a subscriber is not sent"
+    assert topics_to_send("oms", {"not.in.contract/v1": [LEDGER]}) == ["not.in.contract/v1"]
+
+    monkeypatch.setenv(ROUTES_ENV, json.dumps(routes))
+    monkeypatch.setenv("AADHI_CONTROL_URL", "http://control")
+    monkeypatch.setenv("AADHI_SERVICE_SECRET", "for-this-test-only")
+    database = Database("postgresql://nowhere/none", service="oms")
+    assert relay_from_env("passport", database) is None
+    relay = relay_from_env("oms", database)
+    assert relay is not None and relay._topics == ["trade.fill/v1"]
+
+
+def test_the_name_of_the_topic_column_is_checked() -> None:
+    with pytest.raises(ValueError):
+        OutboxTable(topic_column="topic; drop")
