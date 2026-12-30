@@ -1,6 +1,7 @@
 "use client";
 
 import { ApiProblemError, isProblem, type Schemas } from "@aadhi/contracts";
+import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { CheckboxField, TextField } from "@/components/ui/field";
@@ -228,6 +229,13 @@ export function SignInScreen({ next, organization, returned, go = (path) => wind
         </Button>
         <p className="text-xs text-fg-muted">
           The beta is by invitation. Open your invitation link to set your password first.
+        </p>
+        <p className="text-xs text-fg-muted">
+          Were you given a decision record?{" "}
+          <Link href="/check-record" className="font-medium text-accent-text underline underline-offset-4">
+            Check that it is genuine
+          </Link>
+          . You need no account.
         </p>
       </form>
     );

@@ -72,6 +72,8 @@ describe("generated types", () => {
       "startOrganizationSignIn",
       "startTotpEnrolment",
       "verifyMfa",
+      // Whoever is given a record can have it checked (ADR 0091).
+      "verifyPassportManifest",
     ]);
   });
 });

@@ -30,7 +30,6 @@ from aadhi_passport.store import (
     StoredExport,
     StoreUnavailable,
 )
-from aadhi_passport.verifier import verify_manifest
 
 __all__ = ["PRODUCER", "PassportService"]
 
@@ -369,9 +368,6 @@ class PassportService:
 
     def keys(self) -> dict[str, Any]:
         return self._keys.to_wire()
-
-    def verify(self, manifest: Any) -> dict[str, Any]:
-        return verify_manifest(manifest, self._keys)
 
     # -- export ----------------------------------------------------------------------
 

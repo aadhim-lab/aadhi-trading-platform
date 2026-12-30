@@ -179,6 +179,8 @@ def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[st
             "getJwks",
             "ingestSignal",
             "ingestTradingViewAlert",
+            # Whoever is given a record can have it checked (ADR 0091).
+            "verifyPassportManifest",
         }
         - SIGNED_IN_ONLY
     ), "any new public endpoint needs a decision"

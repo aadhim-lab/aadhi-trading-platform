@@ -1025,6 +1025,22 @@ export function useVerifyExport() {
   });
 }
 
+/** Have a record somebody was given checked, exactly as it stands in its file. Needs no account. */
+export function useCheckRecord() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: async (file: string) =>
+      unwrap(
+        await api.POST("/v1/passport/verify", {
+          // The generated type describes the parsed file. The text goes out untouched: reading and writing it again could hide a change.
+          body: file as unknown as Schemas["PassportManifest"],
+          bodySerializer: (body) => body as unknown as string,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+  });
+}
+
 /** The outside programs that may send signals for the person's accounts. */
 export function useSignalSources() {
   const api = useApi();

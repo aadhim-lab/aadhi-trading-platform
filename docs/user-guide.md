@@ -151,6 +151,10 @@ On a computer the sections are at the side. On a phone, the first ones are at th
 
 ## Questions people ask
 
+### Can somebody else check a decision record of mine?
+
+Yes. Open the decision, make a copy and give them the file called **Signed record (JSON)**. They open the page **Check a signed record**, which is linked from the sign-in page, and choose the file. They need no account. The page says whether the record is genuine and what it says. It does not show whose account it is, and it cannot know which other records you did not show. A copy marked "Not for sharing" holds figures from prices that may not be passed on, so keep that one to yourself.
+
 ### Can I earn or withdraw real money?
 
 No. Everything is simulated, and real trading is off.
