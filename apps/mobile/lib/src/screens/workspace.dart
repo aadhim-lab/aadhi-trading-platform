@@ -18,14 +18,18 @@ import 'alerts.dart';
 import 'assistant.dart';
 import 'audit.dart';
 import 'bots.dart';
+import 'careful_limits.dart';
 import 'change_password.dart';
 import 'costs.dart';
 import 'eligibility.dart';
 import 'emergency_stop.dart';
+import 'guided_autopilot.dart';
 import 'import_trades.dart';
 import 'markets.dart';
 import 'new_account.dart';
+import 'next_steps.dart';
 import 'opportunities.dart';
+import 'orders.dart';
 import 'people.dart';
 import 'portfolio.dart';
 import 'reports.dart';
@@ -111,6 +115,41 @@ class _WorkspaceState extends State<Workspace> {
 
   void _openGuide() => _open(Strings.userGuide, const UserGuideSection());
 
+  void _openAssistant() => _open(Strings.assistant, AssistantSection(session: widget.session));
+
+  Future<void> _openHelp() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) =>
+          NextStepsScreen(session: widget.session, onStep: _takeStep, onAssistant: _openAssistant, onGuide: _openGuide),
+    ),
+  );
+
+  /// Opens where a step is done. Every act there is the person's own, with its usual checks.
+  Future<void> _takeStep(api.NextStep step, String? accountId) async {
+    final session = widget.session;
+    final subject = step.subjectId;
+    Future<void> show(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+    switch (step.action) {
+      case 'GUIDED_START':
+        await openGuidedStart(context, session);
+      case 'OPEN_GUIDED_START' when subject != null && accountId != null:
+        await show(BotAutopilotScreen(session: session, accountId: accountId, guidedStartId: subject));
+      case 'SET_LIMITS' when accountId != null:
+        await show(CarefulLimitsScreen(session: session, accountId: accountId, onOpenRisk: _openRisk));
+      case 'OPEN_BOT' when subject != null:
+        await show(BotScreen(session: session, botId: subject));
+      case 'OPEN_ORDER' when subject != null:
+        await show(OrderScreen(session: session, orderId: subject));
+      case 'OPEN_ORDERS':
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        _go(Strings.trade);
+      case 'OPEN_PORTFOLIO' when accountId != null:
+        _openPortfolio(accountId);
+      case 'OPEN_RISK':
+        await _open(Strings.risk, RiskSection(session: session));
+    }
+  }
+
   void _openBots() => _open(Strings.bots, BotsSection(session: widget.session));
 
   Future<void> _openAlerts() => _open(
@@ -159,6 +198,7 @@ class _WorkspaceState extends State<Workspace> {
         leading: const Padding(padding: EdgeInsets.all(12), child: BrandLogo(markOnly: true)),
         title: Text(section),
         actions: [
+          IconButton(icon: const Icon(Icons.help_outline), tooltip: Strings.nextSteps, onPressed: _openHelp),
           AlertsAction(session: session, onOpen: _openAlerts),
           EmergencyStopAction(session: session),
         ],
@@ -168,7 +208,7 @@ class _WorkspaceState extends State<Workspace> {
         child: IndexedStack(
           index: _index,
           children: [
-            HomeSection(session: session, onGuide: _openGuide),
+            HomeSection(session: session, active: section == Strings.home, onGuide: _openGuide, onStep: _takeStep),
             MarketsSection(session: session, onTrade: _tradeInstrument),
             TradeSection(
               key: _tradeSection,
@@ -193,7 +233,7 @@ class _WorkspaceState extends State<Workspace> {
               onBots: _openBots,
               onOpportunities: () => _open(Strings.opportunities, OpportunitiesSection(session: session)),
               onCosts: () => _open(Strings.costs, CostsSection(session: session)),
-              onAssistant: () => _open(Strings.assistant, AssistantSection(session: session)),
+              onAssistant: _openAssistant,
               onReports: () => _open(Strings.reports, ReportsSection(session: session)),
               onPeople: (session.me?.managesPeople ?? false)
                   ? () => _open(Strings.people, PeopleSection(session: session))
@@ -377,9 +417,17 @@ class _SectionTitle extends StatelessWidget {
 }
 
 class HomeSection extends StatelessWidget {
-  const HomeSection({super.key, required this.session, required this.onGuide});
+  const HomeSection({
+    super.key,
+    required this.session,
+    required this.active,
+    required this.onGuide,
+    required this.onStep,
+  });
 
   final SessionController session;
+  final bool active;
+  final OnStep onStep;
   final VoidCallback onGuide;
 
   @override
@@ -397,6 +445,7 @@ class HomeSection extends StatelessWidget {
           Text(me.user.displayName, style: theme.textTheme.headlineSmall),
           Text('${Strings.workspace}: ${me.tenant.name}', style: theme.textTheme.bodyMedium),
           const SizedBox(height: 16),
+          NextStepsCard(session: session, active: active, onStep: onStep),
           Card(
             child: ListTile(
               leading: Icon(

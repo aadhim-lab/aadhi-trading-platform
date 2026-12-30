@@ -11,6 +11,7 @@ import '../strings.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
+import 'careful_limits.dart';
 import 'emergency_stop.dart';
 import 'mandate_form.dart';
 import 'risk_forms.dart';
@@ -380,6 +381,12 @@ class _AccountRiskState extends State<_AccountRisk> {
         const SizedBox(height: 4),
         Text(Strings.policyVersion(policy.version, policy.effectiveFrom), style: Theme.of(context).textTheme.bodySmall),
       ],
+      if (policy == null && (widget.session.me?.canSetLimits ?? false))
+        FilledButton(
+          onPressed: () =>
+              _open(CarefulLimitsScreen(session: widget.session, accountId: widget.account.accountId), _policy),
+          child: const Text(Strings.seeCarefulLimits),
+        ),
       if (widget.session.me?.canSetLimits ?? false)
         Align(
           alignment: AlignmentDirectional.centerStart,

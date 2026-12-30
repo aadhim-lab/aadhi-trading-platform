@@ -38,6 +38,13 @@ def build_router(service: GuidedStartService, autopilot: Autopilot) -> APIRouter
         return plan
 
     @router.get(
+        "/v1/guided-start/plans", response_model=models.GuidedStartList,
+        operation_id="listGuidedStarts",
+    )  # fmt: skip
+    async def list_guided_starts(principal: CurrentPrincipal) -> models.GuidedStartList:
+        return await service.mine(principal)
+
+    @router.get(
         "/v1/guided-start/plans/{guided_start_id}", response_model=models.GuidedStartPlan,
         operation_id="getGuidedStartPlan",
     )  # fmt: skip

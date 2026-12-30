@@ -407,6 +407,13 @@ paths:
       responses:
         '200': { description: Evaluation., content: { application/json: { schema: { $ref: '#/components/schemas/ExperimentResult' } } } }
   /v1/guided-start/plans:
+    get:
+      operationId: listGuidedStarts
+      summary: The caller's own newest guided starts, newest first and at most ten, so that one that was left half way is found again.
+      x-phase: beta
+      x-req: [V3-08.10]
+      responses:
+        '200': { description: Guided starts., content: { application/json: { schema: { $ref: '#/components/schemas/GuidedStartList' } } } }
     post:
       operationId: planGuidedStart
       summary: >-
@@ -1729,6 +1736,27 @@ components:
         sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
         autopilot: { allOf: [{ $ref: '#/components/schemas/GuidedAutopilot' }], nullable: true, description: Null until the person lets the plan run by itself. }
         simulated: { type: boolean }
+    GuidedStartSummary:
+      type: object
+      description: How far a guided start has come. The figures are on the plan itself.
+      x-carries-results: true
+      required: [guided_start_id, status, created_at, simulated]
+      properties:
+        guided_start_id: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: [TESTING, DONE, FAILED] }
+        outcome: { type: string, enum: [SUGGESTED, NONE_SUITABLE, null], nullable: true }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        finished_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        strategy_version_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: The versions whose test ran. Each has a bot once the autopilot is set up. }
+        autopilot_status: { type: string, enum: ['ON', 'OFF', null], nullable: true, description: Null until the person lets the plan run by itself. }
+        autopilot_ends_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        autopilot_may_buy: { type: boolean, nullable: true, description: True while the autopilot names a strategy that may buy. }
+        simulated: { type: boolean }
+    GuidedStartList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/GuidedStartSummary' } }
     GuidedAutopilotRequest:
       type: object
       required: [allow_practice]

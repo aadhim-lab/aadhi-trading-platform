@@ -141,6 +141,14 @@ function world(kept: Schemas["GuidedStartPlan"], role: Schemas["Role"] = "RETAIL
   return api;
 }
 
+/** The owner of a personal workspace, whose account has no limits yet. */
+function newcomer(kept = suggestedPlan()): FakeApi {
+  const api = world(kept);
+  api.state.me.membership.roles = ["RETAIL_TRADER", "RESEARCHER", "TENANT_ADMIN"];
+  api.state.policies = {};
+  return api;
+}
+
 /** The person sets up one bot of their own choice in place of the autopilot. */
 async function oneBot(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "Set up one bot myself instead" }));
@@ -336,19 +344,73 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     expect(api.state.bots[0]!.state).toBe("STOPPED");
   });
 
-  it("leads to the Risk screen when the account has no limits and sets none itself", async () => {
-    const api = world(suggestedPlan());
-    api.state.policies = {};
+  it("sets careful limits with the same one yes when the account has none", async () => {
+    const user = userEvent.setup();
+    const api = newcomer();
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    expect(await screen.findByText(/Your confirmation also sets these/)).toBeInTheDocument();
+    const note = within(screen.getByRole("region", { name: "Limits of the account" }));
+    // The figures stand open beside the confirmation: nothing has to be unfolded to see them.
+    expect(note.getByText("Largest loss in one day")).toBeVisible();
+    expect(note.getByText("Largest single order").closest("div")).toHaveTextContent("₹10,000.00");
+    expect(api.requests.filter((item) => item.method !== "GET")).toHaveLength(0);
+    await user.click(screen.getByLabelText(/I approve these rules as my own review/));
+    await user.click(screen.getByRole("button", { name: "Turn on the autopilot" }));
+    await waitFor(() => expect(api.state.bots.filter((item) => item.guided_start_id === "gst_1").length).toBeGreaterThan(0));
+    const changes = api.requests.filter((item) => item.method !== "GET");
+    // The limits come before anything that could trade, and only while there are none.
+    expect(changes[0]!.path).toBe(`/v1/risk/policies/${IDS.paper}`);
+    expect(changes[0]!.headers.get("if-match")).toBe('"0"');
+    expect(changes.filter((item) => item.method === "PUT")).toHaveLength(1);
+  });
+
+  it("does not set the limits twice when a later step is refused", async () => {
+    const user = userEvent.setup();
+    const api = newcomer();
+    api.failNext("POST", "/v1/mandates", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await user.click(await screen.findByLabelText(/I approve these rules as my own review/));
+    await user.click(screen.getByRole("button", { name: "Turn on the autopilot" }));
+    expect(await screen.findByText(/Steps already done are kept/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/Your confirmation also sets these/)).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Turn on the autopilot" }));
+    await waitFor(() => expect(api.state.bots.filter((item) => item.guided_start_id === "gst_1").length).toBeGreaterThan(0));
+    expect(api.requests.filter((item) => item.method === "PUT")).toHaveLength(1);
+    const decided = api.requests.filter((item) => item.path === "/v1/strategy-versions/stv_g1/decision").map((item) => item.headers.get("idempotency-key"));
+    expect(new Set(decided).size).toBe(1);
+  });
+
+  it("sets the limits before one bot too", async () => {
+    const user = userEvent.setup();
+    const api = newcomer();
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await oneBot(user);
+    await user.click(await screen.findByLabelText(/I have read the rules and the evidence/));
+    await user.click(screen.getByRole("button", { name: "Start the bot" }));
+    await waitFor(() => expect(api.requests.some((item) => item.path.endsWith("/start"))).toBe(true));
+    expect(api.requests.filter((item) => item.method !== "GET")[0]!.method).toBe("PUT");
+  });
+
+  it("starts nothing while careful limits cannot be worked out", async () => {
+    const api = newcomer();
+    api.failNext("GET", `/v1/risk/policies/${IDS.paper}/suggestion`, { status: 422, code: "VALIDATION_FAILED" });
     renderScreen(<GuidedStartScreen planId="gst_1" />, api);
     expect(await screen.findByText(/so every order would be refused/)).toBeInTheDocument();
     await userEvent.setup().click(screen.getByLabelText(/I approve these rules as my own review/));
     expect(screen.getByRole("button", { name: "Turn on the autopilot" })).toBeDisabled();
-    await oneBot(userEvent.setup());
-    expect(await screen.findByText(/No risk limits are set for this account/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Set limits on the Risk screen" })).toHaveAttribute("href", "/risk");
-    await userEvent.setup().click(await screen.findByLabelText(/I have read the rules and the evidence/));
-    expect(screen.getByRole("button", { name: "Start the bot" })).toBeDisabled();
+    expect(screen.getByRole("link", { name: "Open the Risk screen" })).toHaveAttribute("href", "/risk");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/Your confirmation also sets these/)).toBeInTheDocument();
     expect(api.requests.filter((item) => item.method !== "GET")).toHaveLength(0);
+  });
+
+  it("tells a person who may not set limits who does", async () => {
+    const api = world(suggestedPlan());
+    api.state.policies = {};
+    renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    expect(await screen.findByText(/A workspace administrator or risk officer has to set them first/)).toBeInTheDocument();
+    expect(api.requests.some((item) => item.path.endsWith("/suggestion"))).toBe(false);
+    expect(screen.getByRole("button", { name: "Turn on the autopilot" })).toBeDisabled();
   });
 
   it("ends at waiting for a second person in an organisation, and starts nothing", async () => {
@@ -373,15 +435,72 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     expect(screen.getByRole("link", { name: "Start again with other numbers" })).toHaveAttribute("href", "/start");
   });
 
-  it("needs a paper account, and a role that may trade", async () => {
-    const api = world(plan(), "COMPLIANCE_OFFICER");
-    const first = renderScreen(<GuidedStartScreen planId={null} />, api);
+  it("needs a role that may trade, and an account when the role cannot make one", async () => {
+    const first = renderScreen(<GuidedStartScreen planId={null} />, world(plan(), "COMPLIANCE_OFFICER"));
     expect(await screen.findByText("Your role can see bots but not start them.")).toBeInTheDocument();
     first.unmount();
-    const none = world(plan());
+    const none = world(plan(), "TRADER_OPERATOR");
     none.state.accounts = [];
     renderScreen(<GuidedStartScreen planId={null} />, none);
-    expect(await screen.findByRole("link", { name: "Go to Accounts" })).toBeInTheDocument();
+    expect(await screen.findByText(/your role cannot make one/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Test strategies for me" })).not.toBeInTheDocument();
+  });
+
+  it("needs no account first: it makes the paper account itself, once, and goes on", async () => {
+    const user = userEvent.setup();
+    const api = newcomer();
+    api.state.accounts = [];
+    api.state.guidedStarts = [];
+    api.failNext("POST", "/v1/guided-start/plans", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    renderScreen(<GuidedStartScreen planId={null} />, api);
+    expect(await screen.findByText(/one named “My paper account” with simulated money is made for you/)).toBeInTheDocument();
+    const go = screen.getByRole("button", { name: "Test strategies for me" });
+    await user.click(go);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    const made = () => api.requests.filter((item) => item.method === "POST" && item.path === "/v1/accounts");
+    expect(made()[0]!.body).toEqual({ name: "My paper account", kind: "PAPER", base_currency: "INR", starting_cash: inr("1000000") });
+    // The account is kept, so trying again only asks for the tests.
+    expect(await screen.findByText("It runs on your paper account “My paper account”.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Test strategies for me" }));
+    await waitFor(() => expect(api.state.guidedStarts).toHaveLength(1));
+    expect(made()).toHaveLength(1);
+    expect(api.state.accounts).toHaveLength(1);
+  });
+
+  it("gives a first account as much simulated money as the person wants to use", async () => {
+    const user = userEvent.setup();
+    const api = newcomer();
+    api.state.accounts = [];
+    renderScreen(<GuidedStartScreen planId={null} />, api);
+    const amount = await screen.findByLabelText("Amount the bot may use (INR)");
+    await user.clear(amount);
+    await user.type(amount, "25,00,000");
+    await user.click(screen.getByRole("button", { name: "Test strategies for me" }));
+    await waitFor(() => expect(api.requests.find((item) => item.method === "POST" && item.path === "/v1/accounts")!.body).toMatchObject({ starting_cash: inr("2500000") }));
+  });
+
+  it("uses a paper account the person already has when another one is on screen", async () => {
+    const user = userEvent.setup();
+    const api = newcomer();
+    const paper = api.state.accounts.find((item) => item.account_id === IDS.paper)!;
+    api.state.accounts = [{ ...paper, account_id: "acc_imported", name: "Old broker", kind: "IMPORTED", simulated: false }, paper];
+    const first = renderScreen(<GuidedStartScreen planId="gst_1" />, api);
+    await user.click(await screen.findByRole("button", { name: `Use ${paper.name}` }));
+    expect(await screen.findByText("What the system decided")).toBeInTheDocument();
+    first.unmount();
+    renderScreen(<GuidedStartScreen planId={null} />, api);
+    await user.click(await screen.findByRole("button", { name: "Test strategies for me" }));
+    await waitFor(() => expect(api.requests.some((item) => item.method === "POST" && item.path === "/v1/guided-start/plans")).toBe(true));
+    expect(api.requests.some((item) => item.method === "POST" && item.path === "/v1/accounts")).toBe(false);
+  });
+
+  it("offers to go on with a start that was left before its yes", async () => {
+    const first = renderScreen(<GuidedStartScreen planId={null} />, world(suggestedPlan()));
+    expect(await screen.findByRole("link", { name: "Continue" })).toHaveAttribute("href", "/start?plan=gst_1");
+    first.unmount();
+    renderScreen(<GuidedStartScreen planId={null} />, world(plan({ status: "FAILED", outcome: null })));
+    await screen.findByRole("button", { name: "Test strategies for me" });
+    expect(screen.queryByRole("link", { name: "Continue" })).not.toBeInTheDocument();
   });
 
   it("is counted as a screen by its name only", () => {

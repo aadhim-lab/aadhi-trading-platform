@@ -143,6 +143,13 @@ class FakeServer {
   List<Map<String, dynamic>> decisions = [];
   final _haltByKey = <String, Map<String, dynamic>>{};
 
+  /// What the assistant service says to do next. Its rules are tested in the service.
+  List<Map<String, dynamic>> nextSteps = [];
+  bool nextStepsComplete = true;
+
+  /// The person's earlier guided starts, newest first.
+  List<Map<String, dynamic>> guidedStarts = [];
+
   /// The order manager: orders newest first, one per client order ID.
   List<Map<String, dynamic>> orders = [];
   Map<String, dynamic> preview = previewJson();
@@ -471,6 +478,24 @@ class FakeServer {
       if (!authorised) return _problem(401);
       return consent.eventsFail ? _problem(500) : _json(200, {'counted': consent.allowed ? 1 : 0});
     }
+    if (path.startsWith('/v1/risk/policies/') && path.endsWith('/suggestion')) {
+      if (!authorised) return _problem(401);
+      return _json(200, {
+        'account_id': path.split('/')[4],
+        'limits': {
+          'max_order_notional': _inr(request.url.queryParameters['amount'] ?? '100000'),
+          'max_position_notional': _inr('200000'),
+          'max_gross_exposure': _inr('1000000'),
+          'max_daily_loss': _inr('20000'),
+          'max_drawdown_pct': '10',
+          'max_leverage': '1',
+        },
+        'equity': _inr('1000000'),
+        'rules_version': 'careful-limits@1',
+        'statement': 'They limit a loss and do not rule one out.',
+        'simulated': true,
+      });
+    }
     if (path.startsWith('/v1/risk/') || path.startsWith('/v1/mandates')) {
       if (!authorised) return _problem(401);
       final posted = request.method == 'POST';
@@ -550,6 +575,17 @@ class FakeServer {
     if (answers['${request.method} $path'] ?? answers[path] case final answer?) {
       return authorised ? _json(200, answer(request.url.queryParameters)) : _problem(401);
     }
+    if (path == '/v1/assistant/next-steps') {
+      if (!authorised) return _problem(401);
+      return _json(200, {
+        'account_id': accounts.isEmpty ? null : accounts.first['account_id'],
+        'items': nextSteps,
+        'complete': nextStepsComplete,
+        'checked_at': '2026-12-23T10:00:00Z',
+        'simulated': true,
+      });
+    }
+    if (path == '/v1/guided-start/plans') return authorised ? _json(200, {'items': guidedStarts}) : _problem(401);
     if (path == '/v1/markets/corporate-actions') return authorised ? _json(200, {'items': <Object>[]}) : _problem(401);
     if (path.startsWith('/v1/decisions/')) {
       if (!authorised) return _problem(401);

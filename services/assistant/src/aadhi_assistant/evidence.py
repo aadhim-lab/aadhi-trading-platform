@@ -27,6 +27,9 @@ READS: Final = frozenset(
     {
         "getAccount", "getRiskPolicy", "listHalts", "listRiskEvents", "listOrders",
         "getPortfolio", "getDecisionTimeline", "getInstrument", "listOpportunities",
+        # Only for the next steps (``next_steps``). No agent has them.
+        "listAccounts", "getRiskStatus", "getRiskPauses", "listBots", "listMandates",
+        "listGuidedStarts",
     }
 )  # fmt: skip
 _BY_ID = {operation.operation_id: operation for operation in operations.OPERATIONS}
@@ -142,6 +145,26 @@ class Reader:
         if required:
             raise ApiError.dependency_unavailable(f"The {operation.owner} service")
         return None
+
+    async def look(
+        self, operation_id: str, *, params: Mapping[str, str] | None = None, **path: str
+    ) -> tuple[bool, Any]:
+        """Whether the operation answered, and its record: None when there is none. What the
+        person may not read counts as not answered, so nothing is concluded from it."""
+        if operation_id not in READS:
+            raise RuntimeError(f"{operation_id} is not a read this service may make")
+        operation = _BY_ID[operation_id]
+        try:
+            response = await self._clients[operation.owner].get(
+                operation.path.format(**path), params=params, headers=self._headers
+            )
+        except httpx.HTTPError:
+            return False, None
+        if response.status_code == 401:
+            raise ApiError.unauthenticated()
+        if response.status_code == 200:
+            return True, response.json()
+        return response.status_code == 404, None
 
 
 def money(value: Mapping[str, Any] | None) -> str:

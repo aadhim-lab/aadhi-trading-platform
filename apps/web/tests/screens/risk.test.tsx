@@ -338,12 +338,14 @@ describe("shares of the total exposure (V3-11.04)", () => {
       />,
     );
     const said = screen.getAllByRole("listitem").map((item) => item.textContent);
+    const part = "This part of the account is as large as your limits allow. Order less, or first sell something in the same part.";
+    const together = "You hold much that rises and falls together with this. Order less, or choose something that moves differently.";
     expect(said).toEqual([
-      "Share at one market placeLimit 2,25,000, with this order 3,00,000.50 (SIM)",
-      "Share in one kind of marketLimit 2,25,000, with this order 3,00,000 (Crypto)",
-      "Share in one currencyLimit 2,25,000, with this order 3,00,000 (Not known)",
-      "Share of one strategyLimit 90,000, with this order 1,00,000",
-      "Share of positions that move togetherLimit 90,000, with this order 1,20,000",
+      `Share at one market placeLimit 2,25,000, with this order 3,00,000.50 (SIM)${part}`,
+      `Share in one kind of marketLimit 2,25,000, with this order 3,00,000 (Crypto)${part}`,
+      `Share in one currencyLimit 2,25,000, with this order 3,00,000 (Not known)${part}`,
+      `Share of one strategyLimit 90,000, with this order 1,00,000${part}`,
+      `Share of positions that move togetherLimit 90,000, with this order 1,20,000${together}`,
     ]);
   });
 });

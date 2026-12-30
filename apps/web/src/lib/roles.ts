@@ -23,6 +23,13 @@ export function canTrade(roles: readonly Role[]): boolean {
   return roles.some((role) => TRADERS.has(role));
 }
 
+const ACCOUNT_CREATORS: ReadonlySet<Role> = new Set(["RETAIL_TRADER", "PORTFOLIO_MANAGER", "TENANT_ADMIN"]);
+
+/** Who may make an account. The control service enforces this. */
+export function canCreateAccounts(roles: readonly Role[]): boolean {
+  return roles.some((role) => ACCOUNT_CREATORS.has(role));
+}
+
 /**
  * Who sets limits, approves mandates for others, stops the whole workspace and resumes. The
  * risk service enforces this; the screens use it only to avoid offering what it would refuse.

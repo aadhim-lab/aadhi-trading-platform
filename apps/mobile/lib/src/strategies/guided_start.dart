@@ -46,7 +46,15 @@ class GuidedStartSteps {
   void dispose() => submission.dispose();
 
   /// Goes as far as this person may. Returns null when a request failed; see [submission].
-  Future<GuidedSteps?> run({required String botName}) async {
+  ///
+  /// [first] are the limits of an account that had none; the same confirmation covers them.
+  Future<GuidedSteps?> run({required String botName, api.RiskLimits? first}) async {
+    if (first != null) {
+      final set = await submission.send(#limits, (key) {
+        return session.backend.updateRiskPolicy(account.accountId, first, version: 0, key: key);
+      });
+      if (set == null) return null;
+    }
     final next = await _run(botName);
     if (next != null) state = next;
     return next;

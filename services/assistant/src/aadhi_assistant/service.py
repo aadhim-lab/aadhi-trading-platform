@@ -30,7 +30,7 @@ from aadhi_contracts import models
 from aadhi_sdk.auth import Principal
 from aadhi_sdk.canonical import sha256_hex
 from aadhi_sdk.errors import ApiError
-from aadhi_sdk.ids import new_id
+from aadhi_sdk.ids import ID_PATTERN, new_id
 from aadhi_sdk.money import Rounding, divide, to_wire
 from aadhi_sdk.service import trace_id
 
@@ -43,6 +43,7 @@ from aadhi_assistant.guard import (
     output_schema,
     reads_like_an_instruction,
 )
+from aadhi_assistant.next_steps import next_steps
 from aadhi_assistant.providers import (
     ModelDeclined,
     ModelFailure,
@@ -141,6 +142,20 @@ class AssistantService:
     def agents(self, principal: Principal) -> dict[str, Any]:
         self._person(principal)
         return {"status": self.status(), "items": [agent.to_wire() for agent in AGENTS.values()]}
+
+    async def next_steps(
+        self, principal: Principal, authorization: str, account_id: str | None
+    ) -> dict[str, Any]:
+        """What holds this person up and what to do about it, by fixed rules (ADR 0093). No
+        model is asked and nothing is stored."""
+        self._person(principal)
+        if account_id is not None:
+            if not ID_PATTERN.match(account_id):
+                raise ApiError.not_found("Account")
+            if not self._may_see(principal, account_id, None):
+                raise ApiError.forbidden()
+        reader = Reader(self._clients, authorization)
+        return await next_steps(reader, principal, account_id, self._clock())
 
     async def get(self, principal: Principal, run_id: str) -> Run:
         self._person(principal)

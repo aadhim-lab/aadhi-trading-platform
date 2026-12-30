@@ -9,10 +9,13 @@ import 'failure_view.dart';
 /// Reads the accounts, lets the person choose one, and builds what belongs to it. Another
 /// account gets its own widget state, so nothing of one is ever shown under another's name.
 class AccountChooser extends StatefulWidget {
-  const AccountChooser({super.key, required this.session, required this.builder});
+  const AccountChooser({super.key, required this.session, required this.builder, this.whenNone});
 
   final SessionController session;
   final Widget Function(BuildContext context, api.Account account) builder;
+
+  /// What to do when there is no account yet. [load] reads them again.
+  final Widget Function(Future<void> Function() load)? whenNone;
 
   @override
   State<AccountChooser> createState() => _AccountChooserState();
@@ -47,10 +50,16 @@ class _AccountChooserState extends State<AccountChooser> {
               );
       }
       if (accounts.isEmpty) {
-        return const Center(
+        return Center(
           child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text(Strings.noAccounts, textAlign: TextAlign.center),
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(Strings.noAccounts, textAlign: TextAlign.center),
+                if (widget.whenNone case final whenNone?) ...[const SizedBox(height: 16), whenNone(_accounts.load)],
+              ],
+            ),
           ),
         );
       }

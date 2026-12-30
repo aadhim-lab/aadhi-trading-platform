@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from aadhi_contracts import models
 from aadhi_sdk.auth import CurrentPrincipal
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from aadhi_assistant.service import AssistantService
@@ -18,6 +20,16 @@ def build_router(service: AssistantService) -> APIRouter:
     @router.get("/v1/assistant/agents", responses={200: {"model": models.AssistantAgentList}})
     async def list_assistant_agents(principal: CurrentPrincipal) -> JSONResponse:
         return JSONResponse(service.agents(principal))
+
+    @router.get("/v1/assistant/next-steps", responses={200: {"model": models.NextStepList}})
+    async def get_next_steps(
+        request: Request,
+        principal: CurrentPrincipal,
+        account_id: Annotated[str | None, Query(max_length=64)] = None,
+    ) -> JSONResponse:
+        return JSONResponse(
+            await service.next_steps(principal, request.headers["authorization"], account_id)
+        )
 
     @router.post(
         "/v1/assistant/runs", status_code=201, responses={201: {"model": models.AssistantRun}}

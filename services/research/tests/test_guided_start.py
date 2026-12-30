@@ -458,6 +458,27 @@ def test_a_plan_belongs_to_its_tenant_and_its_author(guided: Guided) -> None:
     assert guided.read(plan["guided_start_id"], role=R.RISK_OFFICER, subject=new_id("user"))["status"] == "DONE"  # fmt: skip
 
 
+def test_a_person_finds_their_own_plans_again_newest_first_and_nobody_elses(guided: Guided) -> None:
+    def mine(**who: Any) -> list[dict[str, Any]]:
+        answer = guided.client.get("/v1/guided-start/plans", headers=guided.headers(key=None, **who))  # fmt: skip
+        assert answer.status_code == 200, answer.text
+        items: list[dict[str, Any]] = answer.json()["items"]
+        return items
+
+    assert mine() == []
+    first, second = guided.plan(market="SHARES"), guided.plan(market="CRYPTO_SPOT")
+    found = mine()
+    assert {item["guided_start_id"] for item in found} == {first["guided_start_id"], second["guided_start_id"]}  # fmt: skip
+    for item in found:
+        plan = guided.read(item["guided_start_id"])
+        assert item["status"] == "DONE" and item["outcome"] == plan["outcome"]
+        assert item["autopilot_status"] is None and item["simulated"] is True
+        assert item["strategy_version_ids"] == [c["strategy_version_id"] for c in plan["candidates"] if c.get("backtest_id")]  # fmt: skip
+    # Not even someone who oversees the workspace: this list is what the caller left half way.
+    assert mine(subject=new_id("user"), role=R.TENANT_ADMIN) == []
+    assert mine(tenant=new_id("tenant")) == []
+
+
 def test_a_data_service_that_is_down_refuses_the_plan(guided: Guided) -> None:
     guided.market.down = True
     assert guided.post().status_code == 503
@@ -613,6 +634,18 @@ async def test_plans_are_kept_per_tenant_in_memory_and_in_postgres(kind: str, da
         await store.put(tenant, changed)
         kept = await store.get(tenant, plan.guided_start_id)
         assert kept is not None and kept.plain_reason == "changed"
+        later = plan.model_copy(
+            update={
+                "guided_start_id": new_id("guided_start"),
+                "created_at": plan.created_at + timedelta(minutes=1),
+            }
+        )
+        await store.put(tenant, later)
+        author = plan.created_by
+        assert await store.newest(tenant, author, 10) == [later, changed]
+        assert await store.newest(tenant, author, 1) == [later]
+        assert await store.newest(tenant, new_id("user"), 10) == []
+        assert await store.newest(other, author, 10) == []
     finally:
         if pg is not None:
             await pg.close()

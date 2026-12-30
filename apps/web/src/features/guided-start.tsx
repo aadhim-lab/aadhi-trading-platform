@@ -3,6 +3,7 @@
 import type { Schemas } from "@aadhi/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Decimal } from "@aadhi/sdk";
 import { useState, type FormEvent } from "react";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
@@ -15,9 +16,10 @@ import { SharingNotice } from "@/components/ui/sharing-notice";
 import { Failure, FormError, Loading } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { copy } from "@/lib/copy";
-import { formatDay, formatPercent, isPositiveDecimal, plainDecimal } from "@/lib/format";
-import { useCreateGuidedStart, useGuidedStart, useMe, useRiskPolicy, useStartGuidedBot, useStrategy, useStrategyVersion } from "@/lib/queries";
-import { canTrade } from "@/lib/roles";
+import { formatDateTime, formatDay, formatPercent, isPositiveDecimal, plainDecimal } from "@/lib/format";
+import { useCreateAccount, useCreateGuidedStart, useGuidedStart, useGuidedStarts, useMe, useStartGuidedBot, useStrategy, useStrategyVersion } from "@/lib/queries";
+import { canCreateAccounts, canTrade } from "@/lib/roles";
+import { StartLimitsNote, useStartLimits } from "./careful-limits";
 import { EvidenceCard } from "./evidence-card";
 import { aboveOrderLimit, Autopilot, daysAhead, mayBeNamed, OrderLimitNotice, traded } from "./guided-autopilot";
 import { Notice } from "./trade";
@@ -36,7 +38,7 @@ const LOSSES = [
 const MARKET: Record<Schemas["GuidedMarket"], string> = { CRYPTO_SPOT: "Crypto", SHARES: "Shares and ETFs" };
 
 export function GuidedStartScreen({ planId }: { planId: string | null }) {
-  const { account, isLoading, error, retry } = useAccount();
+  const { account, accounts, isLoading, error, retry } = useAccount();
   const me = useMe();
   const roles = me.data?.membership.roles ?? [];
   return (
@@ -51,36 +53,117 @@ export function GuidedStartScreen({ planId }: { planId: string | null }) {
         <Loading rows={5} label="Loading the guided start" />
       ) : error ? (
         <Failure error={error} onRetry={retry} what="accounts" />
-      ) : !account || account.kind !== "PAPER" ? (
-        <Notice>
-          <p>A bot needs a paper account, which holds simulated money. Create one first, or choose one at the top of the page.</p>
-          <Link href="/accounts" className="font-medium text-accent-text hover:underline">
-            Go to Accounts
-          </Link>
-        </Notice>
       ) : !canTrade(roles) ? (
         <Notice>Your role can see bots but not start them.</Notice>
-      ) : planId ? (
+      ) : !homeFor(account, accounts) && !canCreateAccounts(roles) ? (
+        <Notice>A guided start needs a paper account in rupees, and your role cannot make one. Ask a workspace administrator for one.</Notice>
+      ) : !planId ? (
+        <>
+          <EarlierStart />
+          <StartForm home={homeFor(account, accounts)} current={account} />
+        </>
+      ) : account && usable(account) ? (
         <PlanView key={planId} planId={planId} account={account} personal={roles.includes("RETAIL_TRADER")} />
       ) : (
-        <StartForm />
+        <OtherAccount home={homeFor(account, accounts)} />
       )}
     </>
   );
 }
 
-function StartForm() {
+/** A guided start runs in rupees on simulated money, so only such an account can hold it. */
+const usable = (account: Account): boolean => account.kind === "PAPER" && account.base_currency === "INR" && account.status !== "CLOSED";
+
+/** The account a guided start runs on: the one on screen, else another that fits, else none yet. */
+function homeFor(current: Account | null, accounts: readonly Account[] | undefined): Account | null {
+  return current && usable(current) ? current : (accounts?.find(usable) ?? null);
+}
+
+const FIRST_ACCOUNT_NAME = "My paper account";
+/** Simulated money a first account starts with, more when the person wants to use more. */
+const FIRST_CASH = "1000000";
+
+function OtherAccount({ home }: { home: Account | null }) {
+  const { select } = useAccount();
+  return (
+    <Notice>
+      <p>A guided start runs on a paper account in rupees, which holds simulated money. The account chosen at the top of the page is not one.</p>
+      {home ? (
+        <Button variant="primary" onClick={() => select(home.account_id)}>
+          Use {home.name}
+        </Button>
+      ) : (
+        <Link href="/start" className="font-medium text-accent-text hover:underline">
+          Make a new guided start, which creates one
+        </Link>
+      )}
+    </Notice>
+  );
+}
+
+/** A start that was left before its yes, or that runs now, so that nobody has to find it again or answer twice. */
+function EarlierStart() {
+  const starts = useGuidedStarts();
+  const running = starts.data?.find((item) => item.autopilot_status === "ON");
+  const newest = starts.data?.[0];
+  const open = running ?? (newest && newest.status !== "FAILED" && !newest.autopilot_status ? newest : undefined);
+  if (!open) return null;
+  return (
+    <div className="mb-4 max-w-xl">
+      <Card title={running ? "Your autopilot is on" : "Go on where you left"}>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <p>
+            {running
+              ? "It runs by itself. Another guided start is only needed if you want other numbers."
+              : open.status === "TESTING"
+                ? "Your guided start is testing strategies now."
+                : `Your guided start of ${formatDateTime(open.created_at)} is tested and ready to read.`}
+          </p>
+          <Link href={`/start?plan=${open.guided_start_id}`} className={buttonClass("primary")}>
+            {running ? "Open the autopilot" : "Continue"}
+          </Link>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function StartForm({ home, current }: { home: Account | null; current: Account | null }) {
+  const { select } = useAccount();
   const router = useRouter();
   const [amount, setAmount] = useState("10000");
   const [loss, setLoss] = useState<string>("10");
   const create = useCreateGuidedStart();
+  const open = useCreateAccount();
   const { keyFor, reset } = useIdempotencyKey();
+  const accountKey = useIdempotencyKey();
   const amountText = plainDecimal(amount);
   const amountOk = isPositiveDecimal(amountText);
 
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!amountOk) return;
+    if (home) {
+      if (home.account_id !== current?.account_id) select(home.account_id);
+      return test();
+    }
+    const cash = Decimal.from(amountText).compare(FIRST_CASH) > 0 ? amountText : FIRST_CASH;
+    const body: Schemas["AccountCreate"] = { name: FIRST_ACCOUNT_NAME, kind: "PAPER", base_currency: "INR", starting_cash: { amount: cash, currency: "INR" } };
+    open.mutate(
+      { body, key: accountKey.keyFor(body) },
+      {
+        onSuccess(made) {
+          select(made.account_id);
+          test();
+        },
+        onError(error) {
+          if (isProblem(error) && error.status < 500) accountKey.reset();
+        },
+      },
+    );
+  }
+
+  function test() {
     const body: Schemas["GuidedStartRequest"] = { amount: { amount: amountText, currency: "INR" }, max_loss_pct: loss };
     create.mutate(
       { body, key: keyFor(body) },
@@ -120,8 +203,19 @@ function StartForm() {
             <li>It suggests one only if it passed the checks. Often none does, and then it says so.</li>
             <li>No bot or strategy can promise a profit. Nothing starts before you confirm.</li>
           </ul>
-          <FormError error={create.error} />
-          <Button type="submit" variant="primary" className="w-full" busy={create.isPending} disabled={!amountOk}>
+          <p className="text-sm text-fg-muted">
+            {home ? (
+              <>
+                It runs on your paper account “{home.name}”.
+              </>
+            ) : (
+              <>
+                You have no paper account yet, so one named “{FIRST_ACCOUNT_NAME}” with simulated money is made for you.
+              </>
+            )}
+          </p>
+          <FormError error={open.error ?? create.error} />
+          <Button type="submit" variant="primary" className="w-full" busy={open.isPending || create.isPending} disabled={!amountOk}>
             Test strategies for me
           </Button>
         </div>
@@ -346,7 +440,8 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
   const router = useRouter();
   const detail = useStrategyVersion(candidate.strategy_version_id);
   const strategy = useStrategy(candidate.strategy_id);
-  const policy = useRiskPolicy(account.account_id);
+  const limits = useStartLimits(account, plan.limits.capital);
+  const { policy } = limits;
   const [agreed, setAgreed] = useState(false);
   const start = useStartGuidedBot();
   const decide = useIdempotencyKey();
@@ -354,9 +449,9 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
   const approve = useIdempotencyKey();
   const create = useIdempotencyKey();
   const run = useIdempotencyKey();
+  const limitsKey = useIdempotencyKey();
   const version = strategy.data?.versions.find((item) => item.strategy_version_id === candidate.strategy_version_id);
-  const noLimits = policy.isSuccess && policy.data === null;
-  const tooLarge = aboveOrderLimit([candidate], policy.data?.limits.max_order_notional);
+  const tooLarge = aboveOrderLimit([candidate], limits.limits?.max_order_notional);
   const made = start.data;
   // The person agrees to rules and evidence they can read, inside limits that are known. Until all three have loaded there is nothing to agree to.
   const needed = [
@@ -369,7 +464,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!agreed || noLimits || !detail.data || !version) return;
+    if (!agreed || limits.blocked || !detail.data || !version) return;
     const mandate: Schemas["MandateCreate"] = {
       account_id: account.account_id,
       strategy_version_ids: [candidate.strategy_version_id],
@@ -392,6 +487,8 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
     const whole = { plan: plan.guided_start_id, mandate, bot };
     start.mutate(
       {
+        // Its own key: once the limits are set, the other steps must still carry the same keys.
+        firstLimits: limits.first && { limits: limits.first.limits, key: limitsKey.keyFor({ account: account.account_id, limits: limits.first.limits }) },
         practice,
         version: { id: candidate.strategy_version_id, specHash: candidate.spec_hash },
         mandate,
@@ -403,7 +500,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
           if (result.notStarted === null) router.push(`/bots/${result.bot.bot_id}`);
         },
         onError(error) {
-          if (isProblem(error) && error.status < 500) for (const key of [decide, propose, approve, create, run]) key.reset();
+          if (isProblem(error) && error.status < 500) for (const key of [limitsKey, decide, propose, approve, create, run]) key.reset();
         },
       },
     );
@@ -438,7 +535,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
       </Card>
     );
   }
-  if (needed.some((item) => item.query.isPending)) return <Loading rows={5} label="Loading the rules, the evidence and the risk limits" />;
+  if (limits.pending || needed.some((item) => item.query.isPending)) return <Loading rows={5} label="Loading the rules, the evidence and the risk limits" />;
   if (!detail.data || !version) {
     return (
       <Card title={practice ? "Start the practice bot" : "Start the bot"}>
@@ -475,15 +572,8 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
               {plan.limits.permission_days} days: at most <MoneyText value={plan.limits.capital} /> in use, and no more buying once closed trades have lost{" "}
               <MoneyText value={plan.limits.loss_limit} />. Every order still passes the risk check. You can pause or stop the bot, withdraw this, or use the emergency stop at any time.
             </p>
-            {noLimits ? (
-              <Notice>
-                <p>No risk limits are set for this account, so every order of the bot would be refused. Set them first; the guided start does not set them for you.</p>
-                <Link href="/risk" className="font-medium text-accent-text hover:underline">
-                  Set limits on the Risk screen
-                </Link>
-              </Notice>
-            ) : null}
-            {tooLarge ? <OrderLimitNotice order={tooLarge} limit={policy.data!.limits.max_order_notional} /> : null}
+            <StartLimitsNote start={limits} />
+            {tooLarge ? <OrderLimitNotice order={tooLarge} limit={limits.limits!.max_order_notional} /> : null}
             <CheckboxField
               label={practice ? "I understand this is practice with rules that did not pass, and allow the bot to trade simulated money inside these limits" : "I have read the rules and the evidence, and allow the bot to trade simulated money inside these limits"}
               hint="It does not ask before each order. It can lose money, up to and beyond the loss you accept if a price jumps."
@@ -501,7 +591,7 @@ function Confirm({ plan, candidate, account, personal, practice }: { plan: Plan;
                 </Link>
               </Notice>
             ) : (
-              <Button type="submit" variant="primary" className="w-full" busy={start.isPending} disabled={!agreed || noLimits}>
+              <Button type="submit" variant="primary" className="w-full" busy={start.isPending} disabled={!agreed || limits.blocked}>
                 {practice ? "Start the practice bot" : "Start the bot"}
               </Button>
             )}

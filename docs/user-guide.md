@@ -30,8 +30,9 @@ You do this once. It takes a few minutes.
 
 1. **Open your invitation.** Accounts are by invitation. Open the link you were sent and choose a password. If your organization has connected its own sign-in, you can choose "Use your organization's account" on the website from then on, with the code from your administrator.
 2. **Set up the second sign-in step.** Add the account to an authenticator app on your phone and type the six-digit code it shows. Save the recovery codes somewhere safe. They are shown only once.
-3. **Create an account for simulated money.** Open **Accounts** and choose **New paper account**. Keep the currency at INR, because a guided start needs rupees. The starting cash is simulated, so choose an amount you might really use one day.
-4. **Set your risk limits.** Open **Risk** and choose **Set limits**. Until limits are set, every order is refused.
+That is all. The guided start below makes your account for simulated money and sets your first risk limits with you.
+
+If you would rather do it by hand, open **Accounts** and choose **New paper account**, then open **Risk** and choose **See careful limits** or set your own. Until limits are set, every order is refused.
 
 If you belong to an organisation, an administrator or risk officer sets the limits, and a second person approves strategies and bots.
 
@@ -39,11 +40,13 @@ If you belong to an organisation, an administrator or risk officer sets the limi
 
 Choose this if you are new. You do not run any test yourself.
 
-1. Open **Bots** and choose **Guided start**.
+1. On **Home**, choose **Start with two questions**. You also find it under **Bots** as **Guided start**. If you have no account yet, one for simulated rupees is made for you.
 2. Enter the amount the bot may use, and choose the loss you can accept: 5%, 10% or 20%.
 3. Choose **Test strategies for me**. The platform tests a fixed list of two strategies on past prices with your amount, after costs. Each one trades Bitcoin, Ethereum, Solana and XRP together and buys less of a coin that moves more. This usually takes a minute or two.
 4. Read the answer. It shows every strategy that was tested, also the ones that failed, and your limits in rupees.
-5. Under **Let it run by itself**, read the rules, tick the box to approve them and choose **Turn on the autopilot**.
+5. Under **Let it run by itself**, read the rules, tick the box to approve them and choose **Turn on the autopilot**. If your account has no risk limits yet, careful ones are shown there, and the same step sets them.
+
+If you leave before the end, nothing is lost. Home offers to go on where you left.
 
 In an organisation the last step differs: a second person approves the strategy first.
 
@@ -132,6 +135,12 @@ Selling to reduce a position is not held back by the first three.
 
 Stopping does not sell what you hold. While a bot is paused or stopped, after you withdraw its permission, or after an emergency stop, nobody sells for you when the price falls. If you do not want to keep it, sell it under **Trade**. After an emergency stop you must resume first.
 
+## When you are stuck
+
+Choose **What to do next**. It is the question mark at the top of every screen, and Home shows the same list. It looks at your account and tells you in plain words what is waiting, such as missing limits, a refused order, a stopped bot or a permission that ended. Each one has a button to the right place. If only another person may do it, it says who.
+
+It changes nothing by itself. It does not start a stopped bot, change a limit or send an order again, because those stops protect you. If it could not check something, it says so.
+
 ## Where to find things
 
 On a computer the sections are at the side. On a phone, the first ones are at the bottom and the rest are under **More**.
@@ -169,7 +178,7 @@ Probably not. Open the bot: it gives the reason. The usual ones are that no stra
 
 ### My order was refused. What now?
 
-Read the reason on the order. If it says that no risk limits are set, set them under **Risk**. Otherwise the limits did their work.
+Read the reason on the order. It says which limit refused it and what you can do. If no risk limits are set, open **Risk** and choose **See careful limits**. Otherwise the limits did their work.
 
 ### Can I use my TradingView alerts?
 

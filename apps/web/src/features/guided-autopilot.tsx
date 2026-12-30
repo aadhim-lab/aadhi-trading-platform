@@ -13,7 +13,8 @@ import { Failure, FormError, Loading } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { BOT_STATE } from "@/lib/copy";
 import { formatDateTime, formatDay, formatPercent } from "@/lib/format";
-import { GUIDED_NOTE, neverStarted, useBots, useRiskPolicy, useStartAutopilot, useStrategyVersions, useTurnOffAutopilot } from "@/lib/queries";
+import { GUIDED_NOTE, neverStarted, useBots, useStartAutopilot, useStrategyVersions, useTurnOffAutopilot } from "@/lib/queries";
+import { StartLimitsNote, useStartLimits } from "./careful-limits";
 import { BOT_TONE } from "./home";
 import { Notice } from "./trade";
 
@@ -54,7 +55,7 @@ export function OrderLimitNotice({ order, limit }: { order: Schemas["Money"]; li
     <Notice>
       <p>
         This account allows a single order of at most <MoneyText value={limit} />. A bot of this plan can ask for an order of about <MoneyText value={order} />, and the risk check would refuse
-        it. Raise “Largest single order” to at least that, or make a guided start with a smaller amount. The guided start changes no limit for you.
+        it. Raise “Largest single order” to at least that, or make a guided start with a smaller amount. The guided start does not change limits that are already set.
       </p>
       <Link href="/risk" className="font-medium text-accent-text hover:underline">
         Change limits on the Risk screen
@@ -75,9 +76,10 @@ export function mayBeNamed(plan: Plan): Candidate[] {
 export function Autopilot({ plan, account }: { plan: Plan; account: Account }) {
   const start = useStartAutopilot();
   const { keyFor, reset } = useIdempotencyKey();
+  const limitsKey = useIdempotencyKey();
   const candidates = mayBeNamed(plan);
 
-  function run(allowPractice: boolean) {
+  function run(allowPractice: boolean, first: Schemas["RiskLimits"] | null) {
     const mandate: Schemas["MandateCreate"] = {
       account_id: account.account_id,
       strategy_version_ids: candidates.map((item) => item.strategy_version_id),
@@ -101,11 +103,17 @@ export function Autopilot({ plan, account }: { plan: Plan; account: Account }) {
     }));
     const whole = { plan: plan.guided_start_id, allowPractice, mandate, runs };
     start.mutate(
-      { planId: plan.guided_start_id, allowPractice, mandate, runs, key: keyFor(whole) },
+      {
+        // Outside `whole`: once the limits are set, the other steps must still carry the same keys.
+        firstLimits: first && { limits: first, key: limitsKey.keyFor({ account: account.account_id, first }) },
+        planId: plan.guided_start_id, allowPractice, mandate, runs, key: keyFor(whole),
+      },
       {
         // The next press reads what exists and carries on from there, so a refusal is asked afresh.
         onError(error) {
-          if (isProblem(error) && error.status < 500) reset();
+          if (!isProblem(error) || error.status >= 500) return;
+          reset();
+          limitsKey.reset();
         },
       },
     );
@@ -119,7 +127,7 @@ export function Autopilot({ plan, account }: { plan: Plan; account: Account }) {
     </>
   );
   return plan.autopilot ? (
-    <Running plan={plan} pilot={plan.autopilot} account={account} busy={start.isPending} problem={problem} onFinish={() => run(plan.autopilot!.allow_practice)} />
+    <Running plan={plan} pilot={plan.autopilot} account={account} busy={start.isPending} problem={problem} onFinish={() => run(plan.autopilot!.allow_practice, null)} />
   ) : (
     <Consent plan={plan} candidates={candidates} account={account} busy={start.isPending} problem={problem} onConfirm={run} />
   );
@@ -128,11 +136,12 @@ export function Autopilot({ plan, account }: { plan: Plan; account: Account }) {
 function Consent({
   plan, candidates, account, busy, problem, onConfirm,
 }: {
-  plan: Plan; candidates: Candidate[]; account: Account; busy: boolean; problem: React.ReactNode; onConfirm: (allowPractice: boolean) => void;
+  plan: Plan; candidates: Candidate[]; account: Account; busy: boolean; problem: React.ReactNode; onConfirm: (allowPractice: boolean, first: Schemas["RiskLimits"] | null) => void;
 }) {
   const [practice, setPractice] = useState(false);
   const [agreed, setAgreed] = useState(false);
-  const policy = useRiskPolicy(account.account_id);
+  const limits = useStartLimits(account, plan.limits.capital);
+  const { policy } = limits;
   const rules = useStrategyVersions(candidates.map((item) => item.strategy_version_id));
   if (candidates.length === 0) return null;
 
@@ -147,13 +156,12 @@ function Consent({
       </Card>
     );
   }
-  if (policy.isPending || rules.some((item) => item.isPending)) return <Loading rows={5} label="Loading the rules and the risk limits" />;
-  const noLimits = policy.data === null;
-  const tooLarge = aboveOrderLimit(candidates, policy.data?.limits.max_order_notional);
+  if (limits.pending || rules.some((item) => item.isPending)) return <Loading rows={5} label="Loading the rules and the risk limits" />;
+  const tooLarge = aboveOrderLimit(candidates, limits.limits?.max_order_notional);
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (agreed && !noLimits) onConfirm(practice);
+    if (agreed && !limits.blocked) onConfirm(practice, limits.first?.limits ?? null);
   }
 
   return (
@@ -194,15 +202,8 @@ function Consent({
             All bots together may use at most <MoneyText value={plan.limits.capital} />, and buy no more once closed trades have lost <MoneyText value={plan.limits.loss_limit} />. You can turn it off,
             stop a bot, withdraw the permission or use the emergency stop at any time.
           </p>
-          {noLimits ? (
-            <Notice>
-              <p>No risk limits are set for this account, so every order would be refused. Set them first; the guided start does not set them for you.</p>
-              <Link href="/risk" className="font-medium text-accent-text hover:underline">
-                Set limits on the Risk screen
-              </Link>
-            </Notice>
-          ) : null}
-          {tooLarge ? <OrderLimitNotice order={tooLarge} limit={policy.data!.limits.max_order_notional} /> : null}
+          <StartLimitsNote start={limits} />
+          {tooLarge ? <OrderLimitNotice order={tooLarge} limit={limits.limits!.max_order_notional} /> : null}
           <CheckboxField
             label="I approve these rules as my own review, not an independent one, and let the platform trade simulated money inside these limits by itself"
             hint="It does not ask before each order. It can lose money, up to and beyond the loss you accept if a price jumps."
@@ -210,7 +211,7 @@ function Consent({
             onChange={(event) => setAgreed(event.target.checked)}
           />
           {problem}
-          <Button type="submit" variant="primary" className="w-full" busy={busy} disabled={!agreed || noLimits}>
+          <Button type="submit" variant="primary" className="w-full" busy={busy} disabled={!agreed || limits.blocked}>
             Turn on the autopilot
           </Button>
         </div>

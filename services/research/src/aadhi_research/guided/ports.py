@@ -89,6 +89,11 @@ class GuidedStore(Protocol):
 
     async def get(self, tenant_id: str, guided_start_id: str) -> models.GuidedStartPlan | None: ...
 
+    async def newest(
+        self, tenant_id: str, created_by: str, limit: int
+    ) -> list[models.GuidedStartPlan]:
+        """The plans one person made, newest first."""
+
     async def change(
         self, tenant_id: str, guided_start_id: str, change: Change
     ) -> models.GuidedStartPlan | None:
@@ -105,6 +110,11 @@ class UnavailableGuidedStore:
         raise ApiError.dependency_unavailable("The database")
 
     async def get(self, tenant_id: str, guided_start_id: str) -> models.GuidedStartPlan | None:
+        raise ApiError.dependency_unavailable("The database")
+
+    async def newest(
+        self, tenant_id: str, created_by: str, limit: int
+    ) -> list[models.GuidedStartPlan]:
         raise ApiError.dependency_unavailable("The database")
 
     async def change(
@@ -131,6 +141,16 @@ class InMemoryGuidedStore:
     async def get(self, tenant_id: str, guided_start_id: str) -> models.GuidedStartPlan | None:
         found = self._plans.get((tenant_id, guided_start_id))
         return found.model_copy(deep=True) if found is not None else None
+
+    async def newest(
+        self, tenant_id: str, created_by: str, limit: int
+    ) -> list[models.GuidedStartPlan]:
+        with self._lock:
+            mine = [
+                plan.model_copy(deep=True) for (tenant, _), plan in self._plans.items()
+                if tenant == tenant_id and plan.created_by == created_by
+            ]  # fmt: skip
+        return sorted(mine, key=lambda plan: plan.created_at, reverse=True)[:limit]
 
     async def change(
         self, tenant_id: str, guided_start_id: str, change: Change
@@ -186,6 +206,19 @@ class PostgresGuidedStore:
         return (
             models.GuidedStartPlan.model_validate_json(row["record"]) if row is not None else None
         )
+
+    async def newest(
+        self, tenant_id: str, created_by: str, limit: int
+    ) -> list[models.GuidedStartPlan]:
+        async with self._db.tenant(tenant_id) as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT record FROM guided_starts WHERE tenant_id = %s AND created_by = %s "
+                    "ORDER BY created_at DESC LIMIT %s",
+                    [tenant_id, created_by, limit],
+                )
+            ).fetchall()
+        return [models.GuidedStartPlan.model_validate_json(row["record"]) for row in rows]
 
     async def change(
         self, tenant_id: str, guided_start_id: str, change: Change

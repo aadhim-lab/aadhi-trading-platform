@@ -1,10 +1,11 @@
-import { act, screen, within } from "@testing-library/react";
+import type { Schemas } from "@aadhi/contracts";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { Frame } from "@/components/shell/app-shell";
 import { HomeScreen } from "@/features/home";
 import { brand } from "@/lib/brand";
-import { createFakeApi } from "../support/fake-api";
+import { IDS, createFakeApi } from "../support/fake-api";
 import { renderScreen } from "../support/render";
 
 describe("home screen (V3-03.13)", () => {
@@ -33,7 +34,6 @@ describe("home screen (V3-03.13)", () => {
     expect(await within(card).findByText("₹26,000.00")).toBeInTheDocument();
     expect(within(card).getByText("₹25,000.00")).toBeInTheDocument();
     expect(within(card).getByText("Limit reached")).toBeInTheDocument();
-    expect(within(await screen.findByRole("region", { name: "Needs your attention" })).getByText(/A loss limit is reached/)).toBeInTheDocument();
   });
 
   it("tells what a role does not include from what does not exist yet", async () => {
@@ -85,10 +85,11 @@ describe("home screen (V3-03.13)", () => {
     expect(await screen.findByText("3 open")).toBeInTheDocument();
   });
 
-  it("offers a paper account when there is none", async () => {
+  it("leads a newcomer to the two questions, and offers a paper account beside them", async () => {
     const api = createFakeApi();
     api.state.accounts = [];
     renderScreen(<HomeScreen />, api);
+    expect(await screen.findByRole("link", { name: "Start with two questions" })).toHaveAttribute("href", "/start");
     expect(await screen.findByRole("link", { name: "Create a paper account" })).toHaveAttribute("href", "/accounts");
   });
 });
@@ -156,19 +157,77 @@ describe("app shell (V3-03.12)", () => {
   });
 });
 
-describe("what needs attention (V3-03.13)", () => {
-  it("leads with an order of unknown outcome and warns against sending it again", async () => {
-    renderScreen(<HomeScreen />);
-    const box = within(await screen.findByRole("region", { name: "Needs your attention" }));
-    expect(await box.findByText(/outcome of 1 order is not known\. Do not send it again/)).toBeInTheDocument();
+const step = (over: Partial<Schemas["NextStep"]>): Schemas["NextStep"] => ({ code: "BOT_STOPPED", kind: "ACT", title: "Trend bot stopped by itself", text: "Its prices were too old.", action: null, subject_id: null, simulated: true, ...over });
+
+describe("what to do next (V3-03.13)", () => {
+  it("says what holds the person up, with one button that leads to it", async () => {
+    const api = createFakeApi();
+    api.state.nextSteps = [
+      step({ action: "OPEN_BOT", subject_id: "bot_1" }),
+      step({ code: "ORDER_REFUSED", title: "Your last order was refused", action: "OPEN_ORDER", subject_id: "ord_1" }),
+      step({ code: "PAUSED_AFTER_LOSSES", kind: "WAIT", title: "Buying is paused" }),
+      step({ code: "SOMETHING_NEW", kind: "OFFER", title: "A later version added this", action: "NOT_KNOWN_HERE" }),
+    ];
+    renderScreen(<HomeScreen />, api);
+    const card = within((await screen.findByRole("heading", { name: "What to do next" })).closest("section")!);
+    expect(card.getAllByRole("listitem")).toHaveLength(4);
+    expect(card.getByRole("link", { name: "Open the bot" })).toHaveAttribute("href", "/bots/bot_1");
+    expect(card.getByRole("link", { name: "See why" })).toHaveAttribute("href", "/trade?order=ord_1");
+    // A step with nothing to press, or one this version does not know, shows its words only.
+    expect(card.getAllByRole("link")).toHaveLength(2);
+    expect(card.getByText("Buying is paused")).toHaveTextContent("Nothing to do: Buying is paused");
+    expect(api.requests.find((item) => item.path === "/v1/assistant/next-steps")!.query.get("account_id")).toBe(IDS.paper);
   });
 
-  it("tells a newcomer that limits are needed before the first order", async () => {
+  it("sets careful limits in one press, and only after the person has seen them", async () => {
+    const user = userEvent.setup();
     const api = createFakeApi();
     api.state.policies = {};
+    api.state.nextSteps = [step({ code: "NO_LIMITS", title: "No risk limits are set", action: "SET_LIMITS" })];
     renderScreen(<HomeScreen />, api);
-    expect(await screen.findByText("No risk limits are set, so no order can be placed yet.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Set limits" })).toHaveAttribute("href", "/risk");
+    await user.click(await screen.findByRole("button", { name: "See careful limits" }));
+    const dialog = within(screen.getByRole("dialog", { name: /Careful limits for/ }));
+    expect(await dialog.findByText("Largest single order")).toBeInTheDocument();
+    expect(dialog.getByText("₹1,00,000.00")).toBeInTheDocument();
+    expect(api.requests.filter((item) => item.method !== "GET")).toHaveLength(0);
+    api.state.nextSteps = [];
+    await user.click(dialog.getByRole("button", { name: "Use these limits" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "What to do next" })).not.toBeInTheDocument());
+    const sent = api.requests.filter((item) => item.method === "PUT");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.headers.get("if-match")).toBe('"0"');
+    expect(api.state.policies[IDS.paper]!.limits.max_order_notional.amount).toBe("100000");
+  });
+
+  it("does not call it well when a part of the platform did not answer", async () => {
+    const api = createFakeApi();
+    api.state.nextStepsComplete = false;
+    renderScreen(<HomeScreen />, api);
+    expect(await screen.findByText(/did not answer just now/)).toBeInTheDocument();
+  });
+
+  it("says so when the check itself fails", async () => {
+    const api = createFakeApi();
+    api.failNext("GET", "/v1/assistant/next-steps", { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    renderScreen(<HomeScreen />, api);
+    expect(await screen.findByText("Could not load what to do next")).toBeInTheDocument();
+  });
+
+  it("answers from a button on every screen, and asks only when it is pressed", async () => {
+    const user = userEvent.setup();
+    const { api } = renderScreen(
+      <Frame>
+        <p>content</p>
+      </Frame>,
+    );
+    await screen.findByText("Asha Rao");
+    const asked = () => api.requests.filter((item) => item.path === "/v1/assistant/next-steps");
+    expect(asked()).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "What to do next" }));
+    const dialog = within(screen.getByRole("dialog", { name: "What to do next" }));
+    expect(await dialog.findByText(/Nothing is waiting for you on this account/)).toBeInTheDocument();
+    expect(dialog.getByRole("link", { name: "Ask the assistant" })).toHaveAttribute("href", "/assistant");
+    expect(asked()).toHaveLength(1);
   });
 
   it("says how many simulated prices are current", async () => {

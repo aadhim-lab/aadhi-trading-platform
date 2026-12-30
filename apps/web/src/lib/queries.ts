@@ -138,7 +138,10 @@ export function useCreateAccount() {
   return useMutation({
     mutationFn: async ({ body, key }: { body: Schemas["AccountCreate"]; key: string }) =>
       unwrap(await api.POST("/v1/accounts", { params: { header: { "Idempotency-Key": key } }, body })),
-    onSuccess: () => queries.invalidateQueries({ queryKey: keys.accounts }),
+    onSuccess: async () => {
+      await queries.invalidateQueries({ queryKey: keys.accounts });
+      await queries.invalidateQueries({ queryKey: ["next-steps"] });
+    },
   });
 }
 
@@ -762,6 +765,61 @@ export function useRiskPauses(accountId: string) {
   });
 }
 
+/**
+ * Careful limits for an account that has none, worked out by the risk service. With an
+ * `amount` they leave room for one order of that size. Asking sets nothing.
+ */
+export function useRiskLimitSuggestion(accountId: string, { amount, enabled }: { amount: string | null; enabled: boolean }) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["risk-limit-suggestion", accountId, amount] as const,
+    enabled,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/v1/risk/policies/{account_id}/suggestion", {
+          params: { path: { account_id: accountId }, query: amount === null ? {} : { amount } },
+          signal,
+        }),
+      ),
+  });
+}
+
+/** Limits as they are sent: what was answered as "not set" is left out. */
+function limitsToSend(limits: Schemas["RiskLimits"]): Schemas["RiskLimits"] {
+  return Object.fromEntries(Object.entries(limits).filter(([, value]) => value !== null)) as Schemas["RiskLimits"];
+}
+
+/** Limits that the same confirmation sets first, on an account that had none. */
+export interface FirstLimits {
+  limits: Schemas["RiskLimits"];
+  key: string;
+}
+
+/** Sets the first limits of an account. The server refuses when somebody set some meanwhile. */
+async function setFirstLimits(api: ApiClient, accountId: string, first: FirstLimits | null): Promise<void> {
+  if (!first) return;
+  unwrap(
+    await api.PUT("/v1/risk/policies/{account_id}", {
+      params: { path: { account_id: accountId }, header: { "Idempotency-Key": first.key, "If-Match": '"0"' } },
+      body: limitsToSend(first.limits),
+    }),
+  );
+}
+
+/** What a confirmation that may set first limits has to read again, also after it failed half way. */
+const AFTER_LIMITS = [["risk-policy"], ["risk-status"], ["risk-pauses"], ["next-steps"]];
+
+/** What holds the person up on this account and what to do about it. With no account it names the first step. */
+export function useNextSteps(accountId: string | null, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["next-steps", accountId ?? ""] as const,
+    enabled,
+    refetchInterval: 60_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/assistant/next-steps", { params: { query: accountId ? { account_id: accountId } : {} }, signal })),
+  });
+}
+
 export function useUpdateRiskPolicy() {
   const api = useApi();
   const queries = useQueryClient();
@@ -774,13 +832,14 @@ export function useUpdateRiskPolicy() {
             path: { account_id: change.accountId },
             header: { "Idempotency-Key": change.key, "If-Match": `"${change.version}"` },
           },
-          body: change.body,
+          body: limitsToSend(change.body),
         }),
       ),
     onSettled: async (_data, _error, change) => {
       await queries.invalidateQueries({ queryKey: ["risk-policy", change.accountId] });
       await queries.invalidateQueries({ queryKey: ["risk-status", change.accountId] });
       await queries.invalidateQueries({ queryKey: ["risk-pauses", change.accountId] });
+      await queries.invalidateQueries({ queryKey: ["next-steps"] });
     },
   });
 }
@@ -1867,9 +1926,24 @@ export function useUsage(period: { from: string; to: string }) {
 
 export function useCreateGuidedStart() {
   const api = useApi();
+  const queries = useQueryClient();
   return useMutation({
     mutationFn: async ({ body, key }: { body: Schemas["GuidedStartRequest"]; key: string }) =>
       unwrap(await api.POST("/v1/guided-start/plans", { params: { header: { "Idempotency-Key": key } }, body })),
+    onSuccess: () => {
+      void queries.invalidateQueries({ queryKey: ["guided-starts"] });
+      void queries.invalidateQueries({ queryKey: ["next-steps"] });
+    },
+  });
+}
+
+/** The person's own guided starts, newest first, so that one that was left can be gone on with. */
+export function useGuidedStarts(enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["guided-starts"] as const,
+    enabled,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/guided-start/plans", { signal })).items,
   });
 }
 
@@ -1896,6 +1970,8 @@ export const GUIDED_NOTE = "Approved in the guided start.";
 export const GUIDED_PRACTICE_NOTE = "Practice run: these rules did not pass the research gate.";
 
 export interface GuidedBotSetup {
+  /** Set first when the account had no limits and the person confirmed these. */
+  firstLimits: FirstLimits | null;
   /** The version the person read and agreed to, named by its hash. */
   version: { id: string; specHash: string };
   /** True when the rules did not pass their test and the person chose to run them as practice. */
@@ -1916,7 +1992,8 @@ export function useStartGuidedBot() {
   const api = useApi();
   const queries = useQueryClient();
   return useMutation({
-    mutationFn: async ({ version, practice, mandate, bot, keys: use }: GuidedBotSetup): Promise<{ bot: Schemas["Bot"]; notStarted: unknown }> => {
+    mutationFn: async ({ firstLimits, version, practice, mandate, bot, keys: use }: GuidedBotSetup): Promise<{ bot: Schemas["Bot"]; notStarted: unknown }> => {
+      await setFirstLimits(api, mandate.account_id, firstLimits);
       unwrap(
         await api.POST("/v1/strategy-versions/{strategy_version_id}/decision", {
           params: { path: { strategy_version_id: version.id }, header: { "Idempotency-Key": use.decide } },
@@ -1947,7 +2024,7 @@ export function useStartGuidedBot() {
       }
     },
     onSettled: async () => {
-      await Promise.all([["bots"], ["mandates"], ["strategies"], ["strategy"], ["strategy-version"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
+      await Promise.all([...AFTER_LIMITS, ["bots"], ["mandates"], ["strategies"], ["strategy"], ["strategy-version"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
     },
   });
 }
@@ -1968,6 +2045,8 @@ export function neverStarted(bot: Schemas["Bot"]): boolean {
 }
 
 export interface AutopilotSetup {
+  /** Set first when the account had no limits and the person confirmed these. */
+  firstLimits: FirstLimits | null;
   planId: string;
   allowPractice: boolean;
   mandate: Schemas["MandateCreate"];
@@ -1991,7 +2070,8 @@ export function useStartAutopilot() {
   const api = useApi();
   const queries = useQueryClient();
   return useMutation({
-    mutationFn: async ({ planId, allowPractice, mandate, runs, key }: AutopilotSetup): Promise<{ notStarted: unknown[] }> => {
+    mutationFn: async ({ firstLimits, planId, allowPractice, mandate, runs, key }: AutopilotSetup): Promise<{ notStarted: unknown[] }> => {
+      await setFirstLimits(api, mandate.account_id, firstLimits);
       const step = (name: string) => ({ "Idempotency-Key": `${key}:${name}` });
       const all = await allBots(api, mandate.account_id);
       const had = all.filter((item) => item.guided_start_id === planId);
@@ -2047,7 +2127,7 @@ export function useStartAutopilot() {
     },
     onSettled: async () => {
       await Promise.all(
-        [["guided-start"], ["bots"], ["mandates"], ["strategies"], ["strategy"], ["strategy-version"]].map((queryKey) => queries.invalidateQueries({ queryKey })),
+        [...AFTER_LIMITS, ["guided-start"], ["guided-starts"], ["bots"], ["mandates"], ["strategies"], ["strategy"], ["strategy-version"]].map((queryKey) => queries.invalidateQueries({ queryKey })),
       );
     },
   });
@@ -2060,7 +2140,7 @@ export function useTurnOffAutopilot() {
     mutationFn: async ({ planId, key }: { planId: string; key: string }) =>
       unwrap(await api.POST("/v1/guided-start/plans/{guided_start_id}/autopilot/off", { params: { path: { guided_start_id: planId }, header: { "Idempotency-Key": key } } })),
     onSuccess: async () => {
-      await Promise.all([["guided-start"], ["bots"], ["bot"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
+      await Promise.all([["guided-start"], ["guided-starts"], ["bots"], ["bot"], ["next-steps"]].map((queryKey) => queries.invalidateQueries({ queryKey })));
     },
   });
 }

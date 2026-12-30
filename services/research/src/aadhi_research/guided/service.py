@@ -36,6 +36,7 @@ log = logging.getLogger("aadhi.research.guided")
 # The tests of a plan take a minute or two. A plan still testing after this long was cut off, for
 # example by a restart, and is shown as failed.
 STALE_AFTER: Final = timedelta(minutes=30)
+NEWEST: Final = 10
 _CUT_OFF: Final = "The tests were cut off before they finished. Start the guided start again."
 _NONE: Final = (
     "No strategy passed. {tried} were tested with your amount on past prices, after costs, and "
@@ -82,6 +83,24 @@ def judged(
     )
     updated.suitable = all(check.passed for check in updated.checks)
     return updated
+
+
+def _summary(plan: models.GuidedStartPlan) -> models.GuidedStartSummary:
+    pilot = plan.autopilot
+    return models.GuidedStartSummary.model_validate(
+        {
+            "guided_start_id": plan.guided_start_id,
+            "status": plan.status.value,
+            "outcome": plan.model_dump(mode="json", include={"outcome"})["outcome"],
+            "created_at": plan.created_at,
+            "finished_at": plan.finished_at,
+            "strategy_version_ids": [c.strategy_version_id for c in plan.candidates if c.backtest_id],
+            "autopilot_status": pilot.status.value if pilot is not None else None,
+            "autopilot_ends_at": pilot.ends_at if pilot is not None else None,
+            "autopilot_may_buy": pilot.selected_candidate_id is not None if pilot is not None else None,
+            "simulated": True,
+        }
+    )  # fmt: skip
 
 
 class GuidedStartService:
@@ -375,6 +394,15 @@ class GuidedStartService:
             plan.created_by == principal.subject or principal.has_any_role(overseers)
         ):
             raise ApiError.not_found("Guided start")
+        return self._as_it_is(plan)
+
+    def _as_it_is(self, plan: models.GuidedStartPlan) -> models.GuidedStartPlan:
         if plan.status.value == "TESTING" and self._clock() - plan.created_at > STALE_AFTER:
             return _with(plan, status="FAILED", plain_reason=_CUT_OFF)
         return plan
+
+    async def mine(self, principal: Principal) -> models.GuidedStartList:
+        """The caller's own newest plans, so that one left half way is found again."""
+        require_read(principal)
+        plans = await self._plans.newest(principal.tenant_id, principal.subject, NEWEST)
+        return models.GuidedStartList(items=[_summary(self._as_it_is(plan)) for plan in plans])

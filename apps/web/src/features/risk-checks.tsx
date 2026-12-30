@@ -64,7 +64,7 @@ export function FailedChecks({ checks }: { checks: ReadonlyArray<Partial<Schemas
               Limit {formatFact(check.limit)}, this order {formatFact(check.observed)}
             </span>
           ) : null}
-          {riskCheckHelp(check.check ?? "") ? <span className="block text-xs">{riskCheckHelp(check.check ?? "")}</span> : null}
+          {check.check === BOOKS || NOT_IN_FORCE[check.check ?? ""] ? null : <span className="block text-xs">{riskCheckHelp(check.check ?? "")}</span>}
         </li>
       ))}
     </ul>

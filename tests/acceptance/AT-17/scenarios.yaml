@@ -101,3 +101,11 @@ scenarios:
     proves: "After a crash one command says whether orders, fills, the ledger, risk and the Passport still agree, and it names each rule that is broken without showing whose record it is"
     evidence: automated
     due: beta
+  - id: AT-17.24
+    proves: "A person with neither an account nor limits answers two questions and confirms once; the platform then makes the account, sets the careful limits that were shown, and runs by itself in simulation, and nothing of it is done before that person's own press"
+    evidence: automated
+    due: beta
+  - id: AT-17.25
+    proves: "A person whose order was refused or whose trading was stopped is told so in plain words with the way to go on, and being told changes, resumes and places nothing"
+    evidence: automated
+    due: beta

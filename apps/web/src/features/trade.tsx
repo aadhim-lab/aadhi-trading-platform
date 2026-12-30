@@ -6,13 +6,14 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge, SimulatedBadge } from "@/components/ui/badge";
-import { buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page";
-import { Empty, Failure, Loading } from "@/components/ui/states";
+import { Failure, Loading } from "@/components/ui/states";
 import { ACCOUNT_KIND, copy } from "@/lib/copy";
 import { useHalts, useMe, useRiskPolicy } from "@/lib/queries";
 import { canTrade } from "@/lib/roles";
+import { CarefulLimitsButton } from "./careful-limits";
+import { NoAccountYet } from "./next-steps";
 import { OrderTicket } from "./order-ticket";
 import { OrderDialog, OrdersCard } from "./orders";
 
@@ -29,16 +30,7 @@ export function TradeScreen({ instrumentId = null, orderId = null }: { instrumen
       <>
         <PageHeader title={copy.trade} />
         <Card>
-          <Empty
-            title="You have no account yet"
-            action={
-              <Link href="/accounts" className={buttonClass("primary")}>
-                Create a paper account
-              </Link>
-            }
-          >
-            Orders are placed from a paper account, on a simulated venue with simulated money.
-          </Empty>
+          <NoAccountYet />
         </Card>
       </>
     );
@@ -107,6 +99,7 @@ export function TicketGate({ account, children }: { account: Account; children: 
         <p>
           <span className="font-medium">No risk limits are set for this account.</span> Every order is refused until they are.
         </p>
+        <CarefulLimitsButton account={account} />
         <Link href="/risk" className="font-medium text-accent-text hover:underline">
           Set limits on the Risk screen
         </Link>

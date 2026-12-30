@@ -1,4 +1,5 @@
 import 'package:aadhi_contracts/api.dart' as api;
+import 'package:aadhi_sdk/aadhi_sdk.dart' show Decimal;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/foreground_timer.dart';
@@ -6,6 +7,7 @@ import '../api/loader.dart';
 import '../brand/app_theme.dart';
 import '../orders/order_flow.dart';
 import '../risk/authority.dart';
+import '../risk/start_limits.dart';
 import '../session/session_controller.dart';
 import '../strategies/guided_autopilot.dart';
 import '../strategies/guided_start.dart';
@@ -15,6 +17,7 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
+import 'careful_limits.dart';
 import 'emergency_stop.dart';
 import 'evidence_card.dart';
 import 'guided_autopilot.dart';
@@ -25,10 +28,12 @@ import 'risk.dart';
 /// confirms once. After that the plan runs by itself, or one bot of the person's own choice
 /// does: then this closes with the started bot.
 class GuidedStartScreen extends StatefulWidget {
-  const GuidedStartScreen({super.key, required this.session, required this.account, this.guidedStartId});
+  const GuidedStartScreen({super.key, required this.session, this.account, this.guidedStartId});
 
   final SessionController session;
-  final api.Account account;
+
+  /// Null for a person who has no paper account in rupees yet. The first press then makes one.
+  final api.Account? account;
 
   /// A guided start made before, to open instead of the questions.
   final String? guidedStartId;
@@ -40,10 +45,16 @@ class GuidedStartScreen extends StatefulWidget {
 class _GuidedStartScreenState extends State<GuidedStartScreen> {
   final _amount = TextEditingController(text: '10000');
   late final _submission = Submission(widget.session);
-  late final _policy = Loader(
+  late api.Account? _account = widget.account;
+
+  /// Read once there is a plan: what careful limits are depends on its amount.
+  late final _limits = Loader(
     widget.session,
-    () => widget.session.forAccount(() => widget.session.backend.riskPolicy(widget.account.accountId)),
+    () => StartLimits.read(widget.session, _account!.accountId, amount: _plan!.limits.capital.amount),
   );
+
+  /// Starts made before, so that one that was left can be gone on with.
+  late final _earlier = Loader(widget.session, widget.session.backend.guidedStarts);
   String _lossPct = '10';
 
   api.GuidedStartPlan? _plan;
@@ -68,10 +79,11 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
   @override
   void initState() {
     super.initState();
-    _policy.load();
     if (widget.guidedStartId != null) {
       _follow(widget.guidedStartId!);
       _progress!.load();
+    } else {
+      _earlier.load();
     }
   }
 
@@ -81,7 +93,8 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
     _forgetSteps();
     _amount.dispose();
     _submission.dispose();
-    _policy.dispose();
+    _limits.dispose();
+    _earlier.dispose();
     super.dispose();
   }
 
@@ -105,6 +118,7 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
   Future<void> _test() async {
     FocusScope.of(context).unfocus();
     final amount = TypedNumber.clean(_amount.text);
+    if (_account == null && !await _openAccount(amount)) return;
     final plan = await _submission.send(
       (amount, _lossPct),
       (key) => widget.session.backend.planGuidedStart(
@@ -117,7 +131,30 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
     _follow(plan.guidedStartId);
     _take(plan);
     // The offer that follows depends on them, and somebody may have changed them meanwhile.
-    _policy.load();
+    if (!_limits.loading) _limits.load();
+  }
+
+  /// A first account holds a million, or the amount the person wants to use when that is more.
+  Future<bool> _openAccount(String amount) async {
+    const usual = '1000000';
+    final cash = Decimal.parse(amount) > Decimal.parse(usual) ? amount : usual;
+    final made = await _submission.send(
+      (#account, cash),
+      (key) => widget.session.backend.createPaperAccount(
+        name: Strings.guidedFirstAccountName,
+        startingCash: api.Money(amount: cash, currency: 'INR'),
+        key: key,
+      ),
+    );
+    if (!mounted || made == null) return false;
+    setState(() => _account = made);
+    return true;
+  }
+
+  void _goOn(String id) {
+    setState(() => _opening = true);
+    _follow(id);
+    _progress!.load();
   }
 
   /// The tests take a minute or two. The autopilot decides once a day; it is asked often enough
@@ -143,6 +180,7 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
       _plan = plan;
       _opening = false;
     });
+    if (_account != null && _limits.value == null && !_limits.loading) _limits.load();
     _setPace(_paceOf(plan));
   }
 
@@ -166,12 +204,15 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
       _opening = false;
       _oneBot = false;
     });
+    _earlier.load();
   }
 
-  Future<void> _setUp({required bool allowPractice}) async {
-    final steps = _autopilot ??= AutopilotSteps(widget.session, account: widget.account, plan: _plan!);
+  Future<void> _setUp({required bool allowPractice, api.RiskLimits? first}) async {
+    final steps = _autopilot ??= AutopilotSteps(widget.session, account: _account!, plan: _plan!);
     setState(() => _settingUp = true);
-    final on = await steps.run(allowPractice: allowPractice);
+    final on = await steps.run(allowPractice: allowPractice, first: first);
+    // Set or not, what is in force now decides what the next press still has to do.
+    if (mounted && first != null) await _limits.load();
     if (!mounted) return;
     setState(() => _settingUp = false);
     // Without an answer the autopilot may be on all the same, so the plan is read in every case.
@@ -198,14 +239,14 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
         ),
       ),
     );
-    if (mounted) await _policy.load();
+    if (mounted) await _limits.load();
   }
 
   Future<void> _confirm(api.GuidedStartPlan plan, api.GuidedStartCandidate candidate, {required bool practice}) async {
     final navigator = Navigator.of(context);
     final steps = _steps[candidate.candidateId] ??= GuidedStartSteps(
       widget.session,
-      account: widget.account,
+      account: _account!,
       plan: plan,
       candidate: candidate,
       practice: practice,
@@ -214,7 +255,8 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
       MaterialPageRoute<api.Bot>(
         builder: (_) => _ConfirmScreen(
           session: widget.session,
-          account: widget.account,
+          limits: _limits,
+          onOpenRisk: _openRisk,
           plan: plan,
           candidate: candidate,
           practice: practice,
@@ -242,13 +284,13 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
           key: ValueKey((_plan == null, _plan?.autopilot == null)),
           padding: const EdgeInsets.all(16),
           child: ListenableBuilder(
-            listenable: Listenable.merge([_submission, _policy, _amount]),
+            listenable: Listenable.merge([_submission, _limits, _earlier, _amount]),
             builder: (context, _) {
               final plan = _plan;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(widget.account.name, style: Theme.of(context).textTheme.titleLarge),
+                  if (_account case final account?) Text(account.name, style: Theme.of(context).textTheme.titleLarge),
                   if (plan != null) ..._answer(context, plan) else if (_opening) _reading() else ..._questions(context),
                 ],
               );
@@ -268,64 +310,94 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
 
   List<Widget> _questions(BuildContext context) {
     const gap = SizedBox(height: 16);
-    if (widget.account.baseCurrency != 'INR') return const [gap, WarningNote(Strings.guidedOnlyRupees)];
+    final account = _account;
+    if (account != null && account.baseCurrency != 'INR') return const [gap, WarningNote(Strings.guidedOnlyRupees)];
+    if (account == null && !(widget.session.me?.canOpenAccounts ?? false)) {
+      return const [gap, WarningNote(Strings.guidedNoAccountRole)];
+    }
     final busy = _submission.busy;
-    final policy = _policy.value;
     final amountOk = TypedNumber.isPositive(TypedNumber.clean(_amount.text));
     return [
       const Text(Strings.guidedStartIntro),
-      if (_policy.failure != null) FailureView(failure: _policy.failure!, onRetry: _policy.load, compact: true),
-      if (policy == null && _policy.loading) const LinearProgressIndicator(minHeight: 2),
-      if (policy != null && policy.$1 == null) ...[
-        const WarningNote(Strings.guidedNoLimits),
-        FilledButton(onPressed: _openRisk, child: const Text(Strings.guidedToRisk)),
-      ],
-      if (policy?.$1 != null)
-        PartCard(
-          title: Strings.guidedQuestions,
-          children: [
-            TextField(
-              controller: _amount,
-              enabled: !busy,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                labelText: Strings.guidedAmount,
-                helperText: Strings.guidedAmountHint,
-                helperMaxLines: 3,
-                errorText: amountOk ? null : Strings.aboveZero,
-                border: const OutlineInputBorder(),
-              ),
+      ?_resume(busy: busy),
+      PartCard(
+        title: Strings.guidedQuestions,
+        children: [
+          TextField(
+            controller: _amount,
+            enabled: !busy,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: Strings.guidedAmount,
+              helperText: Strings.guidedAmountHint,
+              helperMaxLines: 3,
+              errorText: amountOk ? null : Strings.aboveZero,
+              border: const OutlineInputBorder(),
             ),
-            gap,
-            const Text(Strings.guidedLoss, style: TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            RadioGroup<String>(
-              groupValue: _lossPct,
-              onChanged: (chosen) {
-                if (!busy && chosen != null) setState(() => _lossPct = chosen);
-              },
-              child: Column(
-                children: [
-                  for (final MapEntry(key: percent, value: label) in Strings.guidedLosses.entries)
-                    RadioListTile<String>(
-                      contentPadding: EdgeInsets.zero,
-                      value: percent,
-                      enabled: !busy,
-                      title: Text(label),
-                    ),
-                ],
-              ),
+          ),
+          gap,
+          const Text(Strings.guidedLoss, style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          RadioGroup<String>(
+            groupValue: _lossPct,
+            onChanged: (chosen) {
+              if (!busy && chosen != null) setState(() => _lossPct = chosen);
+            },
+            child: Column(
+              children: [
+                for (final MapEntry(key: percent, value: label) in Strings.guidedLosses.entries)
+                  RadioListTile<String>(
+                    contentPadding: EdgeInsets.zero,
+                    value: percent,
+                    enabled: !busy,
+                    title: Text(label),
+                  ),
+              ],
             ),
-            const Text(Strings.guidedLossHint),
-            gap,
-            for (final promise in Strings.guidedPromises) BulletLine(promise),
-            if (_submission.failure != null) FailureView(failure: _submission.failure!, compact: true),
-            gap,
-            FilledButton(onPressed: busy || !amountOk ? null : _test, child: const Text(Strings.guidedTest)),
-            if (busy) const LinearProgressIndicator(minHeight: 2),
-          ],
-        ),
+          ),
+          const Text(Strings.guidedLossHint),
+          gap,
+          for (final promise in Strings.guidedPromises) BulletLine(promise),
+          gap,
+          Text(account == null ? Strings.guidedMakesAccount : Strings.guidedRunsOn(account.name)),
+          if (_submission.failure != null) FailureView(failure: _submission.failure!, compact: true),
+          gap,
+          FilledButton(onPressed: busy || !amountOk ? null : _test, child: const Text(Strings.guidedTest)),
+          if (busy) const LinearProgressIndicator(minHeight: 2),
+        ],
+      ),
     ];
+  }
+
+  /// A start that was left before its yes, or that runs now. Without an answer nothing is said:
+  /// the questions do not depend on it.
+  Widget? _resume({required bool busy}) {
+    final starts = _earlier.value?.$1 ?? const <api.GuidedStartSummary>[];
+    // Which account the bots run on is not part of a plan, so one is needed to open it.
+    if (_account == null || starts.isEmpty) return null;
+    final running = starts.where((s) => s.autopilotStatus == api.GuidedStartSummaryAutopilotStatusEnum.ON).firstOrNull;
+    final newest = starts.first;
+    final left = newest.status != api.GuidedStartSummaryStatusEnum.FAILED && newest.autopilotStatus == null;
+    final open = running ?? (left ? newest : null);
+    if (open == null) return null;
+    final testing = open.status == api.GuidedStartSummaryStatusEnum.TESTING;
+    return PartCard(
+      title: running != null ? Strings.guidedAutopilotOn : Strings.guidedGoOn,
+      children: [
+        Text(
+          running != null
+              ? Strings.guidedGoOnRunning
+              : testing
+              ? Strings.guidedGoOnTesting
+              : Strings.guidedGoOnReady(open.createdAt),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: busy ? null : () => _goOn(open.guidedStartId),
+          child: Text(running != null ? Strings.guidedOpenAutopilot : Strings.guidedResume),
+        ),
+      ],
+    );
   }
 
   List<Widget> _answer(BuildContext context, api.GuidedStartPlan plan) {
@@ -348,7 +420,7 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
       if (pilot != null)
         AutopilotStatus(
           session: widget.session,
-          account: widget.account,
+          account: _account!,
           plan: plan,
           pilot: pilot,
           onFinish: () => _setUp(allowPractice: pilot.allowPractice),
@@ -427,9 +499,9 @@ class _GuidedStartScreenState extends State<GuidedStartScreen> {
         AutopilotConsent(
           session: widget.session,
           plan: plan,
-          policy: _policy,
+          limits: _limits,
           onOpenRisk: _openRisk,
-          onConfirm: _setUp,
+          onConfirm: ({required allowPractice}) => _setUp(allowPractice: allowPractice, first: _limits.value?.$1.first),
           running: _settingUp,
           failure: _autopilot?.failure,
         ),
@@ -621,7 +693,8 @@ class _CandidateTile extends StatelessWidget {
 class _ConfirmScreen extends StatefulWidget {
   const _ConfirmScreen({
     required this.session,
-    required this.account,
+    required this.limits,
+    required this.onOpenRisk,
     required this.plan,
     required this.candidate,
     required this.practice,
@@ -629,7 +702,10 @@ class _ConfirmScreen extends StatefulWidget {
   });
 
   final SessionController session;
-  final api.Account account;
+
+  /// The limits of the account, read by the screen below.
+  final Loader<StartLimits> limits;
+  final VoidCallback onOpenRisk;
   final api.GuidedStartPlan plan;
   final api.GuidedStartCandidate candidate;
   final bool practice;
@@ -667,7 +743,9 @@ class _ConfirmScreenState extends State<_ConfirmScreen> {
   Future<void> _go() async {
     setState(() => _running = true);
     final name = Strings.guidedBotName(widget.candidate.title, widget.candidate.symbol, practice: widget.practice);
-    final state = await _steps.run(botName: name);
+    final first = widget.limits.value?.$1.first;
+    final state = await _steps.run(botName: name, first: first);
+    if (mounted && first != null) await widget.limits.load();
     if (!mounted) return;
     setState(() => _running = false);
     if (state == GuidedSteps.started) Navigator.of(context).pop(_steps.bot);
@@ -687,7 +765,7 @@ class _ConfirmScreenState extends State<_ConfirmScreen> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: ListenableBuilder(
-            listenable: Listenable.merge([_detail, _steps.submission]),
+            listenable: Listenable.merge([_detail, _steps.submission, widget.limits]),
             builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _parts(context)),
           ),
         ),
@@ -736,6 +814,7 @@ class _ConfirmScreenState extends State<_ConfirmScreen> {
     }
     final waiting = state == GuidedSteps.waiting;
     final limits = widget.plan.limits;
+    final account = widget.limits.value?.$1;
     final words = _alone ? Strings.guidedConfirmAlone : Strings.guidedConfirmTogether;
     return [
       if (waiting) ...[
@@ -747,6 +826,12 @@ class _ConfirmScreenState extends State<_ConfirmScreen> {
         const Text(Strings.guidedSecondPersonDetail),
       ] else ...[
         Text(words(limits.permissionDays, Strings.money(limits.capital), Strings.money(limits.lossLimit))),
+        if (account != null)
+          StartLimitsNote(account, onOpenRisk: widget.onOpenRisk)
+        else if (widget.limits.failure != null)
+          FailureView(failure: widget.limits.failure!, onRetry: widget.limits.load, compact: true)
+        else
+          const LinearProgressIndicator(minHeight: 2),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
@@ -761,7 +846,7 @@ class _ConfirmScreenState extends State<_ConfirmScreen> {
         Text(_steps.bot == null ? Strings.guidedKept : '${Strings.guidedMadeNotStarted} ${Strings.guidedKept}'),
       const SizedBox(height: 16),
       FilledButton(
-        onPressed: _running || !ready || !_agreed ? null : _go,
+        onPressed: _running || !ready || !_agreed || (account?.missing ?? true) ? null : _go,
         child: Text(
           waiting
               ? Strings.guidedCheckAgain

@@ -18,10 +18,13 @@ const LISTS: Record<Topic, readonly string[]> = {
   orders: ["orders", "order", "order-history", "decision-timeline"],
   fills: ["orders", "order", "order-history", "decision-timeline", "cost-summary", "cost-reports"],
   portfolio: ["portfolio", "positions", "ledger", "order-books", "risk-status", "risk-pauses", "settlements", "statements", "outside-activity", "fx-rates"],
-  risk: ["risk-status", "risk-pauses", "risk-policy", "risk-events", "halts", "mandates"],
-  bots: ["bots", "bot"],
+  risk: ["risk-status", "risk-pauses", "risk-policy", "risk-events", "halts", "mandates", "next-steps"],
+  bots: ["bots", "bot", "next-steps"],
   alerts: ["alerts", "price-alerts"],
 };
+/** Reads nine parts of the server at once, so a run of events asks for it once. Its own timer catches the rest. */
+const SLOW_LIST = "next-steps";
+const SLOW_MS = 15_000;
 const EVERY_LIST: ReadonlySet<string> = new Set(Object.values(LISTS).flat());
 
 /** What to fetch again: all of it, or lists by name with the accounts concerned (null for every account). */
@@ -44,9 +47,10 @@ export class Changes {
     return !this.all && this.lists.size === 0;
   }
 
-  covers(key: readonly unknown[]): boolean {
+  /** `age` is how long ago the list was last read, in milliseconds. */
+  covers(key: readonly unknown[], age = Infinity): boolean {
     const list = key[0];
-    if (typeof list !== "string") return false;
+    if (typeof list !== "string" || (list === SLOW_LIST && age < SLOW_MS)) return false;
     if (this.all) return EVERY_LIST.has(list);
     const accounts = this.lists.get(list);
     if (!accounts) return false;

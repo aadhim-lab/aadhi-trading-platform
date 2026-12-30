@@ -73,6 +73,11 @@ class Platform:
             "valuation_complete": True, "cash_tracked": True, "as_of": stamp(NOW), "mode": "PAPER",
             "simulated": True,
         }  # fmt: skip
+        self.risk_status: dict[str, Any] = {"account_id": ACCOUNT, "state": "OK"}
+        self.paused_until: str | None = None
+        self.bots: list[dict[str, Any]] = []
+        self.mandates: list[dict[str, Any]] = []
+        self.guided: list[dict[str, Any]] = []
         self.candidates: list[dict[str, Any]] = []
         self.instruments: dict[str, dict[str, Any]] = {
             INSTRUMENT: {
@@ -151,6 +156,30 @@ class Platform:
         self.candidates.append(candidate)
         return candidate
 
+    def bot(
+        self, state: str = "RUNNING", mandate: str = "APPROVED", **changes: Any
+    ) -> dict[str, Any]:
+        permission = {"mandate_id": new_id("mandate"), "account_id": ACCOUNT, "status": mandate}
+        self.mandates.append(permission)
+        bot = {
+            "bot_id": new_id("bot"), "name": "Trend on BTC", "account_id": ACCOUNT, "state": state,
+            "strategy_version_id": new_id("strategy_version"), "mandate_id": permission["mandate_id"],
+            "state_reason": None, "last_decision_at": None, "guided_start_id": None, "simulated": True,
+        } | changes  # fmt: skip
+        self.bots.append(bot)
+        return bot
+
+    def plan(self, **changes: Any) -> dict[str, Any]:
+        """A guided start, the newest one."""
+        plan = {
+            "guided_start_id": new_id("guided_start"), "status": "DONE", "outcome": "NONE_SUITABLE",
+            "created_at": stamp(NOW), "finished_at": stamp(NOW),
+            "strategy_version_ids": [new_id("strategy_version")], "autopilot_status": None,
+            "autopilot_ends_at": None, "autopilot_may_buy": None, "simulated": True,
+        } | changes  # fmt: skip
+        self.guided.insert(0, plan)
+        return plan
+
     # -- serving -----------------------------------------------------------------------
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -177,6 +206,25 @@ class Platform:
             return one(self.accounts.get(last))
         if path.startswith("/v1/risk/policies/"):
             return one(self.policy)
+        if path == "/v1/accounts":
+            return page(list(self.accounts.values()))
+        if path.startswith("/v1/risk/status/"):
+            return one(self.risk_status if self.policy else None)
+        if path.startswith("/v1/risk/pauses/"):
+            paused = {"account_id": last, "paused_until": self.paused_until}
+            return one(paused if self.policy else None)
+        if path == "/v1/bots":
+            return page(
+                [
+                    b
+                    for b in self.bots
+                    if query.get("account_id", b["account_id"]) == b["account_id"]
+                ]
+            )
+        if path == "/v1/mandates":
+            return page([m for m in self.mandates if m["account_id"] == query["account_id"]])
+        if path == "/v1/guided-start/plans":
+            return page(self.guided)
         if path == "/v1/risk/halts":
             return page(self.halts)
         if path == "/v1/risk/events":

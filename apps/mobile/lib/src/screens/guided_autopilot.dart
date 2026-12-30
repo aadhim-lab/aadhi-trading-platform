@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/backend.dart';
 import '../api/loader.dart';
 import '../brand/app_theme.dart';
+import '../risk/start_limits.dart';
 import '../session/session_controller.dart';
 import '../strategies/guided_autopilot.dart';
 import '../strings.dart';
@@ -12,6 +13,7 @@ import '../widgets/failure_view.dart';
 import '../widgets/form_parts.dart';
 import '../widgets/loader_card.dart';
 import 'bots.dart';
+import 'careful_limits.dart';
 import 'guided_start.dart';
 import 'strategies.dart';
 
@@ -21,7 +23,7 @@ class AutopilotConsent extends StatefulWidget {
     super.key,
     required this.session,
     required this.plan,
-    required this.policy,
+    required this.limits,
     required this.onOpenRisk,
     required this.onConfirm,
     required this.running,
@@ -30,7 +32,7 @@ class AutopilotConsent extends StatefulWidget {
 
   final SessionController session;
   final api.GuidedStartPlan plan;
-  final Loader<api.RiskPolicy?> policy;
+  final Loader<StartLimits> limits;
   final VoidCallback onOpenRisk;
   final void Function({required bool allowPractice}) onConfirm;
   final bool running;
@@ -71,16 +73,16 @@ class _AutopilotConsentState extends State<AutopilotConsent> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_rules, widget.policy]),
+    listenable: Listenable.merge([_rules, widget.limits]),
     builder: (context, _) {
       final rules = _rules.value?.$1;
-      final policy = widget.policy.value;
+      final limits = widget.limits.value?.$1;
       return PartCard(
         title: Strings.autopilotOffer,
         simulated: true,
-        children: rules == null || policy == null
-            ? _notReady(rules == null ? _rules : widget.policy)
-            : _offer(rules, policy.$1),
+        children: rules == null || limits == null
+            ? _notReady(rules == null ? _rules : widget.limits)
+            : _offer(rules, limits),
       );
     },
   );
@@ -92,14 +94,15 @@ class _AutopilotConsentState extends State<AutopilotConsent> {
     else ...[
       FailureView(failure: missing.failure!, onRetry: missing.load, compact: true),
       const Text(Strings.autopilotNotLoaded),
+      if (identical(missing, widget.limits))
+        OutlinedButton(onPressed: widget.onOpenRisk, child: const Text(Strings.guidedToRisk)),
     ],
   ];
 
   /// About the largest order a bot of the plan can ask for, when the account's limit on one
   /// order is below it: risk would refuse such an order. No limit is changed here.
-  api.Money? _aboveOrderLimit(api.RiskPolicy? policy) {
-    if (policy == null) return null;
-    final limit = policy.limits.maxOrderNotional;
+  api.Money? _aboveOrderLimit(api.Money? limit) {
+    if (limit == null) return null;
     api.Money? largest;
     for (final candidate in _candidates) {
       final order = candidate.largestOrder;
@@ -110,10 +113,9 @@ class _AutopilotConsentState extends State<AutopilotConsent> {
     return largest;
   }
 
-  List<Widget> _offer(List<api.StrategyVersionDetail> rules, api.RiskPolicy? policy) {
+  List<Widget> _offer(List<api.StrategyVersionDetail> rules, StartLimits account) {
     const gap = SizedBox(height: 16);
-    final hasLimits = policy != null;
-    final tooLarge = _aboveOrderLimit(policy);
+    final tooLarge = _aboveOrderLimit(account.largestOrder);
     final limits = widget.plan.limits;
     return [
       Text(Strings.autopilotOnce(limits.permissionDays)),
@@ -134,14 +136,9 @@ class _AutopilotConsentState extends State<AutopilotConsent> {
       ),
       gap,
       Text(Strings.autopilotLimits(Strings.money(limits.capital), Strings.money(limits.lossLimit))),
-      if (!hasLimits) ...[
-        const WarningNote(Strings.autopilotNoLimits),
-        OutlinedButton(onPressed: widget.onOpenRisk, child: const Text(Strings.guidedToRisk)),
-      ],
-      if (policy != null && tooLarge != null) ...[
-        WarningNote(
-          Strings.autopilotOrderLimit(Strings.money(policy.limits.maxOrderNotional), Strings.money(tooLarge)),
-        ),
+      StartLimitsNote(account, onOpenRisk: widget.onOpenRisk),
+      if (tooLarge != null) ...[
+        WarningNote(Strings.autopilotOrderLimit(Strings.money(account.largestOrder), Strings.money(tooLarge))),
         OutlinedButton(onPressed: widget.onOpenRisk, child: const Text(Strings.guidedChangeLimits)),
       ],
       CheckboxListTile(
@@ -158,7 +155,9 @@ class _AutopilotConsentState extends State<AutopilotConsent> {
       ],
       gap,
       FilledButton(
-        onPressed: widget.running || !_agreed || !hasLimits ? null : () => widget.onConfirm(allowPractice: _practice),
+        onPressed: widget.running || !_agreed || account.missing
+            ? null
+            : () => widget.onConfirm(allowPractice: _practice),
         child: const Text(Strings.autopilotTurnOn),
       ),
       if (widget.running) const LinearProgressIndicator(minHeight: 2),
@@ -504,6 +503,55 @@ class _BotAutopilotScreenState extends State<BotAutopilotScreen> {
           child: _account.failure == null
               ? const LinearProgressIndicator(minHeight: 2)
               : FailureView(failure: _account.failure!, onRetry: _account.load),
+        ),
+      );
+    },
+  );
+}
+
+/// A guided start for a person who has not said on which account: the first paper account in
+/// rupees, or none, and then the guided start makes one.
+class GuidedStartEntry extends StatefulWidget {
+  const GuidedStartEntry({super.key, required this.session});
+
+  final SessionController session;
+
+  @override
+  State<GuidedStartEntry> createState() => _GuidedStartEntryState();
+}
+
+class _GuidedStartEntryState extends State<GuidedStartEntry> {
+  late final _accounts = Loader(widget.session, widget.session.backend.allAccounts);
+
+  @override
+  void initState() {
+    super.initState();
+    _accounts.load();
+  }
+
+  @override
+  void dispose() {
+    _accounts.dispose();
+    super.dispose();
+  }
+
+  static bool _fits(api.Account a) =>
+      a.kind == api.AccountKind.PAPER && a.baseCurrency == 'INR' && a.status != api.AccountStatusEnum.CLOSED;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _accounts,
+    builder: (context, _) {
+      final accounts = _accounts.value?.$1;
+      if (accounts != null) {
+        return GuidedStartScreen(session: widget.session, account: accounts.where(_fits).firstOrNull);
+      }
+      return Scaffold(
+        appBar: AppBar(title: const Text(Strings.guidedStart)),
+        body: SafeArea(
+          child: _accounts.failure == null
+              ? const LinearProgressIndicator(minHeight: 2)
+              : FailureView(failure: _accounts.failure!, onRetry: _accounts.load),
         ),
       );
     },

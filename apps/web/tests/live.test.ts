@@ -72,6 +72,9 @@ describe("live updates (V3-04.10)", () => {
     expect(changes.covers(["order", "ord_1"])).toBe(true);
     expect(changes.covers(["bots", OTHER])).toBe(true);
     expect(changes.covers(["portfolio", ACCOUNT])).toBe(false);
+    // What takes nine reads on the server is not read again for every event of a run.
+    expect(changes.covers(["next-steps", ACCOUNT], 14_000)).toBe(false);
+    expect(changes.covers(["next-steps", ACCOUNT], 16_000)).toBe(true);
     expect(socket.sent).toEqual([]);
   });
 

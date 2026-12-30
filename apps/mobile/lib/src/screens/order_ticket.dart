@@ -327,11 +327,14 @@ class _OrderTicketScreenState extends State<OrderTicketScreen> {
           contentPadding: EdgeInsets.zero,
           leading: Icon(Icons.block, color: colors.negative),
           title: Text(Strings.riskCheck(check.check)),
-          subtitle: Strings.riskCheckHelp(check.check) != null
-              ? Text(Strings.riskCheckHelp(check.check)!)
-              : check.limit == null
-              ? null
-              : Text(Strings.checkAgainstLimit(check.limit!, check.observed ?? Strings.notKnown)),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (check.limit case final limit?)
+                Text(Strings.checkAgainstLimit(limit, check.observed ?? Strings.notKnown)),
+              if (Strings.riskCheckHelp(check.check) case final help?) Text(help),
+            ],
+          ),
         ),
       if (!preview.wouldBeAccepted && failed.isEmpty) Text(reasons.isEmpty ? Strings.reasonNotReadable : reasons),
       Text(Strings.checksPassed(preview.riskChecks.length - failed.length), style: theme.textTheme.bodySmall),

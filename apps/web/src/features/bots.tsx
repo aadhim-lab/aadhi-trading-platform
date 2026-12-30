@@ -21,6 +21,7 @@ import { useBot, useBots, useControlBot, useMandates, useMe, useStrategyVersion,
 import { canTrade } from "@/lib/roles";
 import { BOT_TONE } from "./home";
 import { InstrumentName } from "./instrument-name";
+import { NoAccountYet } from "./next-steps";
 import { OrderDialog, OrdersCard } from "./orders";
 import { Notice } from "./trade";
 import { isApproved } from "./version-approval";
@@ -120,7 +121,7 @@ export function BotsScreen() {
       </PageHeader>
       <Card flush>
         {!account ? (
-          <Empty title="You have no account yet">Create a paper account first. A bot trades simulated money in it.</Empty>
+          <NoAccountYet />
         ) : bots.isPending ? (
           <Loading label="Loading bots" />
         ) : bots.isError ? (

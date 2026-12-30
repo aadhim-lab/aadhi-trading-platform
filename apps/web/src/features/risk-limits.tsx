@@ -12,37 +12,16 @@ import { Failure, FormError, Loading } from "@/components/ui/states";
 import { useIdempotencyKey } from "@/lib/api";
 import { formatDateTime, formatQuantity, isPositiveDecimal } from "@/lib/format";
 import { useMe, useRiskPolicy, useUpdateRiskPolicy } from "@/lib/queries";
+import { AMOUNTS, LABELS, OPTIONAL_COUNTS, OPTIONAL_RATIOS, RATIOS, names } from "@/lib/limit-labels";
 import { canSetLimits } from "@/lib/roles";
+import { CarefulLimitsButton } from "./careful-limits";
 import { BUDGET_LABELS, BudgetFields, BudgetsList, budgetDraft, budgetsComplete, budgetsToSend } from "./risk-budgets";
 
 type Limits = Schemas["RiskLimits"];
 type Policy = Schemas["RiskPolicy"];
 type Account = Schemas["Account"];
 
-const AMOUNTS = {
-  max_order_notional: "Largest single order",
-  max_position_notional: "Largest position in one instrument",
-  max_gross_exposure: "Largest total exposure",
-  max_daily_loss: "Largest loss in one day",
-} as const;
-const RATIOS = {
-  max_drawdown_pct: "Largest fall from the peak (%)",
-  max_leverage: "Largest leverage (times equity)",
-} as const;
-const OPTIONAL_RATIOS = {
-  max_concentration_pct: "Largest share in one instrument (%)",
-  price_collar_pct: "Furthest an order price may be from the market (%)",
-  max_volatility_ratio: "Price movement against a usual day (times)",
-} as const;
-const OPTIONAL_COUNTS = {
-  max_orders_per_minute: "Orders per minute",
-  max_quote_age_ms: "Oldest price allowed (milliseconds)",
-  max_losing_streak: "Losing trades in a row before a pause of 24 hours",
-} as const;
-const LABELS = { ...AMOUNTS, ...RATIOS, ...OPTIONAL_RATIOS, ...OPTIONAL_COUNTS };
 type Field = keyof typeof LABELS;
-
-const names = <T extends object>(group: T) => Object.keys(group) as Array<keyof T>;
 
 export function LimitsCard({ account }: { account: Account }) {
   const policy = useRiskPolicy(account.account_id);
@@ -67,13 +46,16 @@ export function LimitsCard({ account }: { account: Account }) {
       ) : policy.data ? (
         <LimitsList policy={policy.data} />
       ) : (
-        <p className="flex gap-2 text-sm">
+        <div className="flex gap-2 text-sm">
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
-          <span>
-            <span className="font-medium">No limits are set.</span> Every order for this account is refused until an
-            administrator or risk officer sets them.
-          </span>
-        </p>
+          <div className="space-y-2">
+            <p>
+              <span className="font-medium">No limits are set.</span> Every order for this account is refused until an
+              administrator or risk officer sets them.
+            </p>
+            <CarefulLimitsButton account={account} />
+          </div>
+        </div>
       )}
       <Dialog open={editing} onClose={() => setEditing(false)} title={`Limits for ${account.name}`}>
         <LimitsForm account={account} policy={policy.data ?? null} onDone={() => setEditing(false)} />

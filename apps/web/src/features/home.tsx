@@ -1,9 +1,7 @@
 "use client";
 
 import type { Schemas } from "@aadhi/contracts";
-import { TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import type { Route } from "next";
 import { useAccount } from "@/components/shell/account-context";
 import { Badge, SimulatedBadge, type Tone } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -25,9 +23,10 @@ import {
   riskCheckText,
 } from "@/lib/copy";
 import { formatDateTime, formatQuantity } from "@/lib/format";
-import { PRICED_VENUE, useBots, useHalts, useInstruments, useMe, useOrders, usePortfolio, useQuotes, useRiskEvents, useRiskPolicy, useRiskStatus } from "@/lib/queries";
+import { PRICED_VENUE, useBots, useHalts, useInstruments, useMe, useOrders, usePortfolio, useQuotes, useRiskEvents } from "@/lib/queries";
 import { InstrumentName } from "./instrument-name";
 import { LossLimitsCard } from "./loss-limits";
+import { NextStepsCard, NoAccountYet } from "./next-steps";
 import { PortfolioSummary } from "./portfolio-summary";
 
 type Order = Schemas["Order"];
@@ -44,24 +43,7 @@ export function HomeScreen() {
       <>
         <PageHeader title={copy.home} />
         <Card>
-          <Empty
-            title="You have no account yet"
-            action={
-              <Link
-                href="/accounts"
-                className="inline-flex min-h-11 items-center rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:bg-accent-hover"
-              >
-                Create a paper account
-              </Link>
-            }
-          >
-            A paper account trades on a simulated venue with simulated money, so you can try everything without
-            risk. New here? Read the{" "}
-            <Link href="/guide" className="font-medium text-accent-text hover:underline">
-              user guide
-            </Link>{" "}
-            first.
-          </Empty>
+          <NoAccountYet />
         </Card>
       </>
     );
@@ -76,7 +58,7 @@ export function HomeScreen() {
         <Badge>{MODE[account.mode]} mode</Badge>
         {account.simulated ? <SimulatedBadge /> : null}
       </PageHeader>
-      <AttentionCard account={account} />
+      <NextStepsCard accountId={id} />
       <div className="grid gap-4 lg:grid-cols-3">
         <PortfolioCard accountId={id} />
         <TradingStatusCard />
@@ -86,64 +68,6 @@ export function HomeScreen() {
         <RiskDecisionsCard accountId={id} />
       </div>
     </>
-  );
-}
-
-/** What a person should look at first. Only what the services report; when nothing does, nothing is shown. */
-function AttentionCard({ account }: { account: Schemas["Account"] }) {
-  const id = account.account_id;
-  const orders = useOrders(id);
-  const portfolio = usePortfolio(id);
-  const policy = useRiskPolicy(id);
-  const risk = useRiskStatus(id);
-  const bots = useBots(id);
-  const unknown = orders.data?.filter((order) => order.state === "UNKNOWN").length ?? 0;
-  const items: Array<{ key: string; text: string; href: Route; action: string }> = [];
-  if (account.kind === "PAPER" && policy.data === null) {
-    items.push({ key: "limits", text: "No risk limits are set, so no order can be placed yet.", href: "/risk", action: "Set limits" });
-  }
-  if (risk.data?.state === "REACHED") {
-    items.push({ key: "loss", text: "A loss limit is reached, so orders that add risk are refused.", href: "/risk", action: "See the limits" });
-  }
-  if (unknown > 0) {
-    items.push({
-      key: "unknown",
-      text: `The outcome of ${unknown === 1 ? "1 order" : `${unknown} orders`} is not known. Do not send it again.`,
-      href: "/trade",
-      action: "See orders",
-    });
-  }
-  if (portfolio.data?.reconciliation_status === "EXCEPTION") {
-    items.push({ key: "books", text: "The books of this account do not agree and need a review.", href: "/portfolio", action: "See portfolio" });
-  }
-  for (const bot of bots.data ?? []) {
-    if (bot.state === "HALTED" || bot.state === "ERROR") {
-      items.push({
-        key: bot.bot_id,
-        text: `${bot.name}: ${bot.state_reason ?? BOT_STATE[bot.state]}`,
-        href: `/bots/${bot.bot_id}` as Route,
-        action: "Open the bot",
-      });
-    }
-  }
-  if (items.length === 0) return null;
-  return (
-    <section aria-label="Needs your attention" className="mb-4 rounded-xl bg-warning-soft px-4 py-3 text-warning">
-      <h2 className="flex items-center gap-2 text-sm font-semibold">
-        <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
-        Needs your attention
-      </h2>
-      <ul className="mt-1 divide-y divide-warning/20">
-        {items.map((item) => (
-          <li key={item.key} className="flex flex-wrap items-center justify-between gap-x-4 py-1.5 text-sm">
-            <span>{item.text}</span>
-            <Link href={item.href} className="inline-flex min-h-11 items-center font-medium underline underline-offset-4 sm:min-h-0">
-              {item.action}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

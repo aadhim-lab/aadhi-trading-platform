@@ -31,6 +31,27 @@ class BotsSection extends StatelessWidget {
   Widget build(BuildContext context) => AccountChooser(
     session: session,
     builder: (context, account) => _AccountBots(session: session, account: account),
+    whenNone: (session.me?.canOpenAccounts ?? false)
+        ? (load) => FilledButton(
+            onPressed: () async {
+              await openGuidedStart(context, session);
+              await load();
+            },
+            child: const Text(Strings.startWithTwoQuestions),
+          )
+        : null,
+  );
+}
+
+/// The two questions. A bot started there by itself is opened, as after making one by hand.
+Future<void> openGuidedStart(BuildContext context, SessionController session) async {
+  final navigator = Navigator.of(context);
+  final bot = await navigator.push(MaterialPageRoute<api.Bot>(builder: (_) => GuidedStartEntry(session: session)));
+  if (bot == null || !navigator.mounted) return;
+  await navigator.push(
+    MaterialPageRoute<void>(
+      builder: (_) => BotScreen(session: session, botId: bot.botId),
+    ),
   );
 }
 
