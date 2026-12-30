@@ -97,3 +97,7 @@ scenarios:
     proves: "A bot buys an option, moves to the next contract before the end, and is settled at the end of that one; its book, the ledger and its permission then state the same result, and all of it is simulated"
     evidence: automated
     due: later
+  - id: AT-17.23
+    proves: "After a crash one command says whether orders, fills, the ledger, risk and the Passport still agree, and it names each rule that is broken without showing whose record it is"
+    evidence: automated
+    due: beta
