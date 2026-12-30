@@ -144,7 +144,10 @@ async def test_no_operation_reaches_another_tenants_data(platform: Any, busy: An
                 for real, unknown in nowhere.items():
                     shown = shown.replace(real, unknown)
                 same = json.loads(shown)
-                for document in (blank, same):
+                # When it was worked out, also where one answer holds several portfolios.
+                several = [i for d in (blank, same) for i in d.get("items", []) if "as_of" in i]
+                assert name == "listAccountPortfolios" or not several, name
+                for document in (blank, same, *several):
                     for moment in ("as_of", "from", "to"):
                         document.pop(moment, None)
                 assert same == blank, name

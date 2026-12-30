@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from aadhi_risk import monitor
+from aadhi_sdk.ids import new_id
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -156,6 +157,51 @@ def test_an_unknown_account_value_opens_nothing_and_clears_nothing(world: World)
     world.h.portfolio.down = True
     assert reached(world) == []  # nothing can be said now
     assert [b["state"] for b in told(world)] == ["REACHED"], "and nothing was cleared on a guess"
+
+
+def test_one_account_without_an_answer_does_not_hide_the_others(world: World) -> None:
+    """Values are asked for twenty accounts at a time. If that fails, each is asked for alone."""
+    other = new_id("account")
+    world.h.portfolio.set(other, "1000000")
+    world.set_policy(max_daily_loss="10000", max_drawdown_pct="50")
+    working(world, quantity="1")
+    assert reached(world) == []
+    world.h.portfolio.set(world.account, "990000")
+
+    async def values(ids: list[str]) -> dict[str, Any]:
+        return await monitor._values(world.h.risk, world.tenant, ids)
+
+    both = [world.account, other]
+    known = asyncio.run(values(both))
+    assert set(known) == set(both)
+    world.h.portfolio.refuses = {other}
+    assert asyncio.run(values(both)) == known
+    world.h.portfolio.refuses = {world.account}
+    assert len(reached(world)) == 1
+    world.h.portfolio.down = True
+    assert asyncio.run(values(both)) == {}
+
+
+def test_accounts_are_valued_twenty_at_a_time_and_none_is_left_out(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    many = [new_id("account") for _ in range(45)]
+    seen: list[tuple[str, Any]] = []
+
+    async def accounts(*_: Any) -> list[str]:
+        return many
+
+    async def account(_: Any, __: str, account_id: str, value: Any, ___: Any) -> None:
+        seen.append((account_id, value.equity))
+
+    monkeypatch.setattr(monitor, "_accounts", accounts)
+    monkeypatch.setattr(monitor, "_account", account)
+    for number, account_id in enumerate(many):
+        world.h.portfolio.set(account_id, str(number))
+    world.h.portfolio.asked.clear()
+    assert asyncio.run(monitor.check(world.h.risk, world.tenant)) == []
+    assert seen == [(account_id, D(n)) for n, account_id in enumerate(many)]
+    assert [len(asked) for asked in world.h.portfolio.asked] == [20, 20, 5]
 
 
 def test_only_the_order_manager_asks_and_only_about_its_own_tenant(world: World) -> None:

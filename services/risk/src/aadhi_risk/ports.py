@@ -11,6 +11,7 @@ Fail closed: an answer that does not arrive, arrives late or cannot be read rais
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -26,6 +27,9 @@ from pydantic import ValidationError
 
 from aadhi_risk.triggers import Day
 
+log = logging.getLogger("aadhi.risk.ports")
+ACCOUNTS_AT_ONCE = 20
+"""The most accounts the ledger values in one answer."""
 _LOOK_BACK = timedelta(days=45)
 """Long enough for twenty trading days with a holiday week among them."""
 _DAYS_KEPT = 300.0
@@ -33,6 +37,7 @@ _DAYS_KEPT = 300.0
 they are compared with is asked for on every decision."""
 
 __all__ = [
+    "ACCOUNTS_AT_ONCE",
     "AccountValue",
     "AuditTrail",
     "DecisionRecord",
@@ -93,6 +98,13 @@ class MarketView(Protocol):
 class PortfolioView(Protocol):
     async def account_value(self, tenant_id: str, account_id: str) -> AccountValue | None:
         """Equity of the account, or None if the ledger does not know it."""
+        ...
+
+    async def account_values(
+        self, tenant_id: str, account_ids: Sequence[str]
+    ) -> dict[str, AccountValue]:
+        """``account_value`` of at most ``ACCOUNTS_AT_ONCE`` accounts. One that is not known
+        now is missing."""
         ...
 
 
@@ -180,7 +192,9 @@ class HttpMarketView(ServiceClient):
             tenant_id, "/v1/markets/quotes", {"instrument_ids": ",".join(instrument_ids)}
         )
         if response is None:
-            return {}
+            # A ledger from before this question, during an update. It is no answer about any
+            # account: read as "none has a value", it would switch the loss limits off.
+            raise Unavailable("portfolios")
         try:
             items = models.QuoteList.model_validate(response.json()).items
         except (ValidationError, ValueError) as exc:
@@ -234,17 +248,42 @@ class HttpPortfolioView(ServiceClient):
         if response is None:
             return None
         try:
-            portfolio = models.Portfolio.model_validate(response.json())
+            return _worth(models.Portfolio.model_validate(response.json()))
         except (ValidationError, ValueError) as exc:
             raise Unavailable("portfolio") from exc
-        if portfolio.equity.currency != portfolio.base_currency:
-            raise Unavailable("portfolio equity is not in the account's currency")
-        return AccountValue(
-            currency=portfolio.base_currency,
-            equity=portfolio.equity.amount,
-            complete=portfolio.valuation_complete is not False
-            and all(a.field != "equity" for a in portfolio.absences or []),
+
+    async def account_values(
+        self, tenant_id: str, account_ids: Sequence[str]
+    ) -> dict[str, AccountValue]:
+        response = await self._get(
+            tenant_id, "/internal/v1/account-portfolios", {"account_ids": ",".join(account_ids)}
         )
+        if response is None:
+            # A ledger from before this question, during an update. It is no answer about any
+            # account: read as "none has a value", it would switch the loss limits off.
+            raise Unavailable("portfolios")
+        try:
+            items = models.PortfolioList.model_validate(response.json()).items
+        except (ValidationError, ValueError) as exc:
+            raise Unavailable("portfolios") from exc
+        found = {}
+        for portfolio in items:
+            try:
+                found[portfolio.account_id] = _worth(portfolio)
+            except Unavailable:
+                log.warning("an account's value is not in its own currency")
+        return found
+
+
+def _worth(portfolio: models.Portfolio) -> AccountValue:
+    if portfolio.equity.currency != portfolio.base_currency:
+        raise Unavailable("portfolio equity is not in the account's currency")
+    return AccountValue(
+        currency=portfolio.base_currency,
+        equity=portfolio.equity.amount,
+        complete=portfolio.valuation_complete is not False
+        and all(a.field != "equity" for a in portfolio.absences or []),
+    )
 
 
 class HttpDecisionRecord(ServiceClient):

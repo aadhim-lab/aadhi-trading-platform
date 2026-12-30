@@ -48,7 +48,7 @@ from aadhi_risk.context import RISK_DAY_ZONE, Risk, RiskDep, queue_event
 from aadhi_risk.engine import adds_exposure
 from aadhi_risk.limits import effective
 from aadhi_risk.policies import latest_policy
-from aadhi_risk.ports import AccountValue, MarketView, Unavailable
+from aadhi_risk.ports import ACCOUNTS_AT_ONCE, AccountValue, MarketView, Unavailable
 from aadhi_risk.reservations import (
     OrderManager,
     account_marks,
@@ -426,6 +426,26 @@ async def not_in_force(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
     return found
 
 
+async def _values(risk: Risk, tenant: str, account_ids: list[str]) -> dict[str, AccountValue]:
+    """What the accounts are worth now. One that cannot be known is missing."""
+    if risk.portfolio is None:
+        return {}
+    try:
+        return await risk.portfolio.account_values(tenant, account_ids)
+    except Unavailable:
+        log.warning("account values unavailable for the loss limit check")
+    # One account that cannot be worked out must not hide the others: each is asked for alone.
+    found = {}
+    for account_id in account_ids:
+        try:
+            value = await risk.portfolio.account_value(tenant, account_id)
+        except Unavailable:
+            continue
+        if value is not None:
+            found[account_id] = value
+    return found
+
+
 async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
     """Every account of the tenant that is at a loss limit now. Breaches are opened and
     cleared on the way. An account whose value the ledger cannot give is left as it was."""
@@ -449,13 +469,12 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
         return not engine.permitted(on_record, row["venue"], row["legal_subject"], now)
 
     found: list[models.ReachedAccount] = []
-    for account_id in accounts:
-        value: AccountValue | None = None
-        if risk.portfolio is not None:
-            try:
-                value = await risk.portfolio.account_value(tenant, account_id)
-            except Unavailable:
-                log.warning("account value unavailable for the loss limit check")
+    values: dict[str, AccountValue] = {}
+    for place, account_id in enumerate(accounts):
+        if place % ACCOUNTS_AT_ONCE == 0:
+            # The next accounts, just before they are looked at.
+            values = await _values(risk, tenant, accounts[place : place + ACCOUNTS_AT_ONCE])
+        value = values.get(account_id)
         quotes = await _contract_quotes(risk, tenant, account_id)
         at_limit = await _account(risk, tenant, account_id, value, quotes)
         if at_limit is None and account_id in unreconciled:
