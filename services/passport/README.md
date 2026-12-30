@@ -37,7 +37,10 @@ Trade Decision Passport: hash-chained signed events, verification and export.
   value carries a typed reason (`absences`).
 - **Exports.** A signed JSON manifest, with CSV and PDF copies. Exports expire after 24 hours.
 - **Verifies.** `aadhi_passport.verifier` checks a manifest with public keys only and holds
-  no signing code. Anyone can run it offline:
+  no signing code. Anyone can have a file checked at `/check-record` in the web app, or with
+  `POST /v1/passport/verify`, without an account
+  ([ADR 0091](../../docs/adr/0091-anyone-can-have-a-record-checked.md)). Anyone can also run it
+  offline:
 
   ```
   curl https://<host>/v1/passport/keys > keys.json

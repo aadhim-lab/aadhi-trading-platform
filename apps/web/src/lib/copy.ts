@@ -6,6 +6,7 @@ import { formatDateTime } from "./format";
  * thread, so the three clients keep saying the same thing.
  */
 export const copy = {
+  checkRecord: "Check a signed record",
   signIn: "Sign in",
   signOut: "Sign out",
   home: "Home",

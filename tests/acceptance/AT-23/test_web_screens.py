@@ -190,7 +190,11 @@ async def test_no_page_breaks_an_automated_accessibility_rule(
     broken: dict[str, list[str]] = {}
     for route in sorted(_pages()):
         page = {"/people": admin, "/audit": admin}.get(route, manager)
-        page = stranger if route.startswith(("/sign-in", "/accept-invitation")) else page
+        page = (
+            stranger
+            if route.startswith(("/sign-in", "/accept-invitation", "/check-record"))
+            else page
+        )
         await page.goto(ids.get(route, route))
         await expect(page.get_by_role("heading", level=1).first).to_be_visible()
         await expect(page.locator("[aria-busy=true]")).to_have_count(0)

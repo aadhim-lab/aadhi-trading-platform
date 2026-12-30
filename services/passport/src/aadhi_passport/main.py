@@ -16,7 +16,7 @@ from aadhi_sdk.service import create_service
 from aadhi_sdk.tokens import verifier_from_env
 from fastapi import FastAPI
 
-from aadhi_passport import __version__
+from aadhi_passport import __version__, checker
 from aadhi_passport.api import IDEMPOTENCY_EXEMPT, build_router
 from aadhi_passport.audit import AuditTrail, audit_from_env
 from aadhi_passport.keyhistory import attach_key_history
@@ -94,6 +94,7 @@ def create_app(
         attach_key_history(app, passport_store.database, keys)
         # Deliver stored events to the services subscribed in AADHI_EVENT_ROUTES.
         attach_relay(app, relay_from_env(SERVICE, passport_store.database, table=OUTBOX))
+    app.router.on_shutdown.append(checker.close)
     for held in (passport_store, audit):
         close = getattr(held, "close", None)
         if close is not None:

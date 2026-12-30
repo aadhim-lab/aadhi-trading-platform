@@ -73,3 +73,7 @@ scenarios:
     evidence: automated
     due: beta
     closes: [V3-27.06]
+  - id: AT-19.16
+    proves: "Somebody without an account opens the checking page on the web, chooses a record they were given and is told that it is genuine and what it says; an altered copy is called not genuine and shows nothing of what it says"
+    evidence: automated
+    due: beta
