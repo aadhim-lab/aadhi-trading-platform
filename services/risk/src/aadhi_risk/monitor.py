@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
@@ -73,6 +74,8 @@ _CONTRACTS = frozenset(kind.value for kind in engine.CONTRACTS)
 _QUOTES_AT_ONCE: Final = 100
 """The most instruments the data service gives quotes for in one answer."""
 _ASKED_AT_ONCE: Final = 8
+_VALUE_KEPT: Final = 2.0
+"""Seconds. An account is not judged on a value that waited longer than this for its turn."""
 
 
 def _breach_model(row: dict[str, Any]) -> models.LimitBreach:
@@ -426,24 +429,25 @@ async def not_in_force(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
     return found
 
 
-async def _values(risk: Risk, tenant: str, account_ids: list[str]) -> dict[str, AccountValue]:
-    """What the accounts are worth now. One that cannot be known is missing."""
+async def _values(
+    risk: Risk, tenant: str, account_ids: list[str]
+) -> dict[str, AccountValue] | None:
+    """What the accounts are worth now, asked for with one question. One that cannot be known
+    is missing. None when the question got no answer: then each is asked for by itself."""
     if risk.portfolio is None:
         return {}
     try:
         return await risk.portfolio.account_values(tenant, account_ids)
     except Unavailable:
         log.warning("account values unavailable for the loss limit check")
-    # One account that cannot be worked out must not hide the others: each is asked for alone.
-    found = {}
-    for account_id in account_ids:
-        try:
-            value = await risk.portfolio.account_value(tenant, account_id)
-        except Unavailable:
-            continue
-        if value is not None:
-            found[account_id] = value
-    return found
+        return None
+
+
+async def _value(risk: Risk, tenant: str, account_id: str) -> AccountValue | None:
+    try:
+        return await risk.portfolio.account_value(tenant, account_id) if risk.portfolio else None
+    except Unavailable:
+        return None
 
 
 async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
@@ -469,12 +473,19 @@ async def check(risk: Risk, tenant: str) -> list[models.ReachedAccount]:
         return not engine.permitted(on_record, row["venue"], row["legal_subject"], now)
 
     found: list[models.ReachedAccount] = []
-    values: dict[str, AccountValue] = {}
+    values: dict[str, AccountValue] | None = {}
+    until, answered = 0, 0.0
     for place, account_id in enumerate(accounts):
-        if place % ACCOUNTS_AT_ONCE == 0:
-            # The next accounts, just before they are looked at.
-            values = await _values(risk, tenant, accounts[place : place + ACCOUNTS_AT_ONCE])
-        value = values.get(account_id)
+        old = values is not None and time.monotonic() - answered > _VALUE_KEPT
+        if place >= until or old:
+            # The next accounts, just before they are looked at, and again when that takes long.
+            until = place + ACCOUNTS_AT_ONCE
+            values = await _values(risk, tenant, accounts[place:until])
+            answered = time.monotonic()
+        # Without an answer one account must not hide the others: each is asked for alone.
+        value = (
+            values.get(account_id) if values is not None else await _value(risk, tenant, account_id)
+        )
         quotes = await _contract_quotes(risk, tenant, account_id)
         at_limit = await _account(risk, tenant, account_id, value, quotes)
         if at_limit is None and account_id in unreconciled:

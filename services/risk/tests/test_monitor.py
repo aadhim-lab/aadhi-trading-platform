@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import asyncio
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from aadhi_risk import monitor
+from aadhi_risk.ports import HttpMarketView
 from aadhi_sdk.ids import new_id
 from hypothesis import given
 from hypothesis import strategies as st
@@ -168,18 +171,11 @@ def test_one_account_without_an_answer_does_not_hide_the_others(world: World) ->
     assert reached(world) == []
     world.h.portfolio.set(world.account, "990000")
 
-    async def values(ids: list[str]) -> dict[str, Any]:
-        return await monitor._values(world.h.risk, world.tenant, ids)
-
-    both = [world.account, other]
-    known = asyncio.run(values(both))
-    assert set(known) == set(both)
-    world.h.portfolio.refuses = {other}
-    assert asyncio.run(values(both)) == known
     world.h.portfolio.refuses = {world.account}
     assert len(reached(world)) == 1
+    assert world.h.portfolio.asked[-1] == [world.account], "with one question, before alone"
     world.h.portfolio.down = True
-    assert asyncio.run(values(both)) == {}
+    assert reached(world) == [] and [b["state"] for b in told(world)] == ["REACHED"]
 
 
 def test_accounts_are_valued_twenty_at_a_time_and_none_is_left_out(
@@ -202,6 +198,68 @@ def test_accounts_are_valued_twenty_at_a_time_and_none_is_left_out(
     assert asyncio.run(monitor.check(world.h.risk, world.tenant)) == []
     assert seen == [(account_id, D(n)) for n, account_id in enumerate(many)]
     assert [len(asked) for asked in world.h.portfolio.asked] == [20, 20, 5]
+
+    # No joint answer: every account is still valued, each by itself.
+    seen.clear()
+    world.h.portfolio.refuses = set(many)
+    asyncio.run(monitor.check(world.h.risk, world.tenant))
+    assert seen == [(account_id, D(n)) for n, account_id in enumerate(many)]
+
+
+def test_no_account_is_judged_on_a_value_that_waited_long(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prices of contracts can take two seconds for each account. The accounts still to come
+    are then valued again, and what changed meanwhile counts."""
+    many = [new_id("account") for _ in range(5)]
+    seconds = 0.0
+    seen: list[Any] = []
+
+    async def accounts(*_: Any) -> list[str]:
+        return many
+
+    async def slow(*_: Any) -> dict[str, Any]:
+        nonlocal seconds
+        seconds += 1.5
+        for account_id in many:
+            world.h.portfolio.set(account_id, str(int(seconds * 10)))
+        return {}
+
+    async def account(_: Any, __: str, ___: str, value: Any, ____: Any) -> None:
+        seen.append(value.equity)
+
+    monkeypatch.setattr(monitor, "_accounts", accounts)
+    monkeypatch.setattr(monitor, "_contract_quotes", slow)
+    monkeypatch.setattr(monitor, "_account", account)
+    monkeypatch.setattr(monitor, "time", SimpleNamespace(monotonic=lambda: seconds))
+    for account_id in many:
+        world.h.portfolio.set(account_id, "0")
+    world.h.portfolio.asked.clear()
+    asyncio.run(monitor.check(world.h.risk, world.tenant))
+    assert world.h.portfolio.asked == [many, many[2:], many[4:]]
+    assert seen == [D(0), D(0), D(30), D(30), D(60)]
+
+
+def test_an_instrument_that_is_gone_does_not_hide_the_prices_of_the_others() -> None:
+    """The data service answers 404 for all of a question with one instrument in it that is
+    not the workspace's to see. Each is then asked for by itself."""
+    asked: list[list[str]] = []
+    gone, other = new_id("instrument"), new_id("instrument")
+
+    class Tokens:
+        async def token_for(self, _: str) -> str:
+            return "token"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        ids = request.url.params["instrument_ids"].split(",")
+        asked.append(ids)
+        return httpx.Response(404 if gone in ids else 200, json={"items": []})
+
+    view = HttpMarketView("http://data", Tokens(), transport=httpx.MockTransport(answer))  # type: ignore[arg-type]
+    assert asyncio.run(view.quotes("ten_1", [gone])) == {}
+    asked.clear()
+    asyncio.run(monitor._quotes(view, "ten_1", [gone, other]))
+    assert asked == [[gone, other], [gone], [other]]
 
 
 def test_only_the_order_manager_asks_and_only_about_its_own_tenant(world: World) -> None:

@@ -192,9 +192,7 @@ class HttpMarketView(ServiceClient):
             tenant_id, "/v1/markets/quotes", {"instrument_ids": ",".join(instrument_ids)}
         )
         if response is None:
-            # A ledger from before this question, during an update. It is no answer about any
-            # account: read as "none has a value", it would switch the loss limits off.
-            raise Unavailable("portfolios")
+            return {}
         try:
             items = models.QuoteList.model_validate(response.json()).items
         except (ValidationError, ValueError) as exc:
