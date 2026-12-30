@@ -161,7 +161,7 @@ def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[st
                 # Only a token that ends by itself; asked twice, two tokens for the same file.
                 "createUploadSession",
                 # Known by its content: the same signed message counts once.
-                "ingestSignal", *SIGN_IN_OPERATIONS,
+                "ingestSignal", "ingestTradingViewAlert", *SIGN_IN_OPERATIONS,
             }:  # fmt: skip
                 assert "#/components/parameters/IdempotencyKey" in params, where
             assert "default" in op["responses"], where
@@ -169,7 +169,8 @@ def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[st
                 assert {"401", "403"} <= set(op["responses"]), where
     public = sorted(op.operation_id for op in operations.OPERATIONS if op.public)
     assert public == sorted(
-        # A signal from outside carries a signature in place of a sign-in (ADR 0067).
+        # A signal from outside carries a signature in place of a sign-in (ADR 0067), and an
+        # alert of TradingView is sent to a secret address (ADR 0092).
         {
             "getBetaNotice",
             "getBrand",
@@ -177,6 +178,7 @@ def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[st
             *SIGN_IN_OPERATIONS,
             "getJwks",
             "ingestSignal",
+            "ingestTradingViewAlert",
             # Whoever is given a record can have it checked (ADR 0091).
             "verifyPassportManifest",
         }

@@ -58,7 +58,7 @@ describe("API forwarding (V3-04.10: secure sessions, tokens never in the browser
     expect(api.state.halts).toHaveLength(1);
   });
 
-  it.each(["internal/v1/risk/reservations", "v1/../internal/v1/service-tokens", "v1", "v2/me", "v1/%2e%2e/x"])(
+  it.each(["internal/v1/risk/reservations", "v1/../internal/v1/service-tokens", "v1", "v2/me", "v1/%2e%2e/x", "v1/signals/tradingview"])(
     "refuses the path %s without calling the API",
     async (path) => {
       const { api, access } = signedIn();

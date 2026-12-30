@@ -17,7 +17,8 @@ import { TIMEOUT_MS, type Upstream } from "./upstream";
  *
  * What it guarantees:
  * - Only public /v1 paths are reachable. Internal service routes and the sign-in routes
- *   (which return tokens) are refused; sign-in goes through /session instead.
+ *   (which return tokens) are refused; sign-in goes through /session instead. So is the
+ *   address for alerts of TradingView, which no page needs.
  * - A change (anything but GET or HEAD) must come from this site's own pages.
  * - Cookies never travel upstream and a token never travels back to the browser.
  * - An expired access token is renewed once, quietly, and the call carries on.
@@ -31,6 +32,8 @@ const SAFE_METHODS = new Set(["GET", "HEAD"]);
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 /** Token-returning routes. Only the web server may call them. */
 const SERVER_ONLY = new Set(["sign-in", "mfa", "refresh", "sign-out"]);
+/** TradingView sends its alerts to the API address, where the edge knows its addresses (record 0092). */
+const ALERTS = "v1/signals/tradingview";
 export const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
 async function isSignedOut(response: Response): Promise<boolean> {
@@ -55,7 +58,8 @@ export async function proxyApi(request: Request, path: readonly string[], upstre
     path[0] === "v1" &&
     path.length >= 2 &&
     path.every((segment) => SEGMENT.test(segment)) &&
-    !(path[1] === "auth" && SERVER_ONLY.has(path[2] ?? ""));
+    !(path[1] === "auth" && SERVER_ONLY.has(path[2] ?? "")) &&
+    path.join("/") !== ALERTS;
   if (!reachable) return refuse(404, "NOT_FOUND", "Not found", "There is no such API path.");
   if (!SAFE_METHODS.has(request.method) && !sameOrigin(request)) {
     return refuse(403, "FORBIDDEN", "Cross-site request refused", "Changes are accepted only from this site.");

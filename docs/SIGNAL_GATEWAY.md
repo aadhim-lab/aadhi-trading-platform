@@ -4,6 +4,8 @@ A program outside the platform can send trading signals to a paper account. The 
 each one, assesses it with its own rules, and shows a person what came of it. **A signal never
 becomes an order by itself**, and everything here is simulated.
 
+TradingView cannot sign. For its alerts, go to [Alerts of TradingView](#alerts-of-tradingview).
+
 ## 1. Make a pair of keys
 
 The program signs every message with an Ed25519 key. It keeps the private half. The platform
@@ -19,7 +21,7 @@ repository, a chat or an email.
 
 ## 2. Register the source
 
-On the web: Strategies, then Signals from outside, then Add a source. Through the API:
+On the web: Strategies, then Signals from outside, then Add a program. Through the API:
 `POST /v1/signal-sources`. It needs a person who may trade on the account and their authenticator
 app. The source is limited to:
 
@@ -131,6 +133,47 @@ not at all to seven days. The answer names the new `key_id`.
 
 If a private key may have been seen by somebody else, revoke the source. It ends at once, for
 good, and what it sent before stays listed.
+
+## Alerts of TradingView
+
+On the web: Strategies, then Signals from outside, then Connect TradingView. Through the API:
+`POST /v1/signal-sources/tradingview`. You name the paper account, one tested strategy, the largest
+quantity, and for each instrument what TradingView calls it, such as `NSE:RELIANCE`.
+
+You get two things to paste into the alert in TradingView:
+
+1. **The webhook URL**, `https://api.<domain>/v1/signals/tradingview?token=...`. It is shown once.
+   Keep it like a password: whoever has it can send alerts within the limits of the source. If
+   somebody else may have seen it, revoke the source and connect TradingView again.
+2. **The message**, which replaces the whole text of the alert:
+
+```json
+{
+  "exchange": "{{exchange}}",
+  "ticker": "{{ticker}}",
+  "side": "buy",
+  "quantity": "2",
+  "sent_at": "{{timenow}}"
+}
+```
+
+TradingView fills in the parts in double braces. In an alert of a Pine Script strategy, `side` can be
+`{{strategy.order.action}}`. Every value is text in quotation marks, and no other field is taken.
+TradingView sends webhooks only when two-factor authentication is on in your account there.
+
+Everything that arrives at the right address is listed on the page with what came of it. Besides the
+reason codes above there are:
+
+| Reason code | Meaning |
+|---|---|
+| `MESSAGE_NOT_READABLE` | The text is not the one from the page. |
+| `PLACEHOLDER_NOT_FILLED` | A part in double braces was left as it was. Only an alert of a strategy knows `{{strategy.order.action}}`. |
+| `TIME_NOT_VALID` | `sent_at` is not the time as TradingView writes it for `{{timenow}}`. |
+
+An alert that is not on the page did not get in. The alert log in TradingView shows the answer: 401
+for a wrong or revoked address, 403 when it did not come from an address TradingView names, 422 for
+a text over 2 KB, 429 for more alerts than the source may send in a minute. After a 503 TradingView
+sends the alert again by itself.
 
 ## What a signal cannot do
 

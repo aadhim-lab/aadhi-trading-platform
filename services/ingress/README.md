@@ -9,7 +9,7 @@ Read-only file imports with preview, duplicate detection and mapping review, and
 | Lane | Data |
 | Contract | [`packages/contracts/openapi/ingress.yaml`](../../packages/contracts/openapi/ingress.yaml) |
 | Database schema | `ingress` (own role `svc_ingress`; no other service reads or writes it) |
-| Tables | imports, upload_sessions, import_rows, trades, row_trades, idempotency_keys, event_sequences, outbox, signal_sources, signal_keys, signals |
+| Tables | imports, upload_sessions, import_rows, trades, row_trades, idempotency_keys, event_sequences, outbox, signal_sources, signal_keys, signal_addresses, signals |
 | Events it produces | import.applied/v1, import.trade/v1, signal.ingested/v1, signal.rejected/v1 |
 | Events it consumes | (none) |
 
@@ -48,6 +48,9 @@ Built (WP-05): `createUploadSession`, `readImportColumns`, `createImport`, `getI
   and the most it may say. A signed message is checked for who, once, when and what, then VORO
   assesses it like the signal of a strategy here. It becomes a candidate at most. The package has
   no client for the order manager or the risk service.
+- **Alerts of TradingView** (`signals/tradingview.py`, [ADR 0092](../../docs/adr/0092-alerts-of-tradingview-come-in-as-ideas.md)):
+  TradingView cannot sign, so a source of that kind is known by a secret address. After that an
+  alert goes through the same checks and the same assessment.
 
 Not built yet: F&O symbols, prices in a currency other than rupees, and the charges in a file.
 

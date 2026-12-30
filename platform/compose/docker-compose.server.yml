@@ -78,6 +78,10 @@ services:
       AADHI_ACME_EMAIL: ${AADHI_ACME_EMAIL:?}
       AADHI_RATE_PER_MINUTE: ${AADHI_RATE_PER_MINUTE:-1200}
       AADHI_RATE_CHANGES_PER_MINUTE: ${AADHI_RATE_CHANGES_PER_MINUTE:-100}
+      AADHI_RATE_ALERTS_PER_MINUTE: ${AADHI_RATE_ALERTS_PER_MINUTE:-600}
+      # Where alerts of TradingView come from, with spaces between. Without a value here it is
+      # left unset, and the list in platform/edge/Caddyfile holds.
+      AADHI_TRADINGVIEW_ADDRESSES:
       AADHI_RATE_SIGN_IN_PER_MINUTE: ${AADHI_RATE_SIGN_IN_PER_MINUTE:-30}
     ports:
       - "80:80"

@@ -1306,6 +1306,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         const input = body as S["SignalSourceCreate"];
         const made: S["SignalSource"] = {
           source_id: id("sgs"),
+          kind: "SIGNED_PROGRAM",
           name: input.name,
           account_id: input.account_id,
           status: "ACTIVE",
@@ -1320,6 +1321,26 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         };
         state.signalSources.unshift(made);
         return remember(made, 201);
+      }
+      if (path === "/v1/signal-sources/tradingview" && method === "POST") {
+        const input = body as S["TradingViewSourceCreate"];
+        const made: S["SignalSource"] = {
+          source_id: id("sgs"),
+          kind: "TRADINGVIEW",
+          name: input.name,
+          account_id: input.account_id,
+          status: "ACTIVE",
+          strategies: [{ strategy_ref: "tradingview", strategy_version_id: input.strategy_version_id }],
+          instruments: input.instruments.map((item) => ({ ...item, symbol: "RELIANCE", venue: "SIM" })),
+          max_quantity: input.max_quantity,
+          max_per_minute: input.max_per_minute ?? 10,
+          keys: [],
+          created_by: IDS.user,
+          created_at: T0,
+          revoked_at: null,
+        };
+        state.signalSources.unshift(made);
+        return remember({ source: made, token: "secret-of-the-source" } satisfies S["TradingViewSourceIssued"], 201);
       }
       if ((found = match(/^\/v1\/signal-sources\/([^/]+)\/(keys|revoke)$/)) && method === "POST") {
         const [, sourceId, change] = found;

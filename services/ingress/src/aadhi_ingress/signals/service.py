@@ -13,6 +13,9 @@ and the most it may ever say. A message of that source passes these gates in ord
    the workspace. The forecast is worked out from that strategy's own tested trades. What
    the sender thinks of the trade is not asked and cannot be sent.
 
+TradingView cannot sign. For a source of that kind the secret address it sends to takes the
+place of gate 1, and the other gates are the same (record 0092).
+
 What comes out is a candidate with a signed record, for a person to look at. There is no
 path from here to an order: a person or a bot that wants one goes through the mandate, the
 risk service and the order manager like always.
@@ -20,10 +23,12 @@ risk service and the order manager like always.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
@@ -37,26 +42,33 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.events import new_event
 from aadhi_sdk.ids import new_id
 from fastapi import Response
-from pydantic import ValidationError
+from pydantic import AwareDatetime, TypeAdapter, ValidationError
 
-from aadhi_ingress.signals import store
+from aadhi_ingress.signals import store, tradingview
 from aadhi_ingress.signals.ports import Away, GatewayPorts, Refused
 from aadhi_ingress.signals.store import Source, Stored
 
-__all__ = ["CLOCK_SKEW", "MAX_AGE", "MAX_BYTES", "MAX_LIFETIME", "SignalGateway"]
+__all__ = ["CLOCK_SKEW", "MAX_AGE", "MAX_ALERT_BYTES", "MAX_BYTES", "MAX_LIFETIME", "SignalGateway"]
 
 R = models.Role
 PRODUCER: Final = "ingress"
 VENUE: Final = "PAPER"
 MODE: Final = models.ExecutionMode.PAPER
 MAX_BYTES: Final = 8192
+MAX_ALERT_BYTES: Final = 2048
 CLOCK_SKEW: Final = timedelta(seconds=30)
 MAX_AGE: Final = timedelta(minutes=5)
 MAX_LIFETIME: Final = timedelta(hours=1)
+ANSWER_WITHIN: Final = 2.0
+"""Seconds. TradingView hangs up after three, the way there and back included."""
 MAX_SOURCES: Final = 20
 MAX_KEYS_IN_FORCE: Final = 3
 TRADERS: Final = frozenset({R.RETAIL_TRADER, R.PORTFOLIO_MANAGER, R.TRADER_OPERATOR, R.TENANT_ADMIN})  # fmt: skip
 OVERSEERS: Final = frozenset({R.RISK_OFFICER, R.COMPLIANCE_OFFICER, R.TENANT_ADMIN})
+SIGNED: Final = models.SignalSourceKind.SIGNED_PROGRAM.value
+TRADINGVIEW: Final = models.SignalSourceKind.TRADINGVIEW.value
+_MOMENT: Final = TypeAdapter(AwareDatetime)
+_log = logging.getLogger("aadhi.ingress.signals")
 _TEXT: Final = re.compile(r"[\x21-\x7e]{1,128}")
 _NUMBER: Final = re.compile(r"(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?")
 
@@ -84,6 +96,18 @@ def _rejected(code: str, detail: str) -> _Verdict:
 
 def _quarantined(code: str, detail: str) -> _Verdict:
     return _Verdict("QUARANTINED", code, detail)
+
+
+def _times(message: Mapping[str, Any]) -> tuple[datetime, datetime]:
+    """When it was sent and when it expires."""
+    return (
+        _MOMENT.validate_python(message["sent_at"]),
+        _MOMENT.validate_python(message["expires_at"]),
+    )
+
+
+Reader = Callable[[Source], tuple[dict[str, Any], _Verdict | None]]
+"""Gives the message of a source, and a verdict if it cannot be read."""
 
 
 def _quantity(text: str | None) -> Decimal | None:
@@ -126,8 +150,11 @@ class SignalGateway:
         ports: GatewayPorts,
         *,
         clock: Callable[[], datetime] = _now,
+        answer_within: float = ANSWER_WITHIN,
     ) -> None:
         self._database, self._ports, self._clock = database, ports, clock
+        self._answer_within = answer_within
+        self._going_on: set[asyncio.Task[dict[str, Any]]] = set()
 
     @property
     def _db(self) -> Database:
@@ -182,20 +209,19 @@ class SignalGateway:
             ),
         )
 
-    async def register(
-        self, principal: Principal, body: models.SignalSourceCreate, *, key: str, authorization: str
-    ) -> Response:
-        self._may_change(principal, body.account_id)
-        name = body.name.strip()
+    @staticmethod
+    def _name(text: str) -> str:
+        name = text.strip()
         if not name or not name.isprintable():
             raise ApiError.validation("Give the source a name of ordinary characters.")
-        if body.max_quantity <= 0:
-            raise ApiError.validation("max_quantity must be more than zero.")
-        refs = [s.strategy_ref for s in body.strategies]
-        if len(set(refs)) != len(refs) or len(set(body.instrument_ids)) != len(body.instrument_ids):
-            raise ApiError.validation("A strategy name or an instrument is listed twice.")
+        return name
+
+    async def _instruments(self, ids: list[str], authorization: str) -> list[dict[str, Any]]:
+        """What the assessment needs to know of them, read with the person's own access."""
+        if len(set(ids)) != len(ids):
+            raise ApiError.validation("An instrument is listed twice.")
         instruments = []
-        for instrument_id in body.instrument_ids:
+        for instrument_id in ids:
             found = await self._ports.instrument(instrument_id, authorization)
             if found is None:
                 raise ApiError.validation(f"Instrument {instrument_id} is not known.")
@@ -208,11 +234,31 @@ class SignalGateway:
                     "currency": found.quote_currency,
                 }
             )
+        return instruments
+
+    @staticmethod
+    async def _room_for_one(conn: Connection) -> None:
+        in_force = [s for s in await store.sources(conn) if s.revoked_at is None]
+        if len(in_force) >= MAX_SOURCES:
+            raise ApiError.conflict(f"A workspace has at most {MAX_SOURCES} sources in force.")
+
+    async def register(
+        self, principal: Principal, body: models.SignalSourceCreate, *, key: str, authorization: str
+    ) -> Response:
+        self._may_change(principal, body.account_id)
+        name = self._name(body.name)
+        if body.max_quantity <= 0:
+            raise ApiError.validation("max_quantity must be more than zero.")
+        refs = [s.strategy_ref for s in body.strategies]
+        if len(set(refs)) != len(refs):
+            raise ApiError.validation("A strategy name is listed twice.")
+        instruments = await self._instruments(body.instrument_ids, authorization)
         if signals.is_weak(body.public_key):
             raise ApiError.validation("This is not a usable public key. Make a new pair of keys.")
         now, tenant_id = self._clock(), principal.tenant_id
         source = Source(
             source_id=new_id("signal_source"),
+            kind=SIGNED,
             account_id=body.account_id,
             name=name,
             scope={
@@ -229,9 +275,7 @@ class SignalGateway:
             replay = await idempotency.begin(conn, tenant_id, key, "createSignalSource", body)
             if replay is not None:
                 return replay.response()
-            in_force = [s for s in await store.sources(conn) if s.revoked_at is None]
-            if len(in_force) >= MAX_SOURCES:
-                raise ApiError.conflict(f"A workspace has at most {MAX_SOURCES} sources in force.")
+            await self._room_for_one(conn)
             await store.add_source(conn, tenant_id, source)
             key_id = new_id("signal_key")
             await store.add_key(conn, tenant_id, source.source_id, key_id, body.public_key, now)
@@ -241,6 +285,73 @@ class SignalGateway:
                 {"name": name, "account_id": body.account_id, "key_id": key_id, **source.scope},
             )  # fmt: skip
             return await idempotency.complete(conn, tenant_id, key, 201, shown)
+
+    async def register_tradingview(
+        self,
+        principal: Principal,
+        body: models.TradingViewSourceCreate,
+        *,
+        key: str,
+        authorization: str,
+    ) -> Response:
+        """A source that is known by a secret address. The secret leaves here once."""
+        self._may_change(principal, body.account_id)
+        name = self._name(body.name)
+        if body.max_quantity <= 0:
+            raise ApiError.validation("max_quantity must be more than zero.")
+        symbols = [i.tradingview_symbol.upper() for i in body.instruments]
+        if len(set(symbols)) != len(symbols):
+            raise ApiError.validation("A TradingView symbol is listed twice.")
+        found = await self._instruments([i.instrument_id for i in body.instruments], authorization)
+        now, tenant_id = self._clock(), principal.tenant_id
+        source = Source(
+            source_id=new_id("signal_source"),
+            kind=TRADINGVIEW,
+            account_id=body.account_id,
+            name=name,
+            scope={
+                "strategies": [
+                    {
+                        "strategy_ref": tradingview.REF,
+                        "strategy_version_id": body.strategy_version_id,
+                    }
+                ],
+                "instruments": [
+                    {**instrument, "tradingview_symbol": symbol}
+                    for instrument, symbol in zip(found, symbols, strict=True)
+                ],
+                "max_quantity": format_decimal(body.max_quantity),
+                "max_per_minute": body.max_per_minute or 10,
+            },
+            created_by=principal.subject,
+            created_at=now,
+            revoked_at=None,
+        )
+        async with self._db.tenant(tenant_id) as conn:
+            replay = await idempotency.begin(conn, tenant_id, key, "createTradingViewSource", body)
+            if replay is not None:
+                return replay.response()
+            await self._room_for_one(conn)
+            await store.add_source(conn, tenant_id, source)
+            token = tradingview.new_token()
+            await store.add_address(
+                conn, tenant_id, source.source_id, tradingview.fingerprint(token), now
+            )
+            issued = models.TradingViewSourceIssued(
+                source=await self._shown(conn, source), token=token
+            )
+            await self._audit(
+                principal, "created", source.source_id,
+                {"name": name, "account_id": body.account_id, "kind": source.kind, **source.scope},
+            )  # fmt: skip
+            # Shown once: a replay of this request does not show it again.
+            await idempotency.complete(conn, tenant_id, key, 201, issued.to_wire() | {"token": ""})
+        return Response(
+            issued.model_dump_json(),
+            status_code=201,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def add_key(
         self, principal: Principal, source_id: str, body: models.SignalKeyCreate, *, key: str
@@ -258,6 +369,10 @@ class SignalGateway:
                 return replay.response()
             if source.revoked_at is not None:
                 raise ApiError.conflict("This source was revoked. Register a new one.")
+            if source.kind != SIGNED:
+                raise ApiError.conflict(
+                    "TradingView has no key. Revoke the source and add another."
+                )
             await store.end_keys(conn, source_id, now + overlap)
             held = (await store.keys(conn, [source_id]))[source_id]
             if sum(k["ends_at"] > now for k in held) >= MAX_KEYS_IN_FORCE:
@@ -327,25 +442,83 @@ class SignalGateway:
         if key is None or not holds or (key.ends_at is not None and key.ends_at <= now):
             raise ApiError.unauthenticated("The signature was not accepted.")
 
-        name = sha256_hex(message)
-        async with self._db.tenant(key.tenant_id) as conn:
-            source = await store.source(conn, key.source_id, lock=True)
+        source, seen = await self._take(
+            key.tenant_id, key.source_id, sha256_hex(message), lambda _: (message, None), now,
+            refusal="The signature was not accepted.",
+        )  # fmt: skip
+        if seen.settled:
+            return seen.receipt
+        # Outside the transaction: another service answers in its own time. If it does not,
+        # the message stays received and the sender's next try goes on from here.
+        return await self._assess(key.tenant_id, source, seen)
+
+    async def ingest_alert(self, token: str, raw: bytes) -> dict[str, Any]:
+        """One alert of TradingView, sent to a secret address. Returns its receipt."""
+        refusal, now = "The address was not accepted.", self._clock()
+        address = await store.find_address(self._db, tradingview.fingerprint(token))
+        if address is None:
+            raise ApiError.unauthenticated(refusal)
+
+        def read(source: Source) -> tuple[dict[str, Any], _Verdict | None]:
+            message, refused = tradingview.read_alert(
+                raw,
+                source_id=source.source_id,
+                account_id=source.account_id,
+                instruments=source.scope["instruments"],
+                now=now,
+            )
+            return message, _rejected(*refused) if refused else None
+
+        source, seen = await self._take(
+            address.tenant_id, address.source_id, tradingview.alert_name(raw), read, now,
+            refusal=refusal,
+        )  # fmt: skip
+        if seen.settled:
+            return seen.receipt
+        # TradingView hangs up early and does not send again after that, but it does after a
+        # 503. So it gets that in good time, and the assessment goes on without it.
+        going_on = asyncio.create_task(self._assess(address.tenant_id, source, seen))
+        self._going_on.add(going_on)
+        going_on.add_done_callback(self._ended)
+        done, _ = await asyncio.wait({going_on}, timeout=self._answer_within)
+        if not done:
+            raise self._not_yet()
+        return going_on.result()
+
+    def _ended(self, task: asyncio.Task[dict[str, Any]]) -> None:
+        self._going_on.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            _log.warning(
+                "an alert was not assessed", extra={"fields": {"why": type(error).__name__}}
+            )
+
+    async def _take(
+        self,
+        tenant_id: str,
+        source_id: str,
+        name: str,
+        read: Reader,
+        now: datetime,
+        *,
+        refusal: str,
+    ) -> tuple[Source, Stored]:
+        """Receive a message once, whoever vouches for it. ``name`` is the hash that makes a
+        repeat known. A settled result needs no assessment."""
+        async with self._db.tenant(tenant_id) as conn:
+            source = await store.source(conn, source_id, lock=True)
             if source is None or source.revoked_at is not None:
-                raise ApiError.unauthenticated("The signature was not accepted.")
+                raise ApiError.unauthenticated(refusal)
             seen = await store.by_hash(conn, source.source_id, name)
             if seen is not None and seen.settled:
-                return {**seen.receipt, "status": "DUPLICATE"}
+                return source, replace(seen, receipt={**seen.receipt, "status": "DUPLICATE"})
             if seen is None:
                 since = now - timedelta(minutes=1)
                 per_minute = int(source.scope["max_per_minute"])
                 if await store.received_since(conn, source.source_id, since) >= per_minute:
                     raise ApiError.rate_limited(60)
-                seen = await self._receive(conn, key.tenant_id, source, message, name, now)
-                if seen.settled:
-                    return seen.receipt
-        # Outside the transaction: another service answers in its own time. If it does not,
-        # the message stays received and the sender's next try goes on from here.
-        return await self._assess(key.tenant_id, source, seen)
+                message, verdict = read(source)
+                seen = await self._receive(conn, tenant_id, source, message, name, now, verdict)
+        return source, seen
 
     async def _receive(
         self,
@@ -355,8 +528,9 @@ class SignalGateway:
         message: dict[str, Any],
         message_sha256: str,
         now: datetime,
+        verdict: _Verdict | None,
     ) -> Stored:
-        verdict = self._timely(message, now)
+        verdict = verdict or self._timely(message, now)
         if verdict is None:
             name_used, nonce_used = await store.used(
                 conn, source.source_id, message["external_id"], message["nonce"]
@@ -401,8 +575,7 @@ class SignalGateway:
 
     @staticmethod
     def _timely(message: dict[str, Any], now: datetime) -> _Verdict | None:
-        envelope = models.SignalEnvelope.model_validate(message)
-        sent, expires = envelope.sent_at, envelope.expires_at
+        sent, expires = _times(message)
         if sent > now + CLOCK_SKEW:
             return _rejected("SENT_IN_THE_FUTURE", "sent_at is later than the time here.")
         if expires <= sent or expires - sent > MAX_LIFETIME:
@@ -424,9 +597,8 @@ class SignalGateway:
                 "STRATEGY_NOT_MAPPED", "The source is not set up for a strategy of this name."
             )
         if source.instrument(message["instrument_id"]) is None:
-            return _quarantined(
-                "INSTRUMENT_NOT_MAPPED", "The source is not set up for this instrument."
-            )
+            named = message.get("tradingview_symbol") or "this instrument"
+            return _quarantined("INSTRUMENT_NOT_MAPPED", f"The source is not set up for {named}.")
         parameters = message.get("parameters") or {}
         if message.get("desired_allocation") is not None or message.get("side") is None:
             return _rejected("SIDE_NEEDED", "A signal names a side and a quantity.")
@@ -447,7 +619,7 @@ class SignalGateway:
         instrument = source.instrument(message["instrument_id"])
         strategy_version_id = source.strategy(message["strategy_ref"])
         assert instrument is not None and strategy_version_id is not None  # it was in scope
-        envelope = models.SignalEnvelope.model_validate(message)
+        sent, expires = _times(message)
         submission = models.SignalSubmission(
             account_id=source.account_id,
             strategy_version_id=strategy_version_id,
@@ -457,8 +629,8 @@ class SignalGateway:
             side=message["side"],
             quantity=Decimal(message["parameters"]["quantity"]),
             currency=instrument["currency"],
-            bar_time=min(envelope.sent_at, stored.received_at),
-            expiry_time=envelope.expires_at,
+            bar_time=min(sent, stored.received_at),
+            expiry_time=expires,
             mode=MODE,
             signal_id=f"outside:{stored.signal_id}",
         )
@@ -467,13 +639,7 @@ class SignalGateway:
                 tenant_id, submission, f"outside-{stored.signal_id}"
             )
         except Away:
-            raise ApiError(
-                models.ErrorCode.DEPENDENCY_UNAVAILABLE,
-                503,
-                "Temporarily unavailable",
-                "The signal was received and could not be assessed yet. Send the same message again.",
-                headers={"Retry-After": "5"},
-            ) from None
+            raise self._not_yet() from None
         except Refused as refused:
             outcome: dict[str, Any] = {
                 "status": "REJECTED",
@@ -498,6 +664,16 @@ class SignalGateway:
             await store.settle(conn, stored.signal_id, receipt)
             await self._announce(conn, tenant_id, receipt)
         return receipt
+
+    @staticmethod
+    def _not_yet() -> ApiError:
+        return ApiError(
+            models.ErrorCode.DEPENDENCY_UNAVAILABLE,
+            503,
+            "Temporarily unavailable",
+            "The signal was received and could not be assessed yet. Send the same message again.",
+            headers={"Retry-After": "5"},
+        )
 
     @staticmethod
     async def _announce(conn: Connection, tenant_id: str, receipt: dict[str, Any]) -> None:

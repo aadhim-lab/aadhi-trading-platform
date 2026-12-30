@@ -19,6 +19,7 @@ import { canTrade } from "@/lib/roles";
 import { InstrumentName } from "./instrument-name";
 import { InstrumentPicker } from "./order-ticket";
 import { StepUpPrompt, needsStepUp } from "./step-up";
+import { AddTradingViewForm, AlertMessage } from "./tradingview";
 import { Notice } from "./trade";
 import { versionInForce } from "./version-approval";
 
@@ -53,12 +54,15 @@ export function SignalSourcesScreen() {
   const me = useMe();
   const sources = useSignalSources();
   const { account } = useAccount();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<"none" | "program" | "tradingview">("none");
   const mayAdd = me.data ? canTrade(me.data.membership.roles) : false;
-  const add = mayAdd && account?.kind === "PAPER" && !adding ? (
-    <Button variant="primary" onClick={() => setAdding(true)}>
-      Add a source
-    </Button>
+  const add = mayAdd && account?.kind === "PAPER" && adding === "none" ? (
+    <div className="flex flex-wrap justify-center gap-2 sm:justify-start">
+      <Button variant="primary" onClick={() => setAdding("tradingview")}>
+        Connect TradingView
+      </Button>
+      <Button onClick={() => setAdding("program")}>Add a program</Button>
+    </div>
   ) : null;
   return (
     <>
@@ -68,20 +72,20 @@ export function SignalSourcesScreen() {
       </Link>
       <PageHeader title={copy.signalSources}>
         <SimulatedBadge />
-        <span>A program of yours or of a partner can send signals here. Each is checked and assessed for you to read. It never becomes an order by itself.</span>
+        <span>TradingView, or a program of yours or of a partner, can send signals here. Each is checked and assessed for you to read. It never becomes an order by itself.</span>
       </PageHeader>
       <div className="space-y-4">
-        {adding && account ? <AddSource account={account} onDone={() => setAdding(false)} /> : null}
+        {adding !== "none" && account ? <AddSource key={`${adding} ${account.account_id}`} what={adding} account={account} onDone={() => setAdding("none")} /> : null}
         {mayAdd && account && account.kind !== "PAPER" ? <Notice>A source needs a paper account. Choose one at the top of the page.</Notice> : null}
         {sources.isPending ? (
           <Loading rows={4} label="Loading the sources" />
         ) : sources.isError ? (
           <Failure error={sources.error} onRetry={() => void sources.refetch()} what="the sources" />
         ) : sources.data.length === 0 ? (
-          adding ? null : (
+          adding !== "none" ? null : (
             <Card>
-              <Empty title="No program may send signals" action={add}>
-                Add a source to let one in. You name the account, the strategies, the instruments and the largest quantity it may ever send.
+              <Empty title="Nothing may send signals yet" action={add}>
+                Connect TradingView or add a program to let one in. You name the account, the strategies, the instruments and the largest quantity it may ever send.
               </Empty>
             </Card>
           )
@@ -98,7 +102,7 @@ export function SignalSourcesScreen() {
   );
 }
 
-function AddSource({ account, onDone }: { account: Schemas["Account"]; onDone: () => void }) {
+function AddSource({ what, account, onDone }: { what: "program" | "tradingview"; account: Schemas["Account"]; onDone: () => void }) {
   const strategies = useStrategies();
   const rows = (strategies.data?.pages.flatMap((page) => page.items) ?? []).filter((item) => item.versions.length > 0 && item.status !== "SUSPENDED" && item.status !== "RETIRED");
   if (strategies.isPending) return <Loading rows={4} label="Loading your strategies" />;
@@ -106,7 +110,8 @@ function AddSource({ account, onDone }: { account: Schemas["Account"]; onDone: (
   if (rows.length === 0) {
     return <Notice>Save a strategy first. A signal is assessed with the tests of the strategy it names, so there has to be one.</Notice>;
   }
-  return <AddSourceForm account={account} strategies={rows} onDone={onDone} />;
+  const Form = what === "tradingview" ? AddTradingViewForm : AddSourceForm;
+  return <Form account={account} strategies={rows} onDone={onDone} />;
 }
 
 function AddSourceForm({ account, strategies, onDone }: { account: Schemas["Account"]; strategies: readonly Strategy[]; onDone: () => void }) {
@@ -148,7 +153,7 @@ function AddSourceForm({ account, strategies, onDone }: { account: Schemas["Acco
   }
 
   return (
-    <Card title="Add a source">
+    <Card title="Add a program">
       <form onSubmit={submit} noValidate className="max-w-xl space-y-4">
         <p className="text-sm text-fg-muted">
           For the account {account.name}. What you set here cannot be widened later. For more, add another source.
@@ -218,14 +223,16 @@ function PickedInstrument({ id, onRemove }: { id: string; onRemove: () => void }
 function SourceCard({ source, mayAdd }: { source: Source; mayAdd: boolean }) {
   const [open, setOpen] = useState<"none" | "key" | "revoke">("none");
   const active = source.status === "ACTIVE";
+  const tradingView = source.kind === "TRADINGVIEW";
   const accounts = useAccounts();
   const account = accounts.data?.find((item) => item.account_id === source.account_id);
   return (
     <Card title={source.name} aside={<Badge tone={active ? "positive" : "neutral"}>{active ? "In force" : "Revoked"}</Badge>}>
       <div className="space-y-4 text-sm">
         <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
+          <Row label="Comes from">{tradingView ? "TradingView" : "A program that signs its messages"}</Row>
           <Row label="Account">{account?.name ?? "Another account"}</Row>
-          <Row label="Instruments">{source.instruments.map((item) => `${item.symbol} (${item.venue})`).join(", ")}</Row>
+          <Row label="Instruments">{source.instruments.map((item) => `${item.symbol} (${item.venue})${item.tradingview_symbol ? `, on TradingView ${item.tradingview_symbol}` : ""}`).join(", ")}</Row>
           <Row label="Largest quantity">
             <span className="num">{formatQuantity(source.max_quantity)}</span>
           </Row>
@@ -233,11 +240,11 @@ function SourceCard({ source, mayAdd }: { source: Source; mayAdd: boolean }) {
             <span className="num">{source.max_per_minute}</span> at most
           </Row>
         </dl>
-        {active ? <ForTheProgram source={source} /> : <p>Ended {formatDateTime(source.revoked_at ?? source.created_at)}. Nothing it sends is taken.</p>}
-        <Sent sourceId={source.source_id} />
+        {active ? tradingView ? <ForTheAlert source={source} /> : <ForTheProgram source={source} /> : <p>Ended {formatDateTime(source.revoked_at ?? source.created_at)}. Nothing it sends is taken.</p>}
+        <Sent source={source} nothing={tradingView ? "Nothing yet. An alert that is sent to a wrong address is not listed." : "Nothing yet. A message with a wrong signature is refused at the door and is not listed."} />
         {active && open === "none" ? (
           <div className="flex flex-wrap gap-2">
-            {mayAdd ? (
+            {mayAdd && !tradingView ? (
               <Button size="sm" onClick={() => setOpen("key")}>
                 Change the key
               </Button>
@@ -298,8 +305,22 @@ function ForTheProgram({ source }: { source: Source }) {
   );
 }
 
-function Sent({ sourceId }: { sourceId: string }) {
-  const signals = useSignals(sourceId);
+/** The text for new alerts. The address is not here: it was shown once. */
+function ForTheAlert({ source }: { source: Source }) {
+  return (
+    <details className="rounded-lg border border-line p-3">
+      <summary className="cursor-pointer font-medium">Message for a new alert</summary>
+      <div className="mt-3 space-y-4">
+        <AlertMessage quantity={source.max_quantity} />
+        <p className="text-fg-muted">The webhook URL was shown once, when you connected TradingView. If you no longer have it, revoke this source and connect TradingView again.</p>
+      </div>
+    </details>
+  );
+}
+
+function Sent({ source, nothing }: { source: Source; nothing: string }) {
+  const signals = useSignals(source.source_id);
+  const symbolOf = (id: string | undefined) => source.instruments.find((item) => item.instrument_id === id)?.symbol;
   return (
     <section aria-label="What it sent">
       <h3 className="mb-2 font-medium">What it sent</h3>
@@ -308,7 +329,7 @@ function Sent({ sourceId }: { sourceId: string }) {
       ) : signals.isError ? (
         <Failure error={signals.error} onRetry={() => void signals.refetch()} what="its signals" />
       ) : signals.data.length === 0 ? (
-        <p className="text-fg-muted">Nothing yet. A message with a wrong signature is refused at the door and is not listed.</p>
+        <p className="text-fg-muted">{nothing}</p>
       ) : (
         <ul className="divide-y divide-line">
           {signals.data.map((signal) => (
@@ -320,7 +341,7 @@ function Sent({ sourceId }: { sourceId: string }) {
               </div>
               {signal.status === "ACCEPTED_AS_CANDIDATE" ? (
                 <p>
-                  {signal.side ? SIDE[signal.side] : null} {signal.quantity ? formatQuantity(signal.quantity) : null}. The rules say: {signal.decision_code ? DECISION[signal.decision_code] : "not known"}.{" "}
+                  {signal.side ? SIDE[signal.side] : null} {signal.quantity ? formatQuantity(signal.quantity) : null} {symbolOf(signal.instrument_id)}. The rules say: {signal.decision_code ? DECISION[signal.decision_code] : "not known"}.{" "}
                   {signal.candidate_id ? (
                     <Link href={`/strategies/opportunities/${signal.candidate_id}`} className="font-medium text-accent-text hover:underline">
                       See why

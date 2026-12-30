@@ -129,6 +129,8 @@ def test_api_address_routes_every_operation_to_its_owner(edge: Edge) -> None:
 
 def test_gateway_serves_the_same_routes_under_api_for_the_web_server(edge: Edge) -> None:
     for op in PUBLIC_BETA:
+        if op.operation_id == "ingestTradingViewAlert":
+            continue  # only on the API address, where the sender's address is known
         status, _, body = edge.call(edge.gateway, op.method, "/api" + _concrete(op.path))
         assert (status, body.get("upstream")) == (200, op.owner), op.operation_id
         assert body["path"] == _concrete(op.path)
@@ -241,6 +243,38 @@ def test_sign_in_is_limited_per_address_on_both_public_addresses(edge: Edge) -> 
         # The rest of the site is not affected by the sign-in budget.
         other = "/v1/accounts" if port == edge.api else "/markets"
         assert edge.call(port, "GET", other)[0] == 200
+
+
+@pytest.mark.req("V3-28.03")
+def test_alerts_are_taken_from_tradingview_only_and_their_address_is_not_logged(
+    edge: Edge, caddy: str, tmp_path: Path
+) -> None:
+    path = "/v1/signals/tradingview?token=secret-of-a-source"
+    alert = json.dumps(
+        {"exchange": "NSE", "ticker": "M&M", "side": "buy", "quantity": "1", "sent_at": "2026-12-30T09:15:00Z"}
+    ).encode()  # fmt: skip
+    json_type = {"Content-Type": "application/json; charset=utf-8"}
+    status, _, body = edge.call(edge.api, "POST", path, json_type, alert)
+    assert (status, body.get("upstream")) == (200, "ingress")
+    # What is not JSON is passed on too: the service tells the person what was wrong with it.
+    plain = {"Content-Type": "text/plain; charset=utf-8"}
+    for text in (b"RELIANCE crossing 2900", b'alert("buy")', b"{'side': 'buy'}", b"<script>", b""):
+        assert edge.call(edge.api, "POST", path, plain, text)[0] == 200, text
+        assert edge.call(edge.api, "POST", path, json_type, text)[0] == 200, text
+    # Not through the private gateway: there every request comes from the web server.
+    status, _, body = edge.call(edge.gateway, "POST", "/api" + path, json_type, alert)
+    assert status == 404 and "upstream" not in body
+
+    with harness.running(caddy, tmp_path, {}, tradingview="192.0.2.1 192.0.2.2") as other:
+        forged = {**json_type, "X-Forwarded-For": "192.0.2.1", "X-Real-Ip": "192.0.2.1"}
+        for spelled in (path, path.replace("/v1/", "//v1/"), path.replace("signals", "sign%61ls")):
+            status, _, body = other.call(other.api, "POST", spelled, forged, alert)
+            assert status in (403, 404) and "upstream" not in body, spelled
+        assert other.call(other.api, "POST", path, forged, alert)[0] == 403
+        deadline = time.monotonic() + 10
+        while "token=hidden" not in (text := other.log.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert "token=hidden" in text and "secret-of-a-source" not in text
 
 
 def test_the_caddyfile_names_no_domain() -> None:

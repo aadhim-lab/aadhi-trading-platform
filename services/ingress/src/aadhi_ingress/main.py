@@ -18,7 +18,7 @@ from aadhi_ingress import __version__
 from aadhi_ingress.api import IDEMPOTENCY_EXEMPT, build_router
 from aadhi_ingress.resolver import DataServiceResolver, InstrumentResolver
 from aadhi_ingress.service import ImportService
-from aadhi_ingress.signals.api import SIGNALS_PATH
+from aadhi_ingress.signals.api import ALERTS_PATH, SIGNALS_PATH
 from aadhi_ingress.signals.api import build_router as build_signals_router
 from aadhi_ingress.signals.ports import ports_from_env
 from aadhi_ingress.signals.service import SignalGateway
@@ -79,7 +79,7 @@ def create_app(
     app.state.imports = service
     app.state.store = store
     app.state.signals = signals
-    app.state.idempotency_exempt_paths = IDEMPOTENCY_EXEMPT | {SIGNALS_PATH}
+    app.state.idempotency_exempt_paths = IDEMPOTENCY_EXEMPT | {ALERTS_PATH, SIGNALS_PATH}
     # Deliver confirmed imports to the services subscribed in AADHI_EVENT_ROUTES (ADR 0023).
     attach_relay(app, relay_from_env(SERVICE, database, table=OUTBOX))
     for held in (store, ports):

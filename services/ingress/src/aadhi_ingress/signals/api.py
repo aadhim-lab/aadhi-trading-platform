@@ -12,20 +12,21 @@ from aadhi_sdk.errors import ApiError
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from aadhi_ingress.signals.service import MAX_BYTES, SignalGateway
+from aadhi_ingress.signals.service import MAX_ALERT_BYTES, MAX_BYTES, SignalGateway
 
-__all__ = ["SIGNALS_PATH", "build_router"]
+__all__ = ["ALERTS_PATH", "SIGNALS_PATH", "build_router"]
 
 SIGNALS_PATH: Final = "/v1/signals"
+ALERTS_PATH: Final = "/v1/signals/tradingview"
 
 
-async def _body(request: Request) -> bytes:
+async def _body(request: Request, most: int = MAX_BYTES) -> bytes:
     """The body as it was sent, and never more of it than is allowed."""
     held = bytearray()
     async for part in request.stream():
         held += part
-        if len(held) > MAX_BYTES:
-            raise ApiError.validation("The message is larger than 8 KB.")
+        if len(held) > most:
+            raise ApiError.validation(f"The message is larger than {most // 1024} KB.")
     return bytes(held)
 
 
@@ -39,6 +40,19 @@ def build_router(gateway: SignalGateway) -> APIRouter:
     async def ingest_signal(request: Request) -> JSONResponse:
         # Read as bytes: the signature is over what was sent, not over what was understood.
         return JSONResponse(await gateway.ingest(await _body(request)), status_code=202)
+
+    @router.post(
+        ALERTS_PATH, status_code=202, operation_id="ingestTradingViewAlert",
+        responses={202: {"model": models.SignalReceipt}},
+    )  # fmt: skip
+    async def ingest_tradingview_alert(
+        request: Request, token: Annotated[str, Query(min_length=1, max_length=100)]
+    ) -> JSONResponse:
+        # Any text is taken in: TradingView sends what is not JSON as plain text, and the
+        # person is told on their screen what was wrong with it.
+        return JSONResponse(
+            await gateway.ingest_alert(token, await _body(request, MAX_ALERT_BYTES)), 202
+        )
 
     @router.get(SIGNALS_PATH, response_model=models.SignalReceiptList, operation_id="listSignals")
     async def list_signals(
@@ -70,6 +84,18 @@ def build_router(gateway: SignalGateway) -> APIRouter:
         principal: CurrentPrincipal, body: models.SignalSourceCreate, request: Request
     ) -> Response:
         return await gateway.register(
+            principal, body, key=idempotency.key_of(request),
+            authorization=request.headers.get("authorization", ""),
+        )  # fmt: skip
+
+    @router.post(
+        "/v1/signal-sources/tradingview", status_code=201, operation_id="createTradingViewSource",
+        responses={201: {"model": models.TradingViewSourceIssued}},
+    )  # fmt: skip
+    async def create_tradingview_source(
+        principal: CurrentPrincipal, body: models.TradingViewSourceCreate, request: Request
+    ) -> Response:
+        return await gateway.register_tradingview(
             principal, body, key=idempotency.key_of(request),
             authorization=request.headers.get("authorization", ""),
         )  # fmt: skip
