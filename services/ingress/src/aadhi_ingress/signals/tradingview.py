@@ -1,4 +1,4 @@
-"""Alerts from TradingView, put into the shape of a signal (record 0091).
+"""Alerts from TradingView, put into the shape of a signal (record 0092).
 
 TradingView sends the text of an alert to an address, and signs nothing. So the address holds
 a secret, and the text is the one the platform wrote for the person to paste, with a few parts

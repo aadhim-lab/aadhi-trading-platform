@@ -163,6 +163,11 @@ import waf.caddy
 		metrics
 	}
 	handle_path /api/* {
+		# No page sends alerts, and from here nobody could tell where one came from.
+		@alerts path /v1/signals/tradingview
+		handle @alerts {
+			import problem 404 "Not found" NOT_FOUND
+		}
 		import api_routes
 	}
 	handle {
@@ -191,7 +196,7 @@ import waf.caddy
 	handle /v1/stream {
 		import live_updates
 	}
-	# Alerts are taken only from the addresses that TradingView says it sends from (ADR 0091).
+	# Alerts are taken only from the addresses that TradingView says it sends from (ADR 0092).
 	# It is a second line: the secret in the address of a source is what counts.
 	@not_tradingview {
 		path /v1/signals/tradingview

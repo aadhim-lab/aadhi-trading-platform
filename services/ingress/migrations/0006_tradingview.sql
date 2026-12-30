@@ -1,4 +1,4 @@
--- Alerts from TradingView (V3-28.03, ADR 0091). It cannot sign, so a source of this kind is known by
+-- Alerts from TradingView (V3-28.03, ADR 0092). It cannot sign, so a source of this kind is known by
 -- a secret address. Only the fingerprint of the secret is kept: nothing here could send an alert.
 ALTER TABLE signal_sources
   ADD COLUMN kind text NOT NULL DEFAULT 'SIGNED_PROGRAM'

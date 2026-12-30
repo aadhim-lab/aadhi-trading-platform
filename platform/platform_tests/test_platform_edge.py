@@ -129,6 +129,8 @@ def test_api_address_routes_every_operation_to_its_owner(edge: Edge) -> None:
 
 def test_gateway_serves_the_same_routes_under_api_for_the_web_server(edge: Edge) -> None:
     for op in PUBLIC_BETA:
+        if op.operation_id == "ingestTradingViewAlert":
+            continue  # only on the API address, where the sender's address is known
         status, _, body = edge.call(edge.gateway, op.method, "/api" + _concrete(op.path))
         assert (status, body.get("upstream")) == (200, op.owner), op.operation_id
         assert body["path"] == _concrete(op.path)
@@ -256,8 +258,12 @@ def test_alerts_are_taken_from_tradingview_only_and_their_address_is_not_logged(
     assert (status, body.get("upstream")) == (200, "ingress")
     # What is not JSON is passed on too: the service tells the person what was wrong with it.
     plain = {"Content-Type": "text/plain; charset=utf-8"}
-    assert edge.call(edge.api, "POST", path, plain, b"RELIANCE crossing 2900")[0] == 200
-    assert edge.call(edge.api, "POST", path, plain, b"x" * 5000)[0] == 413
+    for text in (b"RELIANCE crossing 2900", b'alert("buy")', b"{'side': 'buy'}", b"<script>", b""):
+        assert edge.call(edge.api, "POST", path, plain, text)[0] == 200, text
+        assert edge.call(edge.api, "POST", path, json_type, text)[0] == 200, text
+    # Not through the private gateway: there every request comes from the web server.
+    status, _, body = edge.call(edge.gateway, "POST", "/api" + path, json_type, alert)
+    assert status == 404 and "upstream" not in body
 
     with harness.running(caddy, tmp_path, {}, tradingview="192.0.2.1 192.0.2.2") as other:
         forged = {**json_type, "X-Forwarded-For": "192.0.2.1", "X-Real-Ip": "192.0.2.1"}

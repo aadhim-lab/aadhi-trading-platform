@@ -275,6 +275,14 @@ async def test_a_person_connects_tradingview_on_the_web_and_reads_what_came_of_a
     for name, part in (("exchange", "exchange"), ("ticker", "ticker"), ("timenow", "sent_at")):
         text = text.replace("{{" + name + "}}", filled[part])
     where = httpx.URL(address)
+    # Not through the website, whatever the sender says about itself: only the API address
+    # knows where an alert comes from.
+    async with httpx.AsyncClient(base_url=site.address, trust_env=False) as outside:
+        around = await outside.post(
+            f"/api{where.path}", params=dict(where.params), content=text.encode(),
+            headers={"Origin": site.address, "Content-Type": "application/json"},
+        )  # fmt: skip
+    assert around.status_code == 404, around.text
     answer = await platform.http["ingress"].post(
         where.path, params=dict(where.params), content=text.encode()
     )

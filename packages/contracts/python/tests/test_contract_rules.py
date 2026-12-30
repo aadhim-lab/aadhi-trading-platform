@@ -170,7 +170,7 @@ def test_rules_applied_to_every_operation(bundled: tuple[dict[str, Any], dict[st
     public = sorted(op.operation_id for op in operations.OPERATIONS if op.public)
     assert public == sorted(
         # A signal from outside carries a signature in place of a sign-in (ADR 0067), and an
-        # alert of TradingView is sent to a secret address (ADR 0091).
+        # alert of TradingView is sent to a secret address (ADR 0092).
         {
             "getBetaNotice",
             "getBrand",

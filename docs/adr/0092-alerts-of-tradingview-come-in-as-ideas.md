@@ -1,4 +1,4 @@
-# 0091. Alerts of TradingView come in as ideas
+# 0092. Alerts of TradingView come in as ideas
 
 Status: Accepted, 30 December 2026. Adds to 0067, whose consequence that a sender without a
 signature cannot use the gateway no longer holds for TradingView. For every other sender it does.
@@ -24,7 +24,12 @@ Many traders already have alerts in TradingView, which can send the text of an a
   its logs. The web server's own log of addresses is switched off in every service, for the same
   reason: each service writes its own line without them.
 - **The edge takes alerts only from the addresses TradingView names.** This is a second line and not
-  the proof. The list is a setting, `AADHI_TRADINGVIEW_ADDRESSES`.
+  the proof. The list is a setting, `AADHI_TRADINGVIEW_ADDRESSES`. The website does not pass alerts
+  on: its server and the private gateway behind it both answer 404, because from there the sender's
+  address is not known.
+- **The firewall does not read the text of an alert.** It would refuse a text that looks like code,
+  and the person would never hear why. The gateway reads at most 2 KB of it, takes five known
+  fields, runs nothing and never says an unreadable text back.
 - **Its certificate is not asked for.** The API address would have to ask every app and browser for
   one. It would also only prove that TradingView sent it, not whose alert it was.
 - **After the door it is a signal like any other.** The same table, limits, clock, assessment, events
@@ -48,6 +53,8 @@ Many traders already have alerts in TradingView, which can send the text of an a
   cannot order, read anything or go past the limits. An alert is weaker proof than a signature, and
   the guide says so.
 - An address cannot be shown again or changed. A new one is a new source.
+- If the service restarts while an alert is being assessed and TradingView has stopped repeating it,
+  the alert stays listed as `BEING_ASSESSED` for good. Nothing came of it, and none is made up.
 - When a minute's limit is reached the answer is 429, and TradingView does not send that alert again.
 - An alert to sell is refused with `NO_TESTED_FORECAST`, as in 0067.
 - When TradingView changes its addresses, alerts stop with 403 until the setting is changed. Its

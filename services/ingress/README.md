@@ -48,7 +48,7 @@ Built (WP-05): `createUploadSession`, `readImportColumns`, `createImport`, `getI
   and the most it may say. A signed message is checked for who, once, when and what, then VORO
   assesses it like the signal of a strategy here. It becomes a candidate at most. The package has
   no client for the order manager or the risk service.
-- **Alerts of TradingView** (`signals/tradingview.py`, [ADR 0091](../../docs/adr/0091-alerts-of-tradingview-come-in-as-ideas.md)):
+- **Alerts of TradingView** (`signals/tradingview.py`, [ADR 0092](../../docs/adr/0092-alerts-of-tradingview-come-in-as-ideas.md)):
   TradingView cannot sign, so a source of that kind is known by a secret address. After that an
   alert goes through the same checks and the same assessment.
 

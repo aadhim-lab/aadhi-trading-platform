@@ -14,7 +14,7 @@ and the most it may ever say. A message of that source passes these gates in ord
    the sender thinks of the trade is not asked and cannot be sent.
 
 TradingView cannot sign. For a source of that kind the secret address it sends to takes the
-place of gate 1, and the other gates are the same (record 0091).
+place of gate 1, and the other gates are the same (record 0092).
 
 What comes out is a candidate with a signed record, for a person to look at. There is no
 path from here to an order: a person or a bot that wants one goes through the mandate, the

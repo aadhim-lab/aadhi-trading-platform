@@ -26,8 +26,10 @@
 			# busy for more than a minute. No form of the platform comes near them.
 			SecRule REQUEST_URI_RAW "@gt 4096" "id:1000030,phase:1,deny,status:400,nolog,t:none,t:length"
 			SecRule REQUEST_FILENAME "@rx ^(?:/api)?/v1/(?:auth/|signals$)|^/session/" "id:1000031,phase:1,pass,nolog,t:none,ctl:requestBodyLimit=8192"
-			# The message of an alert is about 150 bytes, and all alerts of TradingView come at once.
-			SecRule REQUEST_FILENAME "@rx ^(?:/api)?/v1/signals/tradingview$" "id:1000033,phase:1,pass,nolog,t:none,ctl:requestBodyLimit=2048"
+			# The text of an alert of TradingView is read by its service alone, which takes 2 kB and
+			# five known fields. A person who pasted another text has to read on their page what was
+			# wrong with it. Refused here, nobody would ever tell them (record 0092).
+			SecRule REQUEST_FILENAME "@rx ^/v1/signals/tradingview$" "id:1000033,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off"
 			# Four kinds of request carry a document that a program wrote and can be large: a trade
 			# file, a broker's statement of up to 5,000 trades, an exported record, and a list of up
 			# to 500 instruments. Their
