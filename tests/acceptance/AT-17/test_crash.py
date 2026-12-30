@@ -42,7 +42,8 @@ async def test_after_a_crash_the_state_is_back_and_nothing_is_sent_twice(
     resting = await ws.resting_order()
     request = await ws.order()
     monkeypatch.setattr(platform.venue, "submit", dies)
-    assert not (await platform.ask("submitOrder", ws.manager, json=request)).is_success
+    with pytest.raises(asyncio.CancelledError):  # a process that is gone answers nothing
+        await platform.ask("submitOrder", ws.manager, json=request)
     [(state,)] = platform.sql(
         "SELECT state FROM oms.orders WHERE tenant_id = %s AND client_order_id = %s",
         [ws.tenant_id, request["client_order_id"]],
