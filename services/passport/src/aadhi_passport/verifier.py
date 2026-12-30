@@ -21,7 +21,7 @@ from typing import Any, Final
 from aadhi_passport import chain
 from aadhi_passport.keys import REVOKED, KeyRing, PublicKeyRecord, b64url_decode
 
-__all__ = ["verify_manifest"]
+__all__ = ["verify_manifest", "verify_text"]
 
 VALID: Final = "VALID"
 TAMPERED: Final = "TAMPERED"
@@ -42,6 +42,17 @@ _EVENT_FIELDS: Final = frozenset(
 _MANIFEST_FIELDS: Final = frozenset(
     {"manifest_version", "decision_id", "events", "head_hash", "signing_key_id", "signature", "exported_at"}
 )  # fmt: skip
+
+
+class _NameTwice(Exception):
+    """An object in the file has the same name twice."""
+
+
+def _once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise _NameTwice
+    return found
 
 
 def _result(
@@ -129,7 +140,7 @@ def verify_manifest(manifest: Any, keys: KeyRing) -> dict[str, Any]:
             payload_hash = chain.payload_hash(event["payload"])
             recomputed = chain.event_hash(event)
             message = chain.event_signing_bytes(event)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             return _result(TAMPERED, index, index, "the event holds a value that was never signed")
         if event["decision_id"] != manifest["decision_id"]:
             return _result(TAMPERED, index, index, "the event belongs to another decision")
@@ -155,7 +166,7 @@ def verify_manifest(manifest: Any, keys: KeyRing) -> dict[str, Any]:
         )
     try:
         message = chain.manifest_signing_bytes(manifest)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return _result(TAMPERED, checked, None, "the manifest holds a value that was never signed")
     status, detail = _check_signature(
         keys, manifest["signing_key_id"], manifest["signature"], message, manifest["exported_at"]
@@ -165,13 +176,27 @@ def verify_manifest(manifest: Any, keys: KeyRing) -> dict[str, Any]:
     return _result(VALID, checked, None, "every hash, link and signature holds")
 
 
+def verify_text(text: str | bytes, keys: KeyRing) -> dict[str, Any]:
+    """Check a manifest as it stands in its file. Raises ``ValueError`` when it is not JSON.
+
+    A name that stands twice in one object is refused: a program keeps one of the two values
+    and a person may read the other, so a genuine record could be made to look different.
+    """
+    try:
+        manifest = json.loads(text, object_pairs_hook=_once)
+    except _NameTwice:
+        return _result(TAMPERED, 0, None, "a name stands twice in one object of the file")
+    except RecursionError:
+        raise ValueError("the file is nested too deeply") from None
+    return verify_manifest(manifest, keys)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         sys.stderr.write(__doc__ or "")
         return 2
-    manifest = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
     keys = KeyRing.from_wire(json.loads(Path(argv[1]).read_text(encoding="utf-8")))
-    result = verify_manifest(manifest, keys)
+    result = verify_text(Path(argv[0]).read_bytes(), keys)
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
     return 0 if result["valid"] else 1
 

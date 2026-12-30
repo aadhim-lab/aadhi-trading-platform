@@ -30,7 +30,7 @@ from aadhi_passport.store import (
     StoredExport,
     StoreUnavailable,
 )
-from aadhi_passport.verifier import verify_manifest
+from aadhi_passport.verifier import verify_text
 
 __all__ = ["PRODUCER", "PassportService"]
 
@@ -370,8 +370,9 @@ class PassportService:
     def keys(self) -> dict[str, Any]:
         return self._keys.to_wire()
 
-    def verify(self, manifest: Any) -> dict[str, Any]:
-        return verify_manifest(manifest, self._keys)
+    def verify(self, text: bytes) -> dict[str, Any]:
+        """Check a manifest as received. Raises ``ValueError`` when it is not JSON."""
+        return verify_text(text, self._keys)
 
     # -- export ----------------------------------------------------------------------
 

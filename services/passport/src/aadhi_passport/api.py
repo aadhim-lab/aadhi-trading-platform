@@ -6,22 +6,20 @@ the stored JSON and do not pass it through a response model.
 
 from __future__ import annotations
 
-import json
 from typing import Any, Final
 
 from aadhi_contracts import models
 from aadhi_sdk.auth import CurrentPrincipal
-from aadhi_sdk.errors import ApiError
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
+from aadhi_passport.checker import Checker
 from aadhi_passport.service import PassportService
 
 __all__ = ["IDEMPOTENCY_EXEMPT", "build_router"]
 
 VERIFY_PATH: Final = "/v1/passport/verify"
 IDEMPOTENCY_EXEMPT: Final = frozenset({VERIFY_PATH})
-_MAX_MANIFEST_BYTES: Final = 5 * 1024 * 1024
 
 
 def _problem_free(model: type[Any]) -> dict[int | str, dict[str, Any]]:
@@ -137,19 +135,10 @@ def build_router(service: PassportService) -> APIRouter:
     async def list_passport_keys() -> JSONResponse:
         return JSONResponse(service.keys())
 
+    checker = Checker(service)
+
     @router.post(VERIFY_PATH, responses=_problem_free(models.PassportVerification))
-    async def verify_passport_manifest(
-        request: Request, principal: CurrentPrincipal
-    ) -> JSONResponse:
-        # The manifest is checked as received. Parsing it into a model first could change
-        # the very bytes whose hashes are being checked.
-        raw = await request.body()
-        if len(raw) > _MAX_MANIFEST_BYTES:
-            raise ApiError.validation("The manifest is too large to verify here.")
-        try:
-            manifest = json.loads(raw)
-        except ValueError:
-            raise ApiError.validation("The request body is not JSON.") from None
-        return JSONResponse(service.verify(manifest))
+    async def verify_passport_manifest(request: Request) -> JSONResponse:
+        return JSONResponse(await checker.check(request))
 
     return router

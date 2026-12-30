@@ -733,7 +733,7 @@ def test_an_export_is_a_signed_manifest_anyone_can_verify(world: Any) -> None:
         "TAMPERED",
         5,
     )
-    assert world.client.post("/v1/passport/verify", json=manifest).status_code == 401
+    assert world.client.post("/v1/passport/verify", json=manifest).json() == online.json()
     garbage = world.client.post(
         "/v1/passport/verify", content=b"{not json", headers=world.headers("trader")
     )
