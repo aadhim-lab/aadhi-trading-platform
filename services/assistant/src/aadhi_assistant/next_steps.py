@@ -41,6 +41,8 @@ _STOPPED_BY_ITSELF: Final = frozenset({"HALTED", "ERROR"})
 _INDIA: Final = ZoneInfo("Asia/Kolkata")
 _RECENT: Final = timedelta(days=1)
 """How long a refused order or a guided start that broke off is still worth a word."""
+_FRESH: Final = timedelta(days=7)
+"""How long a tested guided start waits for its yes. Older tests say little about today."""
 
 
 @dataclass(slots=True)
@@ -57,6 +59,8 @@ class Seen:
     halts: list[Record] = field(default_factory=list)
     orders: list[Record] = field(default_factory=list)
     bots: list[Record] = field(default_factory=list)
+    elsewhere: list[Record] = field(default_factory=list)
+    """Bots of every account, read only to see whether a tested guided start was used."""
     mandates: list[Record] = field(default_factory=list)
     plans: list[Record] = field(default_factory=list)
     unread: set[str] = field(default_factory=set)
@@ -67,6 +71,11 @@ class Seen:
     @property
     def sets_limits(self) -> bool:
         return bool(self.roles & _LIMIT_SETTERS)
+
+    @property
+    def starts_alone(self) -> bool:
+        """A person who trades for themselves. Anybody else needs a second person's approval."""
+        return R.RETAIL_TRADER in self.roles
 
     @property
     def trades(self) -> bool:
@@ -137,7 +146,25 @@ async def gather(
             setattr(seen, name, list((record or {}).get("items", [])))
         else:
             setattr(seen, name, record)
+    if _tested(seen):
+        # The person may have used it on another of their accounts.
+        known, page = await reader.look("listBots", params={"limit": "100"})
+        if known:
+            seen.elsewhere = list((page or {}).get("items", []))
+        else:
+            seen.unread.add("elsewhere")
     return seen
+
+
+def _tested(seen: Seen) -> Record | None:
+    """The newest guided start, if its tests are done, are fresh and nothing runs by itself."""
+    if not seen.plans or any(p.get("autopilot_status") == "ON" for p in seen.plans):
+        return None
+    plan = seen.plans[0]
+    finished = _time(plan.get("finished_at")) or _time(plan["created_at"]) or seen.now
+    waiting = plan["status"] == "DONE" and not plan.get("autopilot_status")
+    fresh = seen.now - finished <= _FRESH
+    return plan if waiting and fresh and plan.get("strategy_version_ids") else None
 
 
 def _halts(seen: Seen) -> Iterable[Record]:
@@ -172,7 +199,8 @@ def _limits(seen: Seen) -> Iterable[Record]:
             yield _step(
                 "NO_LIMITS", "ACT", "No risk limits are set, so no order can be placed yet",
                 "You do not have to work them out: careful limits are ready for this account. Look at them and "
-                "take them over, or change them. A guided start sets them with your one confirmation.",
+                "take them over, or change them."
+                + (" A guided start sets them with your one confirmation." if seen.starts_alone else ""),
                 "SET_LIMITS",
             )  # fmt: skip
         else:
@@ -291,21 +319,20 @@ def _guided(seen: Seen) -> Iterable[Record]:
     if plan is not None:
         opened = ("OPEN_GUIDED_START", plan["guided_start_id"])
         finished = _time(plan.get("finished_at")) or _time(plan["created_at"]) or seen.now
-        used = {bot["strategy_version_id"] for bot in seen.bots if bot["state"] != "STOPPED"}
         if plan["status"] == "TESTING":
             yield _step(
                 "GUIDED_START_TESTING", "WAIT", "Your guided start is testing strategies",
                 "This takes a minute or two and goes on when you leave the page.", *opened,
             )  # fmt: skip
             return
-        waiting = plan["status"] == "DONE" and not plan.get("autopilot_status")
-        if waiting and plan.get("strategy_version_ids") and not used.intersection(plan["strategy_version_ids"]):  # fmt: skip
-            yield _step(
-                "GUIDED_START_READY", "ACT", "Your guided start is waiting for your yes",
-                "The strategies are tested. Read the result, confirm once, and the platform does the rest.",
-                *opened,
-            )  # fmt: skip
-            return
+        if _tested(seen) is not None:
+            if not seen.read("elsewhere"):
+                return
+            # A bot that was stopped counts as well: the person used the plan and ended it.
+            used = {bot["strategy_version_id"] for bot in (*seen.bots, *seen.elsewhere)}
+            if not used.intersection(plan["strategy_version_ids"]):
+                yield _ready(seen, opened)
+                return
         if plan["status"] == "FAILED" and seen.now - finished <= _RECENT:
             yield _step(
                 "GUIDED_START_BROKE_OFF", "ACT", "Your guided start did not finish",
@@ -322,12 +349,36 @@ def _guided(seen: Seen) -> Iterable[Record]:
             )  # fmt: skip
             return
     if not any(bot["state"] != "STOPPED" for bot in seen.bots):
+        if not seen.starts_alone:
+            then = "tests strategies for you. A second person approves one before a bot can run."
+        elif seen.sets_limits:
+            then = "tests strategies, sets limits if there are none, and runs by itself after your one confirmation."
+        else:
+            then = "tests strategies and runs by itself after your one confirmation, inside the limits of the account."
         yield _step(
             "GUIDED_START_OFFER", "OFFER", "Let the platform do the work",
-            "Answer two questions: how much simulated money, and how much of it you can accept to lose. The platform "
-            "tests strategies, sets the limits and runs by itself after your one confirmation.",
+            f"Answer two questions: how much simulated money, and how much of it you can accept to lose. The platform {then}",
             "GUIDED_START",
         )  # fmt: skip
+
+
+def _ready(seen: Seen, opened: tuple[str, str]) -> Record:
+    if not seen.starts_alone:
+        return _step(
+            "GUIDED_START_READY", "ACT", "Your guided start is tested",
+            "Read the result. If you want to use a strategy, a second person has to approve it before a bot can run.",
+            *opened,
+        )  # fmt: skip
+    if seen.read("policy") and seen.policy is None and not seen.sets_limits:
+        return _step(
+            "GUIDED_START_READY", "ACT", "Your guided start is tested",
+            "Read the result. You can confirm it once the limits of this account are set.", *opened,
+        )  # fmt: skip
+    return _step(
+        "GUIDED_START_READY", "ACT", "Your guided start is waiting for your yes",
+        "The strategies are tested. Read the result, confirm once, and the platform does the rest.",
+        *opened,
+    )  # fmt: skip
 
 
 def _running(seen: Seen, plan: Record) -> Iterable[Record]:
@@ -368,6 +419,15 @@ def steps(seen: Seen) -> list[Record]:
             return [_step(
                 "NO_ACCOUNT", "WAIT", "You have no account yet",
                 "Your role cannot make one. Ask a workspace administrator to give you one.",
+            )]  # fmt: skip
+        if not (seen.starts_alone and seen.sets_limits):
+            last = "Limits" if seen.starts_alone else "A strategy"
+            who = "are set by a workspace administrator or risk officer" if seen.starts_alone else "needs a second person's approval"  # fmt: skip
+            return [_step(
+                "NO_ACCOUNT", "OFFER", "Let the platform test strategies for you",
+                "Say how much simulated money to use and how much of it you can accept to lose. The platform makes "
+                f"the account and tests strategies. {last} {who} before a bot can run.",
+                "GUIDED_START",
             )]  # fmt: skip
         return [_step(
             "NO_ACCOUNT", "OFFER", "Let the platform set everything up",

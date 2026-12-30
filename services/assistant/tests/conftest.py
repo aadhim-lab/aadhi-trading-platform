@@ -214,7 +214,13 @@ class Platform:
             paused = {"account_id": last, "paused_until": self.paused_until}
             return one(paused if self.policy else None)
         if path == "/v1/bots":
-            return page([b for b in self.bots if b["account_id"] == query["account_id"]])
+            return page(
+                [
+                    b
+                    for b in self.bots
+                    if query.get("account_id", b["account_id"]) == b["account_id"]
+                ]
+            )
         if path == "/v1/mandates":
             return page([m for m in self.mandates if m["account_id"] == query["account_id"]])
         if path == "/v1/guided-start/plans":

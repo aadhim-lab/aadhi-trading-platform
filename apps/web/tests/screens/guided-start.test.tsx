@@ -350,6 +350,8 @@ describe("guided start (V3-08.10, V3-25.01)", () => {
     renderScreen(<GuidedStartScreen planId="gst_1" />, api);
     expect(await screen.findByText(/Your confirmation also sets these/)).toBeInTheDocument();
     const note = within(screen.getByRole("region", { name: "Limits of the account" }));
+    // The figures stand open beside the confirmation: nothing has to be unfolded to see them.
+    expect(note.getByText("Largest loss in one day")).toBeVisible();
     expect(note.getByText("Largest single order").closest("div")).toHaveTextContent("₹10,000.00");
     expect(api.requests.filter((item) => item.method !== "GET")).toHaveLength(0);
     await user.click(screen.getByLabelText(/I approve these rules as my own review/));

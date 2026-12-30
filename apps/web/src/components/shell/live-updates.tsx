@@ -18,7 +18,7 @@ export function LiveUpdates() {
         signedOut: (error) => isProblem(error, "UNAUTHENTICATED"),
         // Asking who is signed in gives the same answer, and that is what leads to sign-in.
         onSignedOut: () => void queries.invalidateQueries({ queryKey: keys.me }),
-        onChanges: (changes) => void queries.invalidateQueries({ predicate: ({ queryKey }) => changes.covers(queryKey) }),
+        onChanges: (changes) => void queries.invalidateQueries({ predicate: ({ queryKey, state }) => changes.covers(queryKey, Date.now() - state.dataUpdatedAt) }),
       }),
     [api, queries],
   );

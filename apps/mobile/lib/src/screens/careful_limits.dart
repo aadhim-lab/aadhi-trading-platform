@@ -49,11 +49,9 @@ class StartLimitsNote extends StatelessWidget {
           const SizedBox(height: 8),
           const Text(Strings.guidedFirstLimits, style: TextStyle(fontWeight: FontWeight.w600)),
           Text(suggestion.statement),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            title: const Text(Strings.guidedLimitsYouApprove),
-            children: [LimitValues(suggestion.limits)],
-          ),
+          const SizedBox(height: 12),
+          Text(Strings.guidedLimitsYouApprove, style: Theme.of(context).textTheme.titleSmall),
+          LimitValues(suggestion.limits),
         ],
       ],
     );

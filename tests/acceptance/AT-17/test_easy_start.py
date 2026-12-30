@@ -54,7 +54,6 @@ async def test_on_the_web_a_newcomer_starts_with_two_answers_and_one_yes(
     [account] = (await p.call("listAccounts", now))["items"]
     none = await p.ask("getRiskPolicy", now, account_id=account["account_id"])
     assert none.status_code == 404
-    await limits.get_by_text("The limits you approve").click()
     await expect(limits.get_by_text("Largest loss in one day")).to_be_visible()
 
     await page.get_by_label(AGREE).check()

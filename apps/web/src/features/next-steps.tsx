@@ -14,7 +14,7 @@ import { Empty, Failure, Loading } from "@/components/ui/states";
 import { cn } from "@/lib/cn";
 import { copy } from "@/lib/copy";
 import { useMe, useNextSteps } from "@/lib/queries";
-import { canCreateAccounts } from "@/lib/roles";
+import { canCreateAccounts, canSetLimits } from "@/lib/roles";
 import { CarefulLimitsDialog } from "./careful-limits";
 
 type Step = Schemas["NextStep"];
@@ -186,9 +186,11 @@ function Help({ accountId, onLeave, onLimits }: { accountId: string | null; onLe
 export function NoAccountYet() {
   const roles = useMe().data?.membership.roles ?? [];
   const guided = canCreateAccounts(roles);
+  // Anybody else needs a second person, for the strategy or for the limits.
+  const alone = roles.includes("RETAIL_TRADER") && canSetLimits(roles);
   return (
     <Empty
-      title={guided ? "Let the platform set everything up" : "You have no account yet"}
+      title={alone ? "Let the platform set everything up" : guided ? "Let the platform test strategies for you" : "You have no account yet"}
       action={
         <span className="flex flex-wrap justify-center gap-2">
           {guided ? (
@@ -202,8 +204,10 @@ export function NoAccountYet() {
         </span>
       }
     >
-      {guided
+      {alone
         ? "Say how much simulated money to use and how much of it you can accept to lose. The platform makes the account, tests strategies, sets careful limits and can then run by itself. You confirm once. "
+        : guided
+        ? "Say how much simulated money to use and how much of it you can accept to lose. The platform makes the account and tests strategies. A second person is needed before a bot can run. "
         : "A paper account trades on a simulated venue with simulated money, so you can try everything without risk. "}
       New here? Read the{" "}
       <Link href="/guide" className="font-medium text-accent-text hover:underline">

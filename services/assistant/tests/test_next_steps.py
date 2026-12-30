@@ -89,6 +89,52 @@ def test_a_guided_start_left_half_way_is_found_again_at_every_stage(world: World
     assert bot["state"] == "RUNNING"
 
 
+def test_a_tested_plan_that_was_used_or_is_old_no_longer_waits_for_a_yes(world: World) -> None:
+    p = world.platform
+    plan = p.plan(status="DONE")
+    assert codes(world) == ["GUIDED_START_READY"]
+    bot = p.bot("STOPPED", strategy_version_id=plan["strategy_version_ids"][0], state_reason="Stopped by you.")  # fmt: skip
+    assert codes(world) == ["GUIDED_START_OFFER"], "they used it and ended it"
+    bot["account_id"] = OTHER_ACCOUNT
+    bot["state"] = "RUNNING"
+    assert codes(world) == ["GUIDED_START_OFFER"], "it runs on their other account"
+    p.bots.clear()
+    plan["finished_at"] = stamp(NOW - timedelta(days=6))
+    assert codes(world) == ["GUIDED_START_READY"]
+    plan["finished_at"] = stamp(NOW - timedelta(days=60))
+    assert codes(world) == ["GUIDED_START_OFFER"]
+
+
+ALONE = ("one confirmation", "confirm once", "waiting for your yes", "does the rest", "by itself")
+
+
+@pytest.mark.parametrize("role", [R.PORTFOLIO_MANAGER, R.TENANT_ADMIN, R.TRADER_OPERATOR, R.RISK_OFFICER])  # fmt: skip
+def test_nobody_is_told_that_their_yes_is_enough_where_a_second_person_decides(
+    world: World, role: models.Role
+) -> None:
+    p, seen = world.platform, []
+    p.policy = None
+    seen += told(world, roles=(role,))["items"]
+    p.plan(status="DONE")
+    seen += told(world, roles=(role,))["items"]
+    p.accounts.clear()
+    seen += told(world, account=None, roles=(role,))["items"]
+    assert {"NO_LIMITS", "NO_ACCOUNT"} <= {item["code"] for item in seen}
+    for item in seen:
+        words = f"{item['title']} {item['text']}".lower()
+        assert not any(phrase in words for phrase in ALONE), item
+
+
+def test_who_trades_alone_but_may_not_set_limits_is_told_that_these_come_first(world: World) -> None:  # fmt: skip
+    p, roles = world.platform, (R.RETAIL_TRADER,)
+    p.policy = None
+    p.plan(status="DONE")
+    ready = told(world, roles=roles)["items"][1]
+    assert ready["code"] == "GUIDED_START_READY" and "once the limits" in ready["text"]
+    p.accounts.clear()
+    assert "administrator" in only(world, account=None, roles=roles)["text"]
+
+
 def test_an_autopilot_is_followed_until_its_days_are_over(world: World) -> None:
     p = world.platform
     version = new_id("strategy_version")

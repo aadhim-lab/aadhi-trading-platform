@@ -144,12 +144,10 @@ export function StartLimitsNote({ start }: { start: StartLimits }) {
         <p>
           <span className="font-medium">This account has no risk limits yet.</span> Your confirmation also sets these, so you do not have to work them out. {start.first.statement}
         </p>
-        <details className="mt-2">
-          <summary className="min-h-6 cursor-pointer font-medium">The limits you approve</summary>
-          <div className="mt-2">
-            <LimitValues limits={start.first.limits} />
-          </div>
-        </details>
+        <h3 className="mt-3 font-medium">The limits you approve</h3>
+        <div className="mt-1">
+          <LimitValues limits={start.first.limits} />
+        </div>
       </section>
     );
   }

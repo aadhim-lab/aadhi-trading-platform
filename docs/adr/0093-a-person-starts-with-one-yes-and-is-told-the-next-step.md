@@ -28,6 +28,9 @@ reasons were shown as a code.
   and a button on every screen.
 - **It says when the answer is another person's.** Where the role cannot do a step, the text names
   the role that can.
+- **It ends when it is settled.** A tested start waits seven days for its yes. It no longer waits
+  when a bot was made from it on any account, also one that was stopped since. After that a new
+  start is only offered. "One confirmation" is said only to a person who may give it alone.
 - **It never reads silence as good news.** If a service did not answer, `complete` is false and
   the screens say that something could not be checked.
 - **It does nothing by itself.** It does not resume a stopped bot, lift a halt, raise a limit or
@@ -45,6 +48,8 @@ reasons were shown as a code.
   go past them.
 - An easier start does not make a strategy better. Money still stays in cash when no strategy
   passes its tests.
+- One answer takes nine reads, or ten while a tested start waits. The apps ask when the screen opens
+  and every minute, and after events at most every 15 seconds.
 - A new kind of being stuck needs a rule in `next_steps.py`. Until then nothing is said about it.
 - Proved by AT-17.24 and AT-17.25 (`tests/acceptance/AT-17/test_easy_start.py`) and by
   `tests/guards/test_refusal_words.py`.

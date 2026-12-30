@@ -47,7 +47,7 @@ class _NextStepsCardState extends State<NextStepsCard> {
   void initState() {
     super.initState();
     _timer = ForegroundTimer(const Duration(minutes: 1), _again);
-    _stopListening = widget.session.live.listen({api.StreamTopic.risk, api.StreamTopic.bots}, _again);
+    _stopListening = widget.session.live.listen({api.StreamTopic.risk, api.StreamTopic.bots}, _onEvent);
     _again();
   }
 
@@ -63,6 +63,13 @@ class _NextStepsCardState extends State<NextStepsCard> {
     _timer.dispose();
     _steps.dispose();
     super.dispose();
+  }
+
+  /// One answer takes nine reads on the server, so a run of events asks once. The timer catches
+  /// what came in between.
+  void _onEvent() {
+    final read = _steps.readAt;
+    if (read == null || DateTime.now().difference(read) >= const Duration(seconds: 15)) _again();
   }
 
   void _again() {

@@ -350,7 +350,8 @@ void main() {
     await tap(tester, find.text(Strings.guidedStart));
     await tap(tester, find.text(Strings.guidedTest));
     expect(find.text(Strings.guidedFirstLimits), findsOneWidget);
-    await tap(tester, find.text(Strings.guidedLimitsYouApprove));
+    // The figures stand open beside the confirmation: nothing has to be unfolded to see them.
+    expect(find.text(Strings.guidedLimitsYouApprove), findsOneWidget);
     expect(find.text('Largest single order'), findsOneWidget);
     expect(server.requests.where((r) => r.method == 'PUT'), isEmpty);
     server.dropOnce.add('POST /v1/mandates');
