@@ -183,7 +183,7 @@ function AccountSwitcher() {
   const open = accounts?.filter((item) => item.status !== "CLOSED") ?? [];
   if (open.length === 0 || !account) {
     return (
-      <Link href="/accounts" className="text-sm font-medium text-accent-text underline underline-offset-4">
+      <Link href="/accounts" className="hidden sm:inline text-sm font-medium text-accent-text underline underline-offset-4">
         Create a paper account
       </Link>
     );
