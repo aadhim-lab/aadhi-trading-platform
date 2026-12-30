@@ -60,6 +60,19 @@ paths:
           description: New policy version.
           headers: { ETag: { $ref: '#/components/headers/ETag' } }
           content: { application/json: { schema: { $ref: '#/components/schemas/RiskPolicy' } } }
+  /v1/risk/policies/{account_id}/suggestion:
+    get:
+      operationId: suggestRiskLimits
+      summary: >-
+        Careful limits for an account, worked out from what it is worth by fixed rules. For a person who does not
+        know what to enter. It sets nothing: a person who may set limits sends them with updateRiskPolicy.
+      x-phase: beta
+      x-req: [V3-08.01, V3-11.07]
+      parameters:
+        - { $ref: '#/components/parameters/AccountIdPath' }
+        - { name: amount, in: query, required: false, description: 'An amount in the currency of the account that a single order or position must be able to reach, such as the amount of a guided start.', schema: { $ref: '#/components/schemas/DecimalString' } }
+      responses:
+        '200': { description: Suggested limits., content: { application/json: { schema: { $ref: '#/components/schemas/RiskLimitsSuggestion' } } } }
   /v1/risk/status/{account_id}:
     get:
       operationId: getRiskStatus
@@ -234,6 +247,19 @@ components:
         max_losing_streak: { type: integer, minimum: 1, description: 'Losing trades in a row after which the account adds no exposure for 24 hours. An order that closed a position is one trade; its result is before costs. Any trade that did not lose ends the run.' }
         max_volatility_ratio: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'How many times its usual daily movement an instrument may move before orders that add exposure to it are refused.' }
         budgets: { allOf: [{ $ref: '#/components/schemas/RiskBudgets' }], description: 'Left out, the budgets already set stay as they are; an empty object clears them.' }
+    RiskLimitsSuggestion:
+      type: object
+      description: Limits a person can take over as they are. Nothing is set by asking for them.
+      x-carries-results: true
+      required: [account_id, limits, equity, rules_version, statement, simulated]
+      additionalProperties: false
+      properties:
+        account_id: { $ref: '#/components/schemas/Id' }
+        limits: { $ref: '#/components/schemas/RiskLimits' }
+        equity: { allOf: [{ $ref: '#/components/schemas/Money' }], description: What the account is worth now. The limits are shares of it. }
+        rules_version: { type: string, example: careful-limits@1 }
+        statement: { type: string, description: 'What the limits do and what they cannot do, in plain words.' }
+        simulated: { type: boolean }
     RiskBudgets:
       type: object
       description: >-

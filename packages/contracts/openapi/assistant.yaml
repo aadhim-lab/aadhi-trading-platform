@@ -10,6 +10,18 @@ paths:
       x-req: [V3-06.06, V3-09.11]
       responses:
         '200': { description: Agents and gateway status., content: { application/json: { schema: { $ref: '#/components/schemas/AssistantAgentList' } } } }
+  /v1/assistant/next-steps:
+    get:
+      operationId: getNextSteps
+      summary: >-
+        What holds the caller up in one account and the one thing to do about each, most pressing first. Written
+        by fixed rules from the records the caller may read, with no model. It changes nothing.
+      x-phase: beta
+      x-req: [V3-08.10, V3-26.13]
+      parameters:
+        - { name: account_id, in: query, required: false, description: Left out by a person who has no account yet., schema: { $ref: '#/components/schemas/Id' } }
+      responses:
+        '200': { description: Next steps., content: { application/json: { schema: { $ref: '#/components/schemas/NextStepList' } } } }
   /v1/assistant/runs:
     post:
       operationId: createAssistantRun
@@ -38,6 +50,28 @@ paths:
         '200': { description: Usage of the current month., content: { application/json: { schema: { $ref: '#/components/schemas/AssistantUsage' } } } }
 components:
   schemas:
+    NextStep:
+      type: object
+      x-carries-results: true
+      required: [code, kind, title, text, simulated]
+      properties:
+        code: { type: string, maxLength: 40, example: NO_LIMITS, description: 'What was found. For tests and icons only; others will follow.' }
+        kind: { type: string, enum: [ACT, WAIT, OFFER], description: 'ACT: nothing goes on until a person does something. WAIT: nothing is wrong or it ends by itself, and there is nothing to do. OFFER: something the person could do next.' }
+        title: { type: string, maxLength: 200 }
+        text: { type: string, maxLength: 600, description: 'Why, and what to do, in plain words.' }
+        action: { type: string, nullable: true, maxLength: 40, example: SET_LIMITS, description: 'Which button to show: GUIDED_START, OPEN_GUIDED_START, SET_LIMITS, OPEN_RISK, OPEN_BOT, OPEN_ORDER, OPEN_ORDERS or OPEN_PORTFOLIO. Null when there is nothing to press. Others will follow; a client that does not know one shows the words without a button.' }
+        subject_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true, description: 'The guided start, bot or order the action opens.' }
+        simulated: { type: boolean }
+    NextStepList:
+      type: object
+      x-carries-results: true
+      required: [items, complete, checked_at, simulated]
+      properties:
+        account_id: { allOf: [{ $ref: '#/components/schemas/Id' }], nullable: true }
+        items: { type: array, items: { $ref: '#/components/schemas/NextStep' } }
+        complete: { type: boolean, description: False when a part of the platform did not answer. Then an empty list does not mean that all is well. }
+        checked_at: { $ref: '#/components/schemas/Timestamp' }
+        simulated: { type: boolean }
     AssistantAgentId:
       type: string
       description: >-

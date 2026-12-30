@@ -71,6 +71,27 @@ enum LimitField {
     return value == null ? Strings.platformDefault : Strings.amount(value);
   }
 
+  /// The value among [limits], or null when it is not set there.
+  String? among(api.RiskLimits limits) => switch (this) {
+    order => Strings.money(limits.maxOrderNotional),
+    position => Strings.money(limits.maxPositionNotional),
+    exposure => Strings.money(limits.maxGrossExposure),
+    dailyLoss => Strings.money(limits.maxDailyLoss),
+    drawdown => limits.maxDrawdownPct,
+    leverage => limits.maxLeverage,
+    concentration => limits.maxConcentrationPct,
+    priceCollar => limits.priceCollarPct,
+    ordersPerMinute => limits.maxOrdersPerMinute?.toString(),
+    quoteAge => limits.maxQuoteAgeMs?.toString(),
+    volatility => limits.maxVolatilityRatio,
+    losingStreak => limits.maxLosingStreak?.toString(),
+    venueShare => limits.budgets?.maxVenueExposurePct,
+    classShare => limits.budgets?.maxAssetClassExposurePct,
+    currencyShare => limits.budgets?.maxCurrencyExposurePct,
+    strategyShare => limits.budgets?.maxStrategyExposurePct,
+    togetherShare => limits.budgets?.maxCorrelatedExposurePct,
+  };
+
   static String clean(String typed) => typed.trim().replaceAll(',', '');
 
   /// Why the text cannot be sent, or null. An empty field is judged by [complete].

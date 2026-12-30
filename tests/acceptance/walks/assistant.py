@@ -26,6 +26,8 @@ async def walk(ws: Workspace) -> None:
         ws.own(run["run_id"])
     await p.call("getAssistantRun", who, run_id=about_account["run_id"])
     await p.call("getAssistantUsage", ws.admin)
+    steps = await p.call("getNextSteps", who, params={"account_id": ws.account})
+    assert steps["simulated"] is True and steps["complete"] is True, steps
 
 
 WALK = Walk(

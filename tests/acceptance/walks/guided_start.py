@@ -32,6 +32,8 @@ async def walk(ws: Workspace) -> None:
         if item["backtest_id"]:
             ws.own(item["backtest_id"], account=False)
     plan_id = plan["guided_start_id"]
+    mine = await p.call("listGuidedStarts", who)
+    assert [item["guided_start_id"] for item in mine["items"]] == [plan_id], mine
     on = await p.call("turnOnGuidedAutopilot", who, guided_start_id=plan_id, json={"allow_practice": False})  # fmt: skip
     assert on["autopilot"]["status"] == "ON" and on["autopilot"]["simulated"] is True, on
     chosen = await p.call("getGuidedSelection", await p.service("oms", ws.tenant_id), guided_start_id=plan_id)  # fmt: skip
@@ -43,6 +45,7 @@ async def walk(ws: Workspace) -> None:
 WALK = Walk(
     order=55,
     run=walk,
+    everyone={"listGuidedStarts"},  # each gets their own only
     # A plan is read by its author and by those who oversee the workspace; nobody else.
     lacks={"planGuidedStart": R.RISK_OFFICER, "turnOnGuidedAutopilot": R.RISK_OFFICER},
 )

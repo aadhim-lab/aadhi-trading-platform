@@ -124,6 +124,7 @@ void main() {
     WidgetTester tester, {
     List<String> roles = const ['RETAIL_TRADER'],
     void Function(FakeServer)? arrange,
+    String start = Strings.guidedStart,
   }) async {
     tester.view.physicalSize = const Size(400, 4600);
     tester.view.devicePixelRatio = 1;
@@ -159,7 +160,7 @@ void main() {
     await tester.runAsync(t.session.restore);
     await settle(tester);
     await openSection(tester, Strings.bots);
-    await tester.tap(find.text(Strings.guidedStart));
+    await tester.tap(find.text(start));
     await settle(tester);
     return server;
   }
@@ -397,13 +398,60 @@ void main() {
     expect(posts(server, decisionPath) + posts(server, '/v1/mandates') + posts(server, '/v1/bots'), 0);
   });
 
-  testWidgets('without risk limits it leads to them and sets none itself', (tester) async {
-    final server = await open(tester, arrange: (server) => server.riskPolicy = null);
-    expect(find.text(Strings.guidedNoLimits), findsOneWidget);
-    expect(find.text(Strings.guidedTest), findsNothing);
-    await tap(tester, find.text(Strings.guidedToRisk));
-    expect(find.text(Strings.risk), findsWidgets);
+  testWidgets('one bot too gets the account’s first limits with the same yes', (tester) async {
+    final server = await open(
+      tester,
+      roles: ['RETAIL_TRADER', 'TENANT_ADMIN'],
+      arrange: (server) => server.riskPolicy = null,
+    );
+    await ask(tester);
+    await tap(tester, find.text(Strings.guidedContinue));
+    expect(find.text(Strings.guidedFirstLimits), findsOneWidget);
     expect(server.requests.where((r) => r.method == 'PUT'), isEmpty);
+    await confirm(tester);
+    final changes = server.requests.where((r) => r.method != 'GET' && !r.url.path.endsWith('/plans')).toList();
+    expect(changes.first.method, 'PUT');
+    expect(changes.where((r) => r.method == 'PUT'), hasLength(1));
+    expect(server.calls('$botPath/start'), hasLength(1));
+  });
+
+  testWidgets('no account is needed first: it is made once, with the money the person wants to use', (tester) async {
+    final server = await open(
+      tester,
+      start: Strings.startWithTwoQuestions,
+      arrange: (s) => s
+        ..accounts = []
+        ..dropOnce.add('POST $plansPath'),
+    );
+    expect(find.text(Strings.guidedMakesAccount), findsOneWidget);
+    await ask(tester, amount: '25,00,000');
+    expect(find.text(Strings.guidedRunsOn(Strings.guidedFirstAccountName)), findsOneWidget);
+    await tap(tester, find.text(Strings.guidedTest));
+    final made = server.calls('/v1/accounts').where((r) => r.method == 'POST').toList();
+    expect(made, hasLength(1));
+    expect(jsonDecode(made.single.body), containsPair('starting_cash', {'amount': '2500000', 'currency': 'INR'}));
+    expect(find.text(Strings.guidedDecision), findsOneWidget);
+  });
+
+  testWidgets('a start that was left can be gone on with', (tester) async {
+    final server = await open(
+      tester,
+      arrange: (s) => s.guidedStarts = [
+        {
+          'guided_start_id': planId,
+          'status': 'DONE',
+          'outcome': 'SUGGESTED',
+          'created_at': '2026-12-24T09:00:00Z',
+          'strategy_version_ids': <String>[],
+          'autopilot_status': null,
+          'simulated': true,
+        },
+      ],
+    );
+    expect(find.text(Strings.guidedGoOn), findsOneWidget);
+    await tap(tester, find.text(Strings.guidedResume));
+    expect(find.text(Strings.guidedDecision), findsOneWidget);
+    expect(server.calls(plansPath).where((r) => r.method == 'POST'), isEmpty);
   });
 
   testWidgets('an unfinished test run is said, and nothing can be started from it', (tester) async {

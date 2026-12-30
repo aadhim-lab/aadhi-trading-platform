@@ -132,6 +132,9 @@ export interface FakeState {
   strategies: S["Strategy"][];
   /** Guided starts kept so far. A new one is answered from `nextGuidedStart`. */
   guidedStarts: S["GuidedStartPlan"][];
+  /** What the assistant service says a person should do next. Its rules are tested in the service. */
+  nextSteps: S["NextStep"][];
+  nextStepsComplete: boolean;
   nextGuidedStart: S["GuidedStartPlan"] | null;
   opportunities: S["DecisionEvidence"][];
   /** The frozen copy per opportunity. One without an entry was decided before copies were kept. */
@@ -373,6 +376,8 @@ export function seed(): FakeState {
     replay: {},
     strategies: [],
     guidedStarts: [],
+    nextSteps: [],
+    nextStepsComplete: true,
     nextGuidedStart: null,
     evaluations: [],
     comparison: null,
@@ -985,6 +990,22 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         }
         return problem(404, "NOT_FOUND", "Strategy version not found");
       }
+      if (path === "/v1/assistant/next-steps" && method === "GET") {
+        return json({
+          account_id: url.searchParams.get("account_id"), items: state.nextSteps, complete: state.nextStepsComplete, checked_at: T0, simulated: true,
+        } satisfies S["NextStepList"]);
+      }
+      if ((found = match(/^\/v1\/risk\/policies\/([^/]+)\/suggestion$/)) && method === "GET") {
+        const inr = (amount: string) => ({ amount, currency: "INR" });
+        return json({
+          account_id: found[1]!,
+          limits: {
+            max_order_notional: inr(url.searchParams.get("amount") ?? "100000"), max_position_notional: inr("200000"), max_gross_exposure: inr("1000000"),
+            max_daily_loss: inr("20000"), max_drawdown_pct: "10", max_leverage: "1",
+          },
+          equity: inr("1000000"), rules_version: "careful-limits@1", statement: "They are shares of what the account is worth now. They limit a loss and do not rule one out.", simulated: true,
+        } satisfies S["RiskLimitsSuggestion"]);
+      }
       if ((found = match(/^\/v1\/risk\/status\/([^/]+)$/))) {
         if (!state.riskStatus) return problem(404, "NOT_FOUND", "No limits are set");
         return json({
@@ -1529,6 +1550,15 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       if ((found = match(/^\/v1\/backtests\/([^/]+)(\/equity-curve)?$/)) && method === "GET") {
         const answer = found[2] ? state.curves[found[1]!] : state.backtests.find((item) => item.backtest_id === found![1]);
         return answer ? json(answer) : problem(404, "NOT_FOUND", "Backtest not found");
+      }
+      if (path === "/v1/guided-start/plans" && method === "GET") {
+        return json({
+          items: state.guidedStarts.map((plan) => ({
+            guided_start_id: plan.guided_start_id, status: plan.status, outcome: plan.outcome ?? null, created_at: plan.created_at, finished_at: plan.finished_at ?? null,
+            strategy_version_ids: plan.candidates.filter((item) => item.backtest_id).map((item) => item.strategy_version_id),
+            autopilot_status: plan.autopilot?.status ?? null, autopilot_ends_at: plan.autopilot?.ends_at ?? null, autopilot_may_buy: null, simulated: true,
+          })),
+        } satisfies S["GuidedStartList"]);
       }
       if (path === "/v1/guided-start/plans" && method === "POST") {
         if (!state.nextGuidedStart) return problem(503, "DEPENDENCY_UNAVAILABLE", "Temporarily unavailable");

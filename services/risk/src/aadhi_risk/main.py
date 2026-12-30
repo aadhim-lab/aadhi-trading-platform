@@ -18,6 +18,7 @@ from aadhi_risk import (
     policies,
     reservations,
     status,
+    suggestion,
 )
 from aadhi_risk.context import SERVICE, Risk
 
@@ -49,6 +50,7 @@ def create_app(risk: Risk | None = None) -> FastAPI:
             halts.router,
             reservations.router,
             status.router,
+            suggestion.router,
             external.router,
             monitor.router,
         ],

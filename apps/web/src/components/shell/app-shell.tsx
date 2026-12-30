@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { AlertBell } from "@/features/alerts";
 import { EmergencyStopButton } from "@/features/emergency-stop";
+import { HelpButton } from "@/features/next-steps";
 import { ApiProvider } from "@/lib/api";
 import { brand } from "@/lib/brand";
 import { cn } from "@/lib/cn";
@@ -94,6 +95,7 @@ export function Frame({ children }: { children: ReactNode }) {
           <AccountSwitcher />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <EmergencyStopButton compact />
+            <HelpButton />
             <AlertBell />
             <UserMenu />
           </div>

@@ -343,13 +343,35 @@ void main() {
     expect(find.text(Strings.autopilotTurnOn), findsOneWidget);
   });
 
-  testWidgets('without risk limits it cannot be turned on', (tester) async {
+  testWidgets('an account without limits gets careful ones with the same one yes, before anything else', (
+    tester,
+  ) async {
+    final server = await open(tester, roles: ['RETAIL_TRADER', 'TENANT_ADMIN'], arrange: (s) => s.riskPolicy = null);
+    await tap(tester, find.text(Strings.guidedStart));
+    await tap(tester, find.text(Strings.guidedTest));
+    expect(find.text(Strings.guidedFirstLimits), findsOneWidget);
+    await tap(tester, find.text(Strings.guidedLimitsYouApprove));
+    expect(find.text('Largest single order'), findsOneWidget);
+    expect(server.requests.where((r) => r.method == 'PUT'), isEmpty);
+    server.dropOnce.add('POST /v1/mandates');
+    await turnOn(tester);
+    // The limits are set and stay so; what is left goes on without setting them again.
+    expect(find.text(Strings.guidedFirstLimits), findsNothing);
+    await tap(tester, find.text(Strings.autopilotTurnOn));
+    final changes = server.requests.where((r) => r.method != 'GET' && !r.url.path.endsWith('/plans')).toList();
+    expect(changes.first.method, 'PUT');
+    expect(changes.first.headers['If-Match'], '"0"');
+    expect(changes.where((r) => r.method == 'PUT'), hasLength(1));
+    expect(bots, isNotEmpty);
+  });
+
+  testWidgets('without risk limits it cannot be turned on by a person who may not set any', (tester) async {
     final server = await open(tester);
     await tap(tester, find.text(Strings.guidedStart));
     // Removed since the page was opened: they are read again with the plan.
     server.riskPolicy = null;
     await tap(tester, find.text(Strings.guidedTest));
-    expect(find.text(Strings.autopilotNoLimits), findsOneWidget);
+    expect(find.text(Strings.guidedNoLimits), findsOneWidget);
     await turnOn(tester);
     expect(server.requests.where((r) => r.url.path.contains('/decision')), isEmpty);
     await tap(tester, find.text(Strings.guidedToRisk));
@@ -366,7 +388,7 @@ void main() {
     final server = await ask(tester);
     // The account allows 50000 for one order, and a bot of this plan can ask for 60000.
     expect(find.textContaining('the risk check would refuse it'), findsOneWidget);
-    expect(find.textContaining('The guided start changes no limit for you.'), findsOneWidget);
+    expect(find.textContaining('The guided start does not change limits that are already set.'), findsOneWidget);
     expect(server.requests.where((r) => r.url.path.contains('/v1/risk') && r.method != 'GET'), isEmpty);
     await tap(tester, find.text(Strings.guidedChangeLimits));
     expect(find.text(Strings.risk), findsWidgets);

@@ -374,6 +374,11 @@ class Backend {
     }
   }
 
+  /// Careful limits for an account that has none, worked out by the risk service. With an [amount]
+  /// they leave room for one order of that size. Asking sets nothing.
+  Future<api.RiskLimitsSuggestion> suggestedLimits(String accountId, {String? amount}) =>
+      _signedIn(() => _risk.suggestRiskLimits(accountId, amount: amount));
+
   /// Today's loss and the fall from the peak against the limits, or null when none were ever set.
   Future<api.RiskStatus?> riskStatus(String accountId) async {
     try {
@@ -738,6 +743,9 @@ class Backend {
 
   Future<api.GuidedStartPlan> guidedStartPlan(String id) => _signedIn(() => _research.getGuidedStartPlan(id));
 
+  /// The person's own guided starts, newest first.
+  Future<List<api.GuidedStartSummary>> guidedStarts() async => (await _signedIn(_research.listGuidedStarts)).items;
+
   /// Lets the plan name, day by day, which of its approved strategies may buy. It makes no bot.
   Future<api.GuidedStartPlan> turnOnAutopilot(String planId, {required bool allowPractice, required String key}) =>
       _signedIn(
@@ -823,6 +831,11 @@ class Backend {
       );
 
   Future<api.ScenarioJob> replay(String replayId) => _signedIn(() => _replay.getReplay(replayId));
+
+  /// What holds the person up on an account and what to do about it. Without one the server takes
+  /// the first, or names the first step when there is none.
+  Future<api.NextStepList> nextSteps([String? accountId]) =>
+      _signedIn(() => _assistant.getNextSteps(accountId: accountId));
 
   // The assistant: statements about records, each with its sources. It changes nothing.
 

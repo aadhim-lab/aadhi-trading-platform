@@ -55,9 +55,18 @@ class AutopilotSteps {
 
   /// Goes as far as it can; [failure] says what is left. Returns the plan with its autopilot
   /// once that is on, also when a later step failed.
-  Future<api.GuidedStartPlan?> run({required bool allowPractice}) async {
+  ///
+  /// [first] are the limits of an account that had none; the same confirmation covers them.
+  Future<api.GuidedStartPlan?> run({required bool allowPractice, api.RiskLimits? first}) async {
     final backend = session.backend;
     failure = null;
+
+    if (first != null) {
+      final set = await _submission.send(#limits, (key) {
+        return backend.updateRiskPolicy(account.accountId, first, version: 0, key: key);
+      });
+      if (set == null) return _stopped(bots: 0);
+    }
 
     final all = await _submission.send(#bots, (_) => backend.allBots(account.accountId));
     if (all == null) return _stopped(bots: 0);

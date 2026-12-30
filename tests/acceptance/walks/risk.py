@@ -15,6 +15,8 @@ async def walk(ws: Workspace) -> None:
     p, who, officer = ws.platform, ws.manager, ws.officer
     oms = await p.service("oms", ws.tenant_id)
     await p.call("getRiskPolicy", who, account_id=ws.account)
+    careful = await p.call("suggestRiskLimits", who, account_id=ws.account)
+    assert careful["simulated"] is True and careful["limits"]["max_leverage"] == "1", careful
     standing = await p.call("getRiskStatus", who, account_id=ws.account)
     assert standing["simulated"] is True and standing["state"] in ("OK", "NEAR_LIMIT", "REACHED", "UNKNOWN")  # fmt: skip
     pauses = await p.call("getRiskPauses", who, account_id=ws.account)
