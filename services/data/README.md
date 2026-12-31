@@ -47,6 +47,10 @@ Built (WP-04 and decision record 0016): all 21 contract operations. WP-06: the C
   markets on venue `COINDCX`. Off unless `AADHI_DATA_COINDCX_ENABLED=true`, and served only
   to callers holding the internal scope. If the exchange is down its quotes go stale and
   the simulated market is unaffected.
+- **Price gap watch** (`gap_watch.py`): `GET /v1/markets/price-gap-watch`. About once a minute it
+  compares every way to buy a coin and sell it again on CoinDCX, in rupees and through USDT, after
+  costs. A way that shows enough twice in a row is picked, and judged on later days only. It places
+  no order, and only callers holding the internal scope see it. See decision record 0095.
 - **Connector capabilities** (`connectors.py`): `GET /v1/markets/connectors` lists what each
   connector supports: asset classes, quotes, candle intervals, and whether it is available,
   internal only, reference only or off. The server enforces the same table. A request for
@@ -100,6 +104,7 @@ Check `stale` on every quote: a stale quote must block a new order. Check `data_
 | Variable | Meaning |
 |---|---|
 | `AADHI_DATA_COINDCX_ENABLED` | `true` switches on the CoinDCX price feed for internal testers. Off by default. |
+| `AADHI_DATA_PRICE_GAP_WATCH_ENABLED` | `true` switches on the watch on price gaps. It needs the CoinDCX feed. Off by default. |
 | `AADHI_CONTROL_URL`, `AADHI_SERVICE_SECRET` | How this service asks which prices a workspace may see when it checks price alerts. Without them alerts on exchange prices wait. |
 | `AADHI_EVENT_ROUTES` | Where the outbox relay delivers alert events (decision record 0023). Without it events wait in the outbox. |
 | `AADHI_DATABASE_URL` | PostgreSQL for registered instruments, watchlists, price alerts and the outbox. Without it, development keeps them in memory and production refuses registration with 503 while prices keep working. |

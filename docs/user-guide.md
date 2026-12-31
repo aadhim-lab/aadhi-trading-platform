@@ -98,6 +98,8 @@ A price gap bot watches the same share or coin on two exchanges. When the gap is
 
 On the page of the bot, **Price gaps** shows every way round it compared at its last look, what the costs take, and why a gap was left. The result there uses the fees and taxes a real exchange would charge.
 
+If your workspace may see real CoinDCX prices, **Bots** also shows **Real price gaps, watched only**. About once a minute it compares every way to buy a coin and sell it again on that exchange, in rupees and through USDT, after costs. A way that leaves enough twice in a row is picked and then judged on later days only. No order is placed on these prices.
+
 We make these gaps ourselves, so a gain here says nothing about a real market. There most gaps are smaller than the costs, and faster traders close the others. The holdings of the bot rise and fall with the price and can lose far more than the gaps bring in.
 
 ## Futures and options

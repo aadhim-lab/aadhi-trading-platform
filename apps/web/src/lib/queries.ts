@@ -1890,6 +1890,16 @@ export function useNews(instrumentId: string | null) {
   });
 }
 
+/** What the watch on real price gaps has found. Nothing is available to a workspace without the permission. */
+export function usePriceGapWatch() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["price-gap-watch"] as const,
+    refetchInterval: 60_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/markets/price-gap-watch", { signal })),
+  });
+}
+
 /** The newest comparison of an order with the ledger's books, which is the one that stands. Null before there is one. */
 export function useOrderReconciliation(accountId: string, orderId: string) {
   const api = useApi();

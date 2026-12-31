@@ -166,6 +166,9 @@ services:
       # Live CoinDCX prices, for simulated trading only. The switch shows them to nobody: only
       # a workspace that the operator allowed gets them (ADR 0044).
       AADHI_DATA_COINDCX_ENABLED: "true"
+      # Looks once a minute for price gaps between those prices. Watching only, and shown to the
+      # same workspace and nobody else (ADR 0095).
+      AADHI_DATA_PRICE_GAP_WATCH_ENABLED: "true"
     secrets:
       - { source: database_url_data, target: database_url }
       - { source: service_secret_data, target: service_secret }

@@ -24,6 +24,7 @@ FORBIDDEN_PATTERNS = {
     r"\bmodify_order\s*\(": "broker SDK order call",
     r"/exchange/v1/orders": "CoinDCX order endpoint",
     r"/exchange/v1/derivatives": "CoinDCX derivatives endpoint",
+    r"/sapi/v1/order\b": "WazirX order endpoint",
     r"/api/v3/order\b": "Binance order endpoint",
     r"/fapi/v1/order\b": "Binance futures order endpoint",
     r"/0/private/AddOrder": "Kraken order endpoint",

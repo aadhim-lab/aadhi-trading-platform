@@ -14,11 +14,18 @@ from fastapi import APIRouter, Header, Query, Request, Response
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
 
 from aadhi_data.corporate_actions import CorporateActions
+from aadhi_data.gap_watch import GapWatch
 from aadhi_data.market import MarketService
 from aadhi_data.news import NewsService
 from aadhi_data.personal import PersonalService
 
-__all__ = ["build_actions_router", "build_news_router", "build_personal_router", "build_router"]
+__all__ = [
+    "build_actions_router",
+    "build_gap_watch_router",
+    "build_news_router",
+    "build_personal_router",
+    "build_router",
+]
 
 _IDS = TypeAdapter(list[IdStr])
 
@@ -340,5 +347,17 @@ def build_news_router(service: NewsService) -> APIRouter:
         limit: Annotated[int, Query(ge=1, le=50)] = 20,
     ) -> models.NewsList:
         return await service.list(principal, instrument_id=instrument_id, limit=limit)
+
+    return router
+
+
+def build_gap_watch_router(watch: GapWatch) -> APIRouter:
+    router = APIRouter(prefix="/v1/markets", tags=["markets"])
+
+    @router.get(
+        "/price-gap-watch", response_model=models.PriceGapWatch, operation_id="getPriceGapWatch"
+    )
+    async def get_price_gap_watch(principal: CurrentPrincipal) -> models.PriceGapWatch:
+        return await watch.show(principal)
 
     return router

@@ -142,7 +142,7 @@ def test_it_is_a_price_adapter_and_nothing_else(exchange: Exchange) -> None:
     assert [i.symbol for i in run(feed.list_instruments())] == ["BTCINR", "ETHINR", "OLDINR"]
     public = {name for name, _ in inspect.getmembers(feed) if not name.startswith("_")}
     assert public == {
-        "manifest", "aclose", "list_instruments", "get_quotes", "stream_quotes",
+        "manifest", "aclose", "list_instruments", "get_quotes", "best_prices", "stream_quotes",
         "get_candles", "get_candles_page", "health",
     }  # fmt: skip
 
@@ -187,6 +187,15 @@ def test_quotes_keep_every_digit_and_are_marked_internal(exchange: Exchange) -> 
     assert (eth.bid, eth.ask, str(eth.last)) == (None, None, "300000.10000000")
     with pytest.raises(KeyError):
         run(feed.get_quotes(["ins_notours"]))
+
+
+def test_best_prices_list_every_market_with_both_sides_and_a_fresh_time(exchange: Exchange) -> None:
+    feed = exchange.feed()
+    found = run(feed.best_prices())
+    assert found["BTCINR"] == (Decimal("8512000.01"), Decimal("8512999.99"))
+    assert "ETHINR" not in found  # it has no bid
+    exchange.now += timedelta(minutes=2)
+    assert run(feed.best_prices()) == {}  # the exchange's own time is too old
 
 
 def test_one_ticker_call_serves_many_requests_for_a_short_time(exchange: Exchange) -> None:
