@@ -184,7 +184,12 @@ async def test_using_the_whole_platform_opens_no_connection_outside_it(
 def test_the_code_that_talks_to_the_outside_can_only_read() -> None:
     """Every address outside the platform that appears in the services and adapters is on a
     short list of public market-data hosts, and the adapters that use one only ever read."""
-    allowed = {"api.coindcx.com", "public.coindcx.com"}
+    allowed = {
+        "api.coindcx.com": "adapters/coindcx/",
+        "public.coindcx.com": "adapters/coindcx/",
+        "api.upstox.com": "adapters/upstox/",
+        "assets.upstox.com": "adapters/upstox/",
+    }
     # Headlines as links (decision record 0031): one file may read one public search, and
     # cites the project it comes from. It is held to the same read-only rule as an adapter.
     news_reader = "services/data/src/aadhi_data/news.py"
@@ -211,9 +216,9 @@ def test_the_code_that_talks_to_the_outside_can_only_read() -> None:
     problems_page = {"quant.aadhi.io"}  # the name in our own error documents, never called
     # The page a fee schedule was read from, named in every estimate and never called.
     cited = {"zerodha.com": {"packages/sdk/python/src/aadhi_sdk/fees.py"}}
-    assert set(outside) <= allowed | problems_page | set(cited) | set(news), outside
+    assert set(outside) <= set(allowed) | problems_page | set(cited) | set(news), outside
     for host, places in (cited | news).items():
         assert outside.get(host, places) == places, outside
-    for host in allowed & set(outside):
-        assert all(where.startswith("adapters/coindcx/") for where in outside[host]), outside
+    for host in set(allowed) & set(outside):
+        assert all(where.startswith(allowed[host]) for where in outside[host]), outside
     assert calls == [], "an adapter sends something to a venue"

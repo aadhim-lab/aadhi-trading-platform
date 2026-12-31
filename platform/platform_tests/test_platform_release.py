@@ -319,6 +319,67 @@ def test_customer_mail_is_switched_off_with_one_word(tmp_path: Path) -> None:
     assert (tmp_path / "etc" / "server.env").read_text() == "AADHI_REGISTRY=r\n"
 
 
+PASTED = "what-a-person-pastes-in-this-test"
+
+
+def upstox_token(
+    tmp_path: Path, *arguments: str, typed: str = PASTED, accepted: bool = True
+) -> subprocess.CompletedProcess[str]:
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    (tmp_path / "secrets").mkdir(exist_ok=True)
+    script(tmp_path / "bin" / "id", "echo 0")
+    script(tmp_path / "bin" / "chown", "exit 0")
+    # Stands in for the data service: notes how it was called and what came in.
+    script(
+        tmp_path / "bin" / "docker",
+        f'if [ "$1" = ps ]; then echo data1; exit 0; fi\n'
+        f'echo "$*" >> {tmp_path}/called; cat > {tmp_path}/came-in; exit {0 if accepted else 3}',
+    )
+    return subprocess.run(
+        [str(SERVER / "upstox-token.sh"), *arguments],
+        input=f"{typed}\n",
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "AADHI_SECRETS_DIR": str(tmp_path / "secrets"),
+        },
+    )
+
+
+@pytest.mark.req("V3-15.01")
+def test_an_upstox_token_is_saved_only_when_it_was_accepted(tmp_path: Path) -> None:
+    refused = upstox_token(tmp_path, accepted=False)
+    assert refused.returncode != 0 and "Nothing was changed" in refused.stderr
+    assert list((tmp_path / "secrets").iterdir()) == []
+    done = upstox_token(tmp_path)
+    assert done.returncode == 0, done.stderr
+    [saved] = (tmp_path / "secrets").iterdir()
+    assert saved.name == "upstox_token" and saved.read_text() == PASTED
+    assert saved.stat().st_mode & 0o777 == 0o400
+    assert (tmp_path / "came-in").read_text() == PASTED
+    # Never on a command line and never on the screen.
+    said = refused.stdout + refused.stderr + done.stdout + done.stderr
+    assert PASTED not in (tmp_path / "called").read_text() + said
+    # A new one that is refused leaves the old one, and --off removes it.
+    assert upstox_token(tmp_path, typed=f"{PASTED}2", accepted=False).returncode != 0
+    assert saved.read_text() == PASTED and len(list((tmp_path / "secrets").iterdir())) == 1
+    assert upstox_token(tmp_path, "--check").returncode == 0
+    assert (tmp_path / "came-in").read_text() == saved.read_text() == PASTED
+    assert upstox_token(tmp_path, "--off").returncode == 0 and not saved.exists()
+    assert "no token is saved" in upstox_token(tmp_path, "--check").stderr
+
+
+@pytest.mark.req("V3-15.01")
+@pytest.mark.parametrize("arguments", [["--on"], [PASTED], ["--off", "--check"]])
+def test_an_upstox_token_is_never_taken_from_the_command_line(
+    tmp_path: Path, arguments: list[str]
+) -> None:
+    done = upstox_token(tmp_path, *arguments)
+    assert done.returncode != 0 and "usage" in done.stderr and PASTED not in done.stderr
+
+
 def test_a_load_window_sends_no_customer_mail() -> None:
     left_out = re.search(r"grep -vE '(\^\(AADHI_[^']*)'", (SERVER / "load-window.sh").read_text())
     assert left_out

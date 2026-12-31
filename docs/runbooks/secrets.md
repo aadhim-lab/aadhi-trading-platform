@@ -13,6 +13,7 @@ secret is in the repository, in an image, in a command line or in an environment
 | `control_signing_key` | Control: signs sign-in tokens | Forged sign-in tokens until rotated |
 | `control_data_key` | Control: encrypts second-factor secrets | With the database, people's second factors |
 | `smtp_password` | Control: the mailbox for customers' alerts | Mail in our name until the password is changed at the provider |
+| `upstox_token` | Nobody yet: the owner's read-only Upstox token, if there is one | Share prices are read in the owner's name until it is revoked. It cannot place an order: a token that ends within a week, as the ordinary trading one does, is not saved |
 | `risk_signing_key` | Risk: signs every halt | Forged halt records until replaced |
 | `passport_keys` | Passport: signs every recorded decision | Forged records until revoked |
 | `redis_password`, `postgres_monitor_password` | Cache, database monitoring | Low |
@@ -42,6 +43,10 @@ would undo that.
   them: after a new `postgres_monitor_password` or `redis_password`, restart those by hand.
 - **The mailbox password**: change it at the provider, then run `customer-mailbox.sh` again.
   It restarts the control service, which otherwise keeps the old password.
+- **The Upstox token** lasts one year. Make a new one on Upstox's Developer Apps page, tab
+  Analytics, which ends the old one, then run `upstox-token.sh` again.
+  `--off` deletes it on the server but not from the encrypted backups made before, so press
+  Revoke on that page as well.
 - **The sign-in signing key**: publish the old public key as retired first
   (`AADHI_CONTROL_RETIRED_KEYS`, see `services/control/README.md`), replace
   `control_signing_key`, deploy. Tokens signed with the old key stay valid for at most ten
