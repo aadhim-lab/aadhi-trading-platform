@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import tracemalloc
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -56,13 +57,14 @@ class Upstox:
         self.status = 200
         self.quotes: str | None = None
         self.list_body: bytes | None = None
+        self.list_headers: dict[str, str] = {}
         self.reader = UpstoxReader(TOKEN, client=httpx.AsyncClient(transport=httpx.MockTransport(self._answer)))  # fmt: skip
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
         self.asked.append(request)
         if request.url.host == "assets.upstox.com":
             rows = LISTS[request.url.path.rsplit("/", 1)[1].removesuffix(".json.gz")]
-            return httpx.Response(200, content=self.list_body or gzip.compress(json.dumps(rows).encode()))  # fmt: skip
+            return httpx.Response(200, headers=self.list_headers, stream=httpx.ByteStream(self.list_body or gzip.compress(json.dumps(rows).encode())))  # fmt: skip
         keys = request.url.params["instrument_key"].split(",")
         body = self.quotes or '{{"status":"success","data":{{{}}}}}'.format(",".join(f'"x{n}":{_quote(k)}' for n, k in enumerate(keys)))  # fmt: skip
         return httpx.Response(self.status, content=body.encode())
@@ -113,10 +115,42 @@ async def test_a_bad_answer_is_an_error_without_its_content(upstox: Upstox, stat
     assert str(raised.value) == f"status {status}"
 
 
-@pytest.mark.parametrize("body", [b"plain", gzip.compress(b"[]")[:-9], gzip.compress(b"{}"), gzip.compress(b"no")])  # fmt: skip
+@pytest.mark.parametrize("body", [b"plain", gzip.compress(b"[]")[:-9], gzip.compress(b"{}"), gzip.compress(b"no"), gzip.compress(b"[{},]"), gzip.compress(b"[{}] {}"), gzip.compress(b"[{} {}]"), gzip.compress(b"[NaN]"), gzip.compress(b"[\xff]"), gzip.compress(b"[\"" + b"x" * 3_000_000)])  # fmt: skip
 async def test_a_broken_list_is_refused(upstox: Upstox, body: bytes) -> None:
     upstox.list_body = body
     with pytest.raises(Unavailable):
+        await upstox.reader.listed("NSE")
+
+
+async def test_a_list_reads_the_same_when_the_server_declares_its_gzip(upstox: Upstox) -> None:
+    plain = await upstox.reader.listed("NSE")
+    upstox.list_headers = {"content-encoding": "gzip"}
+    assert await upstox.reader.listed("NSE") == plain and len(plain) == 6
+
+
+async def test_a_list_of_every_option_stays_small_in_memory(upstox: Upstox) -> None:
+    """100,000 rows took 282 MB as objects, in a container of 384 MB that also runs the live
+    data service. Read one at a time they need a few."""
+    share = f'{{"segment":"NSE_EQ","instrument_type":"EQ","isin":"{RELIANCE}","instrument_key":"NSE_EQ|é%d"}}'
+    option = '{"segment":"NSE_FO","instrument_type":"CE","instrument_key":"NSE_FO|%d","strike_price":2500.5,"name":"' + "x" * 300 + '"}'  # fmt: skip
+    rows = (share % n if n % 1000 == 0 else option % n for n in range(100_000))
+    upstox.list_body = gzip.compress(("[" + ",\n".join(rows) + "]").encode(), 1)
+    tracemalloc.start()
+    try:
+        found = await upstox.reader.listed("NSE")
+        most = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert [i.key for i in found] == [f"NSE_EQ|é{n}" for n in range(0, 100_000, 1000)]
+    assert most < 16 * 1024 * 1024
+
+
+async def test_a_list_that_unpacks_to_too_much_is_refused(
+    upstox: Upstox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("aadhi_adapter_upstox.reader._MOST_UNPACKED", 1_000_000)
+    upstox.list_body = gzip.compress(b"[" + b" " * 2_000_000 + b"]")
+    with pytest.raises(Unavailable, match="too large"):
         await upstox.reader.listed("NSE")
 
 

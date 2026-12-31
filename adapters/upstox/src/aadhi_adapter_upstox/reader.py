@@ -8,10 +8,11 @@ is sent to one address, never logged and never part of an error.
 
 from __future__ import annotations
 
+import codecs
 import json
 import re
 import zlib
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -28,7 +29,10 @@ LISTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/"
 EXCHANGES = ("NSE", "BSE")
 MOST_KEYS = 500
 _MOST_BYTES = 32 * 1024 * 1024
-_MOST_UNPACKED = 256 * 1024 * 1024
+_MOST_UNPACKED = 128 * 1024 * 1024
+_PIECE = 256 * 1024
+_LONGEST_ROW = 2 * _PIECE
+_BLANK = re.compile(r"[ \t\r\n]*")
 _TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{20,4096}")
 _INDIA = timezone(timedelta(hours=5, minutes=30))
 
@@ -155,23 +159,34 @@ class UpstoxReader:
             raise Unavailable("the answer is too large")
         return response.content
 
+    async def _unpacked(self, url: str) -> AsyncGenerator[bytes]:
+        """The file in small pieces. The bytes are taken as sent, so it makes no difference
+        whether the server also declares the file's own gzip as a content encoding."""
+        unpack, size = zlib.decompressobj(wbits=31), 0
+        try:
+            async with self._client.stream("GET", url) as response:
+                if response.status_code != 200:
+                    raise Unavailable(f"status {response.status_code}")
+                async for packed in response.aiter_raw():
+                    while packed and not unpack.eof:
+                        piece = unpack.decompress(packed, _PIECE)
+                        packed, size = unpack.unconsumed_tail, size + len(piece)
+                        if size > _MOST_UNPACKED:
+                            raise Unavailable("the list is too large")
+                        yield piece
+        except httpx.HTTPError as error:
+            raise Unavailable(type(error).__name__) from None
+        except zlib.error:
+            raise Unavailable("the list is not a gzip file") from None
+        if not unpack.eof:
+            raise Unavailable("the list is cut off")
+
     async def listed(self, exchange: str) -> list[Listed]:
         """What the exchange trades today: shares and futures. The token is not sent."""
         if exchange not in EXCHANGES:
             raise ValueError("only NSE and BSE are read")
-        body = await self._get(f"{LISTS_URL}{exchange}.json.gz")
-        unpack = zlib.decompressobj(wbits=31)
-        try:
-            unpacked = unpack.decompress(body, _MOST_UNPACKED)
-        except zlib.error:
-            raise Unavailable("the list is not a gzip file") from None
-        if not unpack.eof:
-            raise Unavailable("the list is cut off or too large")
-        rows = _parse(unpacked)
-        if not isinstance(rows, list):
-            raise Unavailable("the list of instruments is not a list")
         found = []
-        for row in rows:
+        async for row in _rows(self._unpacked(f"{LISTS_URL}{exchange}.json.gz")):
             if not isinstance(row, dict):
                 continue
             key, segment = _text(row.get("instrument_key")), _text(row.get("segment"))
@@ -196,6 +211,44 @@ class UpstoxReader:
         if not isinstance(data, dict):
             raise Unavailable("the quotes are not a table")
         return {q.key: q for q in _quotes(data.values()) if q.key in set(keys)}
+
+
+async def _rows(pieces: AsyncIterable[bytes]) -> AsyncGenerator[Any]:
+    """The entries of one JSON list, one at a time. A whole exchange as Python objects takes
+    several hundred megabytes, more than the data container has."""
+    decode = codecs.getincrementaldecoder("utf-8")().decode
+    entry = json.JSONDecoder(parse_float=Decimal, parse_constant=_refuse)
+    text, state = "", "start"
+    async for piece in pieces:
+        try:
+            text += decode(piece)
+        except UnicodeDecodeError:
+            raise Unavailable("the list is not text") from None
+        at = 0
+        while (at := _BLANK.match(text, at).end()) < len(text):  # type: ignore[union-attr]
+            mark = text[at]
+            if state == "start" and mark == "[":
+                state, at = "first", at + 1
+            elif state in {"first", "after"} and mark == "]":
+                state, at = "end", at + 1
+            elif state == "after" and mark == ",":
+                state, at = "next", at + 1
+            elif state in {"first", "next"}:
+                try:
+                    row, end = entry.raw_decode(text, at)
+                except (ValueError, RecursionError):
+                    row, end = None, len(text)
+                if end == len(text):  # cut by the end of this piece, or not JSON at all
+                    if end - at > _LONGEST_ROW:
+                        raise Unavailable("the list is not JSON")
+                    break
+                yield row
+                state, at = "after", end
+            else:
+                raise Unavailable("the answer is not a list of instruments")
+        text = text[at:]
+    if state != "end":
+        raise Unavailable("the answer is not a list of instruments")
 
 
 def _quotes(rows: Iterable[Any]) -> Iterable[Quoted]:
