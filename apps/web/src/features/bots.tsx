@@ -23,6 +23,7 @@ import { BOT_TONE } from "./home";
 import { InstrumentName } from "./instrument-name";
 import { NoAccountYet } from "./next-steps";
 import { OrderDialog, OrdersCard } from "./orders";
+import { PriceGapWatchCard } from "./price-gap-watch";
 import { Notice } from "./trade";
 import { isApproved } from "./version-approval";
 
@@ -150,6 +151,7 @@ export function BotsScreen() {
           <DataList caption="Bots" columns={COLUMNS} rows={bots.data} rowKey={(bot) => bot.bot_id} />
         )}
       </Card>
+      <PriceGapWatchCard />
     </>
   );
 }

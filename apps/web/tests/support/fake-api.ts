@@ -118,6 +118,7 @@ export interface FakeState {
   assistant: { status: S["AssistantStatus"]; run: Partial<S["AssistantRun"]> };
   watchlists: S["Watchlist"][];
   news: S["NewsList"];
+  priceGapWatch: S["PriceGapWatch"] | null;
   productAnalytics: S["ProductAnalytics"];
   emailAlerts: S["EmailAlerts"];
   /** What the market context answers, or null for one without anything unusual. */
@@ -362,6 +363,7 @@ export function seed(): FakeState {
     },
     watchlists: [],
     news: { available: false, reason: "OFF", items: [] },
+    priceGapWatch: null,
     marketContext: null,
     productAnalytics: { allowed: false, notice_version: 1, notice: "We would count which screens you open.", decided_at: null },
     emailAlerts: {
@@ -1836,6 +1838,10 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         } satisfies S["MarketContext"]);
       }
       if (path === "/v1/markets/news" && method === "GET") return json(state.news);
+      if (path === "/v1/markets/price-gap-watch" && method === "GET") {
+        const off = { available: false, watch_only: true, looks: 0, asked_pct: "0.1", best_now: [], days: [], picks: [], statement: "" } satisfies S["PriceGapWatch"];
+        return json(state.priceGapWatch ?? off);
+      }
       if (/^\/v1\/markets\/instruments\/[^/]+\/option-chain$/.test(path) && method === "GET") {
         const none = { underlying_instrument_id: path.split("/")[4]!, expiries: [], rows: [], data_source: "SYNTHETIC", simulated: true } satisfies S["OptionChain"];
         return json(state.optionChain ?? none);

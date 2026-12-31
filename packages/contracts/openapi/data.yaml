@@ -266,8 +266,71 @@ paths:
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
       responses:
         '200': { description: Headlines newest first., content: { application/json: { schema: { $ref: '#/components/schemas/NewsList' } } } }
+  /v1/markets/price-gap-watch:
+    get:
+      operationId: getPriceGapWatch
+      summary: What a watch on real price gaps between crypto markets has found. Nothing is traded.
+      description: "About once a minute the best bids and asks of real crypto markets are compared for every coin that can be bought one way and sold another: in rupees or through USDT, on one exchange or between several. Only an exchange whose terms allow this is watched. A combination that would leave enough after costs at two looks in a row is picked, and from then on judged only on later days. The sizes on offer are not known, so the figures can rest on a few rupees. Exchanges do not let us show their prices to others, so only a workspace with that permission is answered; for every other caller nothing is available."
+      x-phase: beta
+      x-req: [V3-22.06]
+      responses:
+        '200': { description: The watch so far., content: { application/json: { schema: { $ref: '#/components/schemas/PriceGapWatch' } } } }
 components:
   schemas:
+    PriceGapWay:
+      type: object
+      description: One way to buy a coin and sell it again. A leg in USDT also buys or sells the USDT for rupees on the same exchange.
+      required: [coin, buy_venue, buy_currency, sell_venue, sell_currency]
+      properties:
+        coin: { type: string, example: BTC }
+        buy_venue: { type: string, example: COINDCX }
+        buy_currency: { type: string, enum: [INR, USDT] }
+        sell_venue: { type: string, example: COINDCX }
+        sell_currency: { type: string, enum: [INR, USDT] }
+    PriceGapSeen:
+      type: object
+      required: [way, gap_pct, costs_pct, net_pct]
+      properties:
+        way: { $ref: '#/components/schemas/PriceGapWay' }
+        gap_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'What the sale brings more than the purchase costs, before any cost, in percent.' }
+        costs_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'Fees, the tax deducted on every sale of a coin, and an allowance for a moving price.' }
+        net_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: What would have been left. }
+    PriceGapDay:
+      type: object
+      required: [date, looks, ways, looks_with_something_left]
+      properties:
+        date: { type: string, format: date, description: 'The day in India.' }
+        looks: { type: integer }
+        ways: { type: integer, description: The most combinations compared at one look. }
+        looks_with_something_left: { type: integer, description: Looks at which at least one combination would have left more than nothing. }
+        best: { allOf: [{ $ref: '#/components/schemas/PriceGapSeen' }], nullable: true, description: The best single moment of the day. }
+    PriceGapPick:
+      type: object
+      required: [way, picked_at, picked_net_pct, days_since, tries, verdict]
+      properties:
+        way: { $ref: '#/components/schemas/PriceGapWay' }
+        picked_at: { $ref: '#/components/schemas/Timestamp' }
+        picked_net_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: What would have been left when it was picked. This never counts towards the verdict. }
+        days_since: { type: integer, description: Days after the day it was picked on which the watch looked. }
+        tries: { type: integer, description: 'How often on those later days it showed enough again, at most once an hour. Each is judged by the look after it.' }
+        average_net_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: What the look after each try would have left on average. Null before the first. }
+        worst_net_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        verdict: { type: string, enum: [TOO_EARLY, NOT_SEEN_AGAIN, DID_NOT_HOLD_UP, HELD_UP_SO_FAR], description: 'TOO_EARLY until there are three later days and ten tries. NOT_SEEN_AGAIN when three later days brought no try. HELD_UP_SO_FAR means that the average was above zero. It is not a forecast and says nothing about the amount.' }
+    PriceGapWatch:
+      type: object
+      required: [available, watch_only, looks, asked_pct, best_now, days, picks, statement]
+      properties:
+        available: { type: boolean, description: False when the watch is off or the caller may not see it. }
+        watch_only: { type: boolean, description: Always true. No order is placed on these prices. }
+        started_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: The last look at which every exchange answered. }
+        looks: { type: integer }
+        asked_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'What has to be left for a combination to be picked. It rises with the number compared, because the best of many is more often a mistake.' }
+        best_now: { type: array, items: { $ref: '#/components/schemas/PriceGapSeen' }, description: 'The best ten at the last look, also when they would lose.' }
+        days: { type: array, items: { $ref: '#/components/schemas/PriceGapDay' }, description: 'Newest first, at most 30.' }
+        picks: { type: array, items: { $ref: '#/components/schemas/PriceGapPick' }, description: 'Newest first, at most 50.' }
+        statement: { type: string, description: What these figures do not show. }
+        sharing_notice: { type: string, nullable: true, description: The line that has to stand next to these figures. }
     NewsItem:
       type: object
       required: [title, url, publisher, seen_at]

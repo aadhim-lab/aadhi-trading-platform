@@ -26,6 +26,7 @@ async def walk(ws: Workspace) -> None:
                 "from": (until - timedelta(minutes=30)).isoformat(), "to": until.isoformat()},
     )  # fmt: skip
     await p.call("listNews", who, params={"instrument_id": ws.instrument})
+    await p.call("getPriceGapWatch", who)
     day = until.date()
     await p.call(
         "listSettlementPrices", who, instrument_id=ws.instrument,
@@ -47,6 +48,7 @@ WALK = Walk(
         "getCandles",
         "getCandleSeries",
         "listNews",
+        "getPriceGapWatch",
         "listSettlementPrices",
         "listFinalSettlements",
         "getOptionChain",

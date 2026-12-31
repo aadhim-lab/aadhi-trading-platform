@@ -20,6 +20,7 @@ from fastapi import FastAPI
 from aadhi_data import __version__
 from aadhi_data.api import (
     build_actions_router,
+    build_gap_watch_router,
     build_news_router,
     build_personal_router,
     build_router,
@@ -35,6 +36,7 @@ from aadhi_data.corporate_actions import (
 from aadhi_data.derivatives import Listing
 from aadhi_data.entitlements import WorkspaceSources, workspace_sources
 from aadhi_data.events import EventSink, MarketEvents, MemoryEventSink
+from aadhi_data.gap_watch import GapWatch, MemoryWatchStore, PostgresWatchStore
 from aadhi_data.instruments import InstrumentMaster, load_seed
 from aadhi_data.market import MarketService
 from aadhi_data.news import GdeltNews, NewsService, NewsSource
@@ -64,6 +66,7 @@ def create_app(
     news_source: NewsSource | None = None,
     check_feeds: Mapping[models.DataSource, Any] | None = None,
     listing: Listing | None = None,
+    gap_watch: GapWatch | None = None,
     sources: WorkspaceSources | None = None,
     clock: Clock = system_clock,
 ) -> FastAPI:
@@ -122,6 +125,17 @@ def create_app(
         # written by third parties.
         news_source = own_news = GdeltNews(clock=clock)
     news = NewsService(service, news_source, clock=clock)
+    own_watch = gap_watch is None
+    if gap_watch is None:
+        # Off unless switched on. Shown only to callers holding the internal scope.
+        switched_on = (
+            os.environ.get("AADHI_DATA_PRICE_GAP_WATCH_ENABLED", "").strip().lower() == "true"
+        )
+        gap_watch = GapWatch(
+            {COINDCX: exchange_feed} if exchange_feed is not None and switched_on else {},
+            PostgresWatchStore(database) if database is not None else MemoryWatchStore(),
+            clock=clock,
+        )
     verifier = token_verifier or verifier_from_env()
     if sources is None:
         sources = workspace_sources(ServiceTokenClient.from_env(SERVICE), verifier)
@@ -141,6 +155,7 @@ def create_app(
             build_personal_router(personal),
             build_actions_router(actions),
             build_news_router(news),
+            build_gap_watch_router(gap_watch),
         ],
         token_verifier=verifier,
         readiness_checks={"instruments": _has(master), "feeds": feeds_ready},
@@ -148,6 +163,8 @@ def create_app(
     service.measure_in(app.state.metrics)
     if own_news is not None:
         app.router.on_shutdown.append(own_news.aclose)
+    if own_watch and gap_watch.on:
+        _run_with_app(app, gap_watch)
     if exchange_feed is not None:
         app.router.on_shutdown.append(exchange_feed.aclose)
     closer = getattr(registry, "close", None)
@@ -191,8 +208,8 @@ def _default_action_store(database: Database | None) -> ActionStore:
     return store
 
 
-def _run_with_app(app: FastAPI, evaluator: AlertEvaluator) -> None:
-    """Check alerts for as long as the app runs. Several processes may do so together."""
+def _run_with_app(app: FastAPI, evaluator: AlertEvaluator | GapWatch) -> None:
+    """Check alerts, or look for price gaps, for as long as the app runs. Several processes may do so together."""
     tasks: list[asyncio.Task[None]] = []
 
     async def start() -> None:

@@ -269,6 +269,20 @@ class CoinDCXFeed:
             }
             self._ticker_at = now
 
+    async def best_prices(self) -> dict[str, tuple[Decimal, Decimal]]:
+        """Bid and ask of every market the ticker lists, for the price gap watch (decision
+        record 0095). A market without both, or with a price over a minute old, is left out."""
+        await self._load_ticker()
+        now, found = self._clock(), {}
+        for market, row in self._ticker.items():
+            as_of = _moment(row.get("timestamp"))
+            if as_of is None or now - as_of > timedelta(minutes=1):
+                continue
+            bid, ask = _positive(row.get("bid")), _positive(row.get("ask"))
+            if bid is not None and ask is not None and bid < ask:
+                found[market] = (bid, ask)
+        return found
+
     async def get_quotes(self, instrument_ids: Sequence[str]) -> Sequence[models.Quote]:
         wanted = [self._instrument(i) for i in instrument_ids]
         await self._load_ticker()
