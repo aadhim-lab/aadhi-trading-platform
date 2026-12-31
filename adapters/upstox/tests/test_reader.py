@@ -3,11 +3,12 @@ Built from the documented answers. No test uses the network."""
 
 from __future__ import annotations
 
+import base64
 import gzip
 import io
 import json
 import tracemalloc
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -16,7 +17,19 @@ import pytest
 from aadhi_adapter_upstox import Refused, Unavailable, UpstoxReader, check
 
 pytestmark = [pytest.mark.req("V3-14.03", "V3-15.01"), pytest.mark.at("AT-03")]
-TOKEN = "eyJ0eXAiOiJKV1Qi.not-a-real-token"
+
+
+def _token(**claims: Any) -> str:
+    """Shaped like Upstox's, with nothing of a real one."""
+    made = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"not-a-real-header.{made}.not-a-real-signature"
+
+
+def _ending(**after: int) -> str:
+    return _token(exp=int((datetime.now(UTC) + timedelta(**after)).timestamp()))
+
+
+TOKEN = _ending(days=365)
 NOW = datetime(2026, 12, 31, 6, tzinfo=UTC)
 RELIANCE, HDFC = check.COMPANIES[:2]
 
@@ -57,6 +70,7 @@ class Upstox:
         self.status = 200
         self.quotes: str | None = None
         self.list_body: bytes | None = None
+        self.list_status = 200
         self.list_headers: dict[str, str] = {}
         self.reader = UpstoxReader(TOKEN, client=httpx.AsyncClient(transport=httpx.MockTransport(self._answer)))  # fmt: skip
 
@@ -64,7 +78,7 @@ class Upstox:
         self.asked.append(request)
         if request.url.host == "assets.upstox.com":
             rows = LISTS[request.url.path.rsplit("/", 1)[1].removesuffix(".json.gz")]
-            return httpx.Response(200, headers=self.list_headers, stream=httpx.ByteStream(self.list_body or gzip.compress(json.dumps(rows).encode())))  # fmt: skip
+            return httpx.Response(self.list_status, headers=self.list_headers, content=self.list_body or gzip.compress(json.dumps(rows).encode()))  # fmt: skip
         keys = request.url.params["instrument_key"].split(",")
         body = self.quotes or '{{"status":"success","data":{{{}}}}}'.format(",".join(f'"x{n}":{_quote(k)}' for n, k in enumerate(keys)))  # fmt: skip
         return httpx.Response(self.status, content=body.encode())
@@ -107,7 +121,7 @@ async def test_the_report_says_what_was_read_and_no_price(upstox: Upstox) -> Non
     assert "2500" not in json.dumps(result)
 
 
-@pytest.mark.parametrize(("status", "error"), [(401, Refused), (403, Refused), (429, Unavailable), (500, Unavailable), (302, Unavailable)])  # fmt: skip
+@pytest.mark.parametrize(("status", "error"), [(401, Refused), (403, Unavailable), (429, Unavailable), (500, Unavailable), (302, Unavailable)])  # fmt: skip
 async def test_a_bad_answer_is_an_error_without_its_content(upstox: Upstox, status: int, error: type[Exception]) -> None:  # fmt: skip
     upstox.status, upstox.quotes = status, f'{{"why":"{TOKEN}"}}'
     with pytest.raises(error) as raised:
@@ -120,6 +134,14 @@ async def test_a_broken_list_is_refused(upstox: Upstox, body: bytes) -> None:
     upstox.list_body = body
     with pytest.raises(Unavailable):
         await upstox.reader.listed("NSE")
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_a_refused_public_list_does_not_blame_the_token(upstox: Upstox, status: int) -> None:
+    upstox.list_status = status
+    with pytest.raises(Unavailable) as raised:
+        await upstox.reader.listed("NSE")
+    assert not isinstance(raised.value, Refused)
 
 
 async def test_a_list_reads_the_same_when_the_server_declares_its_gzip(upstox: Upstox) -> None:
@@ -156,12 +178,14 @@ async def test_a_list_that_unpacks_to_too_much_is_refused(
 
 @pytest.mark.parametrize(
     ("typed", "outcome", "code"),
-    [("", None, 2), ("two words, no token here", None, 2), (TOKEN, Refused("status 401"), 3), (TOKEN, Unavailable("status 500"), 1), (TOKEN, {"token": "accepted"}, 0)],
+    [("", None, 2), ("two words, no token here", None, 2), (_ending(hours=20), None, 2), (_ending(days=6), None, 2), (_ending(days=-1), None, 2), (_token(sub="x"), None, 2), (_token(exp="soon"), None, 2), (_token(exp=10**30), None, 2), ("x" * 40, None, 2),
+     (TOKEN, Refused("status 401"), 3), (TOKEN, Unavailable("status 500"), 1), (TOKEN, {"token": "accepted"}, 0)],
 )  # fmt: skip
 def test_the_command_says_how_it_ended_and_never_the_token(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], typed: str, outcome: Any, code: int,
 ) -> None:  # fmt: skip
     async def answered(reader: UpstoxReader, **_: Any) -> Any:
+        assert outcome is not None, "Upstox is not asked"
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
@@ -170,4 +194,10 @@ def test_the_command_says_how_it_ended_and_never_the_token(
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{typed}\n"))
     assert check.main() == code
     printed = capsys.readouterr()
-    assert TOKEN not in printed.out + printed.err and json.loads(printed.out)["token"]
+    said = json.loads(printed.out)
+    assert said["token"] and (not typed or typed not in printed.out + printed.err)
+    if code == 0:
+        assert (
+            date.fromisoformat(said["token_ends_on"])
+            > (datetime.now(UTC) + timedelta(days=360)).date()
+        )

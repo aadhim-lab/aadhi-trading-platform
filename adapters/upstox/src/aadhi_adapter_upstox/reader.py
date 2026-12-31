@@ -8,11 +8,12 @@ is sent to one address, never logged and never part of an error.
 
 from __future__ import annotations
 
+import base64
 import codecs
 import json
 import re
 import zlib
-from collections.abc import AsyncGenerator, AsyncIterable, Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -22,7 +23,7 @@ import httpx
 from aadhi_contracts import models
 from aadhi_sdk.adapters import CapabilityManifest
 
-__all__ = ["MOST_KEYS", "Listed", "Quoted", "Refused", "Unavailable", "UpstoxReader"]
+__all__ = ["MOST_KEYS", "Listed", "Quoted", "Refused", "Unavailable", "UpstoxReader", "ends_at"]
 
 QUOTES_URL = "https://api.upstox.com/v2/market-quote/quotes"
 LISTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/"
@@ -42,7 +43,7 @@ class Unavailable(Exception):
 
 
 class Refused(Unavailable):
-    """The token is wrong, revoked or has ended."""
+    """The token is wrong, was revoked or has ended."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +114,18 @@ def _expiry(value: Any) -> date | None:
     return (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=value)).astimezone(_INDIA).date()  # fmt: skip
 
 
+def ends_at(token: str) -> datetime | None:
+    """When the token says it ends, or nothing if it does not say. Not proof of anything: the
+    signature is Upstox's to check. It tells the read-only token, which lasts a year, from the
+    ordinary one, which can place orders and ends the next morning."""
+    try:
+        _, claims, _ = token.split(".")
+        ends = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["exp"]
+        return datetime.fromtimestamp(ends, UTC) if type(ends) is int else None
+    except (ValueError, KeyError, TypeError, OverflowError, OSError, RecursionError):
+        return None
+
+
 class UpstoxReader:
     def __init__(self, token: str, *, client: httpx.AsyncClient | None = None) -> None:
         if not _TOKEN.fullmatch(token):
@@ -146,47 +159,26 @@ class UpstoxReader:
         if self._owns_client:
             await self._client.aclose()
 
-    async def _get(self, url: str, **more: Any) -> bytes:
+    async def _get(self, url: str, *, most: int = _MOST_BYTES, **more: Any) -> bytes:
         try:
             response = await self._client.get(url, **more)
         except httpx.HTTPError as error:
             raise Unavailable(type(error).__name__) from None
-        if response.status_code in {401, 403}:
-            raise Refused(f"status {response.status_code}")
         if response.status_code != 200:
-            raise Unavailable(f"status {response.status_code}")
-        if len(response.content) > _MOST_BYTES:
+            # 403 can also mean that this server's address is blocked, so only 401 is the token.
+            sent_token = response.status_code == 401 and "authorization" in response.request.headers
+            raise (Refused if sent_token else Unavailable)(f"status {response.status_code}")
+        if len(response.content) > most:
             raise Unavailable("the answer is too large")
         return response.content
-
-    async def _unpacked(self, url: str) -> AsyncGenerator[bytes]:
-        """The file in small pieces. The bytes are taken as sent, so it makes no difference
-        whether the server also declares the file's own gzip as a content encoding."""
-        unpack, size = zlib.decompressobj(wbits=31), 0
-        try:
-            async with self._client.stream("GET", url) as response:
-                if response.status_code != 200:
-                    raise Unavailable(f"status {response.status_code}")
-                async for packed in response.aiter_raw():
-                    while packed and not unpack.eof:
-                        piece = unpack.decompress(packed, _PIECE)
-                        packed, size = unpack.unconsumed_tail, size + len(piece)
-                        if size > _MOST_UNPACKED:
-                            raise Unavailable("the list is too large")
-                        yield piece
-        except httpx.HTTPError as error:
-            raise Unavailable(type(error).__name__) from None
-        except zlib.error:
-            raise Unavailable("the list is not a gzip file") from None
-        if not unpack.eof:
-            raise Unavailable("the list is cut off")
 
     async def listed(self, exchange: str) -> list[Listed]:
         """What the exchange trades today: shares and futures. The token is not sent."""
         if exchange not in EXCHANGES:
             raise ValueError("only NSE and BSE are read")
+        body = await self._get(f"{LISTS_URL}{exchange}.json.gz", most=_MOST_UNPACKED)
         found = []
-        async for row in _rows(self._unpacked(f"{LISTS_URL}{exchange}.json.gz")):
+        for row in _rows(_unpacked(body)):
             if not isinstance(row, dict):
                 continue
             key, segment = _text(row.get("instrument_key")), _text(row.get("segment"))
@@ -213,13 +205,33 @@ class UpstoxReader:
         return {q.key: q for q in _quotes(data.values()) if q.key in set(keys)}
 
 
-async def _rows(pieces: AsyncIterable[bytes]) -> AsyncGenerator[Any]:
+def _unpacked(body: bytes) -> Iterator[bytes]:
+    """The file in small pieces. A server that also declares the file's gzip as a content
+    encoding has it unpacked before it gets here."""
+    if not body.startswith(b"\x1f\x8b"):
+        yield from (body[at : at + _PIECE] for at in range(0, len(body), _PIECE))
+        return
+    unpack, packed, size = zlib.decompressobj(wbits=31), body, 0
+    while not unpack.eof:
+        try:
+            piece = unpack.decompress(packed, _PIECE)
+        except zlib.error:
+            raise Unavailable("the list is not a gzip file") from None
+        packed, size = unpack.unconsumed_tail, size + len(piece)
+        if size > _MOST_UNPACKED:
+            raise Unavailable("the list is too large")
+        if not piece and not unpack.eof:
+            raise Unavailable("the list is cut off")
+        yield piece
+
+
+def _rows(pieces: Iterable[bytes]) -> Iterator[Any]:
     """The entries of one JSON list, one at a time. A whole exchange as Python objects takes
     several hundred megabytes, more than the data container has."""
     decode = codecs.getincrementaldecoder("utf-8")().decode
     entry = json.JSONDecoder(parse_float=Decimal, parse_constant=_refuse)
     text, state = "", "start"
-    async for piece in pieces:
+    for piece in pieces:
         try:
             text += decode(piece)
         except UnicodeDecodeError:

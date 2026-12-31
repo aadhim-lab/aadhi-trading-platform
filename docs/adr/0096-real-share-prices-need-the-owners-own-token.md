@@ -18,6 +18,9 @@ is free, lasts a year and can only read: it cannot place, change or cancel an or
 - **It is entered on the server** with `platform/server/upstox-token.sh`: typed unseen, tried, and
   saved as a secret file only when Upstox accepted it. It is never in the repository, a chat, a
   command line or a log.
+- **Only a read-only token is saved.** Upstox's ordinary token also reads quotes, but it can place
+  orders, and it ends the next morning. A token that ends within a week, or whose end can't be read,
+  is not used and not sent anywhere.
 - **First we ask what it can read.** Upstox's pages do not say clearly that BSE and futures quotes
   are included. The command prints counts and ages for NSE and BSE shares and futures, and no price.
   What is built next depends on that.
@@ -27,6 +30,10 @@ is free, lasts a year and can only read: it cannot place, change or cancel an or
   (ADR 0033).
 
 WazirX, left open in ADR 0095, is not used: the owner decided so on 31 December 2026.
+
+Coinbase is not used either. Its [market data terms](https://www.coinbase.com/legal/market_data)
+(7 August 2026, section 3, point 5) forbid using its data to develop, validate or improve any
+"algorithm" or "other automated system", and this watch tests rules for a bot.
 
 ## Consequences
 

@@ -8,7 +8,8 @@ easily passed on. It never prints the token.
 
 It exits 0 when the token was accepted, also when some of the four kinds gave nothing: outside
 trading hours bids and asks can be empty. It exits 3 when the token was refused, 1 when Upstox
-could not be read and 2 when what it was given is not a token.
+could not be read and 2 when what it was given is not a read-only token: that is told by its end,
+which must be readable and more than a week away.
 """
 
 from __future__ import annotations
@@ -17,19 +18,27 @@ import asyncio
 import json
 import sys
 from collections.abc import Callable, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from aadhi_adapter_upstox.reader import Listed, Quoted, Refused, Unavailable, UpstoxReader
+from aadhi_adapter_upstox.reader import Listed, Quoted, Refused, Unavailable, UpstoxReader, ends_at
 
 __all__ = ["main", "report"]
 
 # Large companies whose shares trade on both exchanges and have futures, by ISIN: Reliance
 # Industries, HDFC Bank, Infosys, ICICI Bank and Tata Consultancy Services.
 COMPANIES = ("INE002A01018", "INE040A01034", "INE009A01021", "INE090A01021", "INE467B01029")
+# Upstox's ordinary token can place orders and ends the next morning. The read-only one lasts a year.
+LEAST_LEFT = timedelta(days=7)
 _KINDS = {
     "NSE_EQ": "NSE shares", "BSE_EQ": "BSE shares", "NSE_FO": "NSE futures", "BSE_FO": "BSE futures",
 }  # fmt: skip
+
+
+_TOO_SHORT = (
+    "not used: it ends within a week, like the ordinary token that can place orders. "
+    "Make one on Upstox's Developer Apps page, tab Analytics"
+)
 
 
 def _wanted(listed: Sequence[Listed], today: date) -> list[Listed]:
@@ -73,17 +82,25 @@ async def report(reader: UpstoxReader, *, clock: Callable[[], datetime]) -> dict
     }
 
 
-async def _run(token: str) -> dict[str, Any]:
+async def _run(token: str, ends: datetime) -> dict[str, Any]:
     reader = UpstoxReader(token)
     try:
-        return await report(reader, clock=lambda: datetime.now(UTC))
+        found = await report(reader, clock=lambda: datetime.now(UTC))
+        return {**found, "token_ends_on": ends.date().isoformat()}
     finally:
         await reader.aclose()
 
 
 def main() -> int:
+    token = sys.stdin.read(5000).strip()
+    ends = ends_at(token)
     try:
-        result, code = asyncio.run(_run(sys.stdin.read(5000).strip())), 0
+        if ends is None:
+            result, code = {"token": "not used: it does not say when it ends"}, 2
+        elif ends < datetime.now(UTC) + LEAST_LEFT:
+            result, code = {"token": _TOO_SHORT, "token_ends_on": ends.date().isoformat()}, 2
+        else:
+            result, code = asyncio.run(_run(token, ends)), 0
     except ValueError:
         result, code = {"token": "this does not look like a token"}, 2
     except Refused:
