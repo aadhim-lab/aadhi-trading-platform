@@ -43,8 +43,8 @@ What our data allows, checked on 31 December 2026:
 - **It buys holdings first.** Nothing is borrowed, sold short or moved between exchanges, so it can
   only sell what it already has on the dearer one. Those holdings rise and fall with the price, and
   a stop on the worth of everything together sells them.
-- **Two orders, one after the other.** Both are limit orders that trade at once or not at all. The
-  sale goes out only for what the purchase filled. What it leaves over is sold at the next look at
+- **Two orders, one after the other.** Both are limit orders that trade at once or not at all,
+  and give way by no more than the allowance that was counted as a cost. The sale goes out only for what the purchase filled. What it leaves over is sold at the next look at
   the best bid, and the bot then leaves that thing alone, twice as long each time it happens.
 - **It learns in one direction.** What recent trades fell short of what was expected is added to
   what it asks for, for a day. Good trades never lower the bar.

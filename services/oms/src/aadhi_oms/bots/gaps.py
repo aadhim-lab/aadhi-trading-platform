@@ -188,7 +188,7 @@ class _Look:
             bid, instrument, quantity = best
             trade["asked"] = instrument.instrument_id
             self.wants.requests.append(
-                OrderRequest(instrument.instrument_id, "SELL", "LIMIT", quantity=quantity, price=bid, reason="Sell what an earlier trade left over")
+                OrderRequest(instrument.instrument_id, "SELL", "LIMIT", quantity=quantity, price=gaps.limit(instrument, "SELL", bid), reason="Sell what an earlier trade left over")
             )  # fmt: skip
         return possible
 
@@ -270,13 +270,15 @@ class _Look:
                 open_still = True
                 continue
             assert quote.ask is not None
-            whole = _units(CONTEXT.divide(left, quote.ask), instrument)
+            whole = _units(
+                CONTEXT.divide(left, gaps.limit(instrument, "BUY", quote.ask)), instrument
+            )
             if not _large_enough(whole, quote.ask, instrument):
                 continue
             open_still = True
             quantity = _units(min(whole, quote.ask_size), instrument)
             if _large_enough(quantity, quote.ask, instrument):
-                self.wants.requests.append(OrderRequest(name, "BUY", "LIMIT", quantity=quantity, price=quote.ask, reason="Holdings to sell from on this exchange"))  # fmt: skip
+                self.wants.requests.append(OrderRequest(name, "BUY", "LIMIT", quantity=quantity, price=gaps.limit(instrument, "BUY", quote.ask), reason="Holdings to sell from on this exchange"))  # fmt: skip
         if not open_still or stock["looks"] >= _STOCK_LOOKS:
             stock["done"] = True
             self.wants.requests = [r for r in self.wants.requests if r.side == "SELL"]
@@ -363,8 +365,8 @@ class _Look:
         assert look.ask is not None and look.bid is not None and look.net_pct is not None
         said = f"{format_decimal(look.net_pct)}% expected after every cost"
         self.wants.requests += [
-            OrderRequest(look.buy, "BUY", "LIMIT", quantity=look.quantity, price=look.ask, reason=f"Price gap, cheaper here: {said}"),
-            OrderRequest(look.sell, "SELL", "LIMIT", quantity=look.quantity, price=look.bid, reason=f"Price gap, dearer here: {said}"),
+            OrderRequest(look.buy, "BUY", "LIMIT", quantity=look.quantity, price=gaps.limit(self.by_id[look.buy], "BUY", look.ask), reason=f"Price gap, cheaper here: {said}"),
+            OrderRequest(look.sell, "SELL", "LIMIT", quantity=look.quantity, price=gaps.limit(self.by_id[look.sell], "SELL", look.bid), reason=f"Price gap, dearer here: {said}"),
         ]  # fmt: skip
         self.wants.pairs.append((look.buy, look.sell))
         self.state["trades"][name] = {

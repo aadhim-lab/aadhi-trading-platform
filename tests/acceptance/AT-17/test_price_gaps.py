@@ -86,22 +86,25 @@ async def test_a_price_gap_bot_trades_both_sides_by_itself_and_reports_with_real
     first = {o["order_id"] for o in (await p.call("listOrders", who, params={"account_id": ws.account}))["items"]}  # fmt: skip
 
     p.advance(seconds=max((gap - p.market_clock()).total_seconds(), 0))
-    for _ in range(8):
+    bought = sold = D(0)
+    for _ in range(12):
         await look(p, 8)
+        orders = (await p.call("listOrders", who, params={"account_id": ws.account}))["items"]
+        made = [o for o in orders if o["order_id"] not in first]
+        bought, sold = (
+            sum((D(o["filled_quantity"]) for o in made if o["intent"]["side"] == side), D(0))
+            for side in ("BUY", "SELL")
+        )
         shown = await p.call("getBot", who, bot_id=bot)
-        if shown["price_gaps"]["trades"]:
+        if shown["price_gaps"]["trades"] and bought == sold:
             break
     told = shown["price_gaps"]
     assert told["trades"] >= 1, told
+    # What a sale left over, if the price moved between the two orders, was sold after it.
+    assert bought == sold > 0
     assert told["simulated"] is True and "made by us" in told["statement"]
-
-    orders = (await p.call("listOrders", who, params={"account_id": ws.account}))["items"]
-    made = sorted((o for o in orders if o["order_id"] not in first), key=lambda o: o["created_at"])
-    buy, sell = made[0], made[1]
-    assert (buy["intent"]["side"], sell["intent"]["side"]) == ("BUY", "SELL")
-    assert {buy["intent"]["instrument_id"], sell["intent"]["instrument_id"]} == set(pair)
-    assert D(sell["filled_quantity"]) <= D(buy["filled_quantity"])
-    for order in (buy, sell):
+    assert {o["intent"]["instrument_id"] for o in made} == set(pair)
+    for order in made:
         assert order["simulated"] is True and order["mode"] == "PAPER"
         assert order["intent"]["mandate_id"] == mandate and order["risk_decision_id"]
         timeline = await p.call(
@@ -109,12 +112,21 @@ async def test_a_price_gap_bot_trades_both_sides_by_itself_and_reports_with_real
         )
         kinds = [e["event_type"] for e in timeline["events"]]
         assert kinds[0] == "CANDIDATE_ADMITTED"
-        assert kinds.index("RISK_DECIDED") < kinds.index("ORDER_STATE") < kinds.index("FILL")
-    if D(sell["filled_quantity"]) == D(buy["filled_quantity"]) and told["trades"] == 1:
-        # One percent of every sale of a coin is deducted as tax in India, and the venue does not
-        # do that. The bot counts it.
-        value = [D(o["filled_quantity"]) * D(o["average_fill_price"]["amount"]) for o in (buy, sell)]  # fmt: skip
-        assert D(told["result_after_real_costs"]["amount"]) < value[1] - value[0] - value[1] / 100
+        assert kinds.index("RISK_DECIDED") < kinds.index("ORDER_STATE")
+        assert ("FILL" in kinds) == (D(order["filled_quantity"]) > 0)
+
+    # One percent of every sale of a coin is deducted as tax in India, and the venue does not do
+    # that. The bot counts it, once the trade is finished.
+    await look(p, 8)
+    shown = await p.call("getBot", who, bot_id=bot)
+    if shown["price_gaps"]["trades"] == 1:
+        paid, received = (
+            sum(D(o["filled_quantity"]) * D(o["average_fill_price"]["amount"])
+                for o in made if o["intent"]["side"] == side and D(o["filled_quantity"]))
+            for side in ("BUY", "SELL")
+        )  # fmt: skip
+        result = D(shown["price_gaps"]["result_after_real_costs"]["amount"])
+        assert result != 0 and result < received - paid - received / 100
 
     # The ledger holds what the bot says it holds.
     positions = (await p.call("listPositions", who, account_id=ws.account))["items"]

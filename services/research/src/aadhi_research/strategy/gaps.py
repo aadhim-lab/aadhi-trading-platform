@@ -27,7 +27,7 @@ from aadhi_research.strategy.indicators import CONTEXT
 
 __all__ = [
     "IMPLAUSIBLE_PCT", "QUOTES_APART", "Look", "cost_model_for", "crowd_pct", "every_way",
-    "extra_pct", "groups", "look_at", "real_fees", "rest_after", "usable",
+    "extra_pct", "groups", "limit", "look_at", "real_fees", "rest_after", "usable",
 ]  # fmt: skip
 
 A = models.AssetClass
@@ -96,6 +96,14 @@ def real_fees(instrument: models.Instrument, side: str, value: Decimal) -> Decim
     if model is None:
         raise ValueError(f"no charges are known for {instrument.symbol} on {instrument.venue}")
     return sum(model.explicit(side, value, instrument.quote_currency).values(), _ZERO)
+
+
+def limit(instrument: models.Instrument, side: str, price: Decimal) -> Decimal:
+    """The worst price an order may trade at: the quote and the allowance for a moving price,
+    which is counted as a cost already. Prices move between the look and the order."""
+    model = cost_model_for(instrument)
+    allowance = price * model.slippage_pct / _HUNDRED if model is not None else _ZERO
+    return price + allowance if side == "BUY" else price - allowance
 
 
 def usable(quote: models.Quote | None) -> bool:
@@ -181,7 +189,9 @@ def look_at(
     def units(limit: Decimal) -> Decimal:
         return quantize_to_step(max(limit, _ZERO), step, Rounding.DOWN)
 
-    offered = units(min(first.ask_size, second.bid_size, CONTEXT.divide(most, ask)))
+    offered = units(
+        min(first.ask_size, second.bid_size, CONTEXT.divide(most, limit(buy, "BUY", ask)))
+    )
     if offered < least or offered <= 0:
         return Look(empty.buy, empty.sell, ask, bid, gap_pct=gap, why="Too little is on offer for one order.")  # fmt: skip
 

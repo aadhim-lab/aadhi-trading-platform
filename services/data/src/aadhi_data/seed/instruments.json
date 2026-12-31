@@ -1482,7 +1482,7 @@
   {
    "instrument_id": "ins_01mb54a1bwfheaynhsvpcvearz",
    "symbol": "SIMBANK",
-   "name": "Simulated Bank Ltd (second exchange)",
+   "name": "Bank Ltd, second simulated exchange",
    "venue": "SIM2",
    "asset_class": "EQUITY",
    "base_currency": null,
@@ -1510,7 +1510,7 @@
   {
    "instrument_id": "ins_01mb54a1bwfheaynhsvpcvease",
    "symbol": "SIMTECH",
-   "name": "Simulated Technology Ltd (second exchange)",
+   "name": "Technology Ltd, second simulated exchange",
    "venue": "SIM2",
    "asset_class": "EQUITY",
    "base_currency": null,
@@ -1538,7 +1538,7 @@
   {
    "instrument_id": "ins_01mb54a1bwfheaynhsvpcveasp",
    "symbol": "SIMINDEXETF",
-   "name": "Simulated Broad Market ETF (second exchange)",
+   "name": "Broad Market ETF, second simulated exchange",
    "venue": "SIM2",
    "asset_class": "ETF",
    "base_currency": null,
@@ -1566,7 +1566,7 @@
   {
    "instrument_id": "ins_01mb54a1bwfheaynhsvpcveasr",
    "symbol": "BTCINR",
-   "name": "Simulated BTC/INR (second exchange)",
+   "name": "BTC/INR, second simulated exchange",
    "venue": "SIM2",
    "asset_class": "CRYPTO_SPOT",
    "base_currency": "BTC",
@@ -1597,7 +1597,7 @@
   {
    "instrument_id": "ins_01mb54a1bwfheaynhsvpcveat8",
    "symbol": "ETHINR",
-   "name": "Simulated ETH/INR (second exchange)",
+   "name": "ETH/INR, second simulated exchange",
    "venue": "SIM2",
    "asset_class": "CRYPTO_SPOT",
    "base_currency": "ETH",
@@ -1628,7 +1628,7 @@
   {
    "instrument_id": "ins_01mb54a1bwfheaynhsvpcveatg",
    "symbol": "SOLINR",
-   "name": "Simulated SOL/INR (second exchange)",
+   "name": "SOL/INR, second simulated exchange",
    "venue": "SIM2",
    "asset_class": "CRYPTO_SPOT",
    "base_currency": "SOL",
@@ -1659,7 +1659,7 @@
   {
    "instrument_id": "ins_01mb54a1bwfheaynhsvpcveatk",
    "symbol": "XRPINR",
-   "name": "Simulated XRP/INR (second exchange)",
+   "name": "XRP/INR, second simulated exchange",
    "venue": "SIM2",
    "asset_class": "CRYPTO_SPOT",
    "base_currency": "XRP",
