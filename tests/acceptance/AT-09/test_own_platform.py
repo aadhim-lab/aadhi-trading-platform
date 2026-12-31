@@ -48,6 +48,8 @@ EXISTING = existing_platform()
 CALLED = {
     "public.coindcx.com": "public prices of the crypto venue, for our own testers",
     "api.coindcx.com": "the list of that venue's instruments",
+    "api.upstox.com": "share and futures quotes with the owner's own read-only token",
+    "assets.upstox.com": "the public lists of what NSE and BSE trade",
     "api.gdeltproject.org": "public news",
 }
 """Every address outside that a service or connector calls, and what for."""

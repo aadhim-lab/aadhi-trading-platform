@@ -14,6 +14,7 @@ import pytest
 import yaml
 from aadhi_adapter_coindcx.feed import CoinDCXFeed
 from aadhi_adapter_paper.venue import PaperVenue
+from aadhi_adapter_upstox import UpstoxReader
 from aadhi_adapter_zerodha.tradebook import ZerodhaTradebookParser
 from aadhi_contracts import models, operations
 from aadhi_data.instruments import load_seed
@@ -91,6 +92,7 @@ def adapters() -> dict[str, Any]:
     return {
         "paper": PaperVenue(no_quotes),
         "coindcx": CoinDCXFeed([], client=httpx.AsyncClient(transport=httpx.MockTransport(offline))),
+        "upstox": UpstoxReader("a-stand-in-for-the-owners-token", client=httpx.AsyncClient(transport=httpx.MockTransport(offline))),
         "zerodha": ZerodhaTradebookParser(
             models.ImportSource.ZERODHA_TRADEBOOK_CSV, lambda *_, **__: None
         ),

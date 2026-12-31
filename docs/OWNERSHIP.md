@@ -21,6 +21,7 @@ separate pull request that touches only that folder.
 | `services/assistant/` | WP-21 | Intelligence | AI gateway and agents. Reads as the caller; no order access, no service identity of its own ([ADR 0034](adr/0034-ai-gateway-and-agents.md)) |
 | `adapters/paper/` | WP-13 | Trading | The only adapter that accepts orders |
 | `adapters/coindcx/` | WP-06 | Data | Prices only |
+| `adapters/upstox/` | WP-06 | Data | Prices only, with the owner's own token |
 | `adapters/zerodha/` | WP-05 | Data | File formats only |
 | `apps/web/` | WP-17 | Clients | Next.js |
 | `apps/mobile/` | WP-18 | Clients | Flutter |

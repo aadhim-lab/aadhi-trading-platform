@@ -1,0 +1,209 @@
+"""Reads quotes and the public lists of instruments from Upstox (decision record 0096).
+
+Two kinds of request, both ``GET``: the list of what an exchange trades, which is public, and
+full quotes with the five best bids and asks, which need the owner's Analytics Token. That token
+can only read, by Upstox's own rule. There is no order, account or holding call here. The token
+is sent to one address, never logged and never part of an error.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import zlib
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+import httpx
+from aadhi_contracts import models
+from aadhi_sdk.adapters import CapabilityManifest
+
+__all__ = ["MOST_KEYS", "Listed", "Quoted", "Refused", "Unavailable", "UpstoxReader"]
+
+QUOTES_URL = "https://api.upstox.com/v2/market-quote/quotes"
+LISTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/"
+EXCHANGES = ("NSE", "BSE")
+MOST_KEYS = 500
+_MOST_BYTES = 32 * 1024 * 1024
+_MOST_UNPACKED = 256 * 1024 * 1024
+_TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{20,4096}")
+_INDIA = timezone(timedelta(hours=5, minutes=30))
+
+
+class Unavailable(Exception):
+    """No usable answer. Carries no response content."""
+
+
+class Refused(Unavailable):
+    """The token is wrong, revoked or has ended."""
+
+
+@dataclass(frozen=True, slots=True)
+class Listed:
+    key: str
+    segment: str
+    """``NSE_EQ``, ``BSE_EQ``, ``NSE_FO`` or ``BSE_FO``."""
+    kind: str
+    isin: str | None
+    underlying_key: str | None
+    expiry: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class Quoted:
+    key: str
+    bid: Decimal | None
+    bid_size: Decimal | None
+    ask: Decimal | None
+    ask_size: Decimal | None
+    as_of: datetime | None
+
+
+def _positive(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, (int, str, Decimal)):
+        return None
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() and number > 0 else None
+
+
+def _refuse(_: str) -> Any:
+    raise ValueError("not a number")
+
+
+def _parse(body: bytes) -> Any:
+    try:
+        return json.loads(body, parse_float=Decimal, parse_constant=_refuse)
+    except (ValueError, RecursionError):
+        raise Unavailable("the answer is not JSON") from None
+
+
+def _best(side: Any) -> tuple[Decimal | None, Decimal | None]:
+    """The first level with a price and a size. An empty side is all zeros."""
+    first = side[0] if isinstance(side, list) and side and isinstance(side[0], dict) else {}
+    price, size = _positive(first.get("price")), _positive(first.get("quantity"))
+    return (price, size) if price is not None and size is not None else (None, None)
+
+
+def _time(value: Any) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return moment.astimezone(UTC) if moment.tzinfo is not None else None
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _expiry(value: Any) -> date | None:
+    """The list gives milliseconds."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 10**13:
+        return None
+    return (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=value)).astimezone(_INDIA).date()  # fmt: skip
+
+
+class UpstoxReader:
+    def __init__(self, token: str, *, client: httpx.AsyncClient | None = None) -> None:
+        if not _TOKEN.fullmatch(token):
+            raise ValueError("this is not an Upstox token")
+        self._token = token
+        self._client = client or httpx.AsyncClient(
+            timeout=20.0, follow_redirects=False, headers={"User-Agent": "market-data-client"}
+        )
+        self._owns_client = client is None
+
+    @property
+    def manifest(self) -> CapabilityManifest:
+        return CapabilityManifest(
+            adapter="upstox",
+            version="1",
+            venue="NSE",
+            kind="MARKET_DATA",
+            asset_classes=frozenset({models.AssetClass.EQUITY, models.AssetClass.FUTURE}),
+            countries=frozenset({"IN"}),
+            supports_streaming=False,
+            data_source=models.DataSource.EXCHANGE_PUBLIC_INTERNAL,
+            simulated=False,
+            notes="Quotes with the owner's own read-only token, for the owner only. No orders.",
+            extra={"more_venues": "BSE"},
+        )
+
+    def __repr__(self) -> str:
+        return "UpstoxReader()"
+
+    async def aclose(self) -> None:
+        if self._owns_client:
+            await self._client.aclose()
+
+    async def _get(self, url: str, **more: Any) -> bytes:
+        try:
+            response = await self._client.get(url, **more)
+        except httpx.HTTPError as error:
+            raise Unavailable(type(error).__name__) from None
+        if response.status_code in {401, 403}:
+            raise Refused(f"status {response.status_code}")
+        if response.status_code != 200:
+            raise Unavailable(f"status {response.status_code}")
+        if len(response.content) > _MOST_BYTES:
+            raise Unavailable("the answer is too large")
+        return response.content
+
+    async def listed(self, exchange: str) -> list[Listed]:
+        """What the exchange trades today: shares and futures. The token is not sent."""
+        if exchange not in EXCHANGES:
+            raise ValueError("only NSE and BSE are read")
+        body = await self._get(f"{LISTS_URL}{exchange}.json.gz")
+        unpack = zlib.decompressobj(wbits=31)
+        try:
+            unpacked = unpack.decompress(body, _MOST_UNPACKED)
+        except zlib.error:
+            raise Unavailable("the list is not a gzip file") from None
+        if not unpack.eof:
+            raise Unavailable("the list is cut off or too large")
+        rows = _parse(unpacked)
+        if not isinstance(rows, list):
+            raise Unavailable("the list of instruments is not a list")
+        found = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            key, segment = _text(row.get("instrument_key")), _text(row.get("segment"))
+            kind = _text(row.get("instrument_type"))
+            if key is None or kind is None or segment is None:
+                continue
+            if segment == f"{exchange}_EQ" or (segment == f"{exchange}_FO" and kind == "FUT"):
+                found.append(Listed(key, segment, kind, _text(row.get("isin")), _text(row.get("underlying_key")), _expiry(row.get("expiry"))))  # fmt: skip
+        return found
+
+    async def quotes(self, keys: Sequence[str]) -> dict[str, Quoted]:
+        """Best bid and ask by instrument key. One without a quote is left out."""
+        if not 0 < len(keys) <= MOST_KEYS:
+            raise ValueError(f"ask for 1 to {MOST_KEYS} instruments")
+        body = await self._get(
+            QUOTES_URL,
+            params={"instrument_key": ",".join(keys)},
+            headers={"Accept": "application/json", "Authorization": f"Bearer {self._token}"},
+        )
+        payload = _parse(body)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            raise Unavailable("the quotes are not a table")
+        return {q.key: q for q in _quotes(data.values()) if q.key in set(keys)}
+
+
+def _quotes(rows: Iterable[Any]) -> Iterable[Quoted]:
+    for row in rows:
+        key = _text(row.get("instrument_token")) if isinstance(row, dict) else None
+        if key is None:
+            continue
+        depth = row.get("depth") if isinstance(row.get("depth"), dict) else {}
+        bid, bid_size = _best(depth.get("buy"))
+        ask, ask_size = _best(depth.get("sell"))
+        yield Quoted(key, bid, bid_size, ask, ask_size, _time(row.get("timestamp")))

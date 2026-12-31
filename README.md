@@ -28,6 +28,7 @@ services/risk/            limits, reservations, kill switch            (WP-12)
 services/oms/             order manager and bot runtime                (WP-13, WP-15, WP-16)
 adapters/paper/           simulated venue (the only one that takes orders)
 adapters/coindcx/         prices only
+adapters/upstox/          prices only, with the owner's own token
 adapters/zerodha/         file formats only
 packages/contracts/       API and event contracts; generated Python, TypeScript and Dart
 packages/sdk/             exact money, IDs, hashing, events, service factory
