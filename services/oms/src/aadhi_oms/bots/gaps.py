@@ -39,6 +39,9 @@ _AGAIN_WITHIN: Final = timedelta(minutes=3)
 _LEARNS_FOR: Final = timedelta(days=1)
 """How long a trade that fell short raises the bar. One bad trade could otherwise raise it so
 far that no trade ever follows to lower it again."""
+_LONGEST_PAUSE: Final = timedelta(minutes=10)
+"""A left-over nobody buys is offered again after a pause twice as long each time, up to this.
+Every offer is an order with its own signed record."""
 _STOCK_TRIES: Final = 5
 _STOCK_LOOKS: Final = 60
 _ZERO: Final = Decimal(0)
@@ -53,6 +56,14 @@ NO_PARTNER: Final = (
 STOPPED: Final = (
     "Everything together had lost {pct}% of the money the bot was given, so it sold what it held "
     "and stopped."
+)
+UNCHECKED: Final = (
+    "The stop cannot be checked now, because {symbols} has no usable price on any exchange here. "
+    "Until it has one, the bot buys nothing new."
+)
+WAITING: Final = (
+    "The bot is stopping. It still has to sell {symbols}, which has no usable price now, and "
+    "tries again at every look."
 )
 STATEMENT: Final = (
     "The gaps on the simulated exchanges are made by us, so a gain here says nothing about a real "
@@ -160,7 +171,8 @@ class _Look:
                 trade["short"] = True
                 _count(self.state, "failed")
                 self._rest(name)
-            if left > 0 and self._sell_rest(trade, left):
+            self._pause(trade, sold)
+            if left > 0 and self._sell_rest(trade, left, sold):
                 continue
             self._close(name, trade, legs, bought, left)
 
@@ -170,7 +182,17 @@ class _Look:
         until = self.now + gaps.rest_after(failures)
         resting[name] = {"failures": failures, "until": until.isoformat()}
 
-    def _sell_rest(self, trade: dict[str, Any], left: Decimal) -> bool:
+    def _pause(self, trade: dict[str, Any], sold: Decimal) -> None:
+        """Wait longer with the next offer of a left-over when the last one sold nothing."""
+        before = trade.pop("sold_before", None)
+        if before is None:
+            return
+        misses = int(trade.get("misses", 0)) + 1 if sold <= _d(before) else 0
+        trade["misses"] = misses
+        pause = min(LOOK * 2 ** min(misses, 10), _LONGEST_PAUSE) if misses else timedelta(0)
+        trade["again_at"] = (self.now + pause).isoformat()
+
+    def _sell_rest(self, trade: dict[str, Any], left: Decimal, sold: Decimal) -> bool:
         """Ask for the sale of what a trade left over, wherever the bid is best. False when it
         is too little to be sold: it then stays with the holdings."""
         group = next((g for g in self.groups if trade["buy"] in {i.instrument_id for i in g}), [])
@@ -184,8 +206,10 @@ class _Look:
             possible = True
             if bid is not None and (best is None or bid > best[0]):
                 best = (bid, instrument, quantity)
-        if best is not None:
+        again_at = trade.get("again_at")
+        if best is not None and (again_at is None or self.now >= datetime.fromisoformat(again_at)):
             bid, instrument, quantity = best
+            trade["sold_before"] = _s(sold)
             trade["asked"] = instrument.instrument_id
             self.wants.requests.append(
                 OrderRequest(instrument.instrument_id, "SELL", "LIMIT", quantity=quantity, price=gaps.limit(instrument, "SELL", bid), reason="Sell what an earlier trade left over")
@@ -212,31 +236,59 @@ class _Look:
 
     # -- the stop ------------------------------------------------------------------------
 
+    def _worth(self, instrument_id: str) -> Decimal | None:
+        """What one unit would bring now. When its own exchange has no usable bid, the lowest
+        usable bid for the same thing elsewhere says it. An old price is never used."""
+        own = self._bid(instrument_id)
+        if own is not None:
+            return own
+        group = next((g for g in self.groups if instrument_id in {i.instrument_id for i in g}), [])
+        bids = [bid for i in group if (bid := self._bid(i.instrument_id)) is not None]
+        return min(bids, default=None)
+
+    def _tell_stop(self, text: str, instrument_ids: list[str]) -> None:
+        """Show why the stop cannot do its work now, and record it once when that begins."""
+        symbols = ", ".join(sorted({self.by_id[i].symbol for i in instrument_ids}))
+        note = text.format(symbols=symbols)
+        if self.state.get("stop_note") != note:
+            self.wants.notes.append(note)
+        self.state["stop_note"] = note
+
     def stop(self) -> bool:
         """Whether the bot is on its way out. It then only sells."""
         limit = self.spec.risk.stop_loss_pct
         if limit is None:
             return False
         if not self.state.get("stopping"):
-            worth: dict[str, Decimal] = {}
-            for instrument_id in self.book.holdings:
-                bid = self._bid(instrument_id)
-                if bid is None:
-                    return False  # an old price is never acted on
-                worth[instrument_id] = bid
-            if self.book.equity(worth) > self.capital * (_HUNDRED - limit) / _HUNDRED:
+            worth = {i: self._worth(i) for i in self.book.holdings}
+            unknown = [i for i, price in worth.items() if price is None]
+            if unknown:
+                self._tell_stop(UNCHECKED, unknown)
+                return False
+            self.state["stop_note"] = None
+            known = {i: price for i, price in worth.items() if price is not None}
+            if self.book.equity(known) > self.capital * (_HUNDRED - limit) / _HUNDRED:
                 return False
             self.state["stopping"] = True
         self.wants.requests = []
         self.state["trades"] = {}
+        waiting: list[str] = []
         for instrument_id in sorted(self.book.holdings):
             instrument = self.by_id[instrument_id]
             bid = self._bid(instrument_id)
             quantity = _units(self.book.sellable(instrument_id), instrument)
             price = bid if bid is not None else self.book.holdings[instrument_id].average_cost
-            if _large_enough(quantity, price, instrument):
-                self.wants.requests.append(OrderRequest(instrument_id, "SELL", quantity=quantity, reason="Stop: everything together lost too much"))  # fmt: skip
-        if not self.wants.requests:
+            if not _large_enough(quantity, price, instrument):
+                continue
+            if bid is None:
+                waiting.append(instrument_id)  # an order without a price would only be refused
+                continue
+            self.wants.requests.append(OrderRequest(instrument_id, "SELL", quantity=quantity, reason="Stop: everything together lost too much"))  # fmt: skip
+        if waiting:
+            self._tell_stop(WAITING, waiting)
+        else:
+            self.state["stop_note"] = None
+        if not self.wants.requests and not waiting:
             self.wants.stopped = STOPPED.format(pct=format_decimal(limit))
         return True
 
@@ -401,7 +453,9 @@ def decide(
         look.remember([way for _, way in look.compare()])
         return look.wants
     busy = None if may_buy else "The bot may not buy now."
-    if may_buy and look.stock():
+    if state.get("stop_note"):
+        busy = "The stop cannot be checked now, so the bot buys nothing new."
+    elif may_buy and look.stock():
         busy = "The bot is still buying its first holdings."
     look.remember(look.trade(look.compare(), busy=busy))
     return look.wants
@@ -455,6 +509,7 @@ def report(state: dict[str, Any], currency: str) -> dict[str, Any]:
         "asked_pct": state.get("asked", "0"),
         "routes": [{**way, "simulated": True} for way in state.get("routes", [])],
         "as_of": state.get("at"),
+        "stop_note": state.get("stop_note"),
         "statement": STATEMENT,
         "simulated": True,
     }

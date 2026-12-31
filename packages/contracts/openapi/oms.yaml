@@ -387,6 +387,7 @@ components:
         asked_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'What has to be left after every cost now, in percent of the purchase. It is the strategy''s own figure, plus a margin for the number of routes compared, plus what recent trades fell short of what was expected.' }
         routes: { type: array, items: { $ref: '#/components/schemas/BotGapRoute' }, description: 'Every way round at the last look, the one that would leave the most first.' }
         as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: When the bot last compared the quotes. }
+        stop_note: { type: string, nullable: true, description: 'Why the stop cannot do its work now, for example because a holding has no usable price on any exchange. Null when it can.' }
         statement: { type: string, description: What these figures do not show. }
         simulated: { type: boolean }
     BotGapRoute:

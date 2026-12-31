@@ -373,6 +373,11 @@ function GapsCard({ gaps }: { gaps: Schemas["BotPriceGaps"] }) {
       <p className="mt-3 text-sm text-fg-muted">
         The result counts finished trades only, with the fees and taxes a real exchange would charge. What it holds can lose far more than the gaps bring in.
       </p>
+      {gaps.stop_note ? (
+        <p role="status" className="mt-3 text-sm font-semibold">
+          {gaps.stop_note}
+        </p>
+      ) : null}
       <h3 className="mt-5 mb-1 text-sm font-semibold">
         Last look{gaps.as_of ? <span className="num font-normal text-fg-muted">, {formatDateTime(gaps.as_of)}</span> : null}
       </h3>

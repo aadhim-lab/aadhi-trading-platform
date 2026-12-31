@@ -194,6 +194,7 @@ describe("one bot (V3-01.05)", () => {
         { buy_instrument_id: IDS.instrument, sell_instrument_id: other, gap_pct: "0.4", costs_pct: "0.32", net_pct: "0.08", pays: false, reason: "Less would be left than the bot asks for.", simulated: true },
         { buy_instrument_id: other, sell_instrument_id: IDS.instrument, gap_pct: null, costs_pct: null, net_pct: null, pays: false, reason: "The two prices are not of the same moment.", simulated: true },
       ],
+      stop_note: "The stop cannot be checked now, because SIMBANK has no usable price on any exchange here.",
       statement: "The gaps on the simulated exchanges are made by us.",
       simulated: true,
     };
@@ -203,6 +204,7 @@ describe("one bot (V3-01.05)", () => {
     expect(screen.getAllByText("Less would be left than the bot asks for.").length).toBeGreaterThan(0);
     expect(screen.getAllByText("0.32%").length).toBeGreaterThan(0);
     expect(screen.getByText(/made by us/)).toBeInTheDocument();
+    expect(screen.getByText(/The stop cannot be checked now/)).toBeInTheDocument();
   });
 
   it("asks before stopping, says what happens to its holdings, and stops", async () => {

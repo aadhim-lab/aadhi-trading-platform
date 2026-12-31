@@ -241,6 +241,76 @@ def test_the_stop_sells_everything_and_ends_the_bot(world: GapWorld) -> None:
     assert bot["holdings"] == [] and "lost 10%" in bot["state_reason"]
 
 
+def _stale(world: GapWorld, monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    real = type(world.h.market).quotes.__get__(world.h.market)
+
+    async def quotes(tenant: str, instrument_ids: list[str]) -> dict[str, models.Quote]:
+        found = await real(tenant, instrument_ids)
+        return {i: q.model_copy(update={"stale": i in names}) for i, q in found.items()}
+
+    monkeypatch.setattr(world.h.market, "quotes", quotes)
+
+
+def test_the_stop_works_while_one_exchange_has_no_usable_price(world: GapWorld, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    bot_id = world.bot()
+    for name in (world.here, world.there):
+        world.h.market.set_price(name, "60.00", "60.10")
+    _stale(world, monkeypatch, world.there)
+    assert world.look(bot_id) == "ORDERED"
+    assert set(world.held(bot_id)) == {world.there}  # sold where there is a price
+    count = len(world.orders(bot_id))
+    world.look(bot_id)
+    bot = world.get(bot_id)
+    assert bot["state"] == "RUNNING" and len(world.orders(bot_id)) == count
+    assert "still has to sell SIMBANK" in bot["price_gaps"]["stop_note"]
+    _stale(world, monkeypatch)
+    assert world.look(bot_id) == "ORDERED"
+    assert world.look(bot_id) == "HALTED"
+    assert world.get(bot_id)["holdings"] == []
+
+
+def test_it_says_when_the_stop_cannot_be_checked_and_buys_nothing(world: GapWorld, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    extra = [world.list("SIMTECH", "SIM"), world.list("SIMTECH", "SIM2")]
+    for name in extra:
+        world.h.market.set_price(name, "99.95", "100.05")
+    bot_id = world.started(GAPS, instrument_ids=[world.here, world.there, *extra])["bot_id"]
+    world.look(bot_id)
+    world.look(bot_id)
+    count = len(world.orders(bot_id))
+    _stale(world, monkeypatch, world.here, world.there)
+    world.h.market.set_price(extra[1], "102.95", "103.05")  # a gap that would pay
+    for _ in range(3):
+        assert world.look(bot_id) == "IDLE"
+    bot = world.get(bot_id)
+    assert len(world.orders(bot_id)) == count
+    assert "cannot be checked now, because SIMBANK" in bot["price_gaps"]["stop_note"]
+    assert "stop cannot be checked" in bot["price_gaps"]["routes"][0]["reason"]
+    said = [a for a in bot["recent_activity"] if "The stop cannot be checked now" in a["summary"]]
+    assert len(said) == 1  # said when it begins, not at every look
+    _stale(world, monkeypatch)
+    world.look(bot_id)
+    assert world.get(bot_id)["price_gaps"]["stop_note"] is None
+    assert len(world.orders(bot_id)) > count  # and it goes on
+
+
+def test_a_left_over_nobody_buys_is_offered_after_a_growing_pause(world: GapWorld, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    bot_id = world.bot()
+    before = sum(world.held(bot_id).values())
+    world.gap()
+    world.look(bot_id)
+    real = world.h.venue._quotes
+    monkeypatch.setattr(world.h.venue, "_quotes", _thin(world, "1000", no_bid_above="50"))
+    world.look(bot_id)
+    world.calm()
+    count = len(world.orders(bot_id))
+    for _ in range(44):  # eleven minutes
+        world.look(bot_id)
+    assert 3 <= len(world.orders(bot_id)) - count <= 6
+    monkeypatch.setattr(world.h.venue, "_quotes", real)
+    world.look(bot_id, seconds=600)
+    assert sum(world.held(bot_id).values()) == before
+
+
 def test_every_pair_is_compared_and_the_better_gaps_are_taken_in_one_look(world: GapWorld) -> None:
     extra = [world.list("SIMTECH", "SIM"), world.list("SIMTECH", "SIM2")]
     everything = [world.here, world.there, *extra]
