@@ -1839,7 +1839,7 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
       }
       if (path === "/v1/markets/news" && method === "GET") return json(state.news);
       if (path === "/v1/markets/price-gap-watch" && method === "GET") {
-        const off = { available: false, watch_only: true, looks: 0, asked_pct: "0.1", best_now: [], days: [], picks: [], statement: "" } satisfies S["PriceGapWatch"];
+        const off = { available: false, watch_only: true, looks: 0, asked_pct: "0.1", best_now: [], days: [], picks: [], removed_picks: 0, picks_full: false, statement: "" } satisfies S["PriceGapWatch"];
         return json(state.priceGapWatch ?? off);
       }
       if (/^\/v1\/markets\/instruments\/[^/]+\/option-chain$/.test(path) && method === "GET") {

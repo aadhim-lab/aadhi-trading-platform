@@ -49,8 +49,11 @@ def test_between_two_exchanges_a_way_in_rupees_pays_two_fees_and_one_tax() -> No
     assert found[0].net == ((D("1.05") * (1 - D("0.0064")) ** 2 * D("0.99") - 1) * 100).quantize(D("0.0001"))  # fmt: skip
 
 
-def test_a_gap_too_wide_to_be_true_is_left_out() -> None:
-    assert not any("A:INR:B" in s.way for s in seen({"A": book(XINR=("99", "100")), "B": book(XINR=("150", "151"))}))  # fmt: skip
+def test_a_gap_too_wide_to_be_true_is_neither_shown_nor_picked() -> None:
+    found = seen({"A": book(XINR=("99", "100")), "B": book(XINR=("150", "151"))})
+    state = look(look({}, found, START), found, START + timedelta(minutes=1))
+    assert [s["way"] for s in state["now"]] == ["X:B:INR:A:INR"] and state["picks"] == []
+    assert state["days"][0]["ways"] == 1 and state["days"][0]["left"] == 0
 
 
 PRICE = st.decimals("0.0001", "100000", places=6)
@@ -140,6 +143,51 @@ def test_a_gap_that_stays_for_an_hour_is_one_try_and_a_missed_look_is_none() -> 
     memory.look("2", minutes=30)  # a new try begins
     memory.look("-9", minutes=30)  # and the next look came far too late to judge it
     assert memory.pick["tries"] == 1
+
+
+def test_a_price_too_wide_to_be_true_during_a_try_is_no_try() -> None:
+    memory = Memory()
+    memory.look("2")
+    memory.look("2")
+    memory.now = START + timedelta(days=1)
+    memory.look("2")
+    memory.look("9")  # the gap is then 12%
+    assert (memory.pick["tries"], memory.pick["sum"]) == (0, "0")
+    memory.now += timedelta(hours=1)
+    memory.look("2")
+    memory.look(None)  # the market is really gone
+    assert (memory.pick["tries"], memory.pick["sum"]) == (1, "-100")
+
+
+def test_a_pick_seen_only_now_and_then_is_let_go() -> None:
+    memory = Memory()
+    memory.look("2")
+    memory.look("2")
+    for day in range(1, 15):
+        assert gap_watch._verdict(memory.pick) in {"TOO_EARLY", "NOT_SEEN_AGAIN"}
+        memory.try_on(day, 1 if day % 3 == 1 else 0, "1")
+        if day % 3 != 1:
+            memory.now = START + timedelta(days=day)
+            memory.look("-3")
+    assert memory.pick["tries"] == 5 and gap_watch._verdict(memory.pick) == "SEEN_TOO_RARELY"
+
+
+def test_a_finished_pick_makes_room_and_is_still_counted() -> None:
+    crowd = [Seen(f"C{i}:COINDCX:USDT:COINDCX:INR", D(5), D(2)) for i in range(60)]
+    late = [Seen(WAY, D(8), D(5))]
+    state: dict[str, Any] = {}
+    for minute in range(2):
+        state = look(state, crowd, START + timedelta(minutes=minute))
+    assert len(state["picks"]) == 50 and state["full"]
+    for minute in range(2):  # nobody is finished yet, so there is no room
+        state = look(state, late, START + timedelta(days=1, minutes=minute))
+    assert state["full"] and WAY not in {p["way"] for p in state["picks"]}
+    state = look(state, [], START + timedelta(days=2))
+    assert not state["full"]
+    for minute in range(2):
+        state = look(state, late, START + timedelta(days=3, minutes=minute))
+    assert state["picks"][0]["way"] == WAY and len(state["picks"]) == 50
+    assert state["gone"] == {"NOT_SEEN_AGAIN": 1} and not state["full"]
 
 
 def test_a_pick_that_never_shows_again_is_said_to_be_gone() -> None:

@@ -33,7 +33,16 @@ from psycopg.types.json import Jsonb
 from aadhi_data.clock import Clock, system_clock
 from aadhi_data.entitlements import visible_sources
 
-__all__ = ["EVERY", "Book", "GapWatch", "MemoryWatchStore", "PostgresWatchStore", "look", "seen"]
+__all__ = [
+    "EVERY",
+    "Book",
+    "GapWatch",
+    "MemoryWatchStore",
+    "PostgresWatchStore",
+    "implausible",
+    "look",
+    "seen",
+]
 
 log = logging.getLogger("aadhi.data.gap_watch")
 
@@ -65,6 +74,8 @@ KEEP_DAYS: Final = 30
 KEEP_PICKS: Final = 50
 JUDGE_DAYS: Final = 3
 JUDGE_TRIES: Final = 10
+GIVE_UP_DAYS: Final = 14
+"""A way seen again now and then, but fewer than ten times by now, is let go."""
 _TRY_AGAIN: Final = timedelta(hours=1)
 _PCT: Final = Decimal("0.0001")
 
@@ -97,7 +108,8 @@ def _legs(coin: str, book: Book) -> Iterator[tuple[str, Decimal, Decimal, int]]:
 
 
 def seen(books: Mapping[str, Book]) -> list[Seen]:
-    """Every way round, the one that leaves the most first."""
+    """Every way round, the one that leaves the most first. A gap too wide to be true is in it
+    too: ``implausible`` says so."""
     coins = {
         market.removesuffix(quote)
         for book in books.values()
@@ -119,8 +131,6 @@ def seen(books: Mapping[str, Book]) -> list[Seen]:
                     taxed = orders - 1
                     kept = (1 - FEE - MOVES) ** orders * (1 - TAX) ** taxed
                     gap = brings / cost
-                    if (gap - 1) * 100 > IMPLAUSIBLE:
-                        continue
                     found.append(
                         Seen(
                             f"{coin}:{buy_venue}:{buy_in}:{sell_venue}:{sell_in}",
@@ -129,6 +139,10 @@ def seen(books: Mapping[str, Book]) -> list[Seen]:
                         )
                     )
     return sorted(found, key=lambda s: (-s.net, s.way))
+
+
+def implausible(one: Seen) -> bool:
+    return one.gap > IMPLAUSIBLE
 
 
 def asked(ways: int) -> Decimal:
@@ -141,6 +155,8 @@ def _day(moment: datetime) -> date:
 
 def look(state: Mapping[str, Any], found: list[Seen], now: datetime) -> dict[str, Any]:
     """The memory after one more look. ``found`` is sorted, best first."""
+    odd = {s.way for s in found if implausible(s)}
+    found = [s for s in found if s.way not in odd]
     today, bar = _day(now).isoformat(), asked(len(found))
     by_way = {s.way: s for s in found}
     last = state.get("last")
@@ -158,10 +174,20 @@ def look(state: Mapping[str, Any], found: list[Seen], now: datetime) -> dict[str
     if found and (day["best"] is None or found[0].net > Decimal(day["best"]["net"])):
         day["best"] = found[0].document()
 
-    picks = [_judge(p, by_way, set(enough), now, in_a_row) for p in state.get("picks", [])]
-    known = {p["way"] for p in picks}
+    picks = [_judge(p, by_way, set(enough), odd, now, in_a_row) for p in state.get("picks", [])]
+    gone = dict(state.get("gone", {}))
+    known, full = {p["way"] for p in picks}, False
     for way in enough:
-        if way in before and way not in known and len(picks) < KEEP_PICKS:
+        if way in before and way not in known:
+            if len(picks) >= KEEP_PICKS:
+                # The oldest that is finished makes room. It is counted, so that not only the
+                # good ones stay in view.
+                done = next((p for p in reversed(picks) if _verdict(p) in _FINISHED), None)
+                if done is None:
+                    full = True
+                    break
+                picks.remove(done)
+                gone[_verdict(done)] = gone.get(_verdict(done), 0) + 1
             picks.insert(0, {
                 "way": way, "at": now.isoformat(), "net": str(by_way[way].net), "days": 0,
                 "last_day": today, "tries": 0, "sum": "0", "worst": None, "trying": False,
@@ -176,12 +202,14 @@ def look(state: Mapping[str, Any], found: list[Seen], now: datetime) -> dict[str
         "now": [s.document() for s in found[:10]],
         "days": days[:KEEP_DAYS],
         "picks": picks,
+        "gone": gone,
+        "full": full,
     }
 
 
 def _judge(
-    pick: Mapping[str, Any], by_way: Mapping[str, Seen], enough: set[str], now: datetime,
-    in_a_row: bool,
+    pick: Mapping[str, Any], by_way: Mapping[str, Seen], enough: set[str], odd: set[str],
+    now: datetime, in_a_row: bool,
 ) -> dict[str, Any]:  # fmt: skip
     """What this look says about a way picked earlier. The day it was picked never counts."""
     new, today = dict(pick), _day(now)
@@ -193,8 +221,9 @@ def _judge(
     if pick["trying"]:
         new["trying"] = False
         # A look that came too late says nothing about the next price, so it is not counted.
-        # A way that can no longer be worked out is: nobody could have sold.
-        if in_a_row:
+        # Nor does a price too wide to be true. A way that can no longer be worked out does:
+        # nobody could have sold.
+        if in_a_row and way not in odd:
             net = by_way[way].net if way in by_way else Decimal(-100)
             new["tries"] = pick["tries"] + 1
             new["sum"] = str(Decimal(pick["sum"]) + net)
@@ -211,8 +240,11 @@ def _verdict(pick: Mapping[str, Any]) -> str:
     if pick["tries"] == 0:
         return "NOT_SEEN_AGAIN"
     if pick["tries"] < JUDGE_TRIES:
-        return "TOO_EARLY"
+        return "TOO_EARLY" if pick["days"] < GIVE_UP_DAYS else "SEEN_TOO_RARELY"
     return "HELD_UP_SO_FAR" if Decimal(pick["sum"]) > 0 else "DID_NOT_HOLD_UP"
+
+
+_FINISHED: Final = frozenset({"NOT_SEEN_AGAIN", "DID_NOT_HOLD_UP", "SEEN_TOO_RARELY"})
 
 
 class WatchStore(Protocol):
@@ -336,6 +368,8 @@ class GapWatch:
                 }
                 for p in state.get("picks", [])
             ],
+            "removed_picks": sum(state.get("gone", {}).values()),
+            "picks_full": state.get("full", False),
             "statement": STATEMENT,
             "sharing_notice": sharing.notice(self._books) if allowed and self.on else None,
         })  # fmt: skip

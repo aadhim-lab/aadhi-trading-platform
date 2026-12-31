@@ -15,6 +15,7 @@ const VENUE: Record<string, string> = { COINDCX: "CoinDCX" };
 const VERDICT: Record<Schemas["PriceGapPick"]["verdict"], string> = {
   TOO_EARLY: "Too early to say",
   NOT_SEEN_AGAIN: "Not seen again",
+  SEEN_TOO_RARELY: "Seen too rarely",
   DID_NOT_HOLD_UP: "Did not hold up",
   HELD_UP_SO_FAR: "Held up so far",
 };
@@ -75,6 +76,8 @@ export function PriceGapWatchCard() {
           ) : (
             <DataList caption="Picked ways round" columns={PICKS} rows={data.picks} rowKey={(row) => keyOf(row.way)} />
           )}
+          {data.removed_picks > 0 ? <p className="mt-2 text-sm text-fg-muted">{data.removed_picks} more were picked earlier and removed to make room. None of them held up.</p> : null}
+          {data.picks_full ? <p className="mt-2 text-sm text-fg-muted">The list is full, so nothing new is picked until one on it is finished.</p> : null}
           <h3 className="mt-5 mb-1 text-sm font-semibold">Best at the last look</h3>
           <DataList caption="Best ways round at the last look" columns={NOW} rows={data.best_now} rowKey={(row) => keyOf(row.way)} />
           <h3 className="mt-5 mb-1 text-sm font-semibold">Day by day</h3>

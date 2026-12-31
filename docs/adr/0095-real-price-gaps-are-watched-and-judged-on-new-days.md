@@ -19,6 +19,9 @@ search finds says little about the next day.
   a row. The bar rises with the number of ways compared. From the next day on, each time it shows
   enough again counts as one try, at most one an hour, and the try is judged by the look after it.
   There is no verdict before three later days and ten tries. The day it was picked never counts.
+  A gap above ten percent is taken for wrong data, so it is neither picked nor counted as a try.
+- **The list holds fifty.** A finished one makes room for a new one and is still counted, so that not
+  only the good ones stay in view. When none is finished, the screen says that the list is full.
 - **No order.** The watch has no path to the order manager. It is not a source for a bot.
 - **Shown to one workspace only,** the one with the permission of ADR 0044, with the line that the
   figures are not for sharing. Everyone else is told that nothing is available.

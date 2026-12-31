@@ -18,6 +18,8 @@ const watch: Schemas["PriceGapWatch"] = {
   best_now: [seen],
   days: [{ date: "2026-12-31", looks: 900, ways: 640, looks_with_something_left: 2, best: seen }],
   picks: [{ way, picked_at: T0, picked_net_pct: "0.7", days_since: 4, tries: 12, average_net_pct: "-0.4", worst_net_pct: "-2", verdict: "DID_NOT_HOLD_UP" }],
+  removed_picks: 7,
+  picks_full: true,
   statement: "Nothing was traded.",
   sharing_notice: "Contains figures derived from CoinDCX prices. Not for sharing.",
 };
@@ -36,6 +38,8 @@ describe("the watch on real price gaps (V3-22.06)", () => {
     expect(screen.getAllByText("Did not hold up").length).toBeGreaterThan(0);
     expect(screen.getByText(/Not for sharing/)).toBeInTheDocument();
     expect(screen.getByText("No orders")).toBeInTheDocument();
+    expect(screen.getByText(/7 more were picked earlier/)).toBeInTheDocument();
+    expect(screen.getByText(/The list is full/)).toBeInTheDocument();
   });
 
   it("says that nothing was picked", async () => {

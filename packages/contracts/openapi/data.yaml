@@ -315,10 +315,10 @@ components:
         tries: { type: integer, description: 'How often on those later days it showed enough again, at most once an hour. Each is judged by the look after it.' }
         average_net_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: What the look after each try would have left on average. Null before the first. }
         worst_net_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
-        verdict: { type: string, enum: [TOO_EARLY, NOT_SEEN_AGAIN, DID_NOT_HOLD_UP, HELD_UP_SO_FAR], description: 'TOO_EARLY until there are three later days and ten tries. NOT_SEEN_AGAIN when three later days brought no try. HELD_UP_SO_FAR means that the average was above zero. It is not a forecast and says nothing about the amount.' }
+        verdict: { type: string, enum: [TOO_EARLY, NOT_SEEN_AGAIN, SEEN_TOO_RARELY, DID_NOT_HOLD_UP, HELD_UP_SO_FAR], description: 'TOO_EARLY until there are three later days and ten tries. NOT_SEEN_AGAIN when three later days brought no try. SEEN_TOO_RARELY when 14 later days brought fewer than ten. HELD_UP_SO_FAR means that the average was above zero. It is not a forecast and says nothing about the amount.' }
     PriceGapWatch:
       type: object
-      required: [available, watch_only, looks, asked_pct, best_now, days, picks, statement]
+      required: [available, watch_only, looks, asked_pct, best_now, days, picks, removed_picks, picks_full, statement]
       properties:
         available: { type: boolean, description: False when the watch is off or the caller may not see it. }
         watch_only: { type: boolean, description: Always true. No order is placed on these prices. }
@@ -329,6 +329,8 @@ components:
         best_now: { type: array, items: { $ref: '#/components/schemas/PriceGapSeen' }, description: 'The best ten at the last look, also when they would lose.' }
         days: { type: array, items: { $ref: '#/components/schemas/PriceGapDay' }, description: 'Newest first, at most 30.' }
         picks: { type: array, items: { $ref: '#/components/schemas/PriceGapPick' }, description: 'Newest first, at most 50.' }
+        removed_picks: { type: integer, description: 'Picks that did not hold up, or were not seen again often enough, and were taken off the list to make room. None of them held up.' }
+        picks_full: { type: boolean, description: True when a way was not picked at the last look because the list holds 50 that are still being judged or have held up. }
         statement: { type: string, description: What these figures do not show. }
         sharing_notice: { type: string, nullable: true, description: The line that has to stand next to these figures. }
     NewsItem:
