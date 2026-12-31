@@ -79,11 +79,14 @@ def test_instrument_search_and_paging(world: dict[str, Any], trader: dict[str, s
     while True:
         url = "/v1/markets/instruments?asset_class=CRYPTO_SPOT&limit=4"
         page = client.get(url + (f"&cursor={cursor}" if cursor else ""), headers=trader).json()
-        seen += [i["symbol"] for i in page["items"]]
+        seen += [(i["symbol"], i["venue"]) for i in page["items"]]
         cursor = page.get("next_cursor")
         if not cursor:
             break
-    assert seen == ["BTCINR", "BTCUSDT", "ETHINR", "ETHUSDT", "SOLINR", "XRPINR"]
+    first = ["BTCINR", "BTCUSDT", "ETHINR", "ETHUSDT", "SOLINR", "XRPINR"]
+    assert [s for s, venue in seen if venue == "SIM"] == first
+    assert [s for s, venue in seen if venue == "SIM2"] == ["BTCINR", "ETHINR", "SOLINR", "XRPINR"]
+    assert len(seen) == 10
     assert client.get("/v1/markets/instruments?limit=0", headers=trader).status_code == 422
     assert client.get("/v1/markets/instruments?cursor=junk", headers=trader).status_code == 422
     response = client.get("/v1/markets/instruments", headers=trader)

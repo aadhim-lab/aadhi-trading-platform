@@ -22,6 +22,7 @@ from aadhi_research.strategy.spec import (
     Comparison,
     Condition,
     DcaParams,
+    GapParams,
     GridParams,
     Not,
     Operand,
@@ -423,6 +424,32 @@ def _rebalance(params: RebalanceParams) -> list[str]:
     ]
 
 
+def _gaps(params: GapParams, risk: Risk) -> list[str]:
+    stop = risk.stop_loss_pct
+    return [
+        "# Decided on the quotes of the exchanges and not on candles, so nothing is asked for here.",
+        "# What the bot does at each look, for every two listings of the same thing:",
+        f"#   1. put {format_decimal(params.stock_pct)}% of the money into holdings, once, equally over the listings",
+        "#   2. gap = bid where it is dearer - ask where it is cheaper",
+        "#   3. net = gap - fees and taxes of both orders - an allowance for a moving price",
+        f"#   4. if net is at least {format_decimal(params.min_net_pct)}% of the purchase, plus what earlier trades fell short,",
+        "#      in two looks in a row: buy at the ask, then sell what was bought at the bid",
+        f"#   5. a purchase uses at most {format_decimal(params.trade_pct)}% of the money, and no more than is on offer",
+        *(
+            [f"#   6. sell everything and stop once the whole has lost {format_decimal(stop)}%"]
+            if stop is not None
+            else []
+        ),
+        "indicators = {}",
+        "",
+        "def __init__(self, instrument_ids):",
+        "    pass",
+        "",
+        "def on_bar(self, context):",
+        "    return Decision()",
+    ]
+
+
 # -- the whole text --------------------------------------------------------------------
 
 _IMPORTS = (
@@ -443,6 +470,8 @@ def as_code(spec: StrategySpec) -> str:
         body = _grid(params, spec.risk)
     elif isinstance(params, DcaParams):
         before, body = _dca(params, spec.risk)
+    elif isinstance(params, GapParams):
+        body = _gaps(params, spec.risk)
     else:
         assert isinstance(params, RebalanceParams)
         body = _rebalance(params)

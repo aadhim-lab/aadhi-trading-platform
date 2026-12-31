@@ -80,6 +80,12 @@ BASELINE_COST: Final = "sim-conservative-v1"
 """What holding the underlying is charged when a strategy trades contracts on it."""
 
 
+NOT_ON_CANDLES: Final = (
+    "A price gap strategy cannot be tested on past prices: a candle does not show what two "
+    "exchanges asked and offered at the same moment. Run it as a bot with simulated money."
+)
+
+
 def _traded(spec: StrategySpec) -> models.AssetClass | None:
     """What the strategy trades when it is not the instrument its rules read."""
     if spec.contracts is None:
@@ -182,6 +188,8 @@ class BacktestService:
         strategy, version, spec = await self._strategies.version(
             principal, body.strategy_version_id
         )
+        if spec.kind is models.StrategyKind.ARBITRAGE:
+            raise ApiError.validation(NOT_ON_CANDLES)
         cost = get_cost_model(body.cost_model_version)
         if cost is None:
             raise ApiError.validation(

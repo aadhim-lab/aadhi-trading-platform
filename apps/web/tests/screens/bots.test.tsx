@@ -102,6 +102,20 @@ describe("creating a bot (V3-01.05, V3-13.07)", () => {
     });
   });
 
+  it("asks for two listings for a price gap bot and says what a gain does not show (V3-22.06)", async () => {
+    const user = userEvent.setup();
+    const api = withStrategy();
+    api.state.strategies[0]!.kind = "ARBITRAGE";
+    api.state.strategies[0]!.versions[0]!.spec = { kind: "ARBITRAGE", params: { stock_pct: "50" } };
+    renderScreen(<NewBotScreen strategyId="stg_1" />, api);
+    await fill(user);
+    await user.click(screen.getByLabelText("I allow this bot to place simulated orders inside these bounds"));
+    expect(screen.getByRole("button", { name: "Create the bot" })).toBeDisabled();
+    expect(screen.getByText(/a gain here says nothing about a real market/)).toBeInTheDocument();
+    expect(screen.queryByText(/have not been tested on past prices/)).not.toBeInTheDocument();
+    expect(screen.getByText(/It compares the prices at every look/)).toBeInTheDocument();
+  });
+
   it("only proposes the bounds in an organisation", async () => {
     const user = userEvent.setup();
     const { api } = renderScreen(<NewBotScreen strategyId="" />, withStrategy("PORTFOLIO_MANAGER"));
@@ -163,6 +177,32 @@ describe("one bot (V3-01.05)", () => {
     expect(screen.getByText("No rule asked for a trade on this candle.")).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Trend one, version 2" })).toHaveAttribute("href", "/strategies/stg_1");
     expect(await screen.findByText("₹5,000.00")).toBeInTheDocument();
+  });
+
+  it("shows what a price gap bot compared, with the costs and why each gap was left (V3-22.06)", async () => {
+    const other = "ins_00000000000000000000000002";
+    const gaps: Schemas["BotPriceGaps"] = {
+      looks: 40,
+      gaps_seen: 3,
+      gaps_gone: 1,
+      trades: 2,
+      failed_sales: 0,
+      result_after_real_costs: { amount: "84.20", currency: "INR" },
+      asked_pct: "0.25",
+      as_of: T0,
+      routes: [
+        { buy_instrument_id: IDS.instrument, sell_instrument_id: other, gap_pct: "0.4", costs_pct: "0.32", net_pct: "0.08", pays: false, reason: "Less would be left than the bot asks for.", simulated: true },
+        { buy_instrument_id: other, sell_instrument_id: IDS.instrument, gap_pct: null, costs_pct: null, net_pct: null, pays: false, reason: "The two prices are not of the same moment.", simulated: true },
+      ],
+      statement: "The gaps on the simulated exchanges are made by us.",
+      simulated: true,
+    };
+    renderScreen(<BotScreen botId="bot_1" />, running({ kind: "ARBITRAGE", price_gaps: gaps }));
+    expect(await screen.findByRole("heading", { name: "Price gaps" })).toBeInTheDocument();
+    expect(screen.getByText("2 ways round compared, none would pay.")).toBeInTheDocument();
+    expect(screen.getAllByText("Less would be left than the bot asks for.").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("0.32%").length).toBeGreaterThan(0);
+    expect(screen.getByText(/made by us/)).toBeInTheDocument();
   });
 
   it("asks before stopping, says what happens to its holdings, and stops", async () => {

@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal
 from enum import StrEnum
-from itertools import accumulate
+from itertools import accumulate, pairwise
 from math import isqrt
 
 from aadhi_contracts import models
@@ -65,6 +65,10 @@ _MINUTE_BYTES = _Z_BYTES + 3
 _MEAN_REVERSION_PPM = 4000
 _PATH_CACHE_DAYS = 48
 _MINUTE = timedelta(minutes=1)
+_GAP_WINDOW = 30
+"""Minutes of a session in which at most one gap between two exchanges opens and closes."""
+_GAP_ODDS = 6
+"""One window in this many has a gap. The number is ours, not measured anywhere (ADR 0094)."""
 
 
 class Regime(StrEnum):
@@ -119,9 +123,19 @@ class _DayBar:
 class _Series:
     """Everything derived for one instrument."""
 
-    def __init__(self, seed: str, instrument: models.Instrument, profile: SyntheticProfile) -> None:
+    def __init__(
+        self,
+        seed: str,
+        instrument: models.Instrument,
+        profile: SyntheticProfile,
+        origin: _Series | None = None,
+    ) -> None:
         if instrument.calendar is None:
             raise ValueError("a synthetic instrument needs a calendar")
+        if (origin is None) != (profile.mirrors is None):
+            raise ValueError("a mirrored instrument needs the series it follows")
+        self._origin = origin
+        self._gap = int((profile.gap_pct * _SCALE / 100).to_integral_value())
         self.instrument = instrument
         self.calendar: TradingCalendar = get_calendar(instrument.calendar)
         self.tick = instrument.tick_size
@@ -148,10 +162,18 @@ class _Series:
     def _day_sigma(self, index: int) -> int:
         return self._sigma * _VOLATILITY_PERMILLE[self.regime(index)] // 1000
 
+    def seconds(self, index: int, minute: int) -> bytes:
+        """The small moves within a minute: those of the exchange it follows, if it follows
+        one, so that nothing but the gap sets the two prices apart."""
+        source = self._origin if self._origin is not None else self
+        return source.draw(f"Q{index}|{minute}", 62)
+
     # -- daily closes -----------------------------------------------------------------
 
     def _close(self, index: int) -> int:
         """Log close of day ``index`` (days since the anchor); the base price before it."""
+        if self._origin is not None:
+            return self._origin._close(index)
         if index < 0:
             return self._base
         with self._lock:
@@ -187,7 +209,45 @@ class _Series:
                 self._paths.popitem(last=False)
         return built
 
+    def _away(self, index: int, n: int) -> list[int]:
+        """How far this exchange's price is from the one it follows, at each minute boundary.
+        Most of the time next to nothing. Now and then a gap opens, for a few minutes. A
+        session starts and ends without one, so the two agree on every opening and close."""
+        noise = self.draw(f"N{index}", n + 1)
+        away = [(b - 128) * self._gap // (128 * 100) for b in noise]
+        for window in range(n // _GAP_WINDOW):
+            odds, begins, lasts, size, side = self.draw(f"A{index}|{window}", 5)
+            if odds % _GAP_ODDS:
+                continue
+            length = 3 + lasts % 6
+            first = window * _GAP_WINDOW + 1 + begins % (_GAP_WINDOW - length - 1)
+            peak = self._gap * (64 + size * 3 // 4) // 256 * (1 if side % 2 else -1)
+            for k in range(length + 1):
+                # Opens within a minute and closes little by little.
+                away[first + k] += peak * (length - k) // length if k else 0
+        away[0] = away[n] = 0
+        return away
+
+    def _follow(self, index: int, session: Session) -> _DayPath:
+        """A day of an instrument that is the same thing as another, on a second exchange."""
+        assert self._origin is not None
+        path = self._origin.path(index)
+        assert path is not None
+        away = self._away(index, session.minutes)
+        pairs = list(pairwise(away))
+        return _DayPath(
+            session,
+            [x + d for x, d in zip(path.x, away, strict=True)],
+            [h + max(pair) for h, pair in zip(path.high, pairs, strict=True)],
+            [low + min(pair) for low, pair in zip(path.low, pairs, strict=True)],
+            path.lots,
+            path.lots_before,
+            path.step,
+        )
+
     def _build(self, index: int, session: Session) -> _DayPath:
+        if self._origin is not None:
+            return self._follow(index, session)
         n = session.minutes
         sigma = self._day_sigma(index)
         previous, close = self._close(index - 1), self._close(index)
@@ -267,8 +327,13 @@ class SyntheticMarket:
 
     def __init__(self, seed: str = "aadhi-synthetic-market") -> None:
         self._seed = seed
+        self._origins: dict[str, tuple[models.Instrument, SyntheticProfile]] = {}
         self._series: dict[str, _Series] = {}
         self._lock = threading.Lock()
+
+    def know(self, instrument: models.Instrument, profile: SyntheticProfile) -> None:
+        """Name an instrument that others mirror, before any of those is priced."""
+        self._origins[instrument.instrument_id] = (instrument, profile)
 
     def _get(self, instrument: models.Instrument, profile: SyntheticProfile) -> _Series:
         if instrument.data_source is not models.DataSource.SYNTHETIC:
@@ -276,10 +341,13 @@ class SyntheticMarket:
             raise ValueError(
                 f"{instrument.venue}:{instrument.symbol} is not a synthetic instrument"
             )
+        origin = None
+        if profile.mirrors is not None:
+            origin = self._get(*self._origins[profile.mirrors])
         with self._lock:
             series = self._series.get(instrument.instrument_id)
             if series is None:
-                series = _Series(self._seed, instrument, profile)
+                series = _Series(self._seed, instrument, profile, origin)
                 self._series[instrument.instrument_id] = series
             return series
 
@@ -380,7 +448,8 @@ class SyntheticMarket:
             jitter = series.draw(f"Q{self._index(session.trading_date)}|{k}", 62)
             log_price = path.x[k] + (path.x[k + 1] - path.x[k]) * second // 60
             if second:
-                log_price += path.step * (jitter[second] - 128) // 1024
+                moves = series.seconds(self._index(session.trading_date), k)
+                log_price += path.step * (moves[second] - 128) // 1024
             log_price = min(path.high[k], max(path.low[k], log_price))
             last = series.price(log_price)
             half = series.half_spread_ticks(last) * series.tick

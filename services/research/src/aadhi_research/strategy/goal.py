@@ -20,6 +20,7 @@ from aadhi_research.strategy.indicators import CONTEXT
 from aadhi_research.strategy.spec import (
     MARKETS,
     DcaParams,
+    GapParams,
     Goal,
     GridParams,
     Issue,
@@ -72,7 +73,7 @@ OBJECTIVES: Final = (
     _option(Aim.OWN_RULES, "Something of my own",
             "Rules that follow none of these.",
             K.TREND_FOLLOWING, K.MOMENTUM, K.BREAKOUT, K.MEAN_REVERSION, K.CUSTOM_RULES, K.GRID,
-            K.DCA, K.REBALANCING),
+            K.DCA, K.REBALANCING, K.ARBITRAGE),
 )  # fmt: skip
 
 _OBJECTIVE: Final = {option.objective: option for option in OBJECTIVES}
@@ -138,6 +139,8 @@ def _at_risk(spec: StrategySpec, capital: Decimal) -> Decimal | None:
     params = spec.params
     if isinstance(params, RebalanceParams) or not stops:
         return None
+    if isinstance(params, GapParams):
+        return capital * stops[0] / 100  # its stop is on the worth of everything together
     if isinstance(params, GridParams):
         if spec.risk.stop_loss_pct is None:  # a grid has no trailing stop
             return None

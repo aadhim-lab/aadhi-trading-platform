@@ -5,10 +5,11 @@ ISIN is kept so a reused symbol is never mistaken for the security it used to na
 
 The beta universe is a reviewed file, ``seed/instruments.json``. Its identifiers were issued
 once by ``aadhi_sdk.ids.new_id`` and are fixed, so every service, test and export refers to
-the same instrument by the same ID. Three kinds of instrument are in it:
+the same instrument by the same ID. Four kinds of instrument are in it:
 
 - venue ``SIM``, data source ``SYNTHETIC``: fictional instruments priced by the synthetic
   market generator. These are what paper trading and backtests run on.
+- venue ``SIM2``, a second simulated exchange that lists some of the same things (ADR 0094).
 - venues ``NSE`` and ``BSE``, data source ``USER_HISTORY``: reference records for mapping a
   user's imported trades. No prices are served for them, because no licence allows it yet.
 - venues added by price adapters (WP-06), data source ``EXCHANGE_PUBLIC_INTERNAL``.
@@ -41,14 +42,24 @@ class SyntheticProfile:
     spread_bps: Decimal
     volume_per_minute: Decimal
     overnight_gap_ratio: Decimal
+    mirrors: str | None = None
+    """The instrument this one is the same thing as, on another simulated exchange. Its price
+    follows that one's, with gaps of the generator's own making (ADR 0094)."""
+    gap_pct: Decimal = Decimal(0)
+    """The widest such gap, in percent of the price."""
 
     @classmethod
     def from_seed(cls, data: dict[str, Any]) -> SyntheticProfile:
-        profile = cls(**{key: to_decimal(value) for key, value in data.items()})
+        profile = cls(
+            mirrors=data.get("mirrors"),
+            **{key: to_decimal(value) for key, value in data.items() if key != "mirrors"},
+        )
         if profile.base_price <= 0 or profile.daily_volatility <= 0:
             raise ValueError("a synthetic profile needs a positive price and volatility")
         if not 0 <= profile.overnight_gap_ratio < 1:
             raise ValueError("overnight_gap_ratio must be in [0, 1)")
+        if not 0 <= profile.gap_pct <= 10 or (profile.mirrors is None and profile.gap_pct):
+            raise ValueError("gap_pct must be from 0 to 10 and belongs to a mirrored instrument")
         return profile
 
 
@@ -131,6 +142,20 @@ class InstrumentMaster:
         for instrument_id in self._profiles:
             if self.get(instrument_id).data_source is not models.DataSource.SYNTHETIC:
                 raise ValueError("only a SYNTHETIC instrument may have a synthetic profile")
+            self._check_mirror(instrument_id)
+
+    def _check_mirror(self, instrument_id: str) -> None:
+        """What mirrors another instrument is that same thing, on another exchange."""
+        mirrored = self._profiles[instrument_id].mirrors
+        if mirrored is None:
+            return
+        one, other = self.get(instrument_id), self.get(mirrored)
+        origin = self._profiles.get(mirrored)
+        same = ("symbol", "asset_class", "base_currency", "quote_currency", "calendar")
+        if origin is None or origin.mirrors is not None or one.venue == other.venue:
+            raise ValueError(f"{one.venue}:{one.symbol} mirrors nothing it could follow")
+        if any(getattr(one, name) != getattr(other, name) for name in same):
+            raise ValueError(f"{one.venue}:{one.symbol} is not what it mirrors")
 
     def add(self, instrument: models.Instrument, profile: SyntheticProfile | None = None) -> None:
         _check(instrument)

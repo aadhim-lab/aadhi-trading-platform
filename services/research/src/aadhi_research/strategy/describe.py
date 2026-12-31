@@ -18,6 +18,7 @@ from aadhi_research.strategy.spec import (
     Condition,
     ContractUse,
     DcaParams,
+    GapParams,
     GridParams,
     Not,
     Operand,
@@ -161,6 +162,18 @@ def summarise(spec: StrategySpec) -> str:
         if params.take_profit_pct is not None:
             parts.append(f"Sell everything when the price is {_n(params.take_profit_pct)}% above the average cost, then start again.")  # fmt: skip
         parts += _risk(spec.risk)
+    elif isinstance(params, GapParams):
+        parts = [
+            "Watches the same share or coin on two or more exchanges. When it is cheaper on one, buys it there and sells as much at once where it is dearer.",
+            f"Acts only when at least {_n(params.min_net_pct)}% of the purchase is left after the fees and taxes of both orders and an allowance for a moving price, and only when two looks in a row show the gap.",
+            f"Puts {_n(params.stock_pct)}% of the money into holdings on the exchanges first, because it can only sell what it has there. Those holdings rise and fall with the price.",
+            f"One purchase uses at most {_n(params.trade_pct)}% of the money.",
+            "If the sale does not fill, what was bought too much is sold at the next price, and it waits longer before the next try.",
+        ]
+        if spec.risk.stop_loss_pct is not None:
+            parts.append(f"Sell everything and stop once the whole is worth {_n(spec.risk.stop_loss_pct)}% less than the money it was given.")  # fmt: skip
+        else:
+            parts.append("There is no stop: it keeps its holdings however far the price falls.")
     else:
         assert isinstance(params, RebalanceParams)
         held = ", ".join(f"{_n(weight)}% in {instrument_id}" for instrument_id, weight in params.weights.items())  # fmt: skip

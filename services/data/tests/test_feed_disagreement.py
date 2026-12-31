@@ -195,8 +195,8 @@ def test_a_disputed_instrument_is_served_flagged_and_the_others_are_not(
         return [(e.to_wire()["payload"]["kind"], e.partition_key) for e in events]
 
     connectors = client.get("/v1/markets/connectors", headers=trader).json()["items"]
-    assert [c["cross_checked"] for c in connectors if c["venue"] == "SIM"] == [True]
-    assert [c.get("cross_checked", False) for c in connectors if c["venue"] != "SIM"] == [False, False]  # fmt: skip
+    assert [c["cross_checked"] for c in connectors if c["venue"] in ("SIM", "SIM2")] == [True, True]  # fmt: skip
+    assert [c.get("cross_checked", False) for c in connectors if c["venue"] not in ("SIM", "SIM2")] == [False, False]  # fmt: skip
 
     first = quotes()
     assert not first[btc]["stale"] and first[btc].get("disputed") is False and issues() == []

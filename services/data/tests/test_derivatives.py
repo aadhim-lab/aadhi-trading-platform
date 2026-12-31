@@ -295,7 +295,7 @@ def test_a_master_without_the_underlying_has_no_contracts() -> None:
     master = InstrumentMaster([i for i in seed.all() if i.symbol != FAMILY.underlying_symbol])
     listing = Listing(master, SyntheticMarket())
     listing.roll(NOW)
-    assert len(master) == len(seed) - 1 and listing.underlying_ids == frozenset()
+    assert len(master) == len(seed) - 2 and listing.underlying_ids == frozenset()
 
 
 def test_the_underlying_has_no_recorded_action_the_prices_would_have_to_know(

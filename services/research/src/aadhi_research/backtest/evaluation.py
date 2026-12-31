@@ -37,7 +37,7 @@ from aadhi_research.backtest import ENGINE_VERSION
 from aadhi_research.backtest.confined import run_evaluation
 from aadhi_research.backtest.costs import get_cost_model
 from aadhi_research.backtest.runner import BacktestError, Inputs, dataset_hash
-from aadhi_research.backtest.service import _SECONDS, BacktestService
+from aadhi_research.backtest.service import _SECONDS, NOT_ON_CANDLES, BacktestService
 from aadhi_research.strategy.access import page, request_hash, require_read, require_write
 from aadhi_research.strategy.builtin import build_strategy
 from aadhi_research.strategy.service import StrategyService
@@ -114,7 +114,9 @@ class EvaluationService:
         if existing:
             return await self.get(principal, existing), False
 
-        strategy, version, _ = await self._strategies.version(principal, body.strategy_version_id)
+        strategy, version, spec = await self._strategies.version(principal, body.strategy_version_id)  # fmt: skip
+        if spec.kind is models.StrategyKind.ARBITRAGE:
+            raise ApiError.validation(NOT_ON_CANDLES)
         if body.primary_metric not in METRICS:
             raise ApiError.validation(f"primary_metric must be one of: {', '.join(METRICS)}.")
         start, end = body.holdout_from.astimezone(UTC), body.holdout_to.astimezone(UTC)

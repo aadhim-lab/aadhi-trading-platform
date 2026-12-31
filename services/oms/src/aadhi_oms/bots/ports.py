@@ -41,6 +41,11 @@ class PricePort(Protocol):
         """The latest quote, or None when there is none to be had."""
         ...
 
+    async def quotes(self, tenant_id: str, instrument_ids: list[str]) -> dict[str, models.Quote]:
+        """The latest quotes of several instruments, read together. One without a quote is
+        left out."""
+        ...
+
     async def adjusted_candles(
         self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime
     ) -> tuple[list[models.Candle], str]:
@@ -126,6 +131,14 @@ class HttpPrices(ServiceClient):
             if quote.instrument_id == instrument_id:
                 return quote
         return None
+
+    async def quotes(self, tenant_id: str, instrument_ids: list[str]) -> dict[str, models.Quote]:
+        try:
+            body = await self._call(tenant_id, "GET", "/v1/markets/quotes", params={"instrument_ids": ",".join(instrument_ids)})  # fmt: skip
+        except Refused as refused:
+            raise Unavailable(f"quotes: {refused.status}") from refused
+        items = _parse(models.QuoteList, body).items
+        return {q.instrument_id: q for q in items if q.instrument_id in instrument_ids}
 
     async def contracts(
         self, tenant_id: str, underlying_id: str, asset_class: str
