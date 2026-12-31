@@ -554,6 +554,7 @@ export const STRATEGY_KIND: Partial<Record<Schemas["StrategyKind"], string>> = {
   MEAN_REVERSION: "Mean reversion",
   BREAKOUT: "Breakout",
   CUSTOM_RULES: "Own rules",
+  ARBITRAGE: "Price gap",
 };
 
 export const STRATEGY_STATUS: Record<Schemas["StrategyStatus"], string> = {

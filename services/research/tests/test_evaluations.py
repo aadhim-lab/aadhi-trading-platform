@@ -50,6 +50,16 @@ def register(world: World, body: dict[str, Any], *, expect: int = 202) -> dict[s
     return found.json()  # type: ignore[no-any-return]
 
 
+def test_a_price_gap_strategy_is_not_tested_on_candles(world: World) -> None:
+    """A candle does not show a gap, so a test would invent its result (ADR 0094)."""
+    rules = {"kind": "ARBITRAGE", "params": {}, "risk": {"stop_loss_pct": "10"}}
+    strategy = world.strategy("ARBITRAGE", rules)["strategy_id"]
+    version = world.version(strategy, rules)["strategy_version_id"]
+    asked = world.client.post("/v1/backtests", json=world.request(version), headers=world.headers())
+    assert asked.status_code == 422 and "two exchanges" in asked.text
+    assert "two exchanges" in str(register(world, plan(version), expect=422))
+
+
 def test_the_plan_is_fixed_and_hashed_before_the_single_run(world: World) -> None:
     version_id = backtested(world)
     asked_before = len(world.market.asked)

@@ -197,7 +197,7 @@ async def test_a_strategy_is_made_and_backtested_and_the_result_is_the_services(
     await page.get_by_role("button", name="Save strategy").click()
     await expect(page.get_by_role("heading", name="Trend from the browser", level=1)).to_be_visible()  # fmt: skip
     await page.get_by_role("textbox", name="Instrument").fill("BTCINR")
-    await page.get_by_role("list", name="Matching instruments").get_by_role("button", name=re.compile("BTCINR")).click()  # fmt: skip
+    await page.get_by_role("list", name="Matching instruments").get_by_role("button", name=re.compile("BTCINR SIM ")).click()  # fmt: skip
     await page.get_by_label("Kind of test").select_option(label="Single run")
     await page.get_by_role("button", name="Run the test").click()
     await page.wait_for_url(re.compile(r"/strategies/backtests/"))
@@ -433,7 +433,7 @@ async def test_one_person_goes_the_whole_way_on_the_web(
     await page.get_by_role("button", name="Save strategy").click()
     await expect(page.get_by_role("heading", name="My first idea", level=1)).to_be_visible()
     await page.get_by_role("textbox", name="Instrument").fill("BTCINR")
-    await page.get_by_role("list", name="Matching instruments").get_by_role("button", name=re.compile("BTCINR")).click()  # fmt: skip
+    await page.get_by_role("list", name="Matching instruments").get_by_role("button", name=re.compile("BTCINR SIM ")).click()  # fmt: skip
     await page.get_by_label("Kind of test").select_option(label="Single run")
     await page.get_by_role("button", name="Run the test").click()
     await expect(page.get_by_role("heading", name="What the evidence supports")).to_be_visible(timeout=60_000)  # fmt: skip

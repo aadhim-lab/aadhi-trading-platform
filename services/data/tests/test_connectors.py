@@ -69,12 +69,14 @@ def test_every_connector_is_listed_with_what_it_supports(
 ) -> None:
     world = app_with(verifier, clock, coindcx=True)
     rows = connectors(world["client"], tester)
-    assert sorted(rows) == ["BSE", "COINDCX", "NSE", "SIM"]
+    assert sorted(rows) == ["BSE", "COINDCX", "NSE", "SIM", "SIM2"]
     sim = rows["SIM"]
     assert (sim["adapter"], sim["status"], sim["simulated"]) == ("synthetic", "AVAILABLE", True)
     assert sim["asset_classes"] == ["CRYPTO_SPOT", "EQUITY", "ETF"]
     assert sim["candle_intervals"] == ["1m", "5m", "15m", "1h", "1d"]
     assert sim["quotes"] is True and sim["streaming"] is True
+    other = rows["SIM2"]
+    assert (other["adapter"], other["status"], other["simulated"]) == ("synthetic", "AVAILABLE", True)  # fmt: skip
     dcx = rows["COINDCX"]
     assert (dcx["adapter"], dcx["status"], dcx["simulated"]) == (
         "coindcx", "INTERNAL_TESTING", False,
@@ -85,7 +87,7 @@ def test_every_connector_is_listed_with_what_it_supports(
         assert (reference["kind"], reference["status"]) == ("REFERENCE", "REFERENCE_ONLY")
         assert reference["quotes"] is False and reference["candle_intervals"] == []
     # A customer is not told about connectors whose data they may not see.
-    assert sorted(connectors(world["client"], trader)) == ["BSE", "NSE", "SIM"]
+    assert sorted(connectors(world["client"], trader)) == ["BSE", "NSE", "SIM", "SIM2"]
     assert world["client"].get("/v1/markets/connectors").status_code == 401
 
 
@@ -98,7 +100,7 @@ def test_no_connector_can_place_orders_or_claims_to_be_certified(
         assert row["status"] in {"AVAILABLE", "INTERNAL_TESTING", "REFERENCE_ONLY", "OFF"}
         text = " ".join(str(value) for value in row.values()).lower()
         assert "certified" not in text and "live" not in text and "approved" not in text
-    assert [v for v, row in rows.items() if row["status"] == "AVAILABLE"] == ["SIM"]
+    assert sorted(v for v, row in rows.items() if row["status"] == "AVAILABLE") == ["SIM", "SIM2"]
 
 
 def test_a_connector_that_is_not_switched_on_is_listed_as_off(

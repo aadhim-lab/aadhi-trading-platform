@@ -1074,6 +1074,7 @@ abstract final class Strings {
     api.StrategyKind.MEAN_REVERSION => 'Mean reversion',
     api.StrategyKind.BREAKOUT => 'Breakout',
     api.StrategyKind.CUSTOM_RULES => 'Own rules',
+    api.StrategyKind.ARBITRAGE => 'Price gap',
     _ => humanise(kind.toString()),
   };
 

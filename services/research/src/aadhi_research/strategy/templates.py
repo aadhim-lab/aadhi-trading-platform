@@ -347,6 +347,23 @@ TEMPLATES: Final[tuple[models.StrategyTemplate, ...]] = (
          "Loses in sideways markets: each false signal costs a loss plus trading costs.",
          "Instruments that rise and fall together are bought together, so their losses come together too."],
     ),
+    # Decided on quotes and not on candles, so it cannot be tested on the past (ADR 0094).
+    _template(
+        "price-gap-two-exchanges", K.ARBITRAGE, "Price gap: buy cheaper, sell dearer on another exchange",
+        "Watch the same share or coin on two exchanges. When the gap between them is larger than every cost, buy on the cheaper one and sell as much on the dearer one at once. Give the bot both listings, for example BTCINR on SIM and on SIM2.",
+        {"params": {"stock_pct": "50", "trade_pct": "10", "min_net_pct": "0.1"}, "risk": {"stop_loss_pct": "10"}},
+        [P(path="params.min_net_pct", label="Least that must be left after all costs", value_type="PERCENT", minimum="0", maximum="10",
+           help="In percent of the purchase. Fees, taxes and an allowance for a moving price are already taken off."),
+         P(path="params.trade_pct", label="Most money for one purchase", value_type="PERCENT", minimum="1", maximum="50"),
+         P(path="params.stock_pct", label="Money put into holdings at the start", value_type="PERCENT", minimum="10", maximum="90",
+           help="It can only sell what it already has on the dearer exchange. These holdings rise and fall with the price."),
+         P(path="risk.stop_loss_pct", label="Stop when everything together has lost", value_type="PERCENT", minimum="0.5", maximum="50")],
+        ["The gaps on the simulated exchanges are made by us. A gain on them says nothing about a real market.",
+         "On real exchanges most gaps are smaller than the costs, and faster traders close the others within milliseconds.",
+         "The holdings it needs can lose far more than the gaps bring in.",
+         "One of the two orders can fail to fill. What was bought too much is then sold at the next price, often at a loss.",
+         "It cannot be tested on past candles, because a candle does not show a gap."],
+    ),
     # What the three below buy is not the instrument the rules read but a contract on it
     # (ADR 0079). Contracts are only bought, so a falling price needs the put.
     _template(

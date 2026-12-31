@@ -88,6 +88,18 @@ After the last day the bot buys nothing more and still sells what it holds by it
 
 A bot of your own is not tested again each day. You decide when it stops.
 
+## Price gaps between two exchanges
+
+A price gap bot watches the same share or coin on two exchanges. When the gap is larger than every cost, it buys on the cheaper one and at once sells as much on the dearer one. It works on the two simulated exchanges, SIM and SIM2. Futures and options are not part of it yet.
+
+1. Under **New strategy**, start from the template **Price gap**. It cannot be tested on past prices, so go straight to **Approval**.
+2. Under **New bot**, choose the strategy and then **Add everything both simulated exchanges list**. You can also add single pairs, for example BTCINR on SIM and on SIM2.
+3. Start the bot. It first puts half of its money into holdings on both exchanges, because it can only sell what it has there.
+
+On the page of the bot, **Price gaps** shows every way round it compared at its last look, what the costs take, and why a gap was left. The result there uses the fees and taxes a real exchange would charge.
+
+We make these gaps ourselves, so a gain here says nothing about a real market. There most gaps are smaller than the costs, and faster traders close the others. The holdings of the bot rise and fall with the price and can lose far more than the gaps bring in.
+
 ## Futures and options
 
 These are contracts on the simulated broad market fund, SIMINDEXETF. They end on a fixed day and are then settled in cash. Everything about them is simulated, and the prices are made up by this platform.

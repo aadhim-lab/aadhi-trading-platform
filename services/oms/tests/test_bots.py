@@ -127,6 +127,11 @@ class Candles:
     async def quote(self, tenant_id: str, instrument_id: str) -> models.Quote | None:
         return (await self.h.market.quotes(tenant_id, [instrument_id])).get(instrument_id)
 
+    async def quotes(self, tenant_id: str, instrument_ids: list[str]) -> dict[str, models.Quote]:
+        if self.down:
+            raise Unavailable("data")
+        return await self.h.market.quotes(tenant_id, instrument_ids)
+
     async def candles(self, tenant_id: str, instrument_id: str, interval: str, start: datetime, end: datetime) -> list[models.Candle]:  # fmt: skip
         if self.down:
             raise Unavailable("data")

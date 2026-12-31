@@ -39,6 +39,12 @@ class SyntheticFeed:
         self._master = master
         self._market = market or SyntheticMarket()
         self._clock = clock
+        for instrument in master.all():
+            profile = master.profile(instrument.instrument_id)
+            if profile is not None and profile.mirrors is not None:
+                origin = master.profile(profile.mirrors)
+                assert origin is not None  # the master refuses anything else
+                self._market.know(master.get(profile.mirrors), origin)
         # The generator writes every series in today's shares. Where the simulated schedule
         # has a split or bonus issue, history before its ex-date is served as it would have
         # traded then: a higher price and fewer shares. An instrument without one is
@@ -46,10 +52,10 @@ class SyntheticFeed:
         self._changes: dict[str, ShareChanges] = {}
         schedule_ids: list[str] = []
         for instrument_id, actions in (load_schedule() if schedule is None else schedule).items():
-            instrument = master.find(instrument_id)
+            listed = master.find(instrument_id)
             if actions:
                 schedule_ids.append(instrument_id)
-            if instrument is not None and (found := share_changes(instrument, actions)):
+            if listed is not None and (found := share_changes(listed, actions)):
                 self._changes[instrument_id] = found
         # Dividends are not in a contract's price either, so an underlying with any recorded
         # action has no priced contracts until that is modelled.
@@ -64,7 +70,10 @@ class SyntheticFeed:
             data_source=models.DataSource.SYNTHETIC,
             simulated=True,
             notes="Generated prices. Not a real market.",
-            extra={"candle_intervals": "1m,5m,15m,1h,1d"},
+            extra={
+                "candle_intervals": "1m,5m,15m,1h,1d",
+                "more_venues": ",".join(sorted({i.venue for i in self._instruments()} - {"SIM"})),
+            },
         )
 
     def _instruments(self) -> list[models.Instrument]:

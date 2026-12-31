@@ -109,3 +109,7 @@ scenarios:
     proves: "A person whose order was refused or whose trading was stopped is told so in plain words with the way to go on, and being told changes, resumes and places nothing"
     evidence: automated
     due: beta
+  - id: AT-17.26
+    proves: "A price gap bot buys on one simulated exchange and sells as much on the other by itself, each order through risk and the signed record, and what it reports is worked out with real charges and labelled simulated"
+    evidence: automated
+    due: beta

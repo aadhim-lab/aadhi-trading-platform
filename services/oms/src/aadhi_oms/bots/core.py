@@ -19,6 +19,8 @@ Rules this module keeps:
 - A bot of a guided start's autopilot buys only while the autopilot names its strategy and no
   other bot of the plan holds anything. The autopilot can only take buying away from a bot a
   person started; it starts, resumes and approves nothing. Selling is never taken away.
+- A price gap bot decides on quotes and not on candles, at every look. Its orders trade at
+  once or not at all, and its sale waits for what its purchase filled (ADR 0094).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -69,7 +72,7 @@ from aadhi_sdk.money import Rounding, quantize_to_step
 from psycopg.types.json import Jsonb
 
 from aadhi_oms import pricing
-from aadhi_oms.bots import BOT_RULES, contracts, schedule
+from aadhi_oms.bots import BOT_RULES, contracts, gaps, schedule
 from aadhi_oms.bots.book import Book, Working, base_tag, piece_tag
 from aadhi_oms.bots.ports import PricePort, SignalPort, StrategyPort
 from aadhi_oms.orders.core import FINAL, OVERSEERS, Oms, Origin
@@ -168,6 +171,8 @@ def bot_model(row: Row, runs: list[Row] | None = None) -> models.Bot:
              "order_ids": r["order_ids"], "alert": r["alert"], "simulated": True}
             for r in runs
         ]  # fmt: skip
+    if row["kind"] == models.StrategyKind.ARBITRAGE.value:
+        data["price_gaps"] = gaps.report(book.strategy_state, currency)
     data["sharing_notice"] = pricing.notice(row["price_sources"])
     return models.Bot.model_validate(data)
 
@@ -564,6 +569,7 @@ class Bots:
         if spec.contracts is not None:
             await self._check_contracts(tenant, body, spec, capital)
 
+        listed: list[models.Instrument] = []
         for instrument_id in instrument_ids:
             try:
                 instrument = await self.prices.instrument(tenant, instrument_id)
@@ -577,6 +583,11 @@ class Bots:
                 raise ApiError.validation(reason)
             if instrument.quote_currency != capital.currency:
                 raise ApiError.validation(f"{instrument.symbol} is priced in {instrument.quote_currency}, not {capital.currency}.")  # fmt: skip
+            listed.append(instrument)
+        if spec.kind is models.StrategyKind.ARBITRAGE:
+            alone = gaps.unpaired(listed)
+            if alone is not None:
+                raise ApiError.validation(gaps.NO_PARTNER.format(symbol=alone.symbol, venue=alone.venue))  # fmt: skip
         if spec.goal is not None:
             await self._check_goal(tenant, body, spec.goal, capital)
 
@@ -1218,7 +1229,8 @@ class Bots:
                 for o in pending["plan"].get("orders", [])
             ):  # fmt: skip
                 return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: a contract in it has ended.")  # fmt: skip
-            if _too_old(pending["bar_at"], interval, now):
+            waits = gaps.LOOK if spec.kind is models.StrategyKind.ARBITRAGE else interval
+            if _too_old(pending["bar_at"], waits, now):
                 return await self._drop_plan(row, book, pending, "The plan for this candle was dropped: it was too old to send.")  # fmt: skip
             reason = await self._strategy_stopped(row)
             if reason is not None:
@@ -1228,6 +1240,8 @@ class Bots:
 
         if not schedule.is_open(row["schedule"], now):
             return await self._idle(row, book, fills, now)
+        if spec.kind is models.StrategyKind.ARBITRAGE:
+            return await self._look_for_gaps(row, book, spec, interval, moved, now, may_buy=stand_by is None)  # fmt: skip
         # A bot on daily candles looks thousands of times a day and decides once. Whether the
         # shares changed was asked above, so between two candles its history is not read.
         if _no_new_candle_yet(row, interval, now):
@@ -1335,19 +1349,92 @@ class Bots:
         if stand_by is not None:
             plan = _only_sells(plan)
 
-        async with self.oms.db.tenant(tenant) as conn:
-            locked = await self._row(conn, bot_id, lock=True)
+        return await self._carry_out(row, book, plan, latest, now)
+
+    async def _carry_out(self, row: Row, book: Book, plan: dict[str, Any], at: datetime, now: datetime) -> str:  # fmt: skip
+        """Store what was decided and then send it."""
+        async with self.oms.db.tenant(row["tenant_id"]) as conn:
+            locked = await self._row(conn, row["bot_id"], lock=True)
             assert locked is not None
             if locked["state"] != "RUNNING" or locked["last_bar_at"] != row["last_bar_at"]:
                 return "SKIPPED"  # paused or stopped meanwhile, or decided by another pass
-            run_id = await self._note(
-                conn, locked, "PLANNED", "Deciding.", bar_at=latest, plan=plan
-            )
+            run_id = await self._note(conn, locked, "PLANNED", "Deciding.", bar_at=at, plan=plan)
             row = await self._update(
-                conn, locked, book=Jsonb(book.to_json()), last_bar_at=latest, last_decision_at=now,
+                conn, locked, book=Jsonb(book.to_json()), last_bar_at=at, last_decision_at=now,
                 failures=0, updated_at=now,
             )  # fmt: skip
-        return await self._execute(row, book, run_id, plan, latest)
+        return await self._execute(row, book, run_id, plan, at)
+
+    async def _look_for_gaps(
+        self, row: Row, book: Book, spec: StrategySpec, interval: timedelta, moved: list[str],
+        now: datetime, *, may_buy: bool,
+    ) -> str:  # fmt: skip
+        """One look of a price gap bot: read every quote together, decide, order at once."""
+        assert self.prices is not None
+        tenant, instrument_ids = row["tenant_id"], list(row["instrument_ids"])
+        if book.working:
+            # An order that is not known to have ended may still fill: nothing is decided on
+            # top of it, and it is not sent again.
+            return await self._idle(row, book, [], now)
+        listed = []
+        for instrument_id in instrument_ids:
+            instrument = await self.prices.instrument(tenant, instrument_id)
+            if instrument is None:
+                raise Unavailable("an instrument of the bot is no longer listed")
+            listed.append(instrument)
+            if instrument_id not in book.basis or instrument_id in moved:
+                _, book.basis[instrument_id] = await self.prices.adjusted_candles(tenant, instrument_id, spec.interval.value, now - interval, now)  # fmt: skip
+        sources = {i.instrument_id: pricing.restricted_sources(i) for i in listed}
+        kept = pricing.merged(row["price_sources"], *sources.values())
+        if kept != row["price_sources"]:
+            async with self.oms.db.tenant(tenant) as conn:
+                row = await self._update(conn, row, price_sources=Jsonb(kept))
+        # A copy: the row keeps what was read, to tell whether another pass was faster.
+        state = book.strategy_state = deepcopy(book.strategy_state)
+        legs = await self._legs(row, gaps.wanted_legs(state))
+        quotes = await self.prices.quotes(tenant, instrument_ids)
+        decided = gaps.decide(state, book, spec, Decimal(row["capital"]), listed, quotes, legs, now, may_buy=may_buy)  # fmt: skip
+        if decided.stopped is not None:
+            return await self._stop_running(row, book, "HALTED", decided.stopped)
+        if not decided.requests:
+            if decided.notes:
+                async with self.oms.db.tenant(tenant) as conn:
+                    await self._note(conn, row, "NO_ACTION", " ".join(dict.fromkeys(decided.notes)), bar_at=now)  # fmt: skip
+            return await self._idle(row, book, [], now)
+        closes = {i: q.bid for i, q in quotes.items() if q.bid is not None}
+        for instrument_id, holding in book.holdings.items():
+            closes.setdefault(instrument_id, holding.average_cost)
+        rules = {i.instrument_id: _rules(i) for i in listed}
+        plan = self._plan(row, book, decided.requests, [], closes, rules, now, sources)
+        plan["notes"] = [*decided.notes, *plan["notes"]]
+        gaps.attach(state, plan, decided)
+        return await self._carry_out(row, book, plan, now, now)
+
+    async def _legs(self, row: Row, client_order_ids: list[str]) -> dict[str, gaps.Leg]:
+        """What became of orders of the bot that have ended, by the ID they were planned with.
+        A sale that went in pieces counts as one. One that was never sent is left out."""
+        legs: dict[str, gaps.Leg] = {}
+        for name in client_order_ids:
+            async with self.oms.db.tenant(row["tenant_id"]) as conn:
+                found = await (
+                    await conn.execute(
+                        "SELECT order_id FROM orders WHERE account_id = %s AND (client_order_id = %s OR client_order_id LIKE %s)",
+                        [row["account_id"], name, f"{name}-%"],
+                    )
+                ).fetchall()  # fmt: skip
+            for one in found:
+                order = await self.oms.get(row["tenant_id"], one["order_id"])
+                assert order is not None
+                fills = order.fills or []
+                units = sum((f.quantity for f in fills), _ZERO)
+                value = sum((f.quantity * f.price.amount for f in fills), _ZERO)
+                known = legs.get(name)
+                if known is not None:
+                    units, value = units + known.units, value + known.value
+                legs[name] = gaps.Leg(
+                    order.intent.instrument_id, order.intent.side.value, units, value
+                )
+        return legs
 
     async def _contracts_now(
         self, row: Row, book: Book, spec: StrategySpec, interval: timedelta,
@@ -1786,6 +1873,22 @@ class Bots:
                 plan = {**plan, "orders": [ready if o is planned else o for o in plan["orders"]]}
                 await self._store_plan(tenant, run_id, plan)
                 planned = ready
+            if planned.get("after"):
+                # The sale of a price gap: only for what its purchase filled, decided anew and
+                # stored first for the same reasons as above.
+                filled = (await self._legs(row, [planned["after"]])).get(planned["after"])
+                bought = filled.units if filled is not None else _ZERO
+                if bought <= 0:
+                    notes.append("The purchase did not fill, so nothing was sold.")
+                    continue
+                units = min(Decimal(planned["quantity"]), bought, book.sellable(planned["instrument_id"]))  # fmt: skip
+                ready = {
+                    **planned, "quantity": format(units, "f"), "after": None,
+                    "decided_at": self.clock().isoformat(),
+                }  # fmt: skip
+                plan = {**plan, "orders": [ready if o is planned else o for o in plan["orders"]]}
+                await self._store_plan(tenant, run_id, plan)
+                planned = ready
             if planned["side"] == "BUY" and planned.get("replaces") in book.working:
                 notes.append(
                     "A replacement waits until the order it replaces is confirmed cancelled."
@@ -2028,6 +2131,8 @@ class Bots:
         orders = plan.get("orders", [])
         if self.signals is None or self.prices is None or bar_at is None or not orders:
             return
+        if row["kind"] == models.StrategyKind.ARBITRAGE.value:
+            return  # it follows quotes, so no test on candles stands behind it
         if _spec_of(row).contracts is not None:
             return  # its tested trades are not told apart from those in the instrument yet
         key = (row["tenant_id"], row["strategy_version_id"])

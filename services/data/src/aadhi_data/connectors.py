@@ -42,6 +42,12 @@ def _intervals(manifest: CapabilityManifest) -> list[models.CandleInterval]:
     return [interval for interval in models.CandleInterval if interval.value in declared]
 
 
+def _venues(manifest: CapabilityManifest) -> list[str]:
+    """The venue a connector stands for, and any other it says it serves as well."""
+    more = manifest.extra.get("more_venues", "").split(",")
+    return [manifest.venue, *(venue for venue in more if venue)]
+
+
 def _from_manifest(manifest: CapabilityManifest) -> models.Connector:
     if manifest.kind != _MARKET_DATA or manifest.data_source is None:
         raise ValueError(f"{manifest.adapter} is not a market data connector")
@@ -85,9 +91,10 @@ class CapabilityTable:
             row = row.model_copy(update={"cross_checked": source in cross_checked})
             if row.data_source is not source:
                 raise ValueError(f"{row.adapter} is registered under a source it does not declare")
-            if row.venue in rows:
-                raise ValueError(f"two connectors declare venue {row.venue}")
-            rows[row.venue] = row
+            for venue in _venues(feed.manifest):
+                if venue in rows:
+                    raise ValueError(f"two connectors declare venue {venue}")
+                rows[venue] = row.model_copy(update={"venue": venue})
         by_venue: dict[str, list[models.Instrument]] = {}
         for instrument in master.all():
             by_venue.setdefault(instrument.venue, []).append(instrument)

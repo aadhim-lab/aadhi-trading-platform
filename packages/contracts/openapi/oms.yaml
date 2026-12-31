@@ -370,7 +370,39 @@ components:
         created_at: { $ref: '#/components/schemas/Timestamp' }
         mode: { $ref: '#/components/schemas/ExecutionMode' }
         simulated: { type: boolean }
+        price_gaps: { allOf: [{ $ref: '#/components/schemas/BotPriceGaps' }], nullable: true, description: What a price gap bot saw and did. Null for every other kind. }
         sharing_notice: { type: string, nullable: true, description: 'The line that must stay with these figures wherever they are shown or exported. Absent when no figure here comes from a price provider whose terms forbid sharing.' }
+    BotPriceGaps:
+      type: object
+      description: The figures of a bot that buys a thing on one exchange and sells it on another at the same moment.
+      x-carries-results: true
+      required: [looks, gaps_seen, gaps_gone, trades, failed_sales, result_after_real_costs, asked_pct, routes, statement, simulated]
+      properties:
+        looks: { type: integer, description: How often the bot has compared the quotes. }
+        gaps_seen: { type: integer, description: How many gaps were wide enough to pay every cost and the margin the bot asks for. }
+        gaps_gone: { type: integer, description: 'How many of them were gone before the second look, or before the purchase filled.' }
+        trades: { type: integer, description: Purchases that filled. }
+        failed_sales: { type: integer, description: 'Trades whose sale did not fill in full at once, so that the rest was sold later at another price.' }
+        result_after_real_costs: { allOf: [{ $ref: '#/components/schemas/Money' }], description: 'What the finished trades brought together, with the fees and taxes a real exchange in this market would charge. Holdings are left out.' }
+        asked_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], description: 'What has to be left after every cost now, in percent of the purchase. It is the strategy''s own figure, plus a margin for the number of routes compared, plus what recent trades fell short of what was expected.' }
+        routes: { type: array, items: { $ref: '#/components/schemas/BotGapRoute' }, description: 'Every way round at the last look, the one that would leave the most first.' }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: When the bot last compared the quotes. }
+        stop_note: { type: string, nullable: true, description: 'Why the stop cannot do its work now, for example because a holding has no usable price on any exchange. Null when it can.' }
+        statement: { type: string, description: What these figures do not show. }
+        simulated: { type: boolean }
+    BotGapRoute:
+      type: object
+      x-carries-results: true
+      required: [buy_instrument_id, sell_instrument_id, pays, reason, simulated]
+      properties:
+        buy_instrument_id: { $ref: '#/components/schemas/Id' }
+        sell_instrument_id: { $ref: '#/components/schemas/Id' }
+        gap_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'The bid of the second less the ask of the first, in percent of the ask. Below zero most of the time.' }
+        costs_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: Fees and taxes of both orders and an allowance for a moving price. }
+        net_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: What would be left. Null when the gap could not be worked out. }
+        pays: { type: boolean, description: Whether at least what the bot asks for would be left. }
+        reason: { type: string, description: Why it was acted on or left. }
+        simulated: { type: boolean }
     BotPage:
       type: object
       required: [items]

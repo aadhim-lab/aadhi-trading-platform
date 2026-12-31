@@ -39,7 +39,11 @@ def inputs(kind: models.StrategyKind, spec: dict[str, Any], **changes: Any) -> I
     return Inputs(**(said | changes))
 
 
-@pytest.mark.parametrize("template", TEMPLATES, ids=lambda t: t.template_id)
+# A price gap strategy is never tested on candles: the service refuses it (ADR 0094).
+ON_CANDLES = [t for t in TEMPLATES if t.kind is not models.StrategyKind.ARBITRAGE]
+
+
+@pytest.mark.parametrize("template", ON_CANDLES, ids=lambda t: t.template_id)
 def test_a_result_is_the_same_to_the_last_digit_in_the_sandbox(
     template: models.StrategyTemplate,
 ) -> None:

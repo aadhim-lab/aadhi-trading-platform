@@ -116,8 +116,8 @@ def test_the_simulated_market_publishes_its_dividends(
 ) -> None:
     schedule = load_schedule()
     kinds = sorted(sorted(a.type.value for a in actions) for actions in schedule.values())
-    # Eight shares with a dividend a year, and one with a split and a bonus issue.
-    assert kinds == [["BONUS", "SPLIT"]] + [["DIVIDEND"] * 6] * 8
+    # Eight shares with a dividend a year, two of them on both simulated exchanges, and one with a split and a bonus issue.
+    assert kinds == [["BONUS", "SPLIT"]] + [["DIVIDEND"] * 6] * 10
     items = listed(world, trader, "SIMBANK")
     assert [a["ex_date"] for a in items] == [
         "2022-07-15", "2023-07-17", "2024-07-15", "2025-07-15", "2026-07-15", "2027-07-15",

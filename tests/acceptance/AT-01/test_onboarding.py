@@ -139,8 +139,8 @@ async def test_an_invited_tester_agrees_joins_and_places_a_simulated_trade(platf
     await p.sign_in(tester)
     await p.deliver()
     found = await p.call("listInstruments", tester, params={"q": "BTCINR"})
-    assert {item["venue"] for item in found["items"]} == {"SIM"}, "generated prices only"
-    instrument = found["items"][0]
+    assert {item["venue"] for item in found["items"]} == {"SIM", "SIM2"}, "generated prices only"
+    instrument = next(item for item in found["items"] if item["venue"] == "SIM")
     order = {
         "account_id": account, "instrument_id": instrument["instrument_id"], "side": "BUY",
         "type": "MARKET", "quantity": str(10 * Decimal(instrument["min_quantity"])),

@@ -40,10 +40,10 @@ def test_seed_identifiers_are_stable_between_loads(master: InstrumentMaster) -> 
     assert [i.instrument_id for i in again.all()] == [i.instrument_id for i in master.all()]
 
 
-def test_only_the_simulated_venue_has_synthetic_prices(master: InstrumentMaster) -> None:
+def test_only_the_simulated_venues_have_synthetic_prices(master: InstrumentMaster) -> None:
     """A real symbol never gets a made-up price."""
     for instrument in master.all():
-        if instrument.venue == "SIM":
+        if instrument.venue in ("SIM", "SIM2"):
             assert instrument.data_source is models.DataSource.SYNTHETIC
             assert instrument.isin is None
         else:
@@ -59,7 +59,7 @@ def test_same_symbol_on_two_venues_is_two_instruments(master: InstrumentMaster) 
 
 def test_search_by_symbol_prefix_name_isin_venue_and_class(master: InstrumentMaster) -> None:
     by_prefix, _ = master.search(q="simb")
-    assert [i.symbol for i in by_prefix] == ["SIMBANK"]
+    assert [(i.symbol, i.venue) for i in by_prefix] == [("SIMBANK", "SIM"), ("SIMBANK", "SIM2")]
     by_name, _ = master.search(q="infosys", venue="nse")
     assert [i.symbol for i in by_name] == ["INFY"]
     by_isin, _ = master.search(q="INE467B01029")
@@ -83,7 +83,7 @@ def test_search_pages_cover_everything_once_in_order(master: InstrumentMaster) -
 
 def test_search_shows_only_the_sources_the_caller_may_see(master: InstrumentMaster) -> None:
     page, _ = master.search(sources=frozenset({models.DataSource.SYNTHETIC}), limit=500)
-    assert page and all(i.venue == "SIM" for i in page)
+    assert page and {i.venue for i in page} == {"SIM", "SIM2"}
 
 
 @pytest.mark.parametrize(

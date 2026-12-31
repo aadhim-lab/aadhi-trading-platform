@@ -183,6 +183,8 @@ def test_every_kind_trades_in_the_comparison() -> None:
     waves = [(100 + abs(n % 80 - 40) - 20 + n % 3,) * 2 for n in range(400)]
     kinds = set()
     for template in templates.list_templates().items:
+        if template.kind.value == "ARBITRAGE":
+            continue  # it decides on quotes, and a test on candles is refused (ADR 0094)
         raw = dict(template.spec)
         if template.kind.value == "REBALANCING":
             raw["params"] = {**raw["params"], "weights": {A: "50", B: "50"}}

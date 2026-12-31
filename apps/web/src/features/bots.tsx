@@ -206,6 +206,7 @@ export function BotScreen({ botId }: { botId: string }) {
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-4">
           <MoneyCard bot={data} />
+          {data.price_gaps ? <GapsCard gaps={data.price_gaps} /> : null}
           <ActivityCard activity={data.recent_activity ?? []} onOpen={setOrder} />
           <OrdersCard accountId={data.account_id} botId={data.bot_id} onOpen={setOrder} />
         </div>
@@ -231,12 +232,12 @@ const ACTION: Record<BotAction, { label: string; title: string; text: string }> 
   start: {
     label: "Start",
     title: "Start this bot",
-    text: "It decides after each finished candle and places simulated orders inside its bounds, without asking each time. It keeps running until you stop it.",
+    text: "It decides after each finished candle, or at every look for a price gap bot, and places simulated orders inside its bounds, without asking each time. It keeps running until you stop it.",
   },
   resume: {
     label: "Resume",
     title: "Resume this bot",
-    text: "It carries on from the next finished candle. If it was halted, read the reason first: the same thing can halt it again.",
+    text: "It carries on from the next finished candle or look. If it was halted, read the reason first: the same thing can halt it again.",
   },
   pause: { label: "Pause", title: "Pause this bot", text: "It places no new orders. Orders already waiting in the market stay there and can still fill." },
   stop: {
@@ -328,6 +329,69 @@ function MoneyCard({ bot }: { bot: Bot }) {
           ))}
         </ul>
       )}
+    </Card>
+  );
+}
+
+type Route = Schemas["BotGapRoute"];
+const percent = (value: string | null | undefined) => (value === null || value === undefined ? "Not known" : `${formatQuantity(value)}%`);
+
+const ROUTES: ReadonlyArray<Column<Route>> = [
+  {
+    key: "way",
+    header: "Buy, then sell",
+    primary: true,
+    cell: (route) => (
+      <span className="flex flex-wrap items-baseline gap-x-2">
+        <InstrumentName id={route.buy_instrument_id} />
+        <span className="text-fg-muted">then</span>
+        <InstrumentName id={route.sell_instrument_id} />
+      </span>
+    ),
+  },
+  { key: "gap", header: "Gap", numeric: true, cell: (route) => percent(route.gap_pct) },
+  { key: "costs", header: "Costs", numeric: true, cell: (route) => percent(route.costs_pct) },
+  { key: "net", header: "Would be left", numeric: true, cell: (route) => percent(route.net_pct) },
+  { key: "why", header: "Why", cell: (route) => route.reason },
+];
+
+function GapsCard({ gaps }: { gaps: Schemas["BotPriceGaps"] }) {
+  const paying = gaps.routes.filter((route) => route.pays).length;
+  return (
+    <Card title="Price gaps" aside={gaps.simulated ? <SimulatedBadge /> : null}>
+      <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Stat label="Looks">{gaps.looks}</Stat>
+        <Stat label="Gaps that would pay">{gaps.gaps_seen}</Stat>
+        <Stat label="Gone too soon">{gaps.gaps_gone}</Stat>
+        <Stat label="Trades">{gaps.trades}</Stat>
+        <Stat label="Sales that fell short">{gaps.failed_sales}</Stat>
+        <Stat label="Result after real charges">
+          <PnlText value={gaps.result_after_real_costs} />
+        </Stat>
+        <Stat label="It asks for at least">{percent(gaps.asked_pct)}</Stat>
+      </dl>
+      <p className="mt-3 text-sm text-fg-muted">
+        The result counts finished trades only, with the fees and taxes a real exchange would charge. What it holds can lose far more than the gaps bring in.
+      </p>
+      {gaps.stop_note ? (
+        <p role="status" className="mt-3 text-sm font-semibold">
+          {gaps.stop_note}
+        </p>
+      ) : null}
+      <h3 className="mt-5 mb-1 text-sm font-semibold">
+        Last look{gaps.as_of ? <span className="num font-normal text-fg-muted">, {formatDateTime(gaps.as_of)}</span> : null}
+      </h3>
+      {gaps.routes.length === 0 ? (
+        <p className="text-sm text-fg-muted">It has not compared any prices yet.</p>
+      ) : (
+        <>
+          <p className="mb-2 text-sm">
+            {gaps.routes.length} ways round compared, {paying === 0 ? "none" : paying} would pay.
+          </p>
+          <DataList caption="Ways round, best first" columns={ROUTES} rows={gaps.routes} rowKey={(route) => `${route.buy_instrument_id}-${route.sell_instrument_id}`} />
+        </>
+      )}
+      <p className="mt-3 text-sm text-fg-muted">{gaps.statement}</p>
     </Card>
   );
 }

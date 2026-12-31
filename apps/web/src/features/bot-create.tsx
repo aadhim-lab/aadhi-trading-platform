@@ -15,7 +15,7 @@ import { Empty, Failure, FormError, Loading } from "@/components/ui/states";
 import { isProblem, useIdempotencyKey } from "@/lib/api";
 import { formatMoney, isPositiveDecimal, plainDecimal } from "@/lib/format";
 import { readGoal } from "@/lib/goal";
-import { useBacktests, useInstrument, useMe, useRiskPolicy, useSetUpBot, useStrategies } from "@/lib/queries";
+import { useBacktests, useInstrument, useInstruments, useMe, useRiskPolicy, useSetUpBot, useStrategies } from "@/lib/queries";
 import { canTrade } from "@/lib/roles";
 import { parameterName, readPath, readWeights, readableSummary, tunableChoices, type Spec } from "@/lib/spec";
 import { BackToBots } from "./bots";
@@ -79,9 +79,38 @@ function daysAhead(days: number): string {
   return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
+const SIMULATED = ["SIM", "SIM2"] as const;
+
+/** Everything that both simulated exchanges list in this currency, two listings each. */
+function EveryPair({ currency, onPick }: { currency: string; onPick: (ids: readonly string[]) => void }) {
+  const first = useInstruments({ q: "", assetClass: "", venue: SIMULATED[0] });
+  const second = useInstruments({ q: "", assetClass: "", venue: SIMULATED[1] });
+  const rows = (found: typeof first) => (found.data?.pages[0]?.items ?? []).filter((row) => row.status === "ACTIVE" && row.quote_currency === currency);
+  const pairs = rows(second).flatMap((row) => {
+    const twin = rows(first).find((item) => item.symbol === row.symbol && item.asset_class === row.asset_class);
+    return twin ? [twin.instrument_id, row.instrument_id] : [];
+  });
+  if (pairs.length === 0) return null;
+  return (
+    <Button size="sm" onClick={() => onPick(pairs.slice(0, MAX_INSTRUMENTS))}>
+      Add everything both simulated exchanges list
+    </Button>
+  );
+}
+
 /** The strategy's latest version and what its tests say, shown before it is given money. */
 function Evidence({ strategy, versionId }: { strategy: Strategy; versionId: string }) {
   const tests = useBacktests(strategy.strategy_id);
+  if (strategy.kind === "ARBITRAGE") {
+    return (
+      <Notice>
+        <p>
+          These rules cannot be tested on past prices. The gaps on the simulated exchanges are made by us, so a gain here says nothing about a real market. There most gaps are
+          smaller than the costs, and faster traders close the others.
+        </p>
+      </Notice>
+    );
+  }
   if (tests.isPending || tests.isError) return null;
   const judged = tests.data.pages.flatMap((page) => page.items).filter((test) => test.request.strategy_version_id === versionId && test.assessment);
   if (judged.some((test) => test.assessment!.verdict === "PASSES_RESEARCH_GATE")) {
@@ -145,9 +174,10 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
   const minutesOk = when !== "INTERVAL" || (/^\d{1,4}$/.test(minutes) && Number.parseInt(minutes, 10) >= 1 && Number.parseInt(minutes, 10) <= 1440);
   const timeOk = when !== "DAILY" || /^\d{2}:\d{2}$/.test(time);
   const untilOk = until > daysAhead(0) && until <= daysAhead(365);
-  const needsMore = instrumentIds.length === 0;
+  const gaps = strategy.kind === "ARBITRAGE";
+  const needsMore = instrumentIds.length < (gaps ? 2 : 1);
   const maxed = weights !== null || instrumentIds.length >= (strategy.kind === "GRID" ? 1 : MAX_INSTRUMENTS);
-  const ready = approved !== undefined && name.trim() !== "" && first.data !== undefined && capitalOk && lossOk && minutesOk && timeOk && untilOk && agreed;
+  const ready = approved !== undefined && name.trim() !== "" && first.data !== undefined && !(gaps && needsMore) && capitalOk && lossOk && minutesOk && timeOk && untilOk && agreed;
 
   function schedule(): Schemas["BotSchedule"] {
     const timezone = "Asia/Kolkata";
@@ -255,6 +285,12 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
           })}
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">{strategy.kind === "GRID" ? "Instrument" : "Instruments"}</legend>
+            {gaps ? (
+              <>
+                <p className="text-sm text-fg-muted">Choose the same share or coin on two exchanges, for example BTCINR on SIM and on SIM2. With more pairs it compares more ways round.</p>
+                <EveryPair currency={account.base_currency} onPick={setPicked} />
+              </>
+            ) : null}
             {instrumentIds.length > 0 ? (
               <ul className="divide-y divide-line rounded-lg border border-line">
                 {instrumentIds.map((id) => (
@@ -303,7 +339,9 @@ function BotForm({ account, strategies, initial, personal }: { account: Account;
           {when === "DAILY" ? (
             <TextField label="Time in India" type="time" value={time} error={timeOk ? undefined : "Enter a time."} onChange={(event) => setTime(event.target.value)} />
           ) : null}
-          <p className="text-xs text-fg-muted">It decides once on each finished candle, however often it looks.</p>
+          <p className="text-xs text-fg-muted">
+            {gaps ? "It compares the prices at every look. All day means every 15 seconds." : "It decides once on each finished candle, however often it looks."}
+          </p>
         </div>
       </Card>
       <Card title="What it may do" aside={<SimulatedBadge />}>

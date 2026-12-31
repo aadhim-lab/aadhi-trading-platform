@@ -38,6 +38,7 @@ __all__ = [
     "DcaParams",
     "Dip",
     "FirstTarget",
+    "GapParams",
     "Goal",
     "GridParams",
     "IndicatorSpec",
@@ -59,7 +60,7 @@ Kind = models.StrategyKind
 RULE_KINDS: Final = frozenset(
     {Kind.MOMENTUM, Kind.TREND_FOLLOWING, Kind.MEAN_REVERSION, Kind.BREAKOUT, Kind.CUSTOM_RULES}
 )
-SUPPORTED_KINDS: Final = RULE_KINDS | {Kind.GRID, Kind.DCA, Kind.REBALANCING}
+SUPPORTED_KINDS: Final = RULE_KINDS | {Kind.GRID, Kind.DCA, Kind.REBALANCING, Kind.ARBITRAGE}
 MAX_TUNING_COMBINATIONS: Final = 60
 _MAX_CONDITION_NODES: Final = 40
 _MAX_CONDITION_DEPTH: Final = 5
@@ -388,11 +389,36 @@ class RebalanceParams(_Strict):
         return self
 
 
+class GapParams(_Strict):
+    """Buy a thing where it is cheaper and sell it, at the same moment, where it is dearer.
+
+    Nothing is borrowed and nothing is moved between exchanges, so a part of the money is
+    first put into holdings on each of them. A sale is made from those (ADR 0094)."""
+
+    stock_pct: Percent = Decimal(50)
+    """Share of the money that is put into holdings at the start, equally over the listings."""
+    trade_pct: Percent = Decimal(10)
+    """The most one purchase may use, as a share of the money."""
+    min_net_pct: Dec = Decimal("0.1")
+    """What has to be left of a gap after every cost, in percent of the purchase."""
+
+    @model_validator(mode="after")
+    def _bounds(self) -> GapParams:
+        if self.stock_pct > 90:
+            raise ValueError("stock_pct must be at most 90, or no money is left to buy with")
+        if self.trade_pct > 50:
+            raise ValueError("trade_pct must be at most 50")
+        if not 0 <= self.min_net_pct <= 10:
+            raise ValueError("min_net_pct must be from 0 to 10")
+        return self
+
+
 _PARAMS: Final[dict[Kind, type[_Strict]]] = {
     **dict.fromkeys(RULE_KINDS, RulesParams),
     Kind.GRID: GridParams,
     Kind.DCA: DcaParams,
     Kind.REBALANCING: RebalanceParams,
+    Kind.ARBITRAGE: GapParams,
 }
 
 Scalar = int | str
@@ -419,7 +445,7 @@ class StrategySpec(_Strict):
     kind: Kind
     interval: models.CandleInterval = models.CandleInterval.field_1d
     """Candle size the rules are written for."""
-    params: RulesParams | GridParams | DcaParams | RebalanceParams
+    params: RulesParams | GridParams | DcaParams | RebalanceParams | GapParams
     risk: Risk = Risk()
     goal: Goal | None = None
     contracts: ContractUse | None = None
@@ -465,6 +491,12 @@ class StrategySpec(_Strict):
             self.contracts is not None or not isinstance(self.params, RulesParams)
         ):
             raise ValueError("first_target needs a position that is bought once and then held, so it fits rule strategies only")  # fmt: skip
+        if isinstance(self.params, GapParams):
+            exits = self.risk.model_dump(exclude={"stop_loss_pct"}, exclude_none=True)
+            if exits:
+                raise ValueError(f"{min(exits)} does not fit a price gap strategy: it keeps its holdings, and only stop_loss_pct ends it")  # fmt: skip
+            if self.tunable:
+                raise ValueError("a price gap strategy cannot be tested on candles, so nothing in it is tunable")  # fmt: skip
         count = 1
         for path, values in self.tunable.items():
             if not path.startswith(("params.", "risk.")):

@@ -30,6 +30,7 @@ from aadhi_research.strategy.spec import (
     Comparison,
     Condition,
     DcaParams,
+    GapParams,
     GridParams,
     IndicatorSpec,
     Not,
@@ -461,6 +462,28 @@ class BuyAndHold:
         return Decision(orders)
 
 
+class GapStrategy:
+    """Asks for nothing on a candle. A price gap is seen in quotes, not in candles, so the bot
+    runtime decides with ``strategy.gaps`` and keeps here what it has to remember."""
+
+    indicators: Mapping[str, IndicatorSpec] = {}
+
+    def __init__(self) -> None:
+        self._state: dict[str, Any] = {}
+
+    def on_bar(self, context: Context) -> Decision:
+        return Decision()
+
+    def on_fill(self, fill: Fill) -> None:
+        return None
+
+    def snapshot(self) -> dict[str, Any]:
+        return dict(self._state)
+
+    def restore(self, state: Mapping[str, Any]) -> None:
+        self._state = dict(state)
+
+
 def build_strategy(spec: StrategySpec, instrument_ids: Sequence[str]) -> Strategy:
     """A fresh run of the strategy a specification describes."""
     params = spec.params
@@ -476,4 +499,8 @@ def build_strategy(spec: StrategySpec, instrument_ids: Sequence[str]) -> Strateg
         if set(params.weights) != set(instrument_ids):
             raise ValueError("the weights must name exactly the instruments being traded")
         return RebalanceStrategy(params)
+    if isinstance(params, GapParams):
+        if len(instrument_ids) < 2:
+            raise ValueError("a price gap strategy needs the same thing on two exchanges")
+        return GapStrategy()
     raise ValueError(f"{spec.kind.value} strategies are not available in this release")
