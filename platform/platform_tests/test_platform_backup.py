@@ -207,3 +207,57 @@ def test_backup_refuses_to_run_without_the_owners_key(server: Server, tmp_path: 
     result = server.run(BACKUP, AADHI_BACKUP_RECIPIENTS=str(empty))
     assert result.returncode != 0
     assert len(server.backups) == 1
+
+
+SAID = {
+    # What the database answers, one look after the other, and the error that follows.
+    "on their way": (["2", "1"], None),
+    "stuck": (["2"] * 15, "2 pieces of the change log are waiting inside the database"),
+    "no answer": ([""], "does not say how many"),
+}
+
+
+@pytest.mark.parametrize("case", SAID)
+def test_the_change_log_waits_for_pieces_that_are_on_their_way(
+    server: Server, tmp_path: Path, case: str
+) -> None:
+    """A full copy finishes several pieces at once, and the database hands them over one after
+    another. Only pieces that stay inside are an error, and no answer never counts as safe."""
+    answers, error = SAID[case]
+    state, tools, asked = tmp_path / "state", tmp_path / "tools", tmp_path / "asked"
+    wal = state / "wal"
+    wal.mkdir(parents=True)
+    tools.mkdir()
+    asked.touch()
+    piece = "0000000100000000000000A{}"
+    (wal / piece.format(0)).write_text(MARKER)
+    (tmp_path / "answers").write_text("".join(f"{a}\n" for a in answers))
+    # Hands over one more piece at every look, just before it answers.
+    (tools / "psql").write_text(
+        f"#!/bin/sh\ncat >/dev/null\necho >> '{asked}'\nn=$(grep -c '' '{asked}')\n"
+        f'echo piece > "{wal}/{piece.format("$(printf %X $n)")}"\n'
+        f"sed -n \"${{n}}p\" '{tmp_path}/answers'\n"
+    )
+    (tools / "sleep").write_text("#!/bin/sh\n")  # the wait itself proves nothing
+    for name in ["psql", "sleep"]:
+        (tools / name).chmod(0o755)
+    done = server.run(
+        PLATFORM / "backup" / "ship-log.sh",
+        PATH=f"{tools}:{os.environ['PATH']}", AADHI_STATE=str(state),
+        AADHI_BACKUP_DIR=str(tmp_path / "backups"),
+    )  # fmt: skip
+    looks = len(asked.read_text().splitlines())
+    assert looks == len(answers)
+    shipped = {p.name for p in (tmp_path / "backups/log/wal").iterdir()}
+    safe = state / "metrics" / "log_shipped.prom"
+    if error is None:
+        assert done.returncode == 0, done.stderr
+        assert safe.exists()
+        # Also the piece that came out after the last look at the folder.
+        assert shipped == {f"{piece.format(n)}.gz.age" for n in range(looks + 1)}
+        assert list(wal.iterdir()) == []
+    else:
+        assert done.returncode != 0
+        assert error in done.stderr
+        assert not safe.exists()
+        assert len(shipped) == looks  # what it did hand over by then is safe all the same
