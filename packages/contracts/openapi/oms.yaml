@@ -95,6 +95,16 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/BotCreate' } } } }
       responses:
         '201': { description: Bot created in STOPPED state., content: { application/json: { schema: { $ref: '#/components/schemas/Bot' } } } }
+  /v1/bot-track-record:
+    get:
+      operationId: getBotTrackRecord
+      summary: What every bot really brought since it was started, after costs, next to holding and to cash.
+      x-phase: beta
+      x-req: [V3-08.09]
+      parameters:
+        - { name: account_id, in: query, required: false, schema: { $ref: '#/components/schemas/Id' } }
+      responses:
+        '200': { description: The track record. Not available outside the workspace that has own-use prices., content: { application/json: { schema: { $ref: '#/components/schemas/BotTrackRecord' } } } }
   /v1/bots/{bot_id}:
     get:
       operationId: getBot
@@ -409,6 +419,61 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Bot' } }
         next_cursor: { type: string, nullable: true }
+    BotTrackVerdict:
+      type: string
+      description: 'What the pass mark says. Only EARNED_SO_FAR passes it, and even that is the past of a simulation and no forecast.'
+      enum: [NOT_KNOWN, TOO_EARLY, NO_GAIN, BEHIND_HOLDING, COULD_BE_LUCK, GENERATED_PRICES, EARNED_SO_FAR]
+    BotTrack:
+      type: object
+      description: One bot since it was first started. Everything is after costs, as if what it holds were sold at as_of.
+      x-carries-results: true
+      required: [bot_id, name, account_id, kind, state, started_at, capital, fees_paid, trades, days_measured, verdict, reason, simulated]
+      properties:
+        bot_id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        account_id: { $ref: '#/components/schemas/Id' }
+        kind: { $ref: '#/components/schemas/StrategyKind' }
+        state: { $ref: '#/components/schemas/BotState' }
+        started_at: { $ref: '#/components/schemas/Timestamp' }
+        ended_at: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: 'When a stopped bot that holds nothing did its last thing. Its comparison ends there.' }
+        as_of: { allOf: [{ $ref: '#/components/schemas/Timestamp' }], nullable: true, description: When it was last measured. Null before the first time. }
+        capital: { $ref: '#/components/schemas/Money' }
+        result: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'Against keeping the capital in cash, which is zero here: cash earns no interest in this comparison.' }
+        result_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        holding_result: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: 'What the same capital would have brought, put in equal parts into what the bot trades at its start and kept, after costs.' }
+        holding_result_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true }
+        against_holding: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true, description: The result less the result of holding. }
+        worst_fall_pct: { allOf: [{ $ref: '#/components/schemas/DecimalString' }], nullable: true, description: 'The deepest fall from an earlier height, from one daily measurement to another.' }
+        fees_paid: { $ref: '#/components/schemas/Money' }
+        trades: { type: integer, description: 'Its orders that filled, in full or in part.' }
+        days_measured: { type: integer, description: Days on which the bot could be measured. }
+        real_prices: { type: boolean, nullable: true, description: 'False when a price it trades on is made by the simulated exchange, so that its result says nothing about a real market. Null before the first measurement.' }
+        verdict: { $ref: '#/components/schemas/BotTrackVerdict' }
+        reason: { type: string, description: The verdict in plain words. }
+        sharing_notice: { type: string, nullable: true, description: The line that has to stay with these figures. }
+        simulated: { type: boolean }
+    BotPassMark:
+      type: object
+      description: What a bot has to reach. Fixed in the code before any bot was measured; a change gets a new version.
+      required: [version, min_days, min_trades, bots_compared, text]
+      properties:
+        version: { type: string }
+        min_days: { type: integer }
+        min_trades: { type: integer }
+        bots_compared: { type: integer, description: 'Every bot of the workspace that was ever started. The more there are, the more is asked, because the best of many looks good by chance.' }
+        text: { type: string }
+    BotTrackRecord:
+      type: object
+      x-carries-results: true
+      required: [available, items, never_started, pass_mark, statement, simulated]
+      properties:
+        available: { type: boolean, description: False for everyone outside the workspace that has own-use prices. Nothing else is then filled. }
+        items: { type: array, items: { $ref: '#/components/schemas/BotTrack' }, description: 'Every bot that was ever started, also the stopped and the losing ones. The best result first, those that cannot be worked out last.' }
+        never_started: { type: integer }
+        pass_mark: { $ref: '#/components/schemas/BotPassMark' }
+        statement: { type: string, description: What these figures do not show. }
+        sharing_notice: { type: string, nullable: true }
+        simulated: { type: boolean }
 x-events:
   order.state/v1:
     description: An order changed state.

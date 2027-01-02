@@ -14,6 +14,7 @@ import logging
 
 from fastapi import FastAPI
 
+from aadhi_oms.bots import track
 from aadhi_oms.bots.core import Bots
 
 __all__ = ["attach_scheduler", "due", "pump"]
@@ -75,8 +76,23 @@ def attach_scheduler(app: FastAPI, bots: Bots, *, interval_seconds: float = 1.0)
                 log.exception("bot scheduler round failed")
             await asyncio.sleep(interval_seconds)
 
+    async def measure() -> None:
+        """Keeps the track record. On its own, so that it never holds up a bot."""
+        while True:
+            await asyncio.sleep(track.FIRST_LOOK_SECONDS)
+            while bots.oms.leader is not None and not bots.oms.leader.active:
+                await asyncio.sleep(track.FIRST_LOOK_SECONDS)
+            try:
+                await track.measure(bots)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("measuring the bots failed")
+            await asyncio.sleep(track.EVERY.total_seconds())
+
     async def start() -> None:
         tasks.append(asyncio.create_task(run()))
+        tasks.append(asyncio.create_task(measure()))
 
     async def stop() -> None:
         for task in tasks:

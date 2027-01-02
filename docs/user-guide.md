@@ -130,6 +130,12 @@ If it had sold for 9,600 instead, the balance would have fallen by about 440 rup
 
 Once a week is enough for most people. Judge it over weeks, not by one day.
 
+### Which bots really earn
+
+If the operator allowed your workspace to see real prices, **Bots** also shows the **Track record**. Nobody else sees it. It lists every bot you ever started, also the stopped and the losing ones, with what it brought after costs as if everything it holds were sold now. Next to it stands what the same money would have brought if you had just bought the same things at the start and kept them. Cash would have brought nothing.
+
+Each bot is measured once a day, and a past day is never changed. The verdict stays **Too early to say** for the first 30 measured days and 100 trades. After that a bot has to beat both cash and holding by more than luck usually explains, on real prices. The more bots you try, the more is asked of each, because the best of many looks good by chance. Passing is no promise for tomorrow.
+
 ## When buying pauses by itself
 
 - **After 5 losing trades in a row**, the account takes on nothing new for 24 hours. You can change the number in your risk limits.

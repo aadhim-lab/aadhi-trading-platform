@@ -19,6 +19,7 @@ import { BOT_OUTCOME, BOT_STATE, MANDATE_STATUS, STRATEGY_KIND, copy, humanize }
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useBot, useBots, useControlBot, useMandates, useMe, useStrategyVersion, type BotAction } from "@/lib/queries";
 import { canTrade } from "@/lib/roles";
+import { BotTrackRecordCard } from "./bot-track-record";
 import { BOT_TONE } from "./home";
 import { InstrumentName } from "./instrument-name";
 import { NoAccountYet } from "./next-steps";
@@ -151,6 +152,7 @@ export function BotsScreen() {
           <DataList caption="Bots" columns={COLUMNS} rows={bots.data} rowKey={(bot) => bot.bot_id} />
         )}
       </Card>
+      <BotTrackRecordCard accountId={account?.account_id ?? null} />
       <PriceGapWatchCard />
     </>
   );

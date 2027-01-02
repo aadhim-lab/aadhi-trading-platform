@@ -119,6 +119,7 @@ export interface FakeState {
   watchlists: S["Watchlist"][];
   news: S["NewsList"];
   priceGapWatch: S["PriceGapWatch"] | null;
+  botTrackRecord: S["BotTrackRecord"] | null;
   productAnalytics: S["ProductAnalytics"];
   emailAlerts: S["EmailAlerts"];
   /** What the market context answers, or null for one without anything unusual. */
@@ -364,6 +365,7 @@ export function seed(): FakeState {
     watchlists: [],
     news: { available: false, reason: "OFF", items: [] },
     priceGapWatch: null,
+    botTrackRecord: null,
     marketContext: null,
     productAnalytics: { allowed: false, notice_version: 1, notice: "We would count which screens you open.", decided_at: null },
     emailAlerts: {
@@ -948,6 +950,10 @@ export function createFakeApi(options: { requireAuth?: boolean; basePath?: strin
         return json({ manifest_version: 1, decision_id: ready.decision_id, events, head_hash: events.at(-1)!.event_hash, signing_key_id: "key-1", signature: "c2ln", exported_at: T0 } satisfies S["PassportManifest"]);
       }
       if (path === "/v1/passport/verify" && method === "POST") return json(state.verification);
+      if (path === "/v1/bot-track-record" && method === "GET") {
+        const pass_mark = { version: "bot-pass-mark@1", min_days: 30, min_trades: 100, bots_compared: 0, text: "" };
+        return json(state.botTrackRecord ?? ({ available: false, items: [], never_started: 0, pass_mark, statement: "", simulated: true } satisfies S["BotTrackRecord"]));
+      }
       if (path === "/v1/bots" && method === "GET") {
         const account = url.searchParams.get("account_id");
         const found = state.bots.filter((item) => !account || item.account_id === account);
