@@ -85,7 +85,9 @@ def test_a_former_leader_changes_nothing(led: tuple[Any, Leadership, Watch]) -> 
     assert world.get(resting["order_id"])["state"] == resting["state"], "reading still works"
 
 
-@pytest.mark.parametrize("table", ["orders", "fills", "follow_ups", "bots", "bot_runs"])
+@pytest.mark.parametrize(
+    "table", ["orders", "fills", "follow_ups", "bots", "bot_runs", "bot_marks"]
+)
 def test_every_table_of_trading_state_is_fenced(harness: OmsHarness, table: str) -> None:
     def write(epoch: str) -> None:
         with psycopg.connect(harness.risk.database.service_dsn("oms")) as conn:

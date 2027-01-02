@@ -113,3 +113,7 @@ scenarios:
     proves: "A price gap bot buys on one simulated exchange and sells as much on the other by itself, each order through risk and the signed record, and what it reports is worked out with real charges and labelled simulated"
     evidence: automated
     due: beta
+  - id: AT-17.27
+    proves: "Every bot that was ever started is shown with its real result after costs next to just holding, a losing bot too; each day that was measured stands, no bot passes before the mark that was fixed in advance, and only the workspace with the operator's permission sees it"
+    evidence: automated
+    due: beta

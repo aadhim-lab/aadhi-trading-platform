@@ -1890,6 +1890,17 @@ export function useNews(instrumentId: string | null) {
   });
 }
 
+/** What every bot really brought, next to holding and cash. It is measured every 15 minutes, so a look a minute is plenty. */
+export function useBotTrackRecord(accountId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["bot-track-record", accountId] as const,
+    enabled: accountId !== null,
+    refetchInterval: 60_000,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/v1/bot-track-record", { params: { query: { account_id: accountId! } }, signal })),
+  });
+}
+
 /** What the watch on real price gaps has found. Nothing is available to a workspace without the permission. */
 export function usePriceGapWatch() {
   const api = useApi();

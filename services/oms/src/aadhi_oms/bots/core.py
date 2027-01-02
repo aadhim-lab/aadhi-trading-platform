@@ -80,7 +80,7 @@ from aadhi_oms.orders.ports import Refused, Unavailable
 from aadhi_oms.orders.worker import deliver
 from aadhi_oms.rebalance.ports import Mandates
 
-__all__ = ["Bots", "bot_model"]
+__all__ = ["STARTED", "Bots", "bot_model", "exposed", "spec_of"]
 
 log = logging.getLogger("aadhi.oms.bots")
 Row = dict[str, Any]
@@ -122,6 +122,8 @@ OWN_ORDER_IN_THE_WAY: Final = (
     "A purchase was left out: the account has a sale waiting at that price, and an account "
     "does not trade with itself."
 )
+STARTED: Final = "Started by a person."
+"""Noted each time a bot is started. Its track record begins at the first (``bots/track.py``)."""
 PERMISSION_ENDED: Final = (
     "The permission of this bot has ended, so it buys nothing more. "
     "It still sells what it holds by its own rules."
@@ -324,7 +326,7 @@ _SPARSEST = 8
 _CLOSED_DAYS = timedelta(days=7)
 
 
-def _exposed(book: Book, spec: StrategySpec, instrument_id: str) -> bool:
+def exposed(book: Book, spec: StrategySpec, instrument_id: str) -> bool:
     """Whether a change of the instrument's shares touches what the bot has. Contracts on it
     are worked out from its price, so for them anything held or ordered does."""
     if spec.contracts is not None:
@@ -352,7 +354,7 @@ def _no_new_candle_yet(row: Row, interval: timedelta, now: datetime) -> bool:
     return bool(now < last + 2 * interval - earlier)
 
 
-def _spec_of(row: Row) -> StrategySpec:
+def spec_of(row: Row) -> StrategySpec:
     spec = parse_spec(row["spec"])
     return with_parameters(spec, dict(row["parameters"].get("tunable") or {}))
 
@@ -814,7 +816,7 @@ class Bots:
             state = row["state"]
             if action == "start":
                 if state in ("STOPPED", "ERROR"):
-                    row = await self._change_state(conn, row, "RUNNING", "Started by a person.", next_run_at=schedule.first_run(row["schedule"], now), failures=0)  # fmt: skip
+                    row = await self._change_state(conn, row, "RUNNING", STARTED, next_run_at=schedule.first_run(row["schedule"], now), failures=0)  # fmt: skip
                 elif state != "RUNNING":
                     raise ApiError.conflict(f"A {state.lower()} bot is resumed or stopped, not started.")  # fmt: skip
             elif action == "pause":
@@ -887,7 +889,7 @@ class Bots:
         return fills
 
     def _strategy(self, row: Row, book: Book, fills: list[Fill]) -> Strategy:
-        spec = _spec_of(row)
+        spec = spec_of(row)
         strategy: Strategy
         if spec.contracts is not None:
             strategy = contracts.strategy_of(spec, row["instrument_ids"][0], [])
@@ -1180,7 +1182,7 @@ class Bots:
         if halted is not None:
             return await self._stop_running(row, book, "HALTED", halted)
         assert self.prices is not None and self.strategies is not None
-        spec = _spec_of(row)
+        spec = spec_of(row)
         interval = timedelta(seconds=SECONDS[spec.interval.value])
 
         # A version nobody approved, or a suspended strategy, stops the bot on any pass, also
@@ -1205,7 +1207,7 @@ class Bots:
         # and any plan it stored are in the old shares. Checked before a stored plan is sent
         # and also when the market is closed.
         moved = await self._basis_moved(row, book, spec.interval.value, interval, now)
-        if any(_exposed(book, spec, instrument_id) for instrument_id in moved):
+        if any(exposed(book, spec, instrument_id) for instrument_id in moved):
             return await self._halt_and_withdraw(row, book, SHARES_CHANGED)
         if waits_for_an_end:
             return await self._after_trouble(row, contracts.WAITS_FOR_THE_END, count=False)
@@ -1261,7 +1263,7 @@ class Bots:
         # A split or bonus issue since the bot last decided: what it holds and remembers is
         # in the old shares. Checked before anything else is done with the new history.
         for instrument_id in instrument_ids:
-            if book.basis.get(instrument_id, basis[instrument_id]) != basis[instrument_id] and _exposed(book, spec, instrument_id):  # fmt: skip
+            if book.basis.get(instrument_id, basis[instrument_id]) != basis[instrument_id] and exposed(book, spec, instrument_id):  # fmt: skip
                 return await self._halt_and_withdraw(row, book, SHARES_CHANGED)
         if not bars:
             return await self._idle(row, book, fills, now)
@@ -2133,7 +2135,7 @@ class Bots:
             return
         if row["kind"] == models.StrategyKind.ARBITRAGE.value:
             return  # it follows quotes, so no test on candles stands behind it
-        if _spec_of(row).contracts is not None:
+        if spec_of(row).contracts is not None:
             return  # its tested trades are not told apart from those in the instrument yet
         key = (row["tenant_id"], row["strategy_version_id"])
         now = self.clock()
@@ -2150,7 +2152,7 @@ class Bots:
     async def _send_signals(self, row: Row, orders: list[dict[str, Any]], bar_at: datetime) -> None:  # fmt: skip
         assert self.signals is not None and self.prices is not None
         tenant = row["tenant_id"]
-        candle = timedelta(seconds=SECONDS[_spec_of(row).interval.value])
+        candle = timedelta(seconds=SECONDS[spec_of(row).interval.value])
         closed = bar_at + candle
         try:
             async with asyncio.timeout(SIGNAL_TIMEOUT):

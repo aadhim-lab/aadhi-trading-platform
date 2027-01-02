@@ -16,6 +16,7 @@ async def walk(ws: Workspace) -> None:
     bots = [await ws.bot(version, mandate, name) for name in ("Trend bot", "Trend bot, second")]
     ws.twins[bots[0]] = bots[1]
     await p.call("listBots", who)
+    await p.call("getBotTrackRecord", who)
     await p.call("getBot", who, bot_id=bots[0])
     for action in ("start", "stop"):
         await p.call("controlBot", who, bot_id=bots[0], action=action)
@@ -24,6 +25,6 @@ async def walk(ws: Workspace) -> None:
 WALK = Walk(
     order=80,
     run=walk,
-    # Bots are listed for the accounts the person may see.
-    everyone={"listBots"},
+    # Bots are listed for the accounts the person may see, and so is their track record.
+    everyone={"listBots", "getBotTrackRecord"},
 )

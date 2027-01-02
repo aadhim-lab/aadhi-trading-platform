@@ -8,7 +8,7 @@ Order manager with the full order lifecycle against the paper venue, and the ser
 | Lane | Trading |
 | Contract | [`packages/contracts/openapi/oms.yaml`](../../packages/contracts/openapi/oms.yaml) |
 | Database schema | `oms` (own role `svc_oms`; no other service reads or writes it) |
-| Tables it owns | orders, fills, follow_ups, outbox, bots, bot_runs, execution_leader |
+| Tables it owns | orders, fills, follow_ups, outbox, bots, bot_runs, bot_marks, execution_leader |
 | Events it produces | order.state/v1, trade.fill/v1, bot.state/v1 |
 | Events it consumes | signal.intent/v1, risk.halt/v1, market.quote/v1 |
 
@@ -103,6 +103,11 @@ candle, whether or not any app is open.
   carries no forecast, confidence or price. The bot does not wait for the answer, does not
   read it and is not affected when it fails; a version without a tested forecast is not asked
   about again for an hour. Nothing comes back into the order path.
+- **Track record** (`bots/track.py`, `getBotTrackRecord`,
+  [ADR 0097](../../docs/adr/0097-every-bot-has-a-track-record.md)). Every 15 minutes each bot that
+  was ever started is measured after costs, next to holding and to cash, and one row a day is
+  kept in `bot_marks`. The database refuses to change a day that is over. The pass mark is fixed in
+  the code and has a version. Only the workspace with the permission of ADR 0044 sees it.
 - **Stop** cancels the bot's resting orders and keeps what it holds. Nothing is sold for the
   user without a rule asking for it.
 - `MARKET_HOURS` is the regular NSE and BSE cash session, Monday to Friday. Exchange holidays

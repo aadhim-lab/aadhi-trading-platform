@@ -12,6 +12,7 @@ from aadhi_sdk.errors import ApiError
 from aadhi_sdk.ids import ID_PATTERN
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
+from aadhi_oms.bots import track
 from aadhi_oms.bots.core import Bots
 
 __all__ = ["router"]
@@ -31,7 +32,9 @@ def _bots(request: Request) -> Bots:
 BotsDep = Annotated[Bots, Depends(_bots)]
 
 
-def _answer(bot: models.Bot | models.BotPage, status: int = 200) -> Response:
+def _answer(
+    bot: models.Bot | models.BotPage | models.BotTrackRecord, status: int = 200
+) -> Response:
     return Response(bot.model_dump_json(), status_code=status, media_type="application/json", headers=SIMULATED)  # fmt: skip
 
 
@@ -58,6 +61,15 @@ async def list_bots(
     items, following = await bots.listing(principal, account_id, _cursor(cursor), limit)
     token = base64.urlsafe_b64encode(following.encode()).decode().rstrip("=") if following else None
     return _answer(models.BotPage(items=items, next_cursor=token))
+
+
+@router.get("/v1/bot-track-record", response_model=models.BotTrackRecord, operation_id="getBotTrackRecord")  # fmt: skip
+async def get_bot_track_record(
+    principal: CurrentPrincipal,
+    bots: BotsDep,
+    account_id: Annotated[str | None, Query(pattern=ID_PATTERN.pattern)] = None,
+) -> Response:
+    return _answer(await track.record(bots, principal, account_id))
 
 
 @router.post("/v1/bots", status_code=201, response_model=models.Bot, operation_id="createBot")
