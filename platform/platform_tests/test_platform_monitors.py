@@ -44,7 +44,9 @@ def database() -> testing.TestDatabase:
 def admin(database: testing.TestDatabase) -> Iterator[psycopg.Connection[Any]]:
     with psycopg.connect(database.admin_dsn, autocommit=True) as conn:
         yield conn
-        # The Passport's table refuses this, and its one row disturbs no other test.
+        # The Passport's table refuses this, and its one row disturbs no other test. The bots'
+        # track record refuses it too, and only the owner of a test database can pass that.
+        conn.execute("SET session_replication_role = replica")
         conn.execute(
             """TRUNCATE oms.orders, risk.risk_decisions, risk.mandates, risk.outbox, risk.audit_outbox,
                         oms.bots, research.cost_observations, research.guided_starts CASCADE"""

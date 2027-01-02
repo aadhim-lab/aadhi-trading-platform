@@ -36,6 +36,14 @@ END
 $$;
 CREATE TRIGGER marks_stand BEFORE UPDATE OR DELETE ON bot_marks
   FOR EACH ROW EXECUTE FUNCTION marks_stand();
+CREATE FUNCTION marks_are_kept() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a track record is never emptied';
+END
+$$;
+CREATE TRIGGER marks_are_kept BEFORE TRUNCATE ON bot_marks
+  FOR EACH STATEMENT EXECUTE FUNCTION marks_are_kept();
 CREATE TRIGGER require_leader BEFORE INSERT OR UPDATE OR DELETE ON bot_marks
   FOR EACH STATEMENT EXECUTE FUNCTION require_leader();
 

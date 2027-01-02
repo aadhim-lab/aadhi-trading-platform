@@ -26,6 +26,7 @@ from aadhi_adapter_paper.venue import estimate_contract_fees, estimate_fees
 from aadhi_contracts import models
 from aadhi_research.strategy.indicators import CONTEXT
 from aadhi_sdk.auth import Principal
+from aadhi_sdk.calendars import TradingCalendar, get_calendar
 from aadhi_sdk.db import Connection
 from aadhi_sdk.money import Rounding, currency_exponent, divide
 from psycopg.types.json import Jsonb
@@ -47,7 +48,8 @@ PASS_MARK: Final = "bot-pass-mark@1"  # noqa: S105 - a version, not a password
 MIN_DAYS: Final = 30
 MIN_TRADES: Final = 100
 CHANCE: Final = 0.05
-"""How likely it may be that one bot out of all that are compared passes by luck alone."""
+"""How likely it may be, at one look, that one bot out of all that are compared passes by luck
+alone. It is looked at every day, so over many days luck gets more chances than this."""
 
 VIEW_SCOPE: Final = "marketdata:exchange-internal"
 """The permission of ADR 0044. The operator gives it to one workspace with one person in it."""
@@ -57,6 +59,7 @@ FIRST_LOOK_SECONDS: Final = 30.0
 _LOOKS: Final = (("1m", timedelta(minutes=1), timedelta(hours=2)), ("15m", timedelta(minutes=15), timedelta(days=1)), ("1h", timedelta(hours=1), timedelta(days=7)))  # fmt: skip
 """Where the last close before a moment is looked for: candle, its length, how far back. A
 market can be closed for some days."""
+OLD_AFTER: Final = timedelta(hours=2)
 _REAL: Final = frozenset({"EXCHANGE_PUBLIC_INTERNAL", "LICENSED"})
 _ZERO = Decimal(0)
 
@@ -136,11 +139,11 @@ def _beyond_luck(values: list[Decimal], compared: int) -> bool:
 
 
 def judge(
-    *, capital: Decimal, values: list[Decimal], holding: Decimal | None, known: bool,
+    *, capital: Decimal, values: list[Decimal], leads: list[Decimal], holding: Decimal | None, known: bool,
     trades: int, compared: int, real_prices: bool, problem: str | None = None,
 ) -> tuple[models.BotTrackVerdict, str]:  # fmt: skip
     """What the pass mark says of a bot. ``values`` is its worth on each measured day, oldest
-    first; ``known`` is whether its newest measurement gave one."""
+    first; ``leads`` is how far that was ahead of holding on each day both are known; ``known`` is whether its newest measurement gave one."""
     if not known:
         return V.NOT_KNOWN, problem or NOT_MEASURED
     missing = []
@@ -156,8 +159,11 @@ def judge(
         return V.NOT_KNOWN, problem or NO_START_PRICE
     if values[-1] <= holding:
         return V.BEHIND_HOLDING, "It gained, but simply holding the same things would have brought at least as much."  # fmt: skip
-    if not _beyond_luck(values, compared):
-        return V.COULD_BE_LUCK, "It gained more than holding, but its days go up and down so much that luck could explain it."  # fmt: skip
+    if len(leads) < MIN_DAYS:
+        return V.TOO_EARLY, f"It could be compared with holding on {len(leads)} of {MIN_DAYS} days so far."  # fmt: skip
+    # Against cash and against holding, each by itself: a market that rises lifts every bot.
+    if not (_beyond_luck(values, compared) and _beyond_luck(leads, compared)):
+        return V.COULD_BE_LUCK, "It gained more than holding, but not steadily enough to rule out luck or a market that simply rose."  # fmt: skip
     if not real_prices:
         return V.GENERATED_PRICES, "It reached every number, but on prices made by the simulated exchange. That says nothing about a real market."  # fmt: skip
     return V.EARNED_SO_FAR, "After costs it beat both cash and holding by more than luck usually explains. That is the past, not a promise."  # fmt: skip
@@ -166,36 +172,56 @@ def judge(
 # -- measuring -----------------------------------------------------------------------------
 
 
+def _open_time(calendar: TradingCalendar, start: datetime, end: datetime) -> timedelta:
+    """For how long the market was open between two moments."""
+    return sum(
+        (min(s.close, end) - max(s.open, start) for s in calendar.sessions_between(start, end)),
+        timedelta(0),
+    )
+
+
 async def _close_before(
-    prices: PricePort, tenant: str, instrument_id: str, at: datetime
+    prices: PricePort, tenant: str, instrument: models.Instrument, at: datetime
 ) -> Decimal | None:
-    """The last close before ``at`` in today's shares, or None when there is no such candle."""
+    """The last close before ``at`` in today's shares. None when there is none, or when the
+    market went on for more than two hours after it: then it is an old price, not the last."""
     for name, length, back in _LOOKS:
-        candles, _ = await prices.adjusted_candles(tenant, instrument_id, name, at - back, at)
+        candles, _ = await prices.adjusted_candles(tenant, instrument.instrument_id, name, at - back, at)  # fmt: skip
         closed = [c for c in candles if c.start + length <= at and c.close > 0]
         if closed:
-            return max(closed, key=lambda c: c.start).close
+            newest = max(closed, key=lambda c: c.start)
+            missed = _open_time(_calendar(instrument), newest.start + length, at)
+            if missed <= OLD_AFTER:
+                return newest.close
     return None
 
 
+def _calendar(instrument: models.Instrument) -> TradingCalendar:
+    return get_calendar(instrument.calendar or "24x7")
+
+
 async def _prices_at(
-    prices: PricePort, tenant: str, instrument_ids: list[str], at: datetime | None, now: datetime
-) -> dict[str, Decimal]:
-    """What one unit of each brings at ``at``, or now: the bid while the quote is good, and
-    the last close while the market is closed. Raises ``Unavailable`` if one is not known."""
-    quotes = await prices.quotes(tenant, instrument_ids) if at is None and instrument_ids else {}
+    prices: PricePort, tenant: str, instruments: list[models.Instrument], at: datetime | None,
+    now: datetime,
+) -> dict[str, Decimal]:  # fmt: skip
+    """What one unit of each brings at ``at``, or now: the bid of a good quote, and the last
+    close only while the market is closed. Raises ``Unavailable`` if one is not known."""
+    ids = [i.instrument_id for i in instruments]
+    quotes = await prices.quotes(tenant, ids) if at is None and ids else {}
     found: dict[str, Decimal] = {}
-    for instrument_id in instrument_ids:
-        quote = quotes.get(instrument_id)
+    for instrument in instruments:
+        quote = quotes.get(instrument.instrument_id)
         if quote is not None and quote.disputed:
             raise Unavailable("a price is disputed")
         if quote is not None and not quote.stale and quote.bid is not None and quote.bid > 0:
-            found[instrument_id] = quote.bid
+            found[instrument.instrument_id] = quote.bid
             continue
-        close = await _close_before(prices, tenant, instrument_id, at or now)
+        if at is None and _calendar(instrument).is_open(now):
+            raise Unavailable("the market is open and there is no current price")
+        close = await _close_before(prices, tenant, instrument, at or now)
         if close is None:
             raise Unavailable("no price")
-        found[instrument_id] = close
+        found[instrument.instrument_id] = close
     return found
 
 
@@ -205,8 +231,11 @@ async def _span(conn: Connection, row: Row, book: Book) -> tuple[datetime | None
     told = await (
         await conn.execute(
             "SELECT min(ran_at) FILTER (WHERE outcome = 'CONTROL' AND summary = %s) AS started, "
-            "max(ran_at) AS last FROM bot_runs WHERE bot_id = %s",
-            [STARTED, row["bot_id"]],
+            # A sale that rested can fill while it is being cancelled, after the stop.
+            "greatest(max(ran_at), (SELECT max(f.executed_at) FROM fills f JOIN orders o USING (order_id) "
+            "WHERE o.account_id = %s AND o.intent ->> 'bot_id' = %s)) AS last "
+            "FROM bot_runs WHERE bot_id = %s",
+            [STARTED, row["account_id"], row["bot_id"], row["bot_id"]],
         )
     ).fetchone()
     assert told is not None
@@ -229,23 +258,32 @@ async def mark(bots: Bots, tenant: str, bot_id: str) -> bool:
         last = await (
             await conn.execute("SELECT * FROM bot_marks WHERE bot_id = %s ORDER BY day DESC LIMIT 1", [bot_id])
         ).fetchone()  # fmt: skip
-    if started is None or (ended is not None and last is not None and last["marked_at"] >= ended):
+    if started is None:
         return False
+    if ended is not None and last is not None and last["marked_at"] >= ended:
+        if last["value"] is not None and Decimal(last["value"]) == worth(book, {}, row["currency"]):
+            return False
+        # It was measured after its last trade but before that trade was in its book.
+        ended = None
 
     spec, ids, currency = spec_of(row), list(row["instrument_ids"]), row["currency"]
     bases, real = {}, True
-    for instrument_id in ids:
-        _, bases[instrument_id] = await prices.adjusted_candles(tenant, instrument_id, "1d", now - timedelta(days=1), now)  # fmt: skip
+    listed: dict[str, models.Instrument] = {}
+    for instrument_id in {*ids, *book.holdings}:
         instrument = await prices.instrument(tenant, instrument_id)
         if instrument is None:
             raise Unavailable("an instrument of the bot is not listed")
-        real = real and instrument.data_source is not None and instrument.data_source.value in _REAL
+        listed[instrument_id] = instrument
+    for instrument_id in ids:
+        _, bases[instrument_id] = await prices.adjusted_candles(tenant, instrument_id, "1d", now - timedelta(days=1), now)  # fmt: skip
+        source = listed[instrument_id].data_source
+        real = real and source is not None and source.value in _REAL
 
     value, problem = None, None
     if any(exposed(book, spec, i) and book.basis.get(i, bases[i]) != bases[i] for i in ids):
         problem = SHARES_CHANGED
     else:
-        value = worth(book, await _prices_at(prices, tenant, sorted(book.holdings), ended, now), currency)  # fmt: skip
+        value = worth(book, await _prices_at(prices, tenant, [listed[i] for i in sorted(book.holdings)], ended, now), currency)  # fmt: skip
 
     # The price at the start is read once and kept. Only a split or bonus issue restates it.
     kept = dict(last["start_prices"]) if last is not None else {}
@@ -253,7 +291,7 @@ async def mark(bots: Bots, tenant: str, bot_id: str) -> bool:
     for instrument_id in ids:
         known = kept.get(instrument_id)
         if known is None or known["basis"] != bases[instrument_id]:
-            price = await _close_before(prices, tenant, instrument_id, started)
+            price = await _close_before(prices, tenant, listed[instrument_id], started)
             if price is None:
                 problem = problem or NO_START_PRICE
                 continue
@@ -261,7 +299,7 @@ async def mark(bots: Bots, tenant: str, bot_id: str) -> bool:
         start[instrument_id] = Decimal(kept[instrument_id]["price"])
     holding = None
     if len(start) == len(ids):
-        holding = held_worth(Decimal(row["capital"]), start, await _prices_at(prices, tenant, ids, ended, now), currency)  # fmt: skip
+        holding = held_worth(Decimal(row["capital"]), start, await _prices_at(prices, tenant, [listed[i] for i in ids], ended, now), currency)  # fmt: skip
 
     at = ended or now
     async with bots.oms.db.tenant(tenant) as conn:
@@ -309,8 +347,8 @@ def _pass_mark(compared: int) -> models.BotPassMark:
         version=PASS_MARK, min_days=MIN_DAYS, min_trades=MIN_TRADES, bots_compared=compared,
         text=(
             f"A bot passes after {MIN_DAYS} measured days and {MIN_TRADES} trades, if it then has "
-            "more than cash and more than holding, after costs, by more than luck usually explains, on "
-            "real prices. The more bots you try, the more is asked of each."
+            "more than cash and more than holding, after costs, each by more than luck usually explains, "
+            "on real prices. The more bots you try, the more is asked of each."
         ),
     )  # fmt: skip
 
@@ -321,8 +359,12 @@ def _track(row: Row, marks: list[Row], trades: int, started: datetime, ended: da
     value = Decimal(newest["value"]) if newest and newest["value"] is not None else None
     holding = Decimal(newest["holding_value"]) if newest and newest["holding_value"] is not None else None  # fmt: skip
     values = [Decimal(m["value"]) for m in marks if m["value"] is not None]
+    leads = [
+        Decimal(m["value"]) - Decimal(m["holding_value"])
+        for m in marks if m["value"] is not None and m["holding_value"] is not None
+    ]  # fmt: skip
     verdict, reason = judge(
-        capital=capital, values=values, holding=holding, known=value is not None, trades=trades,
+        capital=capital, values=values, leads=leads, holding=holding, known=value is not None, trades=trades,
         compared=compared, real_prices=bool(newest and newest["real_prices"]),
         problem=newest["problem"] if newest else None,
     )  # fmt: skip
