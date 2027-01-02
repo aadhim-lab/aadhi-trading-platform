@@ -87,10 +87,12 @@ ship() {
     hand_on
     waiting="$(printf "SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%%.ready'" \
       | pg_tool psql -X -A -t -q -v ON_ERROR_STOP=1)"
+    [[ "$waiting" =~ ^[0-9]+$ ]] || die "the database does not say how many pieces of the change log wait"
     [ "$waiting" -gt 1 ] || break
     [ "$attempt" -lt 15 ] || die "$waiting pieces of the change log are waiting inside the database"
     sleep 1
   done
+  hand_on # what came out between the last look and the count
   write_metric log_shipped aadhi_log_shipped_timestamp_seconds "When every finished piece of the change log was last known to be safe"
   [ "$SHIPPED" -eq 0 ] || say "Shipped $SHIPPED piece(s) of the change log"
 }

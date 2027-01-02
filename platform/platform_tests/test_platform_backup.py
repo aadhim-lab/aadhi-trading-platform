@@ -209,25 +209,34 @@ def test_backup_refuses_to_run_without_the_owners_key(server: Server, tmp_path: 
     assert len(server.backups) == 1
 
 
-@pytest.mark.parametrize("stuck", [False, True])
+SAID = {
+    # What the database answers, one look after the other, and the error that follows.
+    "on their way": (["2", "1"], None),
+    "stuck": (["2"] * 15, "2 pieces of the change log are waiting inside the database"),
+    "no answer": ([""], "does not say how many"),
+}
+
+
+@pytest.mark.parametrize("case", SAID)
 def test_the_change_log_waits_for_pieces_that_are_on_their_way(
-    server: Server, tmp_path: Path, stuck: bool
+    server: Server, tmp_path: Path, case: str
 ) -> None:
     """A full copy finishes several pieces at once, and the database hands them over one after
-    another. Only pieces that stay inside are an error."""
-    state, tools = tmp_path / "state", tmp_path / "tools"
+    another. Only pieces that stay inside are an error, and no answer never counts as safe."""
+    answers, error = SAID[case]
+    state, tools, asked = tmp_path / "state", tmp_path / "tools", tmp_path / "asked"
     wal = state / "wal"
     wal.mkdir(parents=True)
     tools.mkdir()
-    first, second = "0000000100000000000000A1", "0000000100000000000000A2"
-    (wal / first).write_text(MARKER)
-    # Says at first that two pieces wait. Unless it is stuck, it then hands one over.
+    asked.touch()
+    piece = "0000000100000000000000A{}"
+    (wal / piece.format(0)).write_text(MARKER)
+    (tmp_path / "answers").write_text("".join(f"{a}\n" for a in answers))
+    # Hands over one more piece at every look, just before it answers.
     (tools / "psql").write_text(
-        "#!/bin/sh\ncat >/dev/null\n"
-        f"if [ {int(stuck)} = 0 ] && [ -e '{tmp_path}/asked' ]; then echo 1; exit; fi\n"
-        f"touch '{tmp_path}/asked'\n"
-        + ("" if stuck else f"echo piece > '{wal}/{second}'\n")
-        + "echo 2\n"
+        f"#!/bin/sh\ncat >/dev/null\necho >> '{asked}'\nn=$(grep -c '' '{asked}')\n"
+        f'echo piece > "{wal}/{piece.format("$(printf %X $n)")}"\n'
+        f"sed -n \"${{n}}p\" '{tmp_path}/answers'\n"
     )
     (tools / "sleep").write_text("#!/bin/sh\n")  # the wait itself proves nothing
     for name in ["psql", "sleep"]:
@@ -237,16 +246,18 @@ def test_the_change_log_waits_for_pieces_that_are_on_their_way(
         PATH=f"{tools}:{os.environ['PATH']}", AADHI_STATE=str(state),
         AADHI_BACKUP_DIR=str(tmp_path / "backups"),
     )  # fmt: skip
+    looks = len(asked.read_text().splitlines())
+    assert looks == len(answers)
     shipped = {p.name for p in (tmp_path / "backups/log/wal").iterdir()}
     safe = state / "metrics" / "log_shipped.prom"
-    if stuck:
-        assert done.returncode != 0
-        assert "2 pieces of the change log are waiting inside the database" in done.stderr
-        assert not safe.exists()
-        assert shipped == {f"{first}.gz.age"}  # what it did hand over is safe all the same
-    else:
+    if error is None:
         assert done.returncode == 0, done.stderr
-        assert shipped == {f"{first}.gz.age", f"{second}.gz.age"}
         assert safe.exists()
-        assert "Shipped 2 piece(s)" in done.stdout
-    assert list(wal.iterdir()) == []
+        # Also the piece that came out after the last look at the folder.
+        assert shipped == {f"{piece.format(n)}.gz.age" for n in range(looks + 1)}
+        assert list(wal.iterdir()) == []
+    else:
+        assert done.returncode != 0
+        assert error in done.stderr
+        assert not safe.exists()
+        assert len(shipped) == looks  # what it did hand over by then is safe all the same
