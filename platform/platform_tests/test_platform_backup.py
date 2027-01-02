@@ -207,3 +207,46 @@ def test_backup_refuses_to_run_without_the_owners_key(server: Server, tmp_path: 
     result = server.run(BACKUP, AADHI_BACKUP_RECIPIENTS=str(empty))
     assert result.returncode != 0
     assert len(server.backups) == 1
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_the_change_log_waits_for_pieces_that_are_on_their_way(
+    server: Server, tmp_path: Path, stuck: bool
+) -> None:
+    """A full copy finishes several pieces at once, and the database hands them over one after
+    another. Only pieces that stay inside are an error."""
+    state, tools = tmp_path / "state", tmp_path / "tools"
+    wal = state / "wal"
+    wal.mkdir(parents=True)
+    tools.mkdir()
+    first, second = "0000000100000000000000A1", "0000000100000000000000A2"
+    (wal / first).write_text(MARKER)
+    # Says at first that two pieces wait. Unless it is stuck, it then hands one over.
+    (tools / "psql").write_text(
+        "#!/bin/sh\ncat >/dev/null\n"
+        f"if [ {int(stuck)} = 0 ] && [ -e '{tmp_path}/asked' ]; then echo 1; exit; fi\n"
+        f"touch '{tmp_path}/asked'\n"
+        + ("" if stuck else f"echo piece > '{wal}/{second}'\n")
+        + "echo 2\n"
+    )
+    (tools / "sleep").write_text("#!/bin/sh\n")  # the wait itself proves nothing
+    for name in ["psql", "sleep"]:
+        (tools / name).chmod(0o755)
+    done = server.run(
+        PLATFORM / "backup" / "ship-log.sh",
+        PATH=f"{tools}:{os.environ['PATH']}", AADHI_STATE=str(state),
+        AADHI_BACKUP_DIR=str(tmp_path / "backups"),
+    )  # fmt: skip
+    shipped = {p.name for p in (tmp_path / "backups/log/wal").iterdir()}
+    safe = state / "metrics" / "log_shipped.prom"
+    if stuck:
+        assert done.returncode != 0
+        assert "2 pieces of the change log are waiting inside the database" in done.stderr
+        assert not safe.exists()
+        assert shipped == {f"{first}.gz.age"}  # what it did hand over is safe all the same
+    else:
+        assert done.returncode == 0, done.stderr
+        assert shipped == {f"{first}.gz.age", f"{second}.gz.age"}
+        assert safe.exists()
+        assert "Shipped 2 piece(s)" in done.stdout
+    assert list(wal.iterdir()) == []

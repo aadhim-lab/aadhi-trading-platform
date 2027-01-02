@@ -60,8 +60,9 @@ full_copy() {
   fi
 }
 
-ship() {
-  local piece name waiting count=0
+# hand_on: ship what PostgreSQL has handed over, and add it to SHIPPED.
+hand_on() {
+  local piece name
   for piece in "$WAL_IN"/*; do
     name="$(basename "$piece")"
     # Finished pieces only. PostgreSQL gives a piece its real name when it is complete.
@@ -72,14 +73,26 @@ ship() {
       remote copyto "$LOG_DIR/wal/$name.gz.age" "$AADHI_BACKUP_REMOTE/log/wal/$name.gz.age"
     fi
     rm -f "$piece"
-    count=$((count + 1))
+    SHIPPED=$((SHIPPED + 1))
   done
-  # Two or more finished pieces still inside the database mean that it cannot hand them over.
-  waiting="$(printf "SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%%.ready'" \
-    | pg_tool psql -X -A -t -q -v ON_ERROR_STOP=1)"
-  [ "$waiting" -le 1 ] || die "$waiting pieces of the change log are waiting inside the database"
+}
+
+ship() {
+  local waiting attempt
+  SHIPPED=0
+  # Two or more finished pieces inside the database mean that it cannot hand them over. But it
+  # hands them over one after another, and a full copy finishes several at once. So they get a
+  # while, and what comes out in that time is shipped too.
+  for attempt in $(seq 1 15); do
+    hand_on
+    waiting="$(printf "SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%%.ready'" \
+      | pg_tool psql -X -A -t -q -v ON_ERROR_STOP=1)"
+    [ "$waiting" -gt 1 ] || break
+    [ "$attempt" -lt 15 ] || die "$waiting pieces of the change log are waiting inside the database"
+    sleep 1
+  done
   write_metric log_shipped aadhi_log_shipped_timestamp_seconds "When every finished piece of the change log was last known to be safe"
-  [ "$count" -eq 0 ] || say "Shipped $count piece(s) of the change log"
+  [ "$SHIPPED" -eq 0 ] || say "Shipped $SHIPPED piece(s) of the change log"
 }
 
 exec 7> "$LOG_DIR/.lock"
